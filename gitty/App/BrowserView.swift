@@ -74,7 +74,13 @@ struct BrowserView: View {
             .task(id: [openProjectID, currentURLString]) {
                 let current = currentURL
                 projectStartURL = nil  // until it's known: the open file stays
-                projectStartURL = await ProjectStartFile.find(projectID: openProjectID, current: current)
+                let start = await ProjectStartFile.find(projectID: openProjectID, current: current)
+                // No file open: the project's, at the Code level.
+                if current == nil, let start, currentURL == nil {
+                    show(start, at: .code)
+                } else {
+                    projectStartURL = start
+                }
             }
             .onChange(of: isEditingAddress) { _, isEditing in
                 if !isEditing { rejectedAddress = nil }
@@ -102,9 +108,16 @@ struct BrowserView: View {
                                onCloseFile: closeFile)
                         .id(url)  // a new URL gets a fresh screen and model
                 } else {
-                    StartScreen(projectID: openProjectID, isEditingAddress: $isEditingAddress,
-                                rejectedAddress: rejectedAddress, onOpen: open, onPasteAndGo: pasteAndGo,
-                                onOpenAlbum: { showAlbum($0) }, onShowProject: showWholeProject)
+                    // A project opens at its file (see the task on `currentURLString`): this is only
+                    // for no project yet, or one with no files, with the field to paste a link in.
+                    ZStack(alignment: .bottom) {
+                        ProjectView(projectID: openProjectID, onOpenAlbum: { showAlbum($0) },
+                                    onShowProject: showWholeProject, onOpen: open)
+                        AddressEditor(initialText: rejectedAddress ?? "", showsInitialError: rejectedAddress != nil,
+                                      onOpen: open, onCancel: {})
+                            .id(rejectedAddress)  // a new rejected share restarts the editor with it
+                    }
+                    .toolbar(.hidden, for: .navigationBar)
                 }
             }
             // Like Mail's compose window: swiping it down sets the review aside, docked above the bar.
@@ -240,20 +253,13 @@ struct BrowserView: View {
     }
 
     /// Forgets a file that couldn't be read (so its project doesn't open at it again) and its
-    /// saved copy (never a clone's file), and opens the project's file it opens at now, at the
-    /// Code level; with none, its files.
+    /// saved copy (never a clone's file). With no file open, the project's next one opens.
     private func closeFile() {
         guard let url = currentURL else { return }
         Task {
             await OpenHistory.shared.remove(url)
             await DocumentStore.shared.delete(url)
-            let start = await ProjectStartFile.find(projectID: openProjectID, current: nil)
-            guard currentURL == url else { return }  // something else opened meanwhile
-            if let start, start != url {
-                show(start, at: .code)
-            } else {
-                currentURLString = ""
-            }
+            if currentURL == url { currentURLString = "" }
         }
     }
 
@@ -328,66 +334,5 @@ extension BrowserView {
                 openAlbumIDString = ""
             }
         }
-    }
-}
-
-/// Before any file is open: the Project list with the address bar selected and the keyboard
-/// up, like a new Safari tab.
-private struct StartScreen: View {
-    let projectID: String
-    @Binding var isEditingAddress: Bool
-    let rejectedAddress: String?
-    let onOpen: @MainActor (URL) -> Void
-    let onPasteAndGo: @MainActor () -> Void
-    let onOpenAlbum: @MainActor (UUID) -> Void
-    let onShowProject: @MainActor () -> Void
-    /// The project chosen in the sidebar, for the bar (`nil`: none yet).
-    @State private var project: ProjectInfo?
-
-    init(projectID: String, isEditingAddress: Binding<Bool>, rejectedAddress: String?,
-         onOpen: @escaping @MainActor (URL) -> Void, onPasteAndGo: @escaping @MainActor () -> Void,
-         onOpenAlbum: @escaping @MainActor (UUID) -> Void, onShowProject: @escaping @MainActor () -> Void) {
-        self.projectID = projectID
-        _isEditingAddress = isEditingAddress
-        self.rejectedAddress = rejectedAddress
-        self.onOpen = onOpen
-        self.onPasteAndGo = onPasteAndGo
-        self.onOpenAlbum = onOpenAlbum
-        self.onShowProject = onShowProject
-    }
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            ProjectView(projectID: projectID, onOpenAlbum: onOpenAlbum, onShowProject: onShowProject, onOpen: onOpen)
-            if isEditingAddress {
-                // Empty ("Enter URL"), not the project's own link: there's nothing to change in
-                // it, only another to open (Copy in the bar's menu still has it).
-                AddressEditor(initialText: rejectedAddress ?? "",
-                              showsInitialError: rejectedAddress != nil,
-                              onOpen: onOpen, onCancel: { isEditingAddress = false })
-                    .id(rejectedAddress)  // a new rejected share restarts the editor with it
-            } else {
-                BottomBarStack(
-                    title: project?.title ?? "",  // empty: "Enter URL"
-                    isCollapsed: false,
-                    progressFraction: 0,
-                    isProgressVisible: false,
-                    onExpand: {},
-                    onEdit: { isEditingAddress = true },
-                    copyText: project == nil ? nil : projectAddress,
-                    onPasteAndGo: onPasteAndGo
-                )
-            }
-        }
-        .toolbar(.hidden, for: .navigationBar)
-        .onAppear { isEditingAddress = projectID.isEmpty }  // a project to browse keeps the keyboard down
-        .task(id: projectID) {
-            project = projectID.isEmpty ? nil : await ProjectStore.shared.project(id: projectID)
-        }
-    }
-
-    /// The project's address on github.com, or nothing.
-    private var projectAddress: String {
-        project?.webURL?.absoluteString ?? ""
     }
 }
