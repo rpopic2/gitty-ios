@@ -149,7 +149,7 @@ struct SymbolIndexerTests {
     }
 
     @Test func otherLanguagesAreUnsupported() {
-        guard case .unsupportedLanguage = SymbolIndexer.index("fn main() {}", fileExtension: "rs") else {
+        guard case .unsupportedLanguage = SymbolIndexer.index("func main() {}", fileExtension: "go") else {
             Issue.record("expected unsupportedLanguage")
             return
         }

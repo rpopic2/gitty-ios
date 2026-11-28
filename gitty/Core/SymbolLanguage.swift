@@ -3,7 +3,10 @@ import SwiftTreeSitter
 import TreeSitterC
 import TreeSitterCSharp
 import TreeSitterProto
+import TreeSitterPython
+import TreeSitterRust
 import TreeSitterSwift
+import TreeSitterZig
 
 /// What Symbols mode and syntax highlighting need to know about one language. Adding a language
 /// means adding its tree-sitter grammar package, a `symbols-<name>.scm` query and its
@@ -18,6 +21,12 @@ nonisolated struct SymbolLanguage: Sendable {
     /// Definitions that keep their members as symbols too (C# classes). Members are named
     /// `Container.Member`. Any other definition swallows what's inside it.
     let containerNodeTypes: Set<String>
+    /// Nodes just above a definition that belong to it, like the comment above it: its card starts
+    /// with them (Rust's `#[derive(Debug)]`).
+    let leadingNodeTypes: Set<String>
+    /// Nodes around a definition that belong to it: its card starts with them (Python's
+    /// `decorated_definition`, with the decorators).
+    let wrapperNodeTypes: Set<String>
     /// Runs on the text before parsing. The result must have the same UTF-16 length.
     let prepare: @Sendable (NSString) -> String
     /// The compiled symbols query (`symbols-<name>.scm`, tags.scm conventions).
@@ -33,6 +42,8 @@ nonisolated struct SymbolLanguage: Sendable {
         highlightsResource: String,
         bodyNodeTypes: Set<String>,
         containerNodeTypes: Set<String> = [],
+        leadingNodeTypes: Set<String> = [],
+        wrapperNodeTypes: Set<String> = [],
         prepare: @escaping @Sendable (NSString) -> String = { $0 as String }
     ) {
         self.name = name
@@ -40,6 +51,8 @@ nonisolated struct SymbolLanguage: Sendable {
         self.language = language
         self.bodyNodeTypes = bodyNodeTypes
         self.containerNodeTypes = containerNodeTypes
+        self.leadingNodeTypes = leadingNodeTypes
+        self.wrapperNodeTypes = wrapperNodeTypes
         self.prepare = prepare
         query = Self.load(queryResource, for: language)
         highlightsQuery = Self.load(highlightsResource, for: language)
@@ -103,7 +116,47 @@ nonisolated struct SymbolLanguage: Sendable {
         containerNodeTypes: ["message", "group", "enum", "service", "extend"]
     )
 
-    static let all: [SymbolLanguage] = [.c, .cSharp, .swift, .proto]
+    static let rust = SymbolLanguage(
+        name: "Rust",
+        fileExtensions: ["rs"],
+        language: Language(tree_sitter_rust()),
+        queryResource: "symbols-rust",
+        highlightsResource: "highlights-rust",
+        // Function bodies, closures, `unsafe { }` and const blocks.
+        bodyNodeTypes: ["block"],
+        // Their members get cards too: `Point.x`, `Shape.Circle`, `Draw.draw`, `Point.new` (from
+        // `impl Point`), `tests.it_works` (from `mod tests { … }`).
+        containerNodeTypes: ["struct_item", "union_item", "enum_item", "trait_item", "impl_item", "mod_item"],
+        leadingNodeTypes: ["attribute_item"]
+    )
+
+    static let python = SymbolLanguage(
+        name: "Python",
+        fileExtensions: ["py", "pyi"],
+        language: Language(tree_sitter_python()),
+        queryResource: "symbols-python",
+        highlightsResource: "highlights-python",
+        // A function's body is a `block`, like a class's: what's inside a function is dropped
+        // because the function isn't a container.
+        bodyNodeTypes: ["lambda"],
+        containerNodeTypes: ["class_definition"],
+        wrapperNodeTypes: ["decorated_definition"]
+    )
+
+    static let zig = SymbolLanguage(
+        name: "Zig",
+        fileExtensions: ["zig"],
+        language: Language(tree_sitter_zig()),
+        queryResource: "symbols-zig",
+        highlightsResource: "highlights-zig",
+        // Function bodies, and the blocks of `comptime { }` and tests.
+        bodyNodeTypes: ["block"],
+        // `const Point = struct { … };`: its fields, functions and declarations get cards too,
+        // `Point.init`. (Other constants have nothing inside them that's captured.)
+        containerNodeTypes: ["variable_declaration"]
+    )
+
+    static let all: [SymbolLanguage] = [.c, .cSharp, .swift, .proto, .rust, .python, .zig]
 
     /// Every file extension that has symbols (for the project tree's code icon).
     static let symbolFileExtensions: Set<String> = Set(all.flatMap(\.fileExtensions))

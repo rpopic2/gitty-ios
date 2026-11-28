@@ -268,8 +268,9 @@ actor ProjectSymbolIndex {
 
     // MARK: Saved index
 
-    /// Up when what the indexer finds changes, so older saved indexes aren't used.
-    private static let version = 1
+    /// Up when what the indexer finds changes, so older saved indexes aren't used. 2: Rust,
+    /// Python and Zig files have symbols.
+    private static let version = 2
 
     nonisolated static let directory = URL.applicationSupportDirectory
         .appending(path: "SymbolIndex/v\(version)", directoryHint: .isDirectory)
@@ -306,7 +307,18 @@ actor ProjectSymbolIndex {
         return (try? PropertyListDecoder().decode([String: SavedFile].self, from: data)) ?? [:]
     }
 
+    /// Older versions' saved indexes (`SymbolIndex/v1`…), removed the first time one is saved.
+    nonisolated private static let removeOlderVersions: Void = {
+        let parent = directory.deletingLastPathComponent()
+        let folders = (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders where folder.lastPathComponent != directory.lastPathComponent
+            && folder.lastPathComponent.hasPrefix("v") {
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }()
+
     nonisolated private static func saveShard(_ shard: [String: SavedFile], to url: URL) {
+        _ = removeOlderVersions
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
