@@ -10,7 +10,7 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 - **Albums:** the symbols, files and lines you want together. Swipe the bar to switch between them, or swipe it up for all of them.
 - **Git** (libgit2): clone, branches, history, blame, and diffs between branches as albums.
 - **Review:** select code and choose Comment. Comments name the file, lines and commit, in compact or Markdown form, then Share.
-- **Syntax** for C, C#, Swift and Protocol Buffers (tree-sitter), with GitHub, Xcode, Subtle or Solarized colors.
+- **Syntax** for C, C#, Swift, Rust, Python, Zig and Protocol Buffers (tree-sitter), with GitHub, Xcode, Subtle or Solarized colors.
 
 ## Building
 
@@ -21,9 +21,11 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 
 ## Adding a language
 
-1. Add the grammar's Swift package to the `gitty` target.
+1. Add the grammar's Swift package to the `gitty` target. A grammar without one (Zig) is vendored as a local package in `Packages/`: see `Packages/tree-sitter-zig/README.md`.
 2. Put its `highlights.scm` in `gitty/Languages/highlights-<name>.scm`, and a `symbols-<name>.scm` based on its `tags.scm` (`@definition.function`, `.method`, `.class`… with `@name`).
 3. Add an entry to `SymbolLanguage.all`: file extensions, body node types, and container node types (whose members get their own entries).
+
+When two patterns of a symbols query capture the same node, the later one gives its kind, so write the general pattern first (`(function_item) @definition.function`) and the specific one after (`(impl_item … (function_item) @definition.method)`). A kind that Symbols mode doesn't show, such as `@definition.import`, hides the node. In highlights queries the later pattern wins too, and only `#eq?`, `#match?` and `#any-of?` (and their `not-` forms) are understood: change Neovim's `#lua-match?` to `#match?`.
 
 ## Layout
 
@@ -34,3 +36,4 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 | `gitty/Viewer` | The screens: Code level (`SymbolsView`, `CodeTable`), cards (`SymbolPager`), bar, sidebar, albums |
 | `gitty/Languages` | Tree-sitter queries for symbols and highlighting |
 | `gittyShare` | Share extension: opens a link shared from Safari in gitty |
+| `Packages` | Grammars vendored as local Swift packages (Zig) |
