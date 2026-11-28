@@ -1,4 +1,6 @@
 ; From tree-sitter-css v0.25.0, queries/highlights.scm (MIT License, Copyright (c) 2018 Max Brunsfeld).
+; (The grammar is v0.23.2: tree-sitter-css's later releases build without their external scanner in Xcode. This query is from
+; the later release, which compiles against v0.23.2 too, for its pattern order.)
 
 (comment) @comment
 

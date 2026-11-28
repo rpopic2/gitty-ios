@@ -1,4 +1,6 @@
 ; From tree-sitter-javascript v0.25.0, queries/highlights.scm and then queries/highlights-jsx.scm (MIT License, Copyright (c) 2014 Max Brunsfeld).
+; (The grammar is v0.23.1: tree-sitter-javascript's later releases build without their external scanner in Xcode. These JavaScript patterns are
+; from the later release, which compiles against v0.23.1 too, for its pattern order.)
 
 ; Variables
 ;----------
