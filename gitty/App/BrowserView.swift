@@ -98,7 +98,8 @@ struct BrowserView: View {
                                opensAtFile: url == openedURL, albumID: openAlbumID, cardPath: $cardPath,
                                isEditingAddress: $isEditingAddress, rejectedAddress: rejectedAddress,
                                onOpen: open, onPasteAndGo: pasteAndGo, onOpenAlbum: { showAlbum($0) },
-                               onShowProject: showWholeProject)
+                               onShowProject: showWholeProject,
+                               onCloseFile: { currentURLString = "" })
                         .id(url)  // a new URL gets a fresh screen and model
                 } else {
                     StartScreen(projectID: openProjectID, isEditingAddress: $isEditingAddress,

@@ -20,6 +20,8 @@ struct CodeScreen: View {
     let onOpenAlbum: @MainActor (UUID) -> Void
     /// The Project tab's project row: the whole project (out of an album).
     let onShowProject: @MainActor () -> Void
+    /// A file that couldn't be read, closed: back to its project's files.
+    let onCloseFile: @MainActor () -> Void
     @Binding var mode: ViewMode
     /// The project chosen in the sidebar ("" for Files), shown in Project mode.
     let projectID: String
@@ -134,6 +136,7 @@ struct CodeScreen: View {
          onOpen: @escaping @MainActor (URL) -> Void, onPasteAndGo: @escaping @MainActor () -> Void,
          onOpenAlbum: @escaping @MainActor (UUID) -> Void = { _ in },
          onShowProject: @escaping @MainActor () -> Void = {},
+         onCloseFile: @escaping @MainActor () -> Void = {},
          store: DocumentStore = .shared) {
         _model = State(initialValue: CodeDocumentModel(url: url, store: store))
         _mode = mode
@@ -148,6 +151,7 @@ struct CodeScreen: View {
         self.onPasteAndGo = onPasteAndGo
         self.onOpenAlbum = onOpenAlbum
         self.onShowProject = onShowProject
+        self.onCloseFile = onCloseFile
     }
 
     // In parts: as one chain of modifiers it was too much for the compiler to type-check.
@@ -380,23 +384,6 @@ struct CodeScreen: View {
                 .opacity(mode.showsSymbols ? 1 : 0)
                 .allowsHitTesting(mode.showsSymbols)
                 .accessibilityHidden(!mode.showsSymbols)
-        case .failed(let message) where model.symbolsProjectID != nil:
-            // Its project's list all the same, the reason over it: open another of its files.
-            symbols
-                .opacity(mode.showsSymbols ? 1 : 0)
-                .allowsHitTesting(mode.showsSymbols)
-                .accessibilityHidden(!mode.showsSymbols)
-                .safeAreaInset(edge: .top) {
-                    if mode.showsSymbols {
-                        Label("Couldn’t load \(model.fileName): \(message)", systemImage: "exclamationmark.triangle")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.bar)
-                    }
-                }
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn’t Load File", systemImage: "exclamationmark.triangle")
@@ -404,6 +391,8 @@ struct CodeScreen: View {
                 Text(message)
             } actions: {
                 Button("Try Again") { Task { await model.retry() } }
+                    .buttonStyle(.borderedProminent)
+                Button("Close File", action: closeFile)
             }
         }
     }
@@ -1497,13 +1486,15 @@ struct CodeScreen: View {
         return address
     }
 
-    /// Whether tapping the bar searches symbols: at the symbol levels, once the file has loaded.
-    /// Otherwise (Project, a failed load) it edits the address, so there's always a way to open
-    /// something else.
-    private var barSearchesSymbols: Bool {
-        guard mode.showsSymbols else { return false }
-        if case .loaded = model.phase { return true }
-        return model.symbolIndex.isReady  // a file that failed, in its project's list
+    /// Forgets a file that couldn't be read (so its project doesn't open at it again) and its
+    /// saved copy, and goes back to its project's files.
+    private func closeFile() {
+        let url = model.url
+        Task {
+            await OpenHistory.shared.remove(url)
+            await DocumentStore.shared.delete(url)
+        }
+        onCloseFile()
     }
 
     /// Search in the text menu: what to search for, for any selection.
