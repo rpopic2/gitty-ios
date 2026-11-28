@@ -56,8 +56,6 @@ final class CodeDocumentModel {
     @ObservationIgnored private var loadingAlbumTexts: Set<URL> = []
     /// Files of the album that weren't in the list, indexed again for once.
     @ObservationIgnored private var reindexedForAlbum: Set<URL> = []
-    /// The download is a web page (raw HTML), so the viewer offers to open it in the browser.
-    private(set) var isWebPage = false
     private(set) var isBarCollapsed = false
     /// Goes up each time the reader taps the collapsed bar, so the text view can stop a fling.
     private(set) var barTapCount = 0
@@ -249,7 +247,6 @@ final class CodeDocumentModel {
             RawTextStyle.render(document)
         }.value
         let version = UUID()
-        isWebPage = WebPageDetector.isWebPage(contentType: document.metadata.contentType, data: document.data)
         plainText = rendered.attributedString.string as NSString
         phase = .loaded(rendered, version: version)
         await indexSymbols(of: rendered, version: version)

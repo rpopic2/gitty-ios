@@ -394,11 +394,10 @@ private struct ScreenEdgePan: UIViewRepresentable {
     }
 }
 
-/// The sidebar: Files, then your projects, the code font, the review's format, and Settings at
-/// the bottom. Choosing Files or a project shows it in the Project tab (with the project's
-/// albums).
+/// The sidebar: your projects, the code font, the review's format, and Settings at the bottom.
+/// Choosing a project shows it in the Project tab (with its albums).
 struct SideBarView: View {
-    /// The open project's id, or "" for Files.
+    /// The open project's id, or "" for none.
     let selectedID: String
     let onSelect: @MainActor (String) -> Void
     let onDelete: @MainActor (String) -> Void
@@ -435,11 +434,6 @@ struct SideBarView: View {
 
     var body: some View {
         List {
-            Section {
-                item(isSelected: isSelected("")) { onSelect("") } label: {
-                    Label("Files", systemImage: "doc.on.doc")
-                }
-            }
             Section {
                 ForEach(projects) { project in
                     item(isSelected: isSelected(project.id)) { onSelect(project.id) } label: {
@@ -621,7 +615,7 @@ struct SideBarView: View {
         return comments + " " + kind
     }
 
-    /// Files or a project looks selected while it's open.
+    /// A project looks selected while it's open.
     private func isSelected(_ id: String) -> Bool {
         id == selectedID
     }

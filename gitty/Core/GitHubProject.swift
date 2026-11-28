@@ -44,6 +44,15 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         return URL(string: address).flatMap(RepoLink.init)
     }
 
+    /// The repository a raw file link (`raw.githubusercontent.com/owner/repo/<ref>/<path>`, what
+    /// a `/blob/` link becomes) is in. `nil` for anything else.
+    init?(rawFile url: URL) {
+        guard url.host()?.lowercased() == "raw.githubusercontent.com" else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }  // owner, repo, ref…, path…
+        guard parts.count >= 4 else { return nil }
+        self.init(owner: parts[0], repo: parts[1])
+    }
+
     init?(_ url: URL) {
         guard url.scheme?.lowercased() == "https",
               let host = url.host()?.lowercased(), host == "github.com" || host == "www.github.com"

@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// Safari ▸ Share ▸ gitty: takes the shared page's URL, opens gitty with it, and closes.
 ///
 /// gitty gets it as `gitty://open?url=<address>` and treats it exactly like an address typed into
-/// its bar (GitHub file links become raw, other URLs load as typed).
+/// its bar (GitHub links open their repository as a project; other links are refused).
 final class ShareViewController: UIViewController {
     private var didStart = false
 

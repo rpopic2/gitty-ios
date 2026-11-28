@@ -6,13 +6,10 @@ import UIKit
 /// as rows, as cards, and as whole code. A file's own page (tap its entry) is the whole file.
 struct CodeScreen: View {
     @State private var model: CodeDocumentModel
-    @Environment(\.openURL) private var openURL
     /// For the pager's zoom transition, which closes it with a pinch or a swipe down. No view in
     /// the list is marked as its source (that tracking cost scrolling), so it zooms from the
     /// middle of the screen.
     @Namespace private var pagerNamespace
-    /// The reader closed the "This is a web page." banner for this file.
-    @State private var isWebPageBannerDismissed = false
     /// Tapping the bar edits the address; the editor covers the screen while it's open.
     @Binding var isEditingAddress: Bool
     /// A shared link that couldn't be opened: the editor starts with it and says why.
@@ -177,17 +174,13 @@ struct CodeScreen: View {
                     .onTapGesture { areStacksFanned = false }
                     .transition(.opacity)
             }
-            // Only the bar (and the banner) animate when it collapses or expands: the list keeps
+            // Only the bar animates when it collapses or expands: the list keeps
             // scrolling undisturbed.
             bottom
                 .animation(.smooth(duration: 0.3), value: model.isBarCollapsed)
                 .modifier(AlbumsBarLift(state: albumsPageState))
         }
         .animation(.smooth(duration: 0.25), value: areStacksFanned)
-        .overlay(alignment: .top) {
-            webPageBanner
-                .animation(.smooth(duration: 0.3), value: model.isBarCollapsed)
-        }
         .overlay(alignment: .top) { StatusBarBackdrop() }
         .toolbar(.hidden, for: .navigationBar)
     }
@@ -1318,7 +1311,6 @@ struct CodeScreen: View {
                 onEdit: { mode = .project },
                 copyText: barAddress,
                 onPasteAndGo: onPasteAndGo,
-                onOpenInBrowser: openInBrowserAction,
                 searchQuery: "",  // tapping it searches
                 onShowCommits: showCommitsAction,
                 onDeleteAlbum: deleteAlbumAction,
@@ -1488,26 +1480,6 @@ struct CodeScreen: View {
         return address
     }
 
-    /// "This is a web page." at the top of the symbol levels, until dismissed. Like the bottom
-    /// bar, it slides away while you scroll down and comes back when the bar expands.
-    @ViewBuilder
-    private var webPageBanner: some View {
-        if model.isWebPage, mode.showsSymbols, !isWebPageBannerDismissed, !isEditingAddress,
-           !model.isBarCollapsed {
-            WebPageBanner(
-                onOpenInBrowser: { openInBrowser() },
-                onDismiss: { withAnimation(.smooth(duration: 0.25)) { isWebPageBannerDismissed = true } }
-            )
-            .transition(.move(edge: .top).combined(with: .opacity))
-        }
-    }
-
-    /// The bar menu's Open in Browser: only for web pages.
-    private var openInBrowserAction: (@MainActor () -> Void)? {
-        guard model.isWebPage else { return nil }
-        return { openInBrowser() }
-    }
-
     /// Whether tapping the bar searches symbols: at the symbol levels, once the file has loaded.
     /// Otherwise (Project, a failed load) it edits the address, so there's always a way to open
     /// something else.
@@ -1591,11 +1563,6 @@ struct CodeScreen: View {
     /// The open file's own entry in the list (in path order among the project's files).
     private var ownEntryID: Int? {
         model.listSymbols.first { $0.kind == .file && $0.fileURL == nil }?.id
-    }
-
-    /// Hands the URL to the default browser.
-    private func openInBrowser() {
-        openURL(model.url)
     }
 
     private var refreshAlertIsPresented: Binding<Bool> {

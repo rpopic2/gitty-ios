@@ -2,12 +2,13 @@ import SwiftUI
 import UIKit
 
 /// The root: the file at the URL the reader entered, or the start page before any, with the
-/// sidebar (Files, projects, Settings) to the right. The last opened URL and the open project are
+/// sidebar (projects, Settings) to the right. The last opened URL and the open project are
 /// remembered across launches. Links shared from Safari arrive as `gitty://open?url=…` (see the
-/// gittyShare extension). A GitHub repository link adds a project and opens it.
+/// gittyShare extension). Only projects' files open: a GitHub link opens its repository as a
+/// project (added if it's new); any other address is refused, with Open in Browser.
 struct BrowserView: View {
     @AppStorage("currentURL") private var currentURLString = ""
-    /// The project chosen in the sidebar, shown in Project mode; "" for Files.
+    /// The project chosen in the sidebar, shown in Project mode; "" for none yet.
     @AppStorage("openProjectID") private var openProjectID = ""
     /// The album chosen in the sidebar, whose symbols the levels show ("" for none).
     @AppStorage("openAlbumID") private var openAlbumIDString = ""
@@ -21,6 +22,10 @@ struct BrowserView: View {
     @State private var isEditingAddress = false
     /// A shared or pasted address that isn't a URL we can open: shown in the editor with the reason.
     @State private var rejectedAddress: String?
+    /// An address that's neither one of your projects' files nor on GitHub: refused, with Open
+    /// in Browser.
+    @State private var refusedURL: URL?
+    @Environment(\.openURL) private var openURL
     @State private var sideBar = SideBarState()
     @State private var isShowingSettings = false
     /// The review that Comment adds to, kept until it's shared or deleted.
@@ -63,6 +68,14 @@ struct BrowserView: View {
             }
             .onChange(of: isEditingAddress) { _, isEditing in
                 if !isEditing { rejectedAddress = nil }
+            }
+            .alert("gitty Opens GitHub Repositories", isPresented: Binding(get: { refusedURL != nil },
+                                                                         set: { if !$0 { refusedURL = nil } }),
+                   presenting: refusedURL) { url in
+                Button("Open in Browser") { openURL(url) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("This link isn’t a GitHub repository or one of its files. Folders on this device are added from the sidebar.")
             }
     }
 
@@ -189,13 +202,33 @@ struct BrowserView: View {
         openFile(url, at: .code)
     }
 
+    /// Only a project's file opens. A GitHub file of no project of yours: its repository is
+    /// added, and the file opens once its files are listed (if it's on the project's branch).
+    /// Anything else is refused.
     private func openFile(_ url: URL, at level: ViewMode) {
         isEditingAddress = false
         if let repository = RepoLink(url) {
             openProject(repository)
             return
         }
-        RecentFilesStore.standard.add(url)
+        Task {
+            if ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) != nil {
+                show(url, at: level)
+            } else if let repository = RepoLink(rawFile: url) {
+                let project = await ProjectStore.shared.add(repository)
+                ProjectListVersion.shared.bump()
+                showProject(project.id)
+                if let listed = try? await ProjectStore.shared.tree(for: project.id).0,
+                   ProjectSymbolIndex.project(containing: url, in: [listed]) != nil {
+                    show(url, at: level)
+                }
+            } else {
+                refusedURL = url
+            }
+        }
+    }
+
+    private func show(_ url: URL, at level: ViewMode) {
         Task { await OpenHistory.shared.recordOpen(url) }  // for the file a project opens at
         leaveAlbumIfOutside(url)
         openedURL = url
@@ -208,11 +241,12 @@ struct BrowserView: View {
     private func openProject(_ repository: RepoLink) {
         Task {
             let project = await ProjectStore.shared.add(repository)
+            ProjectListVersion.shared.bump()
             showProject(project.id)
         }
     }
 
-    /// Makes a project (or Files, for "") the open one and shows it in the Project tab. The Code
+    /// Makes a project the open one and shows it in the Project tab. The Code
     /// level behind it switches too: to the project's file it opens at (the last one opened,
     /// see `ProjectStartFile`), unless the open file is already in it.
     private func showProject(_ id: String) {
@@ -291,7 +325,7 @@ private struct StartScreen: View {
     let onPasteAndGo: @MainActor () -> Void
     let onOpenAlbum: @MainActor (UUID) -> Void
     let onShowProject: @MainActor () -> Void
-    /// The project chosen in the sidebar, for the bar (`nil` for Files).
+    /// The project chosen in the sidebar, for the bar (`nil`: none yet).
     @State private var project: ProjectInfo?
 
     init(projectID: String, isEditingAddress: Binding<Bool>, rejectedAddress: String?,
@@ -336,7 +370,7 @@ private struct StartScreen: View {
         }
     }
 
-    /// The project's address on github.com, or nothing (Files).
+    /// The project's address on github.com, or nothing.
     private var projectAddress: String {
         project?.webURL?.absoluteString ?? ""
     }

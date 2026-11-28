@@ -52,9 +52,4 @@ extension URL {
         let name = lastPathComponent
         return name.isEmpty || name == "/" ? (host() ?? absoluteString) : name
     }
-
-    /// Host and path, for the recent files list.
-    var displayLocation: String {
-        (host() ?? "") + path()
-    }
 }

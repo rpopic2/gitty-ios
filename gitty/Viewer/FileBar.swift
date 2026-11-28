@@ -56,8 +56,6 @@ struct FileBar: View {
     let copyText: String?
     /// …and Paste and Go.
     let onPasteAndGo: (@MainActor () -> Void)?
-    /// Only for web pages.
-    let onOpenInBrowser: (@MainActor () -> Void)?
     /// In Symbols mode: the symbol search (empty when there's none, `nil` in other modes). A
     /// non-empty search is shown instead of the title, with a clear button.
     let searchQuery: String?
@@ -81,7 +79,6 @@ struct FileBar: View {
     init(title: String, isCollapsed: Bool, progressFraction: Double, isProgressVisible: Bool,
          onExpand: @escaping @MainActor () -> Void, onEdit: @escaping @MainActor () -> Void,
          copyText: String? = nil, onPasteAndGo: (@MainActor () -> Void)? = nil,
-         onOpenInBrowser: (@MainActor () -> Void)? = nil,
          searchQuery: String? = nil, onClearSearch: (@MainActor () -> Void)? = nil,
          onShowCommits: (@MainActor () -> Void)? = nil,
          onDeleteAlbum: (@MainActor () -> Void)? = nil,
@@ -100,7 +97,6 @@ struct FileBar: View {
         self.onEdit = onEdit
         self.copyText = copyText
         self.onPasteAndGo = onPasteAndGo
-        self.onOpenInBrowser = onOpenInBrowser
         self.searchQuery = searchQuery
         self.onClearSearch = onClearSearch
         self.onShowCommits = onShowCommits
@@ -132,7 +128,7 @@ struct FileBar: View {
     }
 
     private var menu: BarMenu {
-        BarMenu(copyText: copyText, onPasteAndGo: onPasteAndGo, onOpenInBrowser: onOpenInBrowser,
+        BarMenu(copyText: copyText, onPasteAndGo: onPasteAndGo,
                 onShowCommits: onShowCommits,
                 onDeleteAlbum: onDeleteAlbum)
     }
@@ -195,12 +191,10 @@ extension EnvironmentValues {
     @Entry var barBackgroundHidden = false
 }
 
-/// The bar's touch-and-hold menu: Copy (the address), Paste and Go, Open in Browser (a web
-/// page), Show Commits (a comparison's diff album) and Delete Album (an album's).
+/// The bar's touch-and-hold menu: Copy (the address), Paste and Go, Show Commits (a comparison's diff album) and Delete Album (an album's).
 struct BarMenu: View {
     var copyText: String?
     var onPasteAndGo: (@MainActor () -> Void)?
-    var onOpenInBrowser: (@MainActor () -> Void)?
     /// A comparison's diff album: the commits it has.
     var onShowCommits: (@MainActor () -> Void)?
     var onDeleteAlbum: (@MainActor () -> Void)?
@@ -213,9 +207,6 @@ struct BarMenu: View {
         }
         if let onPasteAndGo, Clipboard.hasAddress {
             Button("Paste and Go", systemImage: "doc.on.clipboard") { onPasteAndGo() }
-        }
-        if let onOpenInBrowser {
-            Button("Open in Browser", systemImage: "safari") { onOpenInBrowser() }
         }
         if let onShowCommits {
             Button("Show Commits", systemImage: "list.bullet.rectangle") { onShowCommits() }
@@ -240,10 +231,6 @@ extension BarMenu {
         if let onPasteAndGo, Clipboard.hasAddress {
             items.append(UIAction(title: String(localized: "Paste and Go"),
                                   image: UIImage(systemName: "doc.on.clipboard")) { _ in onPasteAndGo() })
-        }
-        if let onOpenInBrowser {
-            items.append(UIAction(title: String(localized: "Open in Browser"),
-                                  image: UIImage(systemName: "safari")) { _ in onOpenInBrowser() })
         }
         if let onShowCommits {
             items.append(UIAction(title: String(localized: "Show Commits"),
@@ -549,7 +536,6 @@ struct BottomBarStack: View {
     let onEdit: @MainActor () -> Void
     let copyText: String?
     let onPasteAndGo: (@MainActor () -> Void)?
-    let onOpenInBrowser: (@MainActor () -> Void)?
     let searchQuery: String?
     let onClearSearch: (@MainActor () -> Void)?
     /// A comparison's diff album: Show Commits in the menu.
@@ -599,7 +585,6 @@ struct BottomBarStack: View {
     init(title: String, isCollapsed: Bool, progressFraction: Double, isProgressVisible: Bool,
          onExpand: @escaping @MainActor () -> Void, onEdit: @escaping @MainActor () -> Void,
          copyText: String? = nil, onPasteAndGo: (@MainActor () -> Void)? = nil,
-         onOpenInBrowser: (@MainActor () -> Void)? = nil,
          searchQuery: String? = nil, onClearSearch: (@MainActor () -> Void)? = nil,
          onShowCommits: (@MainActor () -> Void)? = nil,
          onDeleteAlbum: (@MainActor () -> Void)? = nil,
@@ -614,7 +599,6 @@ struct BottomBarStack: View {
         self.onEdit = onEdit
         self.copyText = copyText
         self.onPasteAndGo = onPasteAndGo
-        self.onOpenInBrowser = onOpenInBrowser
         self.searchQuery = searchQuery
         self.onClearSearch = onClearSearch
         self.onShowCommits = onShowCommits
@@ -626,7 +610,7 @@ struct BottomBarStack: View {
             swipeable(FileBar(title: title, isCollapsed: isCollapsed, progressFraction: progressFraction,
                               isProgressVisible: isProgressVisible,
                               onExpand: { if isAtHome { onExpand() } }, onEdit: { if isAtHome { onEdit() } },
-                              copyText: copyText, onPasteAndGo: onPasteAndGo, onOpenInBrowser: onOpenInBrowser,
+                              copyText: copyText, onPasteAndGo: onPasteAndGo,
                               searchQuery: searchQuery, onClearSearch: onClearSearch,
                               onShowCommits: onShowCommits, onDeleteAlbum: onDeleteAlbum,
                               titleIcon: titleIcon, reactsToTouch: swipe == nil))
