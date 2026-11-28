@@ -180,6 +180,16 @@ struct SymbolPager: View {
                     .scrollPosition(id: $scrolledID)
                     .scrollIndicators(.hidden)
                     .background(Color(uiColor: RawTextStyle.backgroundColor))
+                    // The caption's actions fanned out: the page blurs, as under a menu (all of
+                    // it: on the page, which fills the screen). A tap folds them.
+                    .overlay {
+                        if isCaptionMenuOpen {
+                            Rectangle()
+                                .fill(.ultraThinMaterial)
+                                .onTapGesture { isCaptionMenuOpen = false }
+                                .transition(.opacity)
+                        }
+                    }
                     .ignoresSafeArea()
                     .onAppear {
                         // `scrollPosition(id:)` ignores a starting value during the first layout and
@@ -188,15 +198,6 @@ struct SymbolPager: View {
                         scrolledID = initialID
                         isPositioned = true
                     }
-                }
-
-                // The caption's actions fanned out: the page blurs, as under a menu. A tap folds them.
-                if isCaptionMenuOpen {
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .ignoresSafeArea()
-                        .onTapGesture { isCaptionMenuOpen = false }
-                        .transition(.opacity)
                 }
 
                 // The caption, then a set-aside review under it: both hide while you scroll down.

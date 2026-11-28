@@ -92,8 +92,9 @@ struct HoldFan<Base: View>: View {
         let y: CGFloat = isOpen ? -(baseFrame.height + 8 + CGFloat(place) * Self.step) : 0
         return FanChip(title: item.title, symbolImage: item.symbolImage, count: item.count,
                        isDestructive: item.isDestructive, isHighlighted: item.id == highlighted)
-            .frame(maxWidth: 260)
+            // Its own width, before the frame (which spans the fan).
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths[item.id] = $0 }
+            .frame(maxWidth: 260)
             .offset(y: y)
             .opacity(isOpen ? 1 : 0)
     }
