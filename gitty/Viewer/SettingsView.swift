@@ -185,6 +185,8 @@ private struct LicensesView: View {
                 url: URL(string: "https://github.com/tree-sitter-grammars/tree-sitter-zig")!),
         Package(name: "tree-sitter-javascript", license: "MIT License",
                 url: URL(string: "https://github.com/tree-sitter/tree-sitter-javascript")!),
+        Package(name: "tree-sitter-typescript", license: "MIT License",
+                url: URL(string: "https://github.com/tree-sitter/tree-sitter-typescript")!),
         Package(name: "tree-sitter-html", license: "MIT License",
                 url: URL(string: "https://github.com/tree-sitter/tree-sitter-html")!),
         Package(name: "tree-sitter-css", license: "MIT License",

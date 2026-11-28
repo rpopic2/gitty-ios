@@ -269,8 +269,8 @@ actor ProjectSymbolIndex {
     // MARK: Saved index
 
     /// Up when what the indexer finds changes, so older saved indexes aren't used. 2: Rust,
-    /// Python and Zig files have symbols. 3: JavaScript, HTML and CSS.
-    private static let version = 3
+    /// Python and Zig files have symbols. 3: JavaScript, HTML and CSS. 4: TypeScript.
+    private static let version = 4
 
     nonisolated static let directory = URL.applicationSupportDirectory
         .appending(path: "SymbolIndex/v\(version)", directoryHint: .isDirectory)

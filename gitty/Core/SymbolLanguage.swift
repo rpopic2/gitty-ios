@@ -9,6 +9,8 @@ import TreeSitterProto
 import TreeSitterPython
 import TreeSitterRust
 import TreeSitterSwift
+import TreeSitterTSX
+import TreeSitterTypeScript
 import TreeSitterZig
 
 /// What Symbols mode and syntax highlighting need to know about one language. Adding a language
@@ -181,6 +183,34 @@ nonisolated struct SymbolLanguage: Sendable {
         wrapperNodeTypes: ["export_statement"]
     )
 
+    static let typeScript = SymbolLanguage(
+        name: "TypeScript",
+        fileExtensions: ["ts", "mts", "cts"],
+        language: Language(tree_sitter_typescript()),
+        queryResource: "symbols-typescript",
+        highlightsResource: "highlights-typescript",
+        // What's inside a function or method is dropped because they aren't containers. (Not
+        // `statement_block`: a namespace's body is one too.)
+        bodyNodeTypes: [],
+        // Their members get cards too: `Circle.draw`, `Shape.area`, `Color.Red`, `Geometry.area`.
+        containerNodeTypes: ["class_declaration", "abstract_class_declaration", "interface_declaration",
+                             "enum_declaration", "internal_module", "module"],
+        // `export`, `declare`, and the statement a `namespace` is.
+        wrapperNodeTypes: ["export_statement", "ambient_declaration", "expression_statement"]
+    )
+
+    /// TypeScript with JSX: its own grammar, the same symbols query.
+    static let tsx = SymbolLanguage(
+        name: "TSX",
+        fileExtensions: ["tsx"],
+        language: Language(tree_sitter_tsx()),
+        queryResource: "symbols-typescript",
+        highlightsResource: "highlights-tsx",
+        bodyNodeTypes: typeScript.bodyNodeTypes,
+        containerNodeTypes: typeScript.containerNodeTypes,
+        wrapperNodeTypes: typeScript.wrapperNodeTypes
+    )
+
     static let html = SymbolLanguage(
         name: "HTML",
         fileExtensions: ["html", "htm", "xhtml"],
@@ -205,7 +235,7 @@ nonisolated struct SymbolLanguage: Sendable {
     )
 
     static let all: [SymbolLanguage] = [.c, .cSharp, .swift, .proto, .rust, .python, .zig,
-                                        .javaScript, .html, .css]
+                                        .javaScript, .typeScript, .tsx, .html, .css]
 
     /// Every file extension that has symbols (for the project tree's code icon).
     static let symbolFileExtensions: Set<String> = Set(all.flatMap(\.fileExtensions))

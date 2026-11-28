@@ -10,7 +10,7 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 - **Albums:** the symbols, files and lines you want together. Swipe the bar to switch between them, or swipe it up for all of them.
 - **Git** (libgit2): clone, branches, history, blame, and diffs between branches as albums.
 - **Review:** select code and choose Comment. Comments name the file, lines and commit, in compact or Markdown form, then Share.
-- **Syntax** for C, C#, Swift, Rust, Python, Zig, JavaScript, HTML, CSS and Protocol Buffers (tree-sitter), with GitHub, Xcode, Subtle or Solarized colors.
+- **Syntax** for C, C#, Swift, Rust, Python, Zig, JavaScript, TypeScript, HTML, CSS and Protocol Buffers (tree-sitter), with GitHub, Xcode, Subtle or Solarized colors.
 
 ## Building
 
