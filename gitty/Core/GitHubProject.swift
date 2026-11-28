@@ -423,8 +423,12 @@ actor ProjectStore {
     func refs(for id: String, refresh: Bool = false) async throws -> ProjectRefs {
         guard let project = project(id: id) else { throw ProjectError.unknownProject }
         if !refresh, let known = refsCache[id] { return known }
-        // A folder on this device: its repository's own (`git branch -a`).
-        guard let link = project.link else { return try await CloneStore.shared.refreshRefs(projectID: id) }
+        // A folder on this device: its repository's own (`git branch -a`), read again from it
+        // (Fetch in the branch picker asks the remote).
+        guard let link = project.link else {
+            try await CloneStore.shared.refreshLocal(projectID: id)
+            return await CloneStore.shared.record(forProject: id)?.remoteRefs ?? ProjectRefs(branches: [], tags: [])
+        }
         let branches = try await names(at: "/repos/\(link.owner)/\(link.repo)/branches")
         let tags = try await names(at: "/repos/\(link.owner)/\(link.repo)/tags")
         let refs = ProjectRefs(branches: branches, tags: tags)

@@ -16,6 +16,8 @@ nonisolated enum LocalFolderError: LocalizedError, Equatable {
     /// Switching would overwrite them (libgit2's safe checkout refused).
     case uncommittedChanges
     case noSuchBranch(String)
+    /// A pull would need a merge: the branch has commits that aren't on the remote.
+    case diverged(String)
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +27,8 @@ nonisolated enum LocalFolderError: LocalizedError, Equatable {
             "Some changes that aren’t committed would be overwritten. Commit or stash them, then switch branches."
         case .noSuchBranch(let name):
             "There’s no branch “\(name)” here."
+        case .diverged(let name):
+            "“\(name)” has commits that aren’t on the remote, so it can’t simply move forward. Merge or rebase it in Terminal, then refresh."
         }
     }
 }

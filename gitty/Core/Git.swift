@@ -154,7 +154,8 @@ nonisolated final class GitRepository {
         try Git.check(git_remote_lookup(&remote, pointer, "origin"))
         defer { git_remote_free(remote) }
 
-        let context = FetchContext(token: token, progress: progress, isCancelled: isCancelled)
+        let context = FetchContext(token: Self.isGitHub(remote) ? token : nil, progress: progress,
+                                   isCancelled: isCancelled)
         var options = git_fetch_options()
         git_fetch_options_init(&options, UInt32(GIT_FETCH_OPTIONS_VERSION))
         options.depth = depth.map { Int32(clamping: $0) }
@@ -199,13 +200,22 @@ nonisolated final class GitRepository {
         keepBoundaries(boundaries + shallowCommits())
     }
 
+    /// Whether a remote is on github.com: gitty's GitHub sign-in goes to it, and to no other
+    /// host (your folder's `origin` may be anywhere).
+    private static func isGitHub(_ remote: OpaquePointer?) -> Bool {
+        guard let raw = git_remote_url(remote), let url = URL(string: String(cString: raw)),
+              let host = url.host()?.lowercased()
+        else { return false }
+        return host == "github.com" || host == "www.github.com"
+    }
+
     /// The branches and tags `origin` has (`git ls-remote`): asked of the remote, nothing
     /// downloaded. Sorted by name.
     func remoteRefs(token: String?) throws -> ProjectRefs {
         var remote: OpaquePointer?
         try Git.check(git_remote_lookup(&remote, pointer, "origin"))
         defer { git_remote_free(remote) }
-        let context = FetchContext(token: token, progress: { _ in }, isCancelled: { false })
+        let context = FetchContext(token: Self.isGitHub(remote) ? token : nil, progress: { _ in }, isCancelled: { false })
         var callbacks = git_remote_callbacks()
         git_remote_init_callbacks(&callbacks, UInt32(GIT_REMOTE_CALLBACKS_VERSION))
         callbacks.payload = Unmanaged.passUnretained(context).toOpaque()
@@ -282,6 +292,15 @@ nonisolated final class GitRepository {
         return ProjectTree(entries: entries, truncated: false, etag: nil, fetchedAt: .now)
     }
 
+    /// The commit `ref` was last fetched at from `origin` (`refs/remotes/origin/…`, or the tag):
+    /// what a pull would move to.
+    func originCommit(of ref: GitRef) -> String? {
+        var object: OpaquePointer?
+        guard git_revparse_single(&object, pointer, ref.localReference + "^{commit}") == 0 else { return nil }
+        defer { git_object_free(object) }
+        return Git.string(git_object_id(object))
+    }
+
     /// The commit `ref` is at in the clone, if it was ever fetched.
     func fetchedCommit(of ref: GitRef) -> String? {
         var object: OpaquePointer?
@@ -350,13 +369,17 @@ nonisolated final class GitRepository {
         return git_ignore_path_is_ignored(&ignored, pointer, path) == 0 && ignored == 1
     }
 
-    /// Checks out a branch in the working directory, like `git checkout`: one of yours, or a
-    /// remote's (`origin/feature`: a branch of yours of that name is made to follow it, or the
-    /// one there is checked out); a tag leaves HEAD detached at it. What Git doesn't track stays,
-    /// and so do uncommitted changes the other commit doesn't touch: libgit2's safe checkout
-    /// refuses only when one would be overwritten (`LocalFolderError.uncommittedChanges`).
+    /// Checks out a branch in the working directory, like `git checkout`, in a clone and in your
+    /// folder alike: one of yours, or one fetched from a remote (`feature` from `origin`, or
+    /// `origin/feature`: a branch of yours of that name is made to follow it, or the one there is
+    /// checked out); a tag leaves HEAD detached at it. What Git doesn't track stays, and so do
+    /// uncommitted changes the other commit doesn't touch: libgit2's safe checkout refuses only
+    /// when one would be overwritten (`LocalFolderError.uncommittedChanges`).
     /// Returns the branch checked out (`nil` for a tag) and its commit.
-    func switchWorkingTree(to ref: GitRef) throws -> (branch: String?, commit: String) {
+    /// - Parameter progress: the share of files written, now and then.
+    @discardableResult
+    func switchWorkingTree(to ref: GitRef, progress: (@Sendable (Double) -> Void)? = nil)
+        throws -> (branch: String?, commit: String) {
         let target: String
         var branch: String?
         var tracking: String?  // a remote's branch to make a branch of yours follow, once checked out
@@ -366,6 +389,11 @@ nonisolated final class GitRepository {
         case .branch(let name):
             if hasReference("refs/heads/\(name)") {
                 target = "refs/heads/\(name)"
+                branch = name
+            } else if hasReference("refs/remotes/origin/\(name)") {
+                // Fetched from `origin` (a clone's, or your folder's), not yet a branch of yours.
+                target = "refs/remotes/origin/\(name)"
+                tracking = "origin/" + name
                 branch = name
             } else if hasReference("refs/remotes/\(name)") {
                 // `origin/feature` → `feature`.
@@ -384,15 +412,7 @@ nonisolated final class GitRepository {
         var object: OpaquePointer?
         try Git.check(git_revparse_single(&object, pointer, target + "^{commit}"))
         defer { git_object_free(object) }
-        var options = git_checkout_options()
-        git_checkout_options_init(&options, UInt32(GIT_CHECKOUT_OPTIONS_VERSION))
-        // Never overwrites a change: refuses instead, as `git checkout` does.
-        options.checkout_strategy = UInt32(truncatingIfNeeded: GIT_CHECKOUT_SAFE.rawValue)
-        do {
-            try Git.check(git_checkout_tree(pointer, object, &options))
-        } catch let error as GitError where error.code == GIT_ECONFLICT.rawValue {
-            throw LocalFolderError.uncommittedChanges
-        }
+        try safeCheckout(object, progress: progress)
         if let tracking, let branch {
             var created: OpaquePointer?
             try Git.check(git_branch_create(&created, pointer, branch, object, 0))
@@ -406,6 +426,64 @@ nonisolated final class GitRepository {
             try Git.check(git_repository_set_head_detached(pointer, id))
         }
         return (branch, Git.string(id))
+    }
+
+    /// Writes a commit's files to the working directory, as `git checkout` does: never over an
+    /// uncommitted change (libgit2 refuses: `LocalFolderError.uncommittedChanges`).
+    private func safeCheckout(_ commit: OpaquePointer?, progress: (@Sendable (Double) -> Void)?) throws {
+        var options = git_checkout_options()
+        git_checkout_options_init(&options, UInt32(GIT_CHECKOUT_OPTIONS_VERSION))
+        options.checkout_strategy = UInt32(truncatingIfNeeded: GIT_CHECKOUT_SAFE.rawValue)
+        let context = CheckoutContext(progress: progress ?? { _ in })
+        if progress != nil {
+            options.progress_payload = Unmanaged.passUnretained(context).toOpaque()
+            options.progress_cb = { _, completed, total, payload in
+                guard let payload, total > 0 else { return }
+                Unmanaged<CheckoutContext>.fromOpaque(payload).takeUnretainedValue()
+                    .report(Double(completed) / Double(total))
+            }
+        }
+        do {
+            try withExtendedLifetime(context) {
+                try Git.check(git_checkout_tree(pointer, commit, &options))
+            }
+        } catch let error as GitError where error.code == GIT_ECONFLICT.rawValue {
+            throw LocalFolderError.uncommittedChanges
+        }
+    }
+
+    /// Pull's last step, like `git pull --ff-only`: the branch checked out moves forward to what
+    /// was fetched for it from `origin`, its files checked out safely. Returns the commit it's at.
+    /// A tag, or a branch already there, stays as it is.
+    /// - Throws: `LocalFolderError.diverged` when the branch has commits of its own (libgit2's
+    ///   graph says the fetched commit doesn't come after it): gitty doesn't merge.
+    @discardableResult
+    func fastForward(progress: (@Sendable (Double) -> Void)? = nil) throws -> String {
+        var headReference: OpaquePointer?
+        try Git.check(git_repository_head(&headReference, pointer))
+        defer { git_reference_free(headReference) }
+        var current = git_reference_target(headReference)?.pointee ?? git_oid()
+        guard git_repository_head_detached(pointer) != 1, let short = git_reference_shorthand(headReference) else {
+            return Git.string(&current)  // a tag: nothing to move
+        }
+        let branch = String(cString: short)
+        var upstream: OpaquePointer?
+        guard git_branch_upstream(&upstream, headReference) == 0 else { return Git.string(&current) }
+        defer { git_reference_free(upstream) }
+        guard var fetched = git_reference_target(upstream)?.pointee, !Git.same(fetched, current) else {
+            return Git.string(&current)
+        }
+        guard git_graph_descendant_of(pointer, &fetched, &current) == 1 else {
+            throw LocalFolderError.diverged(branch)
+        }
+        var commit: OpaquePointer?
+        try Git.check(git_object_lookup(&commit, pointer, &fetched, GIT_OBJECT_COMMIT))
+        defer { git_object_free(commit) }
+        try safeCheckout(commit, progress: progress)
+        var moved: OpaquePointer?
+        try Git.check(git_reference_set_target(&moved, headReference, &fetched, "pull: fast-forward"))
+        git_reference_free(moved)
+        return Git.string(&fetched)
     }
 
     /// The branches and tags this clone has downloaded, by name: its own refs, so it doesn't
@@ -427,15 +505,13 @@ nonisolated final class GitRepository {
         return names
     }
 
-    /// Deletes the downloaded branches and tags `origin` no longer has (`git fetch --prune`),
-    /// except `kept` (the one checked out: its files are listed from its ref). Only the refs go:
-    /// their commits stay in the clone until it's downloaded again. Returns their names.
+    /// Deletes the fetched branches `origin` no longer has (`git fetch --prune`), except `kept`
+    /// (the one checked out). Only those refs go, never a branch or tag of yours: their commits
+    /// stay until fetched again. Returns their names.
     @discardableResult
     func pruneRefs(notIn remote: ProjectRefs, keeping kept: GitRef) -> [String] {
-        let branches = Set(remote.branches), tags = Set(remote.tags)
         var gone: [(reference: String, name: String)] = []
-        for (glob, prefix, names) in [("refs/remotes/origin/*", "refs/remotes/origin/", branches),
-                                      ("refs/tags/*", "refs/tags/", tags)] {
+        for (glob, prefix, names) in [("refs/remotes/origin/*", "refs/remotes/origin/", Set(remote.branches))] {
             var iterator: UnsafeMutablePointer<git_reference_iterator>?
             guard git_reference_iterator_glob_new(&iterator, pointer, glob) == 0 else { continue }
             defer { git_reference_iterator_free(iterator) }
@@ -458,34 +534,6 @@ nonisolated final class GitRepository {
         var ahead = 0, behind = 0
         guard git_graph_ahead_behind(&ahead, &behind, pointer, &newerID, &olderID) == 0 else { return 0 }
         return ahead
-    }
-
-    /// Puts `ref`'s files (once fetched) in the working directory, replacing what's there, and
-    /// points HEAD at its commit. Returns the commit's hash.
-    /// - Parameter progress: the share of files written, now and then.
-    @discardableResult
-    func checkout(_ ref: GitRef, progress: (@Sendable (Double) -> Void)? = nil) throws -> String {
-        var object: OpaquePointer?
-        try Git.check(git_revparse_single(&object, pointer, referenceName(of: ref) + "^{commit}"))
-        defer { git_object_free(object) }
-        var options = git_checkout_options()
-        git_checkout_options_init(&options, UInt32(GIT_CHECKOUT_OPTIONS_VERSION))
-        options.checkout_strategy = UInt32(truncatingIfNeeded: GIT_CHECKOUT_FORCE.rawValue)
-        let context = CheckoutContext(progress: progress ?? { _ in })
-        if progress != nil {
-            options.progress_payload = Unmanaged.passUnretained(context).toOpaque()
-            options.progress_cb = { _, completed, total, payload in
-                guard let payload, total > 0 else { return }
-                Unmanaged<CheckoutContext>.fromOpaque(payload).takeUnretainedValue()
-                    .report(Double(completed) / Double(total))
-            }
-        }
-        try withExtendedLifetime(context) {
-            try Git.check(git_checkout_tree(pointer, object, &options))
-        }
-        let id = git_object_id(object)
-        try Git.check(git_repository_set_head_detached(pointer, id))
-        return Git.string(id)
     }
 
     /// Every file's path in the checked-out commit, in Git's order: each folder's entries by
@@ -522,15 +570,6 @@ nonisolated final class GitRepository {
             if git_odb_exists(odb, &id) == 0 { bytes += Int64(entry.size ?? 0) }
         }
         return bytes
-    }
-
-    /// Writes the checked-out commit's files to the working directory again, replacing what's
-    /// there (and putting back any that are missing).
-    func checkOutHeadAgain() throws {
-        var options = git_checkout_options()
-        git_checkout_options_init(&options, UInt32(GIT_CHECKOUT_OPTIONS_VERSION))
-        options.checkout_strategy = UInt32(truncatingIfNeeded: GIT_CHECKOUT_FORCE.rawValue)
-        try Git.check(git_checkout_head(pointer, &options))
     }
 
     // MARK: History
