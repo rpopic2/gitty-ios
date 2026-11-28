@@ -47,6 +47,45 @@
       "version": {
         "version": "0.6.1",
       },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/tree-sitter/tree-sitter-rust",
+      "version": {
+        "version": "0.24.2",
+      },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/tree-sitter/tree-sitter-python",
+      "version": {
+        "version": "0.25.0",
+      },
+    }, {
+      "kind": "local",
+      "path": "Packages/tree-sitter-zig",
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/tree-sitter/tree-sitter-javascript",
+      "version": {
+        "version": "0.25.0",
+      },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/tree-sitter/tree-sitter-html",
+      "version": {
+        "version": "0.23.2",
+      },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/tree-sitter/tree-sitter-css",
+      "version": {
+        "version": "0.25.0",
+      },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/tree-sitter/tree-sitter-typescript",
+      "version": {
+        "version": "0.23.2",
+      },
     },
   ],
   "files": [
@@ -128,12 +167,40 @@
           "product-name": "TreeSitterCSharp",
           "build-phase": { "build-phase": "frameworks" },
         }, {
+          "package": "tree-sitter-css",
+          "product-name": "TreeSitterCSS",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "tree-sitter-html",
+          "product-name": "TreeSitterHTML",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "tree-sitter-javascript",
+          "product-name": "TreeSitterJavaScript",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "package": "tree-sitter-proto",
           "product-name": "TreeSitterProto",
           "build-phase": { "build-phase": "frameworks" },
         }, {
+          "package": "tree-sitter-python",
+          "product-name": "TreeSitterPython",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "tree-sitter-rust",
+          "product-name": "TreeSitterRust",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "package": "tree-sitter-swift",
           "product-name": "TreeSitterSwift",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "tree-sitter-typescript",
+          "product-name": "TreeSitterTypeScript",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "tree-sitter-zig",
+          "product-name": "TreeSitterZig",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],
