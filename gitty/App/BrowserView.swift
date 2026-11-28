@@ -19,6 +19,8 @@ struct BrowserView: View {
     /// When the open file isn't in the project chosen in the sidebar: that project's file to open
     /// on moving from Project to Files or Code, which list the open file's project.
     @State private var projectStartURL: URL?
+    /// The open project, for the bar while no file is open.
+    @State private var openProject: ProjectInfo?
     @State private var isEditingAddress = false
     /// A shared or pasted address that isn't a URL we can open: shown in the editor with the reason.
     @State private var rejectedAddress: String?
@@ -71,13 +73,15 @@ struct BrowserView: View {
             // Swiping from the right edge pages cards (and scrolls results), so it doesn't open the
             // sidebar while anything is stacked.
             .onChange(of: cardPath.isEmpty) { sideBar.isEdgeSwipeEnabled = cardPath.isEmpty }
-            .task(id: [openProjectID, currentURLString]) {
+            // Again when a download ends: a project just cloned has its files.
+            .task(id: [openProjectID, currentURLString, "\(GitDownloads.shared.finished[openProjectID] ?? 0)"]) {
                 let current = currentURL
                 projectStartURL = nil  // until it's known: the open file stays
+                openProject = openProjectID.isEmpty ? nil : await ProjectStore.shared.project(id: openProjectID)
                 let start = await ProjectStartFile.find(projectID: openProjectID, current: current)
-                // No file open: the project's, at the Code level.
+                // No file open: the project's, at the level shown.
                 if current == nil, let start, currentURL == nil {
-                    show(start, at: .code)
+                    show(start, at: mode)
                 } else {
                     projectStartURL = start
                 }
@@ -109,13 +113,20 @@ struct BrowserView: View {
                         .id(url)  // a new URL gets a fresh screen and model
                 } else {
                     // A project opens at its file (see the task on `currentURLString`): this is only
-                    // for no project yet, or one with no files, with the field to paste a link in.
+                    // for no project yet, or one with no files (not cloned yet), with its name in the
+                    // bar (empty: "Enter URL"); tap it to paste a link.
                     ZStack(alignment: .bottom) {
                         ProjectView(projectID: openProjectID, onOpenAlbum: { showAlbum($0) },
                                     onShowProject: showWholeProject, onOpen: open)
-                        AddressEditor(initialText: rejectedAddress ?? "", showsInitialError: rejectedAddress != nil,
-                                      onOpen: open, onCancel: {})
-                            .id(rejectedAddress)  // a new rejected share restarts the editor with it
+                        if isEditingAddress {
+                            AddressEditor(initialText: rejectedAddress ?? "", showsInitialError: rejectedAddress != nil,
+                                          onOpen: open, onCancel: { isEditingAddress = false })
+                                .id(rejectedAddress)  // a new rejected share restarts the editor with it
+                        } else {
+                            BottomBarStack(title: openProject?.title ?? "", isCollapsed: false, progressFraction: 0,
+                                           isProgressVisible: false, onExpand: {}, onEdit: { isEditingAddress = true },
+                                           copyText: openProject?.webURL?.absoluteString, onPasteAndGo: pasteAndGo)
+                        }
                     }
                     .toolbar(.hidden, for: .navigationBar)
                 }
@@ -316,10 +327,13 @@ extension BrowserView {
             guard openProjectID == projectID, currentURL == current else { return }
             if let start {
                 openFile(start, at: level)
-            } else if current != nil {
-                mode = level
+            } else if let current, ProjectSymbolIndex.project(containing: current,
+                                                              in: await ProjectStore.shared.projects())?.id == projectID {
+                mode = level  // the open file is in it
             } else {
-                mode = .project  // nothing of the project to open yet
+                // Nothing of it to open yet (not cloned): its files, with no other project's open.
+                mode = .project
+                currentURLString = ""
             }
         }
     }
