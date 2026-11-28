@@ -408,7 +408,8 @@ actor CloneStore {
                   progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws -> ProjectTree {
         guard var record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
-        // A local folder: checked out in it, like `git checkout` (refused over uncommitted changes).
+        // A local folder: checked out in it, like `git checkout` (refused when an uncommitted change
+        // would be overwritten).
         if record.isLocal {
             let (branch, commit) = try await serially(projectID) { try GitRepository(at: folder).switchWorkingTree(to: ref) }
             record.ref = .branch(branch ?? ref.name)

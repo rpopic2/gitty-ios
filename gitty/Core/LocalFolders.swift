@@ -13,6 +13,7 @@ nonisolated struct LocalFolder: Codable, Hashable, Sendable {
 nonisolated enum LocalFolderError: LocalizedError, Equatable {
     /// The folder can't be reached (moved, deleted, or its drive is gone).
     case unreachable(String)
+    /// Switching would overwrite them (libgit2's safe checkout refused).
     case uncommittedChanges
     case noSuchBranch(String)
 
@@ -21,7 +22,7 @@ nonisolated enum LocalFolderError: LocalizedError, Equatable {
         case .unreachable(let name):
             "“\(name)” can’t be opened. It may have moved or been deleted: add it again from the sidebar."
         case .uncommittedChanges:
-            "Some files have changes that aren’t committed. Commit or stash them, then switch branches."
+            "Some changes that aren’t committed would be overwritten. Commit or stash them, then switch branches."
         case .noSuchBranch(let name):
             "There’s no branch “\(name)” here."
         }

@@ -343,19 +343,6 @@ nonisolated final class GitRepository {
         return (String(cString: short), commit)
     }
 
-    /// Tracked files changed and not committed, staged or not: what a checkout could overwrite.
-    /// Files Git doesn't track don't count. Only reads (the index isn't written).
-    func hasUncommittedChanges() throws -> Bool {
-        var options = git_status_options()
-        git_status_options_init(&options, UInt32(GIT_STATUS_OPTIONS_VERSION))
-        options.show = GIT_STATUS_SHOW_INDEX_AND_WORKDIR
-        options.flags = 0  // no untracked or ignored files
-        var list: OpaquePointer?
-        try Git.check(git_status_list_new(&list, pointer, &options))
-        defer { git_status_list_free(list) }
-        return git_status_list_entrycount(list) > 0
-    }
-
     /// Whether Git ignores `path` (from the repository's top; a folder's ends with `/`), by
     /// the `.gitignore` files and the repository's own excludes.
     func isIgnored(_ path: String) -> Bool {
@@ -365,13 +352,14 @@ nonisolated final class GitRepository {
 
     /// Checks out a branch in the working directory, like `git checkout`: one of yours, or a
     /// remote's (`origin/feature`: a branch of yours of that name is made to follow it, or the
-    /// one there is checked out); a tag leaves HEAD detached at it. What Git doesn't track stays.
-    /// Refused while tracked files have uncommitted changes. Returns the branch checked out
-    /// (`nil` for a tag) and its commit.
+    /// one there is checked out); a tag leaves HEAD detached at it. What Git doesn't track stays,
+    /// and so do uncommitted changes the other commit doesn't touch: libgit2's safe checkout
+    /// refuses only when one would be overwritten (`LocalFolderError.uncommittedChanges`).
+    /// Returns the branch checked out (`nil` for a tag) and its commit.
     func switchWorkingTree(to ref: GitRef) throws -> (branch: String?, commit: String) {
-        if try hasUncommittedChanges() { throw LocalFolderError.uncommittedChanges }
         let target: String
         var branch: String?
+        var tracking: String?  // a remote's branch to make a branch of yours follow, once checked out
         switch ref {
         case .tag(let name):
             target = "refs/tags/\(name)"
@@ -382,16 +370,12 @@ nonisolated final class GitRepository {
             } else if hasReference("refs/remotes/\(name)") {
                 // `origin/feature` → `feature`.
                 let short = name.split(separator: "/", maxSplits: 1).dropFirst().first.map(String.init) ?? name
-                if !hasReference("refs/heads/\(short)") {
-                    var commit: OpaquePointer?
-                    try Git.check(git_revparse_single(&commit, pointer, "refs/remotes/\(name)^{commit}"))
-                    defer { git_object_free(commit) }
-                    var created: OpaquePointer?
-                    try Git.check(git_branch_create(&created, pointer, short, commit, 0))
-                    defer { git_reference_free(created) }
-                    _ = git_branch_set_upstream(created, name)
+                if hasReference("refs/heads/\(short)") {
+                    target = "refs/heads/\(short)"
+                } else {
+                    target = "refs/remotes/\(name)"
+                    tracking = name
                 }
-                target = "refs/heads/\(short)"
                 branch = short
             } else {
                 throw LocalFolderError.noSuchBranch(name)
@@ -402,9 +386,19 @@ nonisolated final class GitRepository {
         defer { git_object_free(object) }
         var options = git_checkout_options()
         git_checkout_options_init(&options, UInt32(GIT_CHECKOUT_OPTIONS_VERSION))
-        // Never overwrites a change: refuses instead.
+        // Never overwrites a change: refuses instead, as `git checkout` does.
         options.checkout_strategy = UInt32(truncatingIfNeeded: GIT_CHECKOUT_SAFE.rawValue)
-        try Git.check(git_checkout_tree(pointer, object, &options))
+        do {
+            try Git.check(git_checkout_tree(pointer, object, &options))
+        } catch let error as GitError where error.code == GIT_ECONFLICT.rawValue {
+            throw LocalFolderError.uncommittedChanges
+        }
+        if let tracking, let branch {
+            var created: OpaquePointer?
+            try Git.check(git_branch_create(&created, pointer, branch, object, 0))
+            defer { git_reference_free(created) }
+            _ = git_branch_set_upstream(created, tracking)
+        }
         let id = git_object_id(object)
         if let branch {
             try Git.check(git_repository_set_head(pointer, "refs/heads/\(branch)"))
