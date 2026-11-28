@@ -279,16 +279,45 @@ final class AlbumStore {
         ReadingPositionStore.standard.removeSymbolsPosition(forAlbum: id)
     }
 
-    /// New Album, anywhere (swiping past the last album, a menu's New Album): "New Album"
-    /// (numbered when that's taken), without asking for a name (rename it on the albums page).
+    /// New Album, anywhere (swiping past the last album, a menu's New Album), named after what
+    /// goes into it (`name(for:in:)`, numbered when that's taken), without asking for a name
+    /// (rename it on the albums page).
     @discardableResult
-    func createUntitled(projectID: String, items: [AlbumItem] = []) -> Album {
-        create(named: untitledName(projectID: projectID), projectID: projectID, items: items)
+    func createNamedAfter(_ items: [AlbumItem], in place: AlbumMenuContext) -> Album {
+        let name = freeName(Self.name(for: items, in: place), projectID: place.projectID)
+        return create(named: name, projectID: place.projectID, items: items)
     }
 
-    /// What `createUntitled` would call it.
-    func untitledName(projectID: String) -> String {
-        let base = String(localized: "New Album")
+    /// What a new album is called: after what goes into it, as you'd name it.
+    /// - one thing: its name (a symbol's, a file's, some lines' `Player.cs:12–20`);
+    /// - things all in one file (a stack's cards): that file;
+    /// - files all in one folder (a folder's): that folder, by its path in the project (the
+    ///   project's name, for its top);
+    /// - anything else: the first one's name, and how many more;
+    /// - nothing: "New Album".
+    static func name(for items: [AlbumItem], in place: AlbumMenuContext) -> String {
+        guard let first = items.first else { return String(localized: "New Album") }
+        if items.count == 1 { return name(of: first) }
+        let files = Set(items.map(\.file))
+        if files.count == 1 { return first.file.displayFileName }
+        let folders = Set(files.map { FolderGroup.path(of: $0, scope: place.scope) })
+        if items.allSatisfy({ if case .file = $0 { true } else { false } }), let folder = folders.first, folders.count == 1 {
+            return folder.isEmpty ? place.projectTitle : folder
+        }
+        return String(localized: "\(name(of: first)) and \(items.count - 1) more")
+    }
+
+    private static func name(of item: AlbumItem) -> String {
+        switch item {
+        case .file(let url): url.displayFileName
+        case .symbol(let symbol): symbol.name
+        case .lines(let lines):
+            lines.file.displayFileName + ":" + (lines.start == lines.end ? "\(lines.start)" : "\(lines.start)–\(lines.end)")
+        }
+    }
+
+    /// `base`, or numbered ("src/net 2") when the project has an album called that already.
+    func freeName(_ base: String, projectID: String) -> String {
         let taken = Set(albums(inProject: projectID).map(\.name))
         var name = base, number = 2
         while taken.contains(name) {

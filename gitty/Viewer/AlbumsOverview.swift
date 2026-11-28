@@ -89,7 +89,7 @@ struct AlbumsOverview: View {
                 Button("Done", action: onClose)
                 Spacer()
                 Button("New Album", systemImage: "plus") {
-                    albumNaming?.begin(projectID: projectID, opensAlbum: true)
+                    albumNaming?.begin(in: AlbumMenuContext(projectID: projectID, shownAlbumID: nil), opensAlbum: true)
                 }
                 .labelStyle(.iconOnly)
                 .font(.title3)

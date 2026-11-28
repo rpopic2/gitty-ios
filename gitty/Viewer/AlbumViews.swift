@@ -35,13 +35,13 @@ final class AlbumNaming {
         madeDiffAlbum = nil
     }
 
-    /// New Album: made at once, "New Album" (numbered when that's taken), with `items` in it,
+    /// New Album: made at once with `items` in it, named after them (`AlbumStore.name(for:in:)`),
     /// without asking for a name (rename it on the albums page). `opensAlbum`: shown at the
     /// Code level then (`albumToShow`).
     @discardableResult
-    func begin(projectID: String, items: [AlbumItem] = [], opensAlbum: Bool = false) -> Album? {
-        guard !projectID.isEmpty else { return nil }
-        let album = AlbumStore.shared.createUntitled(projectID: projectID, items: items)
+    func begin(in place: AlbumMenuContext, items: [AlbumItem] = [], opensAlbum: Bool = false) -> Album? {
+        guard !place.projectID.isEmpty else { return nil }
+        let album = AlbumStore.shared.createNamedAfter(items, in: place)
         if opensAlbum { albumToShow = album }
         return album
     }
@@ -109,6 +109,10 @@ struct AlbumNamingAlert: ViewModifier {
 nonisolated struct AlbumMenuContext: Equatable, Sendable {
     let projectID: String
     let shownAlbumID: UUID?
+    /// Where the project's files are (its address prefix), and its name: a new album made of a
+    /// folder's files is named after the folder (`AlbumStore.name(for:in:)`).
+    var scope = ""
+    var projectTitle = ""
 }
 
 /// New Album and the project's albums (with a checkmark at the albums that have it already:
@@ -129,7 +133,7 @@ struct AlbumMenuItems: View {
             removeButton(album)
         }
         Button("New Album", systemImage: "plus") {
-            if let album = naming?.begin(projectID: context.projectID, items: items) { onAdd?(album.id) }
+            if let album = naming?.begin(in: context, items: items) { onAdd?(album.id) }
         }
         .disabled(items.isEmpty)
         Section {
@@ -193,7 +197,7 @@ enum AlbumUIMenu {
         }
         let new = UIAction(title: String(localized: "New Album"), image: UIImage(systemName: "plus")) { _ in
             startDownload(download)
-            naming?.begin(projectID: context.projectID, items: items)
+            naming?.begin(in: context, items: items)
         }
         let albums = store.albums(inProject: context.projectID).map { album in
             let hasAll = items.allSatisfy { album.contains($0) }
@@ -226,12 +230,12 @@ enum AlbumUIMenu {
 /// The text menu's "Add to Album" on a page, for the selected lines (UIKit's edit menu).
 enum AlbumTextMenu {
     @MainActor
-    static func menu(for item: AlbumItem, projectID: String, store: AlbumStore = .shared,
+    static func menu(for item: AlbumItem, context: AlbumMenuContext, store: AlbumStore = .shared,
                      naming: AlbumNaming?) -> UIMenu {
         let new = UIAction(title: String(localized: "New Album"), image: UIImage(systemName: "plus")) { _ in
-            naming?.begin(projectID: projectID, items: [item])
+            naming?.begin(in: context, items: [item])
         }
-        let albums = store.albums(inProject: projectID).map { album in
+        let albums = store.albums(inProject: context.projectID).map { album in
             let has = album.contains(item)
             return UIAction(title: album.name, state: has ? .on : .off) { _ in
                 if has { store.remove([item], from: album.id) } else { store.add([item], to: album.id) }

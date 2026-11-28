@@ -1223,12 +1223,15 @@ struct CodeScreen: View {
 
     /// For Add to Album in the menus: the open file's project, and the album shown.
     private var albumContext: AlbumMenuContext? {
-        model.symbolsProjectID.map { AlbumMenuContext(projectID: $0, shownAlbumID: model.activeAlbum?.id) }
+        model.symbolsProjectID.map {
+            AlbumMenuContext(projectID: $0, shownAlbumID: model.activeAlbum?.id, scope: model.collapseScope,
+                             projectTitle: model.symbolsProjectTitle ?? "")
+        }
     }
 
     /// Add to Album in a page's text menu: the selected lines of the symbol's file.
     private var albumMenuAction: (@MainActor (CodeSymbol, NSRange) -> UIMenu?)? {
-        guard let projectID = model.symbolsProjectID else { return nil }
+        guard let context = albumContext else { return nil }
         let naming = albumNaming
         return { symbol, range in
             guard let full = model.fullText(of: symbol.fileURL) else { return nil }
@@ -1237,7 +1240,7 @@ struct CodeScreen: View {
             guard inFile.length > 0, NSMaxRange(inFile) <= text.length else { return nil }
             let lines = ReviewText.lines(of: inFile, in: text)
             let item = AlbumItem.lines(AlbumLines(file: symbol.fileURL ?? model.url, start: lines.start, end: lines.end))
-            return AlbumTextMenu.menu(for: item, projectID: projectID, naming: naming)
+            return AlbumTextMenu.menu(for: item, context: context, naming: naming)
         }
     }
 
@@ -1392,7 +1395,7 @@ struct CodeScreen: View {
         let lastIsEmpty = albums.last.map { $0.items.isEmpty && $0.diff == nil } ?? false
         let next: BarSwipe.Neighbour? = index < albums.count ? neighbour(index + 1)
             : lastIsEmpty ? nil
-            : BarSwipe.Neighbour(title: AlbumStore.shared.untitledName(projectID: projectID), icon: "plus", isNew: true)
+            : BarSwipe.Neighbour(title: AlbumStore.shared.freeName(AlbumStore.name(for: [], in: AlbumMenuContext(projectID: projectID, shownAlbumID: nil)), projectID: projectID), icon: "plus", isNew: true)
         let showProject = onShowProject, openAlbum = onOpenAlbum, naming = albumNaming
         return BarSwipe(previous: previous, next: next, currentID: model.activeAlbum?.id.uuidString ?? "",
                         onSwitch: { forward in
@@ -1403,7 +1406,7 @@ struct CodeScreen: View {
                 openAlbum(albums[place - 1].id)
             } else {
                 // Shown by the app: an empty one goes to Project, to add to it from.
-                naming?.begin(projectID: projectID, opensAlbum: true)
+                naming?.begin(in: AlbumMenuContext(projectID: projectID, shownAlbumID: nil), opensAlbum: true)
             }
         }, onLift: { distance in
             let page = albumsPageState
