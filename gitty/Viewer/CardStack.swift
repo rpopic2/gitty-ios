@@ -149,7 +149,11 @@ final class StackSearch: ResultsPageSearch {
         task = Task { [weak self] in
             // The symbols may still be getting ready (a search right after opening a file).
             guard let stream = await model.searchStream(query), !Task.isCancelled else {
-                self?.isSearching = false
+                // No symbols to search: nothing found (not still looking).
+                guard let self, !Task.isCancelled else { return }
+                self.resultsQuery = query
+                self.version += 1
+                self.isSearching = false
                 return
             }
             let all = model.listSymbols

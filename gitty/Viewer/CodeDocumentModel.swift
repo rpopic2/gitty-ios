@@ -238,6 +238,12 @@ final class CodeDocumentModel {
                 refreshError = error.localizedDescription  // keep the text on screen
             } else {
                 phase = .failed(message: error.localizedDescription)
+                // Its project's list (and search) all the same, without it: the way on.
+                if symbolsProjectID != nil, ownSymbols == nil {
+                    ownSymbols = .symbols([])
+                    publishSymbols()
+                    loadProjectSymbols()
+                }
             }
         }
     }

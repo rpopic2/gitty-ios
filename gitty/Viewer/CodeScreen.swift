@@ -380,6 +380,23 @@ struct CodeScreen: View {
                 .opacity(mode.showsSymbols ? 1 : 0)
                 .allowsHitTesting(mode.showsSymbols)
                 .accessibilityHidden(!mode.showsSymbols)
+        case .failed(let message) where model.symbolsProjectID != nil:
+            // Its project's list all the same, the reason over it: open another of its files.
+            symbols
+                .opacity(mode.showsSymbols ? 1 : 0)
+                .allowsHitTesting(mode.showsSymbols)
+                .accessibilityHidden(!mode.showsSymbols)
+                .safeAreaInset(edge: .top) {
+                    if mode.showsSymbols {
+                        Label("Couldn’t load \(model.fileName): \(message)", systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.bar)
+                    }
+                }
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn’t Load File", systemImage: "exclamationmark.triangle")
@@ -387,10 +404,6 @@ struct CodeScreen: View {
                 Text(message)
             } actions: {
                 Button("Try Again") { Task { await model.retry() } }
-                // Another of its files, from Project.
-                if model.symbolsProjectID != nil {
-                    Button("Show Project") { mode = .project }
-                }
             }
         }
     }
@@ -1488,8 +1501,9 @@ struct CodeScreen: View {
     /// Otherwise (Project, a failed load) it edits the address, so there's always a way to open
     /// something else.
     private var barSearchesSymbols: Bool {
-        guard mode.showsSymbols, case .loaded = model.phase else { return false }
-        return true
+        guard mode.showsSymbols else { return false }
+        if case .loaded = model.phase { return true }
+        return model.symbolIndex.isReady  // a file that failed, in its project's list
     }
 
     /// Search in the text menu: what to search for, for any selection.
