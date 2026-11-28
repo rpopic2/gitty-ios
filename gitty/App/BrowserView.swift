@@ -56,6 +56,16 @@ struct BrowserView: View {
             .environment(\.codeTextStyle, CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme))
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
             .onOpenURL(perform: openShared)
+            // The file left open last time, held to the rule any opened file is: one of no
+            // project of yours (from before only projects' files opened, or a project since
+            // removed) isn't opened again.
+            .task {
+                guard let url = currentURL else { return }
+                if ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) == nil,
+                   currentURL == url {
+                    currentURLString = ""
+                }
+            }
             // Another file: its own Code level, with nothing stacked on it.
             .onChange(of: currentURLString) { cardPath = [] }
             // Swiping from the right edge pages cards (and scrolls results), so it doesn't open the

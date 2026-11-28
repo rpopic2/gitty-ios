@@ -123,6 +123,7 @@ final class CodeDocumentModel {
     /// Shows the saved copy without touching the network. Downloads only if there is none.
     func load() async {
         guard case .loading = phase else { return }
+        await findProject()  // first: the bar and Project follow it even if the file can't be read
         if let cached = await store.cached(url) {
             await show(cached)
         } else {
@@ -267,6 +268,21 @@ final class CodeDocumentModel {
         publishSymbols()
     }
 
+    /// The open file's project: `symbolsProjectID`, its title and its files' scope.
+    @discardableResult
+    private func findProject() async -> ProjectInfo? {
+        let projects = await ProjectStore.shared.projects()
+        let project = ProjectSymbolIndex.project(containing: url, in: projects)
+        if let project, let prefix = ProjectSymbolIndex.prefix(of: project), collapseScope != prefix {
+            collapseScope = prefix
+        }
+        if let project, symbolsProjectID != project.id {
+            symbolsProjectID = project.id
+            symbolsProjectTitle = project.title
+        }
+        return project
+    }
+
     /// Indexes the project's other downloaded files that its filter lets through: once per
     /// opened file, and again if the filter has changed since. Only when Symbols or a search
     /// needs them, so reading a file costs nothing extra. The open file is always included. The
@@ -278,15 +294,7 @@ final class CodeDocumentModel {
         }
         isLoadingProjectSymbols = true
         Task {
-            let projects = await ProjectStore.shared.projects()
-            let project = ProjectSymbolIndex.project(containing: url, in: projects)
-            if let project, let prefix = ProjectSymbolIndex.prefix(of: project), collapseScope != prefix {
-                collapseScope = prefix
-            }
-            if let project, symbolsProjectID != project.id {
-                symbolsProjectID = project.id
-                symbolsProjectTitle = project.title
-            }
+            let project = await findProject()
             let filter = project.map { ProjectFilterStore.standard.filter(for: $0.id) } ?? .none
             if projectSymbolsLoaded, filter == loadedFilter {
                 isLoadingProjectSymbols = false

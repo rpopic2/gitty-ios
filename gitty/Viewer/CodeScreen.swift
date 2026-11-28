@@ -387,6 +387,10 @@ struct CodeScreen: View {
                 Text(message)
             } actions: {
                 Button("Try Again") { Task { await model.retry() } }
+                // Another of its files, from Project.
+                if model.symbolsProjectID != nil {
+                    Button("Show Project") { mode = .project }
+                }
             }
         }
     }

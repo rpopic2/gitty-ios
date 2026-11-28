@@ -26,11 +26,15 @@ nonisolated enum FetchResult: Sendable {
 nonisolated enum DocumentStoreError: LocalizedError, Equatable {
     case notHTTP
     case badStatus(Int)
+    /// A clone's or a folder's file that isn't there: read from disk only, never downloaded.
+    case notInProject
 
     var errorDescription: String? {
         switch self {
         case .notHTTP:
             "The server sent an unexpected response."
+        case .notInProject:
+            "This file isn’t in the project any more: it was moved or deleted, or it’s on another branch."
         case .badStatus(let code):
             "The server responded with status \(code) (\(HTTPURLResponse.localizedString(forStatusCode: code)))."
         }
@@ -170,8 +174,10 @@ actor DocumentStore {
     ///
     /// - Parameter progress: called with the download fraction, or `nil` while the size is unknown.
     func fetch(_ url: URL, progress: (@Sendable (Double?) -> Void)? = nil) async throws -> FetchResult {
-        // A cloned file is current as of the clone's checkout.
+        // A cloned file is current as of the clone's checkout. One under a clone's (or a folder's)
+        // address that isn't there is gone from the project: nothing to download it from.
         if let cloned = clones?.document(for: url) { return .notModified(cloned) }
+        if clones?.location(of: url) != nil { throw DocumentStoreError.notInProject }
         let existing = cached(url)
 
         var request = URLRequest(url: url)
