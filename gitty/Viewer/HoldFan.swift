@@ -152,7 +152,7 @@ struct HoldFan<Base: View>: View {
         let place = Int((aboveBase / Self.step).rounded(.down))
         guard items.indices.contains(place) else { return nil }
         let item = items[place]
-        let halfWidth = (chipWidths[item.id] ?? 260) / 2 + 12
+        let halfWidth = (chipWidths[item.id] ?? 260) / 2 + 4
         return abs(point.x - baseFrame.midX) <= halfWidth ? item : nil
     }
 
