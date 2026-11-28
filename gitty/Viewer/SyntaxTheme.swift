@@ -43,23 +43,26 @@ nonisolated enum SyntaxTheme: String, CaseIterable, Sendable {
                     .string: (0x0A3069, 0xA5D6FF), .comment: (0x6E7781, 0x8B949E),
                     .number: (0x0550AE, 0x79C0FF), .constant: (0x0550AE, 0x79C0FF),
                     .property: (0x0550AE, 0x79C0FF), .attribute: (0x0550AE, 0x79C0FF),
-                    .type: (0x953800, 0xFFA657), .function: (0x8250DF, 0xD2A8FF)]
+                    .type: (0x953800, 0xFFA657), .function: (0x8250DF, 0xD2A8FF),
+                    .tag: (0x116329, 0x7EE787)]
         case .xcode:  // Xcode's Default (Light) and Default (Dark)
             return [.keyword: (0x9B2393, 0xFC5FA3), .string: (0xC41A16, 0xFC6A5D),
                     .comment: (0x5D6C79, 0x6C7986), .number: (0x1C00CF, 0xD0BF69),
                     .preprocessor: (0x643820, 0xFD8F3F), .attribute: (0x815F03, 0xBF8555),
                     .type: (0x3900A0, 0xD0A8FF), .function: (0x326D74, 0x67B7A4),
-                    .property: (0x326D74, 0x67B7A4), .constant: (0x326D74, 0x67B7A4)]
+                    .property: (0x326D74, 0x67B7A4), .constant: (0x326D74, 0x67B7A4),
+                    .tag: (0x9B2393, 0xFC5FA3)]
         case .subtle:  // mostly plain: comments recede, literals and keywords tinted
             return [.comment: (0x8A8A8E, 0x8D8D93), .string: (0x7A5C2E, 0xC9A86A),
                     .number: (0x7A5C2E, 0xC9A86A), .keyword: (0x4B4B9A, 0xA9A9E8),
-                    .preprocessor: (0x4B4B9A, 0xA9A9E8)]
+                    .preprocessor: (0x4B4B9A, 0xA9A9E8), .tag: (0x4B4B9A, 0xA9A9E8)]
         case .solarized:  // Ethan Schoonover's accents; comments in base1 / base01
             return [.keyword: (0x859900, 0x859900), .string: (0x2AA198, 0x2AA198),
                     .comment: (0x93A1A1, 0x586E75), .number: (0xD33682, 0xD33682),
                     .constant: (0x6C71C4, 0x6C71C4), .type: (0xB58900, 0xB58900),
                     .function: (0x268BD2, 0x268BD2), .property: (0x268BD2, 0x268BD2),
-                    .preprocessor: (0xCB4B16, 0xCB4B16), .attribute: (0xCB4B16, 0xCB4B16)]
+                    .preprocessor: (0xCB4B16, 0xCB4B16), .attribute: (0xCB4B16, 0xCB4B16),
+                    .tag: (0x268BD2, 0x268BD2)]
         }
     }
 

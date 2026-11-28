@@ -123,6 +123,8 @@ nonisolated enum SymbolIndexer {
         case "field": .field
         case "enum_member": .enumMember
         case "module": .module
+        case "rule": .rule
+        case "element": .element
         default: nil
         }
     }
@@ -149,7 +151,7 @@ nonisolated enum SymbolIndexer {
                 if language.bodyNodeTypes.contains(type) { continue nextDefinition }
                 if let enclosing = byID[ancestor.id] {
                     guard language.containerNodeTypes.contains(type) else { continue nextDefinition }
-                    containers.insert(builder.bareName(of: enclosing), at: 0)
+                    if language.qualifiesMembers { containers.insert(builder.bareName(of: enclosing), at: 0) }
                 }
                 current = ancestor.parent
             }
@@ -173,11 +175,13 @@ nonisolated private struct SymbolBuilder {
     /// The definition's own name: its `@name`s joined with ", ", after its `@name.prefix`es
     /// (joined with spaces: `impl Display for Point`). A space follows a prefix that ends in a
     /// letter or digit (`struct point`, `operator +`), but not one that ends in punctuation
-    /// (`~Circle`, `IList.Add`).
+    /// (`~Circle`, `IList.Add`). A language's own separator goes between instead (HTML's
+    /// `section#about`).
     func simpleName(of definition: SymbolIndexer.Definition) -> String {
         let names = bareName(of: definition)
         let prefix = definition.prefixes.map { text.substring(with: $0) }.joined(separator: " ")
         guard let last = prefix.last else { return names }
+        if let separator = language.prefixSeparator { return prefix + separator + names }
         return prefix + (last.isLetter || last.isNumber ? " " : "") + names
     }
 

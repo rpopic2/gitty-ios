@@ -2,6 +2,9 @@ import Foundation
 import SwiftTreeSitter
 import TreeSitterC
 import TreeSitterCSharp
+import TreeSitterCSS
+import TreeSitterHTML
+import TreeSitterJavaScript
 import TreeSitterProto
 import TreeSitterPython
 import TreeSitterRust
@@ -27,6 +30,11 @@ nonisolated struct SymbolLanguage: Sendable {
     /// Nodes around a definition that belong to it: its card starts with them (Python's
     /// `decorated_definition`, with the decorators).
     let wrapperNodeTypes: Set<String>
+    /// Whether members are named after their container (`Type.member`). HTML's aren't: an
+    /// element with an id inside another is just `section#about`.
+    let qualifiesMembers: Bool
+    /// Goes between a name's prefix and the name instead of the usual space (HTML's `#`).
+    let prefixSeparator: String?
     /// Runs on the text before parsing. The result must have the same UTF-16 length.
     let prepare: @Sendable (NSString) -> String
     /// The compiled symbols query (`symbols-<name>.scm`, tags.scm conventions).
@@ -44,6 +52,8 @@ nonisolated struct SymbolLanguage: Sendable {
         containerNodeTypes: Set<String> = [],
         leadingNodeTypes: Set<String> = [],
         wrapperNodeTypes: Set<String> = [],
+        qualifiesMembers: Bool = true,
+        prefixSeparator: String? = nil,
         prepare: @escaping @Sendable (NSString) -> String = { $0 as String }
     ) {
         self.name = name
@@ -53,6 +63,8 @@ nonisolated struct SymbolLanguage: Sendable {
         self.containerNodeTypes = containerNodeTypes
         self.leadingNodeTypes = leadingNodeTypes
         self.wrapperNodeTypes = wrapperNodeTypes
+        self.qualifiesMembers = qualifiesMembers
+        self.prefixSeparator = prefixSeparator
         self.prepare = prepare
         query = Self.load(queryResource, for: language)
         highlightsQuery = Self.load(highlightsResource, for: language)
@@ -156,7 +168,44 @@ nonisolated struct SymbolLanguage: Sendable {
         containerNodeTypes: ["variable_declaration"]
     )
 
-    static let all: [SymbolLanguage] = [.c, .cSharp, .swift, .proto, .rust, .python, .zig]
+    static let javaScript = SymbolLanguage(
+        name: "JavaScript",
+        fileExtensions: ["js", "mjs", "cjs", "jsx"],
+        language: Language(tree_sitter_javascript()),
+        queryResource: "symbols-javascript",
+        highlightsResource: "highlights-javascript",
+        // Function and method bodies, and other blocks.
+        bodyNodeTypes: ["statement_block"],
+        // Their methods and fields get cards too: `Shape.draw`.
+        containerNodeTypes: ["class_declaration"],
+        wrapperNodeTypes: ["export_statement"]
+    )
+
+    static let html = SymbolLanguage(
+        name: "HTML",
+        fileExtensions: ["html", "htm", "xhtml"],
+        language: Language(tree_sitter_html()),
+        queryResource: "symbols-html",
+        highlightsResource: "highlights-html",
+        bodyNodeTypes: [],
+        // An element with an id inside another is listed too, under its own name.
+        containerNodeTypes: ["element"],
+        qualifiesMembers: false,
+        prefixSeparator: "#"
+    )
+
+    static let css = SymbolLanguage(
+        name: "CSS",
+        fileExtensions: ["css"],
+        language: Language(tree_sitter_css()),
+        queryResource: "symbols-css",
+        highlightsResource: "highlights-css",
+        // Rule sets nested in a rule set are part of it.
+        bodyNodeTypes: []
+    )
+
+    static let all: [SymbolLanguage] = [.c, .cSharp, .swift, .proto, .rust, .python, .zig,
+                                        .javaScript, .html, .css]
 
     /// Every file extension that has symbols (for the project tree's code icon).
     static let symbolFileExtensions: Set<String> = Set(all.flatMap(\.fileExtensions))

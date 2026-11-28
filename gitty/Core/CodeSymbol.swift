@@ -6,6 +6,10 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
         case function, type, macro, global
         /// A module inside a file (Rust's `mod tests { … }`).
         case module
+        /// A CSS rule set (named by its selectors) or `@keyframes`.
+        case rule
+        /// An HTML element with an id, a <script> or a <style>.
+        case element
         /// Members of types (C# and similar).
         case method, property, field, enumMember
         /// A whole file: its entry in the list comes before its symbols.
@@ -22,6 +26,8 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
             case .macro: "Macro"
             case .global: "Global"
             case .module: "Module"
+            case .rule: "Rule"
+            case .element: "Element"
             case .method: "Method"
             case .property: "Property"
             case .field: "Field"
@@ -39,6 +45,8 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
             case .macro: "number"
             case .global: "globe"
             case .module: "shippingbox"
+            case .rule: "paintbrush"
+            case .element: "chevron.left.forwardslash.chevron.right"
             case .method: "m.square"
             case .property: "p.square"
             case .field: "f.square"

@@ -62,6 +62,24 @@
     }, {
       "kind": "local",
       "path": "Packages/tree-sitter-zig",
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/tree-sitter/tree-sitter-javascript",
+      "version": {
+        "version": "0.25.0",
+      },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/tree-sitter/tree-sitter-html",
+      "version": {
+        "version": "0.23.2",
+      },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/tree-sitter/tree-sitter-css",
+      "version": {
+        "version": "0.25.0",
+      },
     },
   ],
   "files": [
@@ -141,6 +159,18 @@
         }, {
           "package": "tree-sitter-c-sharp",
           "product-name": "TreeSitterCSharp",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "tree-sitter-css",
+          "product-name": "TreeSitterCSS",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "tree-sitter-html",
+          "product-name": "TreeSitterHTML",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "tree-sitter-javascript",
+          "product-name": "TreeSitterJavaScript",
           "build-phase": { "build-phase": "frameworks" },
         }, {
           "package": "tree-sitter-proto",
