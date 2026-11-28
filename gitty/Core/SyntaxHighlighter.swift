@@ -4,12 +4,15 @@ import SwiftTreeSitter
 /// What a piece of code is, for its color. Each theme gives each one a color (or none).
 nonisolated enum SyntaxCategory: UInt8, CaseIterable, Sendable {
     case keyword, string, comment, number, constant, type, function, property, attribute, preprocessor
+    /// HTML and JSX tags, CSS type selectors.
+    case tag
 
     /// The category for a highlights query capture (`@keyword.function`, `@string.escape`…);
     /// `nil` for plain text (`@variable`, `@operator`, `@punctuation.bracket`…).
     init?(capture: String) {
         func isOrUnder(_ name: String) -> Bool { capture == name || capture.hasPrefix(name + ".") }
         if isOrUnder("comment") { self = .comment }
+        else if isOrUnder("tag") { self = .tag }
         else if isOrUnder("string") || isOrUnder("character") { self = .string }
         else if isOrUnder("number") || isOrUnder("boolean") || capture == "constant.builtin" { self = .number }
         else if capture == "keyword.directive" || capture == "function.special" || capture == "function.macro"
