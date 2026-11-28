@@ -1,14 +1,13 @@
 import SwiftUI
 
-/// The history of the branch (or tag) a project is on, newest first, from its clone: Clone
-/// first if there's none. Tap a commit for the files it changed, and a file for its diff.
+/// The history of the branch (or tag) a project is on, newest first, from its clone (a Web
+/// project's from GitHub). Tap a commit for the files it changed, and a file for its diff.
 struct BranchHistoryView: View {
     @State private var model: BranchHistoryModel
     /// A commit held: compared with the checkout.
     @State private var comparedCommit: GitCommit?
     /// Asks before a big download on a mobile network.
     @State private var downloads = DownloadGuard()
-    @State private var cloneTask: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
 
     init(projectID: String) {
@@ -18,11 +17,7 @@ struct BranchHistoryView: View {
     var body: some View {
         NavigationStack {
             List {
-                if model.clone == nil {
-                    if model.hasLoaded { cloneSection }
-                } else {
-                    historySection
-                }
+                historySection
             }
             .listStyle(.insetGrouped)
             .navigationTitle(model.title)
@@ -39,7 +34,7 @@ struct BranchHistoryView: View {
                 CompareView(projectID: model.projectID, base: .commit(commit.id), head: .checkedOut)
             }
             .refreshable {
-                guard let ref = model.clone?.ref else { return }
+                guard let ref = model.clone?.ref else { return await model.pull() }  // a Web project: GitHub again
                 let projectID = model.projectID
                 await downloads.run(estimate: { await CloneStore.shared.downloadEstimate(of: ref, projectID: projectID) }) { _ in
                     Task { await model.pull() }
@@ -48,44 +43,6 @@ struct BranchHistoryView: View {
         }
         .downloadConfirmation(downloads)
         .task { await model.load() }
-    }
-
-    private var cloneSection: some View {
-        Section {
-            if let progress = model.cloneProgress {
-                HStack {
-                    ProgressView(value: progress.fraction)
-                    Text(DownloadGuard.progressText(progress, estimate: model.cloneEstimate))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Button("Cancel", systemImage: "xmark.circle.fill") { cloneTask?.cancel() }
-                        .labelStyle(.iconOnly)
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .buttonStyle(.borderless)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Cloning")
-            } else {
-                Button {
-                    let projectID = model.projectID
-                    Task {
-                        await downloads.run(estimate: { await DownloadGuard.cloneEstimate(projectID: projectID) },
-                                            isCheap: true) { estimate in
-                            cloneTask = Task { await model.cloneProject(estimate: estimate) }
-                        }
-                    }
-                } label: {
-                    Label("Clone to See History", systemImage: "arrow.down.circle")
-                }
-                .disabled(model.project == nil)
-            }
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("The history comes from a clone: Clone downloads the project with Git, its latest commit only. Fetch Older, at the end of the history, downloads older commits when you want them.")
-                if let error = model.errorMessage { Text(error).foregroundStyle(.red) }
-            }
-        }
     }
 
     private var historySection: some View {
@@ -130,11 +87,7 @@ struct BranchHistoryView: View {
 final class BranchHistoryModel {
     let projectID: String
     private(set) var project: ProjectInfo?
-    private(set) var hasLoaded = false
     private(set) var clone: CloneRecord?
-    private(set) var cloneProgress: FetchProgress?
-    /// Roughly how much the clone downloads.
-    private(set) var cloneEstimate: Int64?
     private(set) var commits: [GitCommit] = []
     /// More commits are in the clone than listed.
     private(set) var hasMoreHere = false
@@ -160,35 +113,15 @@ final class BranchHistoryModel {
     func load() async {
         project = await ProjectStore.shared.project(id: projectID)
         clone = await CloneStore.shared.record(forProject: projectID)
-        hasLoaded = true
-        if clone != nil { await loadLog() }
+        await loadLog()
     }
 
-    func cloneProject(estimate: Int64? = nil) async {
-        guard let project else { return }
-        errorMessage = nil
-        cloneEstimate = estimate
-        cloneProgress = .start
-        let (updates, continuation) = AsyncStream.makeStream(of: FetchProgress.self, bufferingPolicy: .bufferingNewest(1))
-        let listener = Task {
-            for await update in updates where cloneProgress != nil { cloneProgress = update }
-        }
-        do {
-            try await CloneStore.shared.clone(project) { continuation.yield($0) }
-            continuation.finish()
-            clone = await CloneStore.shared.record(forProject: projectID)
-        } catch {
-            continuation.finish()
-            if !Task.isCancelled { errorMessage = error.localizedDescription }  // Cancel isn't an error
-        }
-        listener.cancel()
-        cloneProgress = nil
-        if clone != nil { await loadLog() }
-    }
-
-    /// Pull to refresh: the branch's latest commit.
+    /// Pull to refresh: the branch's latest commit (a Web project's, listed again).
     func pull() async {
-        guard clone != nil else { return }
+        guard clone != nil else {
+            await GitHubHistory.shared.forget(projectID: projectID)
+            return await loadLog()
+        }
         do {
             try await CloneStore.shared.pull(projectID: projectID)
             clone = await CloneStore.shared.record(forProject: projectID)
@@ -214,7 +147,8 @@ final class BranchHistoryModel {
         }
     }
 
-    /// The commits in the clone, offline: nothing is fetched here (Fetch Older does that).
+    /// The commits in the clone, offline: nothing is fetched here (Fetch Older does that). A Web
+    /// project's, from GitHub.
     private func loadLog() async {
         isLoading = true
         defer { isLoading = false }

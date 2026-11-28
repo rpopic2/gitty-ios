@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Two refs compared (a branch, a tag, a commit or the checkout on either side), from the
-/// clone: by default what the second changed since it split off the first (`main...feature`,
+/// clone (a Web project's on GitHub, its branch as the checkout): by default what the second changed since it split off the first (`main...feature`,
 /// like a pull request), or switched to the direct difference (`main..feature`). Above the
 /// changed files, the sides (tap one to change it), the commits in between, and how many files
 /// changed. Tap a file for its diff, full screen (swipe sideways for the others), as a
@@ -17,9 +17,10 @@ struct CompareView: View {
     @State private var isWorking = false
     @State private var choosing: Which?
     @State private var diffStart: DiffStart?
-    /// For the side picker: the clone's branches and tags, and which it has.
+    /// For the side picker: the branches and tags, and which the clone has (`nil`: not cloned,
+    /// all of them on GitHub).
     @State private var refs: ProjectRefs?
-    @State private var fetched: Set<String> = []
+    @State private var fetched: Set<String>?
     @Namespace private var diffNamespace
     @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
 
@@ -216,8 +217,14 @@ struct CompareView: View {
     }
 
     private func loadRefs() async {
-        refs = await CloneStore.shared.record(forProject: projectID)?.remoteRefs
-        fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
+        // A clone's from the clone only; a Web project's from GitHub.
+        if let clone = await CloneStore.shared.record(forProject: projectID) {
+            refs = clone.remoteRefs
+            fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
+        } else {
+            refs = try? await ProjectStore.shared.refs(for: projectID)
+            fetched = nil
+        }
     }
 
     /// Download: a side that isn't downloaded is fetched (not checked out), and older history

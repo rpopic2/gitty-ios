@@ -523,6 +523,13 @@ actor ProjectStore {
                            fetchedAt: .now)
     }
 
+    /// A GET from GitHub's API (signed in, if you are), checked: for `GitHubHistory`.
+    func api(_ path: String, query: String? = nil) async throws -> Data {
+        let (data, response) = try await get(path: path, query: query, etag: nil)
+        try check(response)
+        return data
+    }
+
     private func get(path: String, query: String? = nil, etag: String?) async throws -> (Data, URLResponse) {
         var components = URLComponents()
         components.scheme = "https"

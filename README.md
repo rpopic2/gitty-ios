@@ -8,7 +8,7 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 - **Code level:** every symbol of the project under its folders and files, with its code. Tap a title to fold it (hold it for Collapse All or Expand All), tap the code for its full-screen card.
 - **Cards:** swipe between symbols, search, find occurrences, and double tap a selection to grow it by syntax. Set a stack of cards aside and come back to it from the chip over the bar.
 - **Albums:** the symbols, files and lines you want together. Swipe the bar to switch between them, or swipe it up for all of them.
-- **Git** (libgit2): clone, branches, history, blame, and diffs between branches as albums.
+- **Git** (libgit2): clone, branches, history, blame, and diffs between branches as albums. A Web project (not cloned) reads its history, commits and comparisons from GitHub's API; a cloned one only from its clone.
 - **Review:** select code and choose Comment. Comments name the file, lines and commit, in compact or Markdown form, then Share.
 - **Syntax** for C, C#, Swift, Rust, Python, Zig, JavaScript, TypeScript, HTML, CSS and Protocol Buffers (tree-sitter), with GitHub, Xcode, Subtle or Solarized colors.
 

@@ -1,15 +1,12 @@
 import SwiftUI
 
 /// A file's info, like a photo's in Photos: tap a page's caption (or a file in Project) to see it.
-/// Its path, size and lines, its last change and its history (from the project's clone: Clone
-/// first if there's none), and a link to it on github.com. Tap a commit to see what it changed.
+/// Its path, size and lines, its last change and its history (from the project's clone, or
+/// GitHub's for a Web project), and a link to it on github.com. Tap a commit to see what it changed.
 struct FileInfoView: View {
     @State private var model: FileInfoModel
     /// The commit whose diff is open, full screen.
     @State private var diffPage: CommitPage?
-    /// Asks before a big download on a mobile network.
-    @State private var downloads = DownloadGuard()
-    @State private var cloneTask: Task<Void, Never>?
     /// The diff zooms out of its commit's row, and closes like a symbol's card.
     @Namespace private var diffNamespace
     @Environment(\.dismiss) private var dismiss
@@ -36,12 +33,8 @@ struct FileInfoView: View {
             List {
                 fileSection
                 if let location = model.location {
-                    if model.clone == nil {
-                        cloneSection(location)
-                    } else {
-                        lastChangeSection(location)
-                        historySection(location)
-                    }
+                    lastChangeSection(location)
+                    historySection(location)
                 } else if model.hasLoaded {
                     Section {
                         Text("History is shown for files in a project, at the branch the project is on.")
@@ -63,7 +56,6 @@ struct FileInfoView: View {
                 }
             }
         }
-        .downloadConfirmation(downloads)
         .task { await model.load() }
         .fullScreenCover(item: $diffPage) { page in
             CommitDiffView(projectID: page.projectID, commit: page.commit, startPath: page.path)
@@ -100,43 +92,6 @@ struct FileInfoView: View {
                 } label: {
                     Label("Open on GitHub", systemImage: "arrow.up.right.square")
                 }
-            }
-        }
-    }
-
-    private func cloneSection(_ location: ProjectFileLocation) -> some View {
-        Section {
-            if let progress = model.cloneProgress {
-                HStack {
-                    ProgressView(value: progress.fraction)
-                    Text(DownloadGuard.progressText(progress, estimate: model.cloneEstimate))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Button("Cancel", systemImage: "xmark.circle.fill") { cloneTask?.cancel() }
-                        .labelStyle(.iconOnly)
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .buttonStyle(.borderless)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Cloning")
-            } else {
-                Button {
-                    let projectID = location.project.id
-                    Task {
-                        await downloads.run(estimate: { await DownloadGuard.cloneEstimate(projectID: projectID) },
-                                            isCheap: true) { estimate in
-                            cloneTask = Task { await model.clone(estimate: estimate) }
-                        }
-                    }
-                } label: {
-                    Label("Clone to See History", systemImage: "arrow.down.circle")
-                }
-            }
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Clone downloads \(location.project.title) with Git, its latest commit only; then as much history as this file needs.")
-                if let error = model.errorMessage { Text(error).foregroundStyle(.red) }
             }
         }
     }
@@ -240,10 +195,6 @@ final class FileInfoModel {
     private(set) var location: ProjectFileLocation?
     private(set) var hasLoaded = false
     private(set) var sizeSummary: String?
-    private(set) var clone: CloneRecord?
-    private(set) var cloneProgress: FetchProgress?
-    /// Roughly how much the clone downloads.
-    private(set) var cloneEstimate: Int64?
     private(set) var history: [GitCommit] = []
     /// More of the clone's commits to look through.
     private(set) var hasMoreHere = false
@@ -277,32 +228,8 @@ final class FileInfoModel {
             sizeSummary = ByteCountFormatter.string(fromByteCount: Int64(knownSize), countStyle: .file)
                 + " · " + String(localized: "Not downloaded")
         }
-        if let location { clone = await CloneStore.shared.record(forProject: location.project.id) }
         hasLoaded = true
-        if clone != nil { await loadHistory() }
-    }
-
-    /// Clones the project, then shows the history.
-    func clone(estimate: Int64? = nil) async {
-        guard let project = location?.project else { return }
-        errorMessage = nil
-        cloneEstimate = estimate
-        cloneProgress = .start
-        let (updates, continuation) = AsyncStream.makeStream(of: FetchProgress.self, bufferingPolicy: .bufferingNewest(1))
-        let listener = Task {
-            for await update in updates where cloneProgress != nil { cloneProgress = update }
-        }
-        do {
-            try await CloneStore.shared.clone(project) { continuation.yield($0) }
-            continuation.finish()
-            clone = await CloneStore.shared.record(forProject: project.id)
-        } catch {
-            continuation.finish()
-            if !Task.isCancelled { errorMessage = error.localizedDescription }  // Cancel isn't an error
-        }
-        listener.cancel()
-        cloneProgress = nil
-        if clone != nil { await loadHistory() }
+        await loadHistory()
     }
 
     /// Looks further back through the commits already in the clone (no download).
@@ -323,7 +250,8 @@ final class FileInfoModel {
     }
 
     /// The file's commits in the clone, offline: nothing is fetched here (Fetch Older does that,
-    /// when asked; a fresh shallow clone only knows the file is there).
+    /// when asked; a fresh shallow clone only knows the file is there). A Web project's, from
+    /// GitHub.
     private func loadHistory() async {
         guard let location else { return }
         let projectID = location.project.id

@@ -592,10 +592,14 @@ actor CloneStore {
     }
 
     // MARK: History
+    // A project that isn't cloned (a Web project) has its history from GitHub's API instead:
+    // `GitHubHistory`.
 
     /// The commits that changed a file (its path in the repository), newest first.
     func history(projectID: String, path: String, limit: Int = 500) async throws -> GitFileHistory {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        guard let record = index.record(forProject: projectID) else {
+            return try await GitHubHistory.shared.log(projectID: projectID, path: path, limit: limit)
+        }
         let folder = index.folder(of: record)
         return try await serially(projectID) {
             try GitRepository(at: folder).history(of: path, limit: limit)
@@ -604,7 +608,9 @@ actor CloneStore {
 
     /// The checked-out branch or tag's commits, newest first.
     func log(projectID: String, limit: Int) async throws -> GitFileHistory {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        guard let record = index.record(forProject: projectID) else {
+            return try await GitHubHistory.shared.log(projectID: projectID, limit: limit)
+        }
         let folder = index.folder(of: record)
         return try await serially(projectID) {
             try GitRepository(at: folder).log(limit: limit)
@@ -634,7 +640,9 @@ actor CloneStore {
     /// (for `.sinceSplit`) and the commits in between. Throws `CloneError.notFetched` for a side
     /// it doesn't have, and `.historyTooShort` when where they split isn't downloaded.
     func compare(_ comparison: GitComparison, projectID: String) async throws -> ResolvedComparison {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        guard let record = index.record(forProject: projectID) else {
+            return try await GitHubHistory.shared.compare(comparison, projectID: projectID)
+        }
         let folder = index.folder(of: record)
         return try await serially(projectID) { () throws -> ResolvedComparison in
             let repository = try GitRepository(at: folder)
@@ -662,7 +670,9 @@ actor CloneStore {
 
     /// The files that differ from one commit to another.
     func changes(projectID: String, from before: String, to after: String) async throws -> [GitChange] {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        guard let record = index.record(forProject: projectID) else {
+            return try await GitHubHistory.shared.changes(projectID: projectID, from: before, to: after)
+        }
         let folder = index.folder(of: record)
         return try await serially(projectID) { try GitRepository(at: folder).changes(from: before, to: after) }
     }
@@ -670,7 +680,10 @@ actor CloneStore {
     /// - Parameter wholeFile: every line of the file around the changes, not just 3.
     func patch(projectID: String, from before: String, to after: String, path: String,
                wholeFile: Bool = false) async throws -> String {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        guard let record = index.record(forProject: projectID) else {
+            // GitHub's patches have 3 lines around each change, whatever `wholeFile` asks.
+            return try await GitHubHistory.shared.patch(projectID: projectID, from: before, to: after, path: path)
+        }
         let folder = index.folder(of: record)
         return try await serially(projectID) {
             try GitRepository(at: folder).patch(from: before, to: after, path: path, wholeFile: wholeFile)
@@ -743,20 +756,26 @@ actor CloneStore {
     }
 
     func commit(projectID: String, id: String) async throws -> GitCommit {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        guard let record = index.record(forProject: projectID) else {
+            return try await GitHubHistory.shared.commit(projectID: projectID, id: id)
+        }
         let folder = index.folder(of: record)
         return try await serially(projectID) { try GitRepository(at: folder).commit(id) }
     }
 
     func changes(projectID: String, commit: String) async throws -> [GitChange] {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        guard let record = index.record(forProject: projectID) else {
+            return try await GitHubHistory.shared.changes(projectID: projectID, commit: commit)
+        }
         let folder = index.folder(of: record)
         return try await serially(projectID) { try GitRepository(at: folder).changes(in: commit) }
     }
 
     /// - Parameter wholeFile: every line of the file around the changes, not just 3.
     func patch(projectID: String, commit: String, path: String, wholeFile: Bool = false) async throws -> String {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        guard let record = index.record(forProject: projectID) else {
+            return try await GitHubHistory.shared.patch(projectID: projectID, commit: commit, path: path)
+        }
         let folder = index.folder(of: record)
         return try await serially(projectID) {
             try GitRepository(at: folder).patch(in: commit, path: path, wholeFile: wholeFile)
