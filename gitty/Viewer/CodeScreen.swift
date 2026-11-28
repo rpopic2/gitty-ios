@@ -1311,7 +1311,7 @@ struct CodeScreen: View {
             // Like Safari's address field over its start page: Project shows until you type, then
             // the symbols found. Return opens an https:// address; Cancel or a swipe down goes back.
             SymbolSearchEditor(query: $browseQuery,
-                               placeholder: String(localized: "Search or Enter Address"),
+                               placeholder: String(localized: "Symbol · Branch · Commit · URL"),
                                onClose: { mode = .code }, onSubmit: submitBrowse, onCancel: { mode = .code })
         } else {
             BottomBarStack(

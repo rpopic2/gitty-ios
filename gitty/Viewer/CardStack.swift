@@ -95,7 +95,8 @@ final class StackSearch: ResultsPageSearch {
     }
 
     var symbolName: String { "magnifyingglass" }
-    var placeholder: String { String(localized: "Search Files and Symbols") }
+    /// What it finds (an address only opens from the bar, over Project).
+    var placeholder: String { String(localized: "Symbol · Branch · Commit") }
     /// `SomeFile.c:980`: the files it names, and the line their title opens at.
     var lineQuery: FileLineQuery? { FileLineQuery(query) }
 
