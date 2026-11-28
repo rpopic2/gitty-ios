@@ -214,21 +214,12 @@ struct ProjectFilesView: View {
             Section("Filter") {
                 filterRow
             }
-            if project.localFolder != nil {
-                // A folder on this device: read where it is (Refresh reads it again); a
-                // repository's branches check out in it.
-                let isRepository = clone.map { CloneIndex.shared.isRepository($0) } ?? false
-                Section(isRepository ? "Git" : "Folder") {
-                    if isRepository { branchRow(project: project) }
-                    refreshRow
-                    if isRepository { historyRow }
-                }
-            } else {
-                Section("Git") {
-                    branchRow(project: project)
-                    pullRow(project: project)
-                    historyRow
-                }
+            // The same rows for every project, each where it applies: Git's with a repository (a
+            // clone, your folder, or a Web project that can be cloned), Refresh alone without.
+            Section(hasGit(project) ? "Git" : "Folder") {
+                if hasGit(project) { branchRow(project: project) }
+                pullRow(project: project)
+                if hasGit(project) { historyRow }
             }
             // The files are at the Code level (by folder, every file folded); here, the albums.
             reviewSection(project: project)
@@ -237,18 +228,24 @@ struct ProjectFilesView: View {
         .listStyle(.insetGrouped)
         .contentMargins(.bottom, FileBarMetrics.expandedHeight, for: .scrollContent)
         .scrollDismissesKeyboard(.immediately)  // any swipe hides the keyboard
-        // Pull down: a cloned project fetches with Git (Pull then checks the new commits out);
-        // otherwise GitHub's file list is fetched again.
+        // Pull down: a repository on this device fetches with Git (Pull then checks the new
+        // commits out; your folder is read again too); a folder without Git is read again; a Web
+        // project's file list comes from GitHub again.
         .refreshable {
-            if clone?.isLocal == true {
-                await refreshLocalFolder()
-            } else if clone != nil {
+            if let clone, CloneIndex.shared.isRepository(clone) {
                 await fetchClone()
+            } else if clone != nil {
+                await refreshLocalFolder()
             } else {
                 await load(refresh: true)
             }
         }
         .scrollDisabled(!isActive)  // hidden: leaves status-bar taps to the mode on screen
+    }
+
+    /// Git's rows apply: a repository on this device, or a Web project (Clone makes it one).
+    private func hasGit(_ project: ProjectInfo) -> Bool {
+        clone.map { CloneIndex.shared.isRepository($0) } ?? (project.link != nil)
     }
 
     /// The project's name, its owner, and the space it takes on this device.
@@ -432,8 +429,9 @@ struct ProjectFilesView: View {
 
     // MARK: Git
 
-    /// Clone before it's cloned, then Pull (with how many new commits a pull down found); swipe
-    /// it for Delete Clone. While Git downloads, what's come down so far and Cancel.
+    /// Clone before it's cloned, then Pull (with how many new commits a pull down found), for a
+    /// clone and your Git folder alike; swipe a clone's for Delete Clone (your folder is yours).
+    /// A folder without Git: Refresh. While Git downloads, what's come down so far and Cancel.
     @ViewBuilder
     private func pullRow(project: ProjectInfo) -> some View {
         if let download {
@@ -453,16 +451,20 @@ struct ProjectFilesView: View {
                     .foregroundStyle(.secondary)
                     .buttonStyle(.borderless)  // only the button, not the whole row
             }
-        } else if let clone {
+        } else if let clone, CloneIndex.shared.isRepository(clone) {
             Button { pullTapped() } label: {
                 gitLabel("Pull", systemImage: "arrow.triangle.2.circlepath", detail: newCommitsText(clone.newCommits))
             }
-            .accessibilityHint("Downloads the branch’s latest commit and checks it out")
+            .accessibilityHint("Downloads the branch’s latest commits and moves it forward to them")
             .swipeActions {
-                Button(role: .destructive) { isConfirmingDeleteClone = true } label: {
-                    Label("Delete Clone", systemImage: "trash")
+                if !clone.isLocal {
+                    Button(role: .destructive) { isConfirmingDeleteClone = true } label: {
+                        Label("Delete Clone", systemImage: "trash")
+                    }
                 }
             }
+        } else if clone != nil {
+            refreshRow
         } else {
             Button { cloneTapped(project) } label: {
                 gitLabel("Clone", systemImage: "arrow.down.circle",
@@ -474,7 +476,7 @@ struct ProjectFilesView: View {
         }
     }
 
-    /// A local folder's Refresh: read again, the edits made to it since too.
+    /// A folder without Git: Refresh, read again, the edits made to it since too.
     private var refreshRow: some View {
         Button { Task { await refreshLocalFolder() } } label: {
             gitLabel("Refresh", systemImage: "arrow.clockwise", detail: nil)
@@ -799,8 +801,7 @@ struct ProjectFilesView: View {
                     announceSwitch(from: project, to: moved)
                 }
             } catch {
-                errorTitle = clone?.isLocal == true ? String(localized: "Couldn’t Switch Branch")
-                    : String(localized: "Couldn’t Clone")
+                errorTitle = String(localized: "Couldn’t Switch Branch")
                 cloneError = error
             }
         }
@@ -829,12 +830,12 @@ struct ProjectFilesView: View {
         let tree = try await CloneStore.shared.switchTo(ref, projectID: projectID,
                                                         rawPrefix: prefix, pulling: pulling, progress: progress)
         clone = await CloneStore.shared.record(forProject: projectID)
-        // A local folder's checkout: the branch it's on now (`origin/x` checks out as `x`).
-        let shownName = clone?.isLocal == true ? (clone?.ref.name).flatMap { $0.isEmpty ? nil : $0 } ?? name : name
+        // The branch checked out now (your folder's `origin/x` checks out as `x`; a tag, its name).
+        let shownName = (clone?.ref.name).flatMap { $0.isEmpty ? nil : $0 } ?? name
         let (shown, shownTree) = try await ProjectStore.shared.setRef(shownName, for: projectID, tree: tree)
         show(shown, shownTree)
         announceSwitch(from: project, to: shown)
-        if clone?.isLocal != true { Task { await checkComparisons() } }
+        Task { await checkComparisons() }
     }
 
     /// The diff albums that compare with the checkout (since they split): those whose split
