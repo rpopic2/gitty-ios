@@ -452,7 +452,7 @@ struct CodeScreen: View {
                 ContentUnavailableView(
                     "No Symbols for This File Type",
                     systemImage: "doc.questionmark",
-                    description: Text("Symbols are available for C, C#, Swift, Rust, Python, Zig, JavaScript, HTML, CSS and Protocol Buffers files for now.")
+                    description: Text("Symbols are available for C, C#, Swift, Rust, Python, Zig, JavaScript, TypeScript, HTML, CSS and Protocol Buffers files for now.")
                 )
             }
         }
