@@ -201,11 +201,12 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     /// The list, for the results so far and their query.
     @ViewBuilder let list: (_ symbols: [CodeSymbol], _ query: String, _ bar: ResultsBar) -> Results
 
-    /// The branch whose name is exactly what's typed (`nil`: none). A row on top of the results
-    /// compares the checkout with it, as Return does.
-    var branchNamed: (@MainActor (String) -> String?)? = nil
-    /// That row tapped, or Return on a branch's name: its comparison.
-    var onCompareBranch: (@MainActor (String) -> Void)? = nil
+    /// What's typed is exactly a branch's name or a commit's hash (`nil`: neither). A row on top
+    /// of the results opens it, as Return does.
+    var exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil
+    /// That row tapped, or Return on it.
+    var onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil
+    @State private var match: ExactMatch?
 
     @State private var isEditing: Bool
     /// Scrolling down hides the capsule; scrolling up shows it.
@@ -215,16 +216,16 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     @Environment(\.dismiss) private var dismiss
 
     init(search: Search, stackDepth: Int, stackActions: StackActions?,
-         branchNamed: (@MainActor (String) -> String?)? = nil,
-         onCompareBranch: (@MainActor (String) -> Void)? = nil,
+         exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil,
+         onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil,
          shownCount: @escaping @MainActor ([CodeSymbol]) -> Int,
          @ViewBuilder list: @escaping (_ symbols: [CodeSymbol], _ query: String,
                                        _ bar: ResultsBar) -> Results) {
         self.search = search
         self.stackDepth = stackDepth
         self.stackActions = stackActions
-        self.branchNamed = branchNamed
-        self.onCompareBranch = onCompareBranch
+        self.exactMatch = exactMatch
+        self.onOpenMatch = onOpenMatch
         self.shownCount = shownCount
         self.list = list
         _isEditing = State(initialValue: search.startsEditing)
@@ -260,7 +261,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                                        placeholder: search.placeholder,
                                        onClose: { isEditing = false },
                                        onSubmit: {
-                                           if let branch, let onCompareBranch { onCompareBranch(branch) } else { isEditing = false }
+                                           if let match, let onOpenMatch { onOpenMatch(match) } else { isEditing = false }
                                        },
                                        // A search begun in the bar goes on being typed here.
                                        selectsAll: !search.startsEditing)
@@ -273,6 +274,15 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         .onChange(of: isEditing) {
             if !isEditing, isQueryEmpty { dismiss() }
         }
+        // Looked up a moment after typing stops (a Web project's commit asks GitHub).
+        .task(id: trimmedQuery) {
+            match = nil
+            guard let exactMatch, !trimmedQuery.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let found = await exactMatch(trimmedQuery)
+            if !Task.isCancelled { match = found }
+        }
     }
 
     /// Its capsule's own action: change the search.
@@ -281,29 +291,23 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                  action: { isEditing = true })]
     }
 
-    private var isQueryEmpty: Bool {
-        search.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var trimmedQuery: String {
+        search.query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// What's typed is a branch's whole name (one the clone hasn't downloaded too: its
-    /// comparison offers the download).
-    private var branch: String? {
-        guard onCompareBranch != nil, !isQueryEmpty else { return nil }
-        return branchNamed?(search.query.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
+    private var isQueryEmpty: Bool { trimmedQuery.isEmpty }
 
     @ViewBuilder
     private var content: some View {
         if isQueryEmpty {
             Color(uiColor: .systemGroupedBackground)  // waiting for the first letters
         } else {
-            let branch = branch
             VStack(spacing: 0) {
-                if let branch, let onCompareBranch {
-                    BranchResultRow(name: branch) { onCompareBranch(branch) }
+                if let match, let onOpenMatch {
+                    ExactMatchRow(match: match) { onOpenMatch(match) }
                 }
-                // A branch found: no No Results under it.
-                SearchResultsContent(search: search, showsNoResults: branch == nil) { symbols, query in
+                // A branch or commit found: no No Results under it.
+                SearchResultsContent(search: search, showsNoResults: match == nil) { symbols, query in
                     list(symbols, query, ResultsBar(isHidden: { isBarHidden }, setHidden: { isBarHidden = $0 }))
                 }
             }
@@ -390,23 +394,29 @@ final class KeyboardDockController<Content: View>: UIViewController {
     }
 }
 
-/// A branch named exactly as typed, on top of a search's results: tap it (or press Return) to
-/// compare the checkout with it.
-private struct BranchResultRow: View {
-    let name: String
-    let onCompare: @MainActor () -> Void
+/// What's typed, found exactly: a branch (compared with the checkout) or a commit (its files).
+enum ExactMatch: Equatable {
+    case branch(String)
+    case commit(GitCommit)
+}
+
+/// A branch or commit found exactly as typed, on top of a search's results: tap it (or press
+/// Return) to open it.
+private struct ExactMatchRow: View {
+    let match: ExactMatch
+    let onOpen: @MainActor () -> Void
 
     var body: some View {
-        Button(action: onCompare) {
+        Button(action: onOpen) {
             HStack(spacing: 12) {
-                Image(systemName: "arrow.left.arrow.right")
+                Image(systemName: symbolImage)
                     .foregroundStyle(.tint)
                     .frame(width: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Compare with Branch")
+                    Text(title)
                         .foregroundStyle(.primary)
-                    Text(verbatim: name)
+                    Text(verbatim: detail)
                         .font(.footnote.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -427,7 +437,34 @@ private struct BranchResultRow: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .accessibilityHint(Text("Compares the checked out code with this branch"))
+        .accessibilityHint(match.isBranch ? Text("Compares the checked out code with this branch")
+                                          : Text("Shows the files this commit changed"))
+    }
+
+    private var symbolImage: String {
+        match.isBranch ? "arrow.left.arrow.right" : "smallcircle.filled.circle"
+    }
+
+    private var title: String {
+        switch match {
+        case .branch: String(localized: "Compare with Branch")
+        case .commit(let commit): commit.summary.isEmpty ? String(localized: "Show Commit") : commit.summary
+        }
+    }
+
+    /// The branch's name; the commit's hash, author and when.
+    private var detail: String {
+        switch match {
+        case .branch(let name): name
+        case .commit(let commit):
+            commit.shortID + " · " + commit.author + " · " + commit.date.formatted(.relative(presentation: .named))
+        }
+    }
+}
+
+private extension ExactMatch {
+    var isBranch: Bool {
+        if case .branch = self { true } else { false }
     }
 }
 

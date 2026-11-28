@@ -646,11 +646,13 @@ nonisolated final class GitRepository {
     }
 
     /// One commit, by its hash.
+    /// A commit by its hash, or the start of one (at least 4 digits, as `git show` takes).
     func commit(_ id: String) throws -> GitCommit {
         var oid = git_oid()
-        try Git.check(git_oid_fromstr(&oid, id))
+        let length = id.utf8.count
+        try Git.check(git_oid_fromstrn(&oid, id, length))
         var commit: OpaquePointer?
-        try Git.check(git_commit_lookup(&commit, pointer, &oid))
+        try Git.check(git_commit_lookup_prefix(&commit, pointer, &oid, length))
         defer { git_commit_free(commit) }
         return Self.commit(commit)
     }

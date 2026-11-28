@@ -618,8 +618,8 @@ struct CodeScreen: View {
         let scope = model.collapseScope
         return StackResultsView(search: search, stackDepth: stackNumber(of: route),
                                 stackActions: stackActions,
-                                branchNamed: { branchNamed($0) },
-                                onCompareBranch: { compareBranch(named: $0) },
+                                exactMatch: { await exactMatch($0) },
+                                onOpenMatch: { open($0) },
                                 shownCount: { results in
                                     results.filter { !search.collapsed.isHidden($0, openFile: openFile, scope: scope) }.count
                                 }) { symbols, query, bar in
@@ -791,23 +791,29 @@ struct CodeScreen: View {
         .presentationDragIndicator(.visible)
     }
 
-    /// Return on a branch's whole name (pasted, like a pull request's): what it changed since it
-    /// split off the checkout, as Compare does. `false` for anything else (or a project that
-    /// isn't cloned: comparing needs the clone).
-    /// The cloned project's branch named exactly `name` (any the remote has, downloaded or not).
-    private func branchNamed(_ name: String) -> String? {
-        guard let projectID = model.symbolsProjectID,
-              let refs = CloneIndex.shared.record(forProject: projectID)?.remoteRefs,
-              refs.branches.contains(name)
+    /// What's typed (pasted, like a pull request's branch or a commit from a log) is exactly:
+    /// a cloned project's branch (any the remote has, downloaded or not), or a commit's hash (or
+    /// the start of one) that the clone has, or GitHub for a Web project.
+    private func exactMatch(_ text: String) async -> ExactMatch? {
+        guard let projectID = model.symbolsProjectID else { return nil }
+        if CloneIndex.shared.record(forProject: projectID)?.remoteRefs?.branches.contains(text) == true {
+            return .branch(text)
+        }
+        guard let hash = GitSide.commitHash(in: text),
+              let commit = try? await CloneStore.shared.commit(projectID: projectID, id: hash)
         else { return nil }
-        return name
+        return .commit(commit)
     }
 
-    /// A results page's branch row, or Return on a branch's name: the checkout compared with it.
-    private func compareBranch(named name: String) {
+    /// A results page's branch or commit row, or Return on it: the checkout compared with the
+    /// branch, or the commit's files.
+    private func open(_ match: ExactMatch) {
         guard let projectID = model.symbolsProjectID else { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        branchComparison = BranchComparison(projectID: projectID, branch: name)
+        switch match {
+        case .branch(let name): branchComparison = BranchComparison(projectID: projectID, branch: name)
+        case .commit(let commit): blameCommit = BlameCommit(projectID: projectID, commit: commit)
+        }
     }
 
     /// A commit tapped in the blame: looked up in the clone, then shown.
