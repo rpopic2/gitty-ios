@@ -99,7 +99,7 @@ struct BrowserView: View {
                                isEditingAddress: $isEditingAddress, rejectedAddress: rejectedAddress,
                                onOpen: open, onPasteAndGo: pasteAndGo, onOpenAlbum: { showAlbum($0) },
                                onShowProject: showWholeProject,
-                               onCloseFile: { currentURLString = "" })
+                               onCloseFile: closeFile)
                         .id(url)  // a new URL gets a fresh screen and model
                 } else {
                     StartScreen(projectID: openProjectID, isEditingAddress: $isEditingAddress,
@@ -235,6 +235,24 @@ struct BrowserView: View {
                 }
             } else {
                 refusedURL = url
+            }
+        }
+    }
+
+    /// Forgets a file that couldn't be read (so its project doesn't open at it again) and its
+    /// saved copy (never a clone's file), and opens the project's file it opens at now, at the
+    /// Code level; with none, its files.
+    private func closeFile() {
+        guard let url = currentURL else { return }
+        Task {
+            await OpenHistory.shared.remove(url)
+            await DocumentStore.shared.delete(url)
+            let start = await ProjectStartFile.find(projectID: openProjectID, current: nil)
+            guard currentURL == url else { return }  // something else opened meanwhile
+            if let start, start != url {
+                show(start, at: .code)
+            } else {
+                currentURLString = ""
             }
         }
     }

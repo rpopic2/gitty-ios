@@ -20,7 +20,7 @@ struct CodeScreen: View {
     let onOpenAlbum: @MainActor (UUID) -> Void
     /// The Project tab's project row: the whole project (out of an album).
     let onShowProject: @MainActor () -> Void
-    /// A file that couldn't be read, closed: back to its project's files.
+    /// A file that couldn't be read, closed (see `BrowserView.closeFile`).
     let onCloseFile: @MainActor () -> Void
     @Binding var mode: ViewMode
     /// The project chosen in the sidebar ("" for Files), shown in Project mode.
@@ -392,7 +392,7 @@ struct CodeScreen: View {
             } actions: {
                 Button("Try Again") { Task { await model.retry() } }
                     .buttonStyle(.borderedProminent)
-                Button("Close File", action: closeFile)
+                Button("Close File", action: onCloseFile)
             }
         }
     }
@@ -1486,16 +1486,6 @@ struct CodeScreen: View {
         return address
     }
 
-    /// Forgets a file that couldn't be read (so its project doesn't open at it again) and its
-    /// saved copy, and goes back to its project's files.
-    private func closeFile() {
-        let url = model.url
-        Task {
-            await OpenHistory.shared.remove(url)
-            await DocumentStore.shared.delete(url)
-        }
-        onCloseFile()
-    }
 
     /// Search in the text menu: what to search for, for any selection.
     private func symbolSearchTerm(forSelection selection: String) -> String? {
