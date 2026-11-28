@@ -42,7 +42,7 @@ struct AlbumsOverview: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 14) {
                     Button(action: onShowProject) {
-                        AlbumTile(icon: "shippingbox", title: projectTitle, detail: projectDetail,
+                        AlbumTile(icon: ProjectInfo.symbolImage(forID: projectID), title: projectTitle, detail: projectDetail,
                                   detailIcon: nil, isCurrent: currentAlbumID == nil)
                     }
                     .buttonStyle(.plain)

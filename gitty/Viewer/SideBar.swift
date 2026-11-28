@@ -689,7 +689,7 @@ private struct SideBarProjectRow: View {
                 }
             }
         } icon: {
-            Image(systemName: "shippingbox")
+            Image(systemName: project.symbolImage)
                 .foregroundStyle(.tint)
         }
     }

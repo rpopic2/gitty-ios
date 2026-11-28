@@ -251,7 +251,7 @@ struct ProjectFilesView: View {
     /// The project's name, its owner, and the space it takes on this device.
     private func header(project: ProjectInfo, tree: ProjectTree) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: project.localFolder != nil ? "folder" : "shippingbox")
+            Image(systemName: project.symbolImage)
                 .font(.title2)
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)

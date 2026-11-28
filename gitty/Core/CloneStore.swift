@@ -34,6 +34,17 @@ nonisolated struct CloneRecord: Codable, Equatable, Sendable {
     var isLocal: Bool { localFolder != nil }
 }
 
+extension ProjectInfo {
+    /// Its icon: a folder on this device, a clone (on this device too), or a Web project, read
+    /// file by file from GitHub.
+    static func symbolImage(forID id: String) -> String {
+        if id.hasPrefix("local/") { return "folder" }
+        return CloneIndex.shared.record(forProject: id) != nil ? "shippingbox" : "globe"
+    }
+
+    var symbolImage: String { Self.symbolImage(forID: id) }
+}
+
 /// Which projects are cloned, and their files: read by `DocumentStore` (from any thread) so a
 /// cloned project's files come from the clone.
 nonisolated final class CloneIndex: @unchecked Sendable {
