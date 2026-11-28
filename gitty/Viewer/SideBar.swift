@@ -452,9 +452,14 @@ struct SideBarView: View {
                     projects.move(fromOffsets: from, toOffset: to)
                     saveOrder()
                 }
-                Button {
-                    newProjectAddress = ""
-                    isAddingProject = true
+                // A GitHub link, or a folder on this device (in Files, or in Finder on a Mac): read
+                // where it is.
+                Menu {
+                    Button("Paste Link", systemImage: "link") {
+                        newProjectAddress = ""
+                        isAddingProject = true
+                    }
+                    Button("Add Local Folder", systemImage: "folder.badge.plus") { isPickingFolder = true }
                 } label: {
                     Label {
                         // As tall as a project's row (name, then owner · branch), centered.
@@ -469,10 +474,6 @@ struct SideBarView: View {
                     } icon: {
                         Image(systemName: "plus")
                     }
-                }
-                // A folder on this device (in Files, or in Finder on a Mac): read where it is.
-                Button { isPickingFolder = true } label: {
-                    Label("Add Local Folder", systemImage: "folder.badge.plus")
                 }
             } header: {
                 Text("Projects")

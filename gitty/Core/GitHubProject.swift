@@ -319,18 +319,18 @@ actor ProjectStore {
 
     // MARK: Projects
 
-    /// In the sidebar's order: each new one first, then as they were dragged.
+    /// In the sidebar's order: as they were dragged, each new one last.
     func projects() -> [ProjectInfo] {
         loadIndex()
     }
 
     /// Puts the projects in this order (the sidebar's, after a drag). Any not in `ids` (added
-    /// meanwhile) stay first.
+    /// meanwhile) stay last.
     func setOrder(_ ids: [String]) {
         let index = loadIndex()
         let byID = Dictionary(index.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let listed = Set(ids)
-        saveIndex(index.filter { !listed.contains($0.id) } + ids.compactMap { byID[$0] })
+        saveIndex(ids.compactMap { byID[$0] } + index.filter { !listed.contains($0.id) })
     }
 
     func project(id: String) -> ProjectInfo? {
@@ -343,16 +343,16 @@ actor ProjectStore {
         var index = loadIndex()
         if let existing = index.first(where: { $0.id == link.id }) { return existing }
         let project = ProjectInfo(link: link, ref: nil, folder: nil, addedAt: .now)
-        index.insert(project, at: 0)
+        index.append(project)
         saveIndex(index)
         return project
     }
 
-    /// Adds a folder on this device (just picked) as a project, first in the list.
+    /// Adds a folder on this device (just picked) as a project, last in the list.
     func add(local folder: LocalFolder) -> ProjectInfo {
         var index = loadIndex()
         let project = ProjectInfo(source: .local(folder), ref: nil, folder: "", addedAt: .now)
-        index.insert(project, at: 0)
+        index.append(project)
         saveIndex(index)
         return project
     }
