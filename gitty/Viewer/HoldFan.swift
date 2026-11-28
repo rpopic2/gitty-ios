@@ -15,7 +15,8 @@ struct FanItem: Identifiable {
 /// A capsule (`base`) whose chips fan out upwards, like a menu in iOS: hold it (or slide up) and
 /// they come out over a blur (`isOpen`, which the screen shows), the nearest first; slide to one
 /// (it's highlighted) and let go to choose it. Let go back on the capsule and they stay out, as a
-/// menu does; anywhere else, they fold. A tap brings them out too, or folds them. The set-aside
+/// menu does; anywhere else, they fold. A tap brings them out too, or folds them. A flick up
+/// (without holding) chooses the top one straight away, like the home bar's flick. The set-aside
 /// stacks' chip and every stack page's capsule (`StackCaption`) work this way.
 struct HoldFan<Base: View>: View {
     /// Nearest the capsule first.
@@ -46,6 +47,9 @@ struct HoldFan<Base: View>: View {
         /// Held long enough to fan them out: not a tap.
         var isHeld = false
     }
+
+    /// How fast up a flick goes, in points a second.
+    private static var flickSpeed: CGFloat { 800 }
 
     /// From one chip to the next.
     private static var step: CGFloat { FanChip.height + 8 }
@@ -102,7 +106,7 @@ struct HoldFan<Base: View>: View {
     /// One touch does it all. Held (or slid up): out they come. Moving: the chip under the finger
     /// is highlighted, and they lean a little its way. Let go on one, it's chosen; back on the
     /// capsule, they stay out; anywhere else, they fold. A tap brings them out, or, while they're
-    /// out, folds them.
+    /// out, folds them. Flicked up, without holding: the top one.
     private var press: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
@@ -132,7 +136,10 @@ struct HoldFan<Base: View>: View {
                     withAnimation(.spring(duration: 0.3)) { lean = .zero }
                 }
                 let isTap = !ended.hasMoved && !ended.isHeld
-                if let found = item(at: value.location) {
+                let isFlick = !ended.wasOpen && !ended.isHeld && value.velocity.height < -Self.flickSpeed
+                if isFlick, let top = items.last {
+                    choose(top)
+                } else if let found = item(at: value.location) {
                     choose(found)
                 } else if ended.wasOpen || !baseFrame.insetBy(dx: -8, dy: -8).contains(value.location) {
                     isOpen = false  // let go off them, or a tap on the capsule while they're out
