@@ -216,7 +216,7 @@ struct ProjectFilesView: View {
             }
             // The same rows for every project, each where it applies: Git's with a repository (a
             // clone, your folder, or a Web project that can be cloned), Refresh alone without.
-            Section(hasGit(project) ? "Git" : "Folder") {
+            Section(hasGit(project) || project.link != nil ? "Git" : "Folder") {
                 if hasGit(project) { branchRow(project: project) }
                 pullRow(project: project)
                 if hasGit(project) { historyRow }
@@ -243,9 +243,10 @@ struct ProjectFilesView: View {
         .scrollDisabled(!isActive)  // hidden: leaves status-bar taps to the mode on screen
     }
 
-    /// Git's rows apply: a repository on this device, or a Web project (Clone makes it one).
+    /// Git's rows apply: a repository on this device, or a Web project (Clone makes it one). A
+    /// repository that's only read from a clone (Codeberg's) has just Clone until it's cloned.
     private func hasGit(_ project: ProjectInfo) -> Bool {
-        clone.map { CloneIndex.shared.isRepository($0) } ?? (project.link != nil)
+        clone.map { CloneIndex.shared.isRepository($0) } ?? (project.webLink != nil)
     }
 
     /// The project's name, its owner, and the space it takes on this device.

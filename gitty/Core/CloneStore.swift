@@ -284,15 +284,15 @@ actor CloneStore {
         index.record(forProject: projectID)
     }
 
-    /// Clones the project at its branch or tag, the latest commit only, then reads its files
-    /// from the clone: the files downloaded one by one are deleted.
+    /// Clones the project at its branch or tag (with none yet, the default branch), the latest
+    /// commit only, then reads its files from the clone: the files downloaded one by one are
+    /// deleted.
     /// - Parameter progress: how far the download has got.
     func clone(_ project: ProjectInfo, progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
-        guard let refName = project.ref, let link = project.link else { throw CloneError.notABranchOrTag("") }
-        guard let remote = URL(string: "https://github.com/\(link.owner)/\(link.repo).git"),
-              let rawPrefix = project.rawURL(for: "")?.absoluteString
-        else { throw CloneError.notABranchOrTag(refName) }
-        let token = await GitHubAuth.shared.token()
+        guard let link = project.link, let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo) else {
+            throw CloneError.notABranchOrTag(project.ref ?? "")
+        }
+        let token = await GitHubAuth.shared.token()  // sent to GitHub only (`GitRepository.fetch`)
         let folderName = CloneIndex.folderName(for: project.id)
         let folder = index.directory.appending(path: folderName, directoryHint: .isDirectory)
         let depth = Self.initialDepth
@@ -304,6 +304,7 @@ actor CloneStore {
             do {
                 let repository = try GitRepository.create(at: folder, remote: remote)
                 let refs = try repository.remoteRefs(token: token)
+                guard let refName = project.ref ?? refs.defaultBranch else { throw CloneError.notABranchOrTag("") }
                 let ref: GitRef
                 if refs.branches.contains(refName) {
                     ref = .branch(refName)
@@ -321,6 +322,9 @@ actor CloneStore {
                 throw error
             }
         }
+        var cloned = project
+        cloned.ref = ref.name
+        guard let rawPrefix = cloned.rawURL(for: "")?.absoluteString else { throw CloneError.notABranchOrTag(ref.name) }
         await documents.deleteDownloads(under: rawPrefix)
         index.save(CloneRecord(projectID: project.id, ref: ref, commit: commit, depth: Self.initialDepth,
                                rawPrefix: rawPrefix, checkedOutAt: .now, folderName: folderName,

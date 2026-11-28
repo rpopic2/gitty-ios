@@ -85,13 +85,13 @@ struct BrowserView: View {
             .onChange(of: isEditingAddress) { _, isEditing in
                 if !isEditing { rejectedAddress = nil }
             }
-            .alert("gitty Opens GitHub Repositories", isPresented: Binding(get: { refusedURL != nil },
+            .alert("gitty Opens Repositories", isPresented: Binding(get: { refusedURL != nil },
                                                                          set: { if !$0 { refusedURL = nil } }),
                    presenting: refusedURL) { url in
                 Button("Open in Browser") { openURL(url) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("This link isn’t a GitHub repository or one of its files. Folders on this device are added from the sidebar.")
+                Text("This link isn’t a repository on GitHub or Codeberg, or one of its files. Folders on this device are added from the sidebar.")
             }
     }
 

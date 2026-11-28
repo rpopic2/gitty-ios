@@ -61,7 +61,7 @@ private struct NoProjectView: View {
         ContentUnavailableView(
             "Start with a Repository",
             systemImage: "folder.badge.plus",
-            description: Text("Paste a link to a GitHub repository into the bar below to open it as a project, like https://github.com/apple/swift. Folders on this device are added from the sidebar.")
+            description: Text("Paste a link to a repository on GitHub or Codeberg into the bar below to open it as a project, like https://github.com/apple/swift. Folders on this device are added from the sidebar.")
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground))

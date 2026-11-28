@@ -86,11 +86,11 @@ struct FileInfoView: View {
                     Label("Open Whole File", systemImage: "doc.text")
                 }
             }
-            if let webURL = model.location?.webURL {
+            if let webURL = model.location?.webURL, let forge = model.location?.project.link?.forge {
                 Button {
                     openURL(webURL)
                 } label: {
-                    Label("Open on GitHub", systemImage: "arrow.up.right.square")
+                    Label("Open on \(forge.name)", systemImage: "arrow.up.right.square")
                 }
             }
         }

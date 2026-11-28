@@ -201,7 +201,7 @@ nonisolated final class GitRepository {
     }
 
     /// Whether a remote is on github.com: gitty's GitHub sign-in goes to it, and to no other
-    /// host (your folder's `origin` may be anywhere).
+    /// host (your folder's `origin` may be anywhere, a clone on Codeberg too).
     private static func isGitHub(_ remote: OpaquePointer?) -> Bool {
         guard let raw = git_remote_url(remote), let url = URL(string: String(cString: raw)),
               let host = url.host()?.lowercased()
@@ -245,8 +245,14 @@ nonisolated final class GitRepository {
                     tags.append(String(name.dropFirst("refs/tags/".count)))
                 }
             }
+            // The remote's `HEAD`: its default branch.
+            var head = git_buf()
+            defer { git_buf_dispose(&head) }
+            let defaultBranch = git_remote_default_branch(&head, remote) == 0
+                ? head.ptr.map { String(String(cString: $0).dropFirst("refs/heads/".count)) } : nil
             let order: (String, String) -> Bool = { $0.localizedStandardCompare($1) == .orderedAscending }
-            return ProjectRefs(branches: branches.sorted(by: order), tags: tags.sorted(by: order))
+            return ProjectRefs(branches: branches.sorted(by: order), tags: tags.sorted(by: order),
+                               defaultBranch: defaultBranch)
         }
     }
 

@@ -165,7 +165,7 @@ actor GitHubHistory {
 
     /// Its repository, and the branch or tag it's on (`HEAD`, the default branch, until known).
     private func repository(_ projectID: String) async throws -> (RepoLink, String) {
-        guard let project = await ProjectStore.shared.project(id: projectID), let link = project.link else {
+        guard let project = await ProjectStore.shared.project(id: projectID), let link = project.webLink else {
             throw CloneError.notCloned
         }
         return (link, project.ref ?? "HEAD")

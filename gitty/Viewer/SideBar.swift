@@ -452,7 +452,7 @@ struct SideBarView: View {
                     projects.move(fromOffsets: from, toOffset: to)
                     saveOrder()
                 }
-                // A GitHub link, or a folder on this device (in Files, or in Finder on a Mac): read
+                // A repository's link (GitHub, Codeberg), or a folder on this device (in Files, or in Finder on a Mac): read
                 // where it is.
                 Menu {
                     Button("Paste Link", systemImage: "link") {
@@ -479,7 +479,7 @@ struct SideBarView: View {
                 Text("Projects")
             } footer: {
                 if projects.isEmpty {
-                    Text("A project is a GitHub repository, a folder of one, or a folder on this device.")
+                    Text("A project is a repository on GitHub or Codeberg, a folder of one on GitHub, or a folder on this device.")
                 }
             }
             // Options: denser rows than the lists above.
@@ -549,7 +549,7 @@ struct SideBarView: View {
             Button("Add") { addProject() }
                 .disabled(RepoLink.typed(newProjectAddress) == nil)
         } message: {
-            Text("Enter a GitHub repository, like apple/swift, or a link to one (or to a folder of one).")
+            Text("Enter a GitHub repository, like apple/swift, or a link to one (or to a folder of one), or to a repository on Codeberg.")
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { settingsButton }
         .background(Color(uiColor: .systemGroupedBackground))
