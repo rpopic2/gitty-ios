@@ -41,7 +41,7 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
             let hasHost = lowered.hasPrefix("github.com/") || lowered.hasPrefix("www.github.com/")
             address = "https://" + (hasHost ? "" : "github.com/") + address
         }
-        return URL(string: address).flatMap(RepoLink.init)
+        return URL(string: address).flatMap { RepoLink($0) }
     }
 
     /// The repository a raw file link (`raw.githubusercontent.com/owner/repo/<ref>/<path>`, what
