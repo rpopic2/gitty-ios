@@ -30,6 +30,8 @@ struct HoldFan<Base: View>: View {
     /// The capsule's frame on screen: the finger's place is measured from it, so the chips
     /// coming out never move it.
     @State private var baseFrame: CGRect = .zero
+    /// Each chip's width (they're centered over the capsule): a finger beside one isn't on it.
+    @State private var chipWidths: [String: CGFloat] = [:]
     /// While the finger is down with them out, they all lean a little its way, as a menu's
     /// preview does.
     @State private var lean: CGSize = .zero
@@ -91,6 +93,7 @@ struct HoldFan<Base: View>: View {
         return FanChip(title: item.title, symbolImage: item.symbolImage, count: item.count,
                        isDestructive: item.isDestructive, isHighlighted: item.id == highlighted)
             .frame(maxWidth: 260)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths[item.id] = $0 }
             .offset(y: y)
             .opacity(isOpen ? 1 : 0)
     }
@@ -140,13 +143,17 @@ struct HoldFan<Base: View>: View {
     }
 
     /// The chip fanned out at a point on screen. Each one's band starts a little under it: the
-    /// capsule keeps its whole height (a finger on its top half isn't on the chip above).
+    /// capsule keeps its whole height (a finger on its top half isn't on the chip above). Across,
+    /// the chip's own width, and a little more each side.
     private func item(at point: CGPoint) -> FanItem? {
         guard isOpen else { return nil }
         let aboveBase = baseFrame.maxY - point.y - baseFrame.height - 4
         guard aboveBase >= 0 else { return nil }
         let place = Int((aboveBase / Self.step).rounded(.down))
-        return items.indices.contains(place) ? items[place] : nil
+        guard items.indices.contains(place) else { return nil }
+        let item = items[place]
+        let halfWidth = (chipWidths[item.id] ?? 260) / 2 + 12
+        return abs(point.x - baseFrame.midX) <= halfWidth ? item : nil
     }
 
     private func choose(_ item: FanItem) {
