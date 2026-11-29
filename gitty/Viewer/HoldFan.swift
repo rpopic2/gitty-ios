@@ -80,8 +80,8 @@ struct HoldFan<Base: View>: View {
             .offset(lean)
             .animation(.smooth(duration: 0.25), value: isOpen)
             .sensoryFeedback(.selection, trigger: highlighted) { _, new in new != nil }
-            // Coming out, as a menu does under a hold. Rigid: sharper than the heaviest soft one.
-            .sensoryFeedback(.impact(flexibility: .rigid, intensity: 1), trigger: isOpen) { old, new in new && !old }
+            // Coming out, as a menu does under a hold: a heavy impact (one below a rigid one).
+            .sensoryFeedback(.impact(weight: .heavy, intensity: 1), trigger: isOpen) { old, new in new && !old }
             .onChange(of: items.isEmpty) { _, empty in if empty { isOpen = false } }
             .accessibilityActions {
                 ForEach(items) { item in
