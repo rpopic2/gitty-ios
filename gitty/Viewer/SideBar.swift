@@ -69,12 +69,16 @@ final class SideBarState {
         view.transform = CGAffineTransform(translationX: away * (1 - shown), y: 0)
     }
 
-    /// Ends a drag: open or close, whichever the finger was heading for. Past halfway, or past
-    /// `settleDistance`, whichever is nearer: as wide as the screen, halfway in landscape was
-    /// further than a swipe from the edge goes.
-    /// - Parameter velocity: points per second, positive toward opening (leftward).
-    func settle(velocity: CGFloat) {
-        let opens = velocity > 400 || (velocity > -400 && reveal > min(width / 2, Self.settleDistance))
+    /// Ends a drag: open or close, whichever the finger was heading for. Moved past halfway, or
+    /// past `settleDistance`, whichever is nearer, it goes the way it was dragged: as wide as the
+    /// screen, halfway in landscape was further than a swipe from the edge goes.
+    /// - Parameters:
+    ///   - velocity: points per second, positive toward opening (leftward).
+    ///   - fromOpen: the drag closes it (it began open).
+    func settle(velocity: CGFloat, fromOpen: Bool) {
+        let distance = min(width / 2, Self.settleDistance)
+        let moved = fromOpen ? width - reveal : reveal
+        let opens = velocity > 400 || (velocity > -400 && (fromOpen ? moved < distance : moved > distance))
         opens ? open() : close()
     }
 
@@ -315,7 +319,7 @@ private struct ScreenEdgePan: UIViewRepresentable {
             case .changed:
                 state.track(-recognizer.translation(in: view).x)
             case .ended:
-                state.settle(velocity: -recognizer.velocity(in: view).x)
+                state.settle(velocity: -recognizer.velocity(in: view).x, fromOpen: false)
             case .cancelled, .failed:
                 state.close()
             default:
@@ -334,7 +338,7 @@ private struct ScreenEdgePan: UIViewRepresentable {
             case .changed:
                 state.track(-recognizer.translation(in: view).x)
             case .ended:
-                state.settle(velocity: -recognizer.velocity(in: view).x)
+                state.settle(velocity: -recognizer.velocity(in: view).x, fromOpen: false)
             case .cancelled, .failed:
                 state.close()
             default:
@@ -348,7 +352,7 @@ private struct ScreenEdgePan: UIViewRepresentable {
             case .changed:
                 state.track(state.width - max(recognizer.translation(in: view).x, 0))
             case .ended:
-                state.settle(velocity: -recognizer.velocity(in: view).x)
+                state.settle(velocity: -recognizer.velocity(in: view).x, fromOpen: true)
             case .cancelled, .failed:
                 state.open()
             default:
