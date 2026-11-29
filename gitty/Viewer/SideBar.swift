@@ -283,7 +283,12 @@ private struct ScreenEdgePan: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var state: SideBarState?
-        let openRecognizer = UIScreenEdgePanGestureRecognizer()
+        /// A drag in from the right edge: a plain pan that only takes touches starting there, as
+        /// the line-number peek's does from the left (UIKit's screen-edge recognizer never
+        /// started in landscape).
+        let openRecognizer = UIPanGestureRecognizer()
+        /// How near the window's right edge the drag has to start.
+        private static let edgeWidth: CGFloat = 28
         let closeRecognizer = UIPanGestureRecognizer()
         /// On a Mac (or an iPad with a trackpad), where there's no screen edge to swipe from:
         /// a two-finger swipe to the left, with the pointer near the window's right side.
@@ -291,7 +296,6 @@ private struct ScreenEdgePan: UIViewRepresentable {
 
         override init() {
             super.init()
-            openRecognizer.edges = .right
             openRecognizer.addTarget(self, action: #selector(openPan(_:)))
             openRecognizer.delegate = self
             closeRecognizer.addTarget(self, action: #selector(closePan(_:)))
@@ -323,7 +327,7 @@ private struct ScreenEdgePan: UIViewRepresentable {
             max(120, window.bounds.width * 0.25)
         }
 
-        @objc private func openPan(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+        @objc private func openPan(_ recognizer: UIPanGestureRecognizer) {
             guard let state, let view = recognizer.view else { return }
             switch recognizer.state {
             case .changed:
@@ -361,8 +365,10 @@ private struct ScreenEdgePan: UIViewRepresentable {
                 return location.x > window.bounds.width - Self.trackpadEdgeWidth(of: window)
                     && velocity.x < 0 && -velocity.x > abs(velocity.y)  // mostly leftward
             }
-            guard gestureRecognizer === closeRecognizer else {
-                return state.isEdgeSwipeEnabled && !state.isOpen
+            if gestureRecognizer === openRecognizer {
+                guard state.isEdgeSwipeEnabled, !state.isOpen, let window = openRecognizer.view else { return false }
+                let velocity = openRecognizer.velocity(in: window)
+                return velocity.x < 0 && -velocity.x > abs(velocity.y)  // mostly leftward
             }
             // Only for the sidebar itself: not for a sheet over it (Settings).
             guard state.isOpen, let window = closeRecognizer.view as? UIWindow,
@@ -370,6 +376,12 @@ private struct ScreenEdgePan: UIViewRepresentable {
             else { return false }
             let velocity = closeRecognizer.velocity(in: window)
             return velocity.x > 0 && velocity.x > abs(velocity.y)  // mostly rightward
+        }
+
+        /// The edge drag only takes a touch that starts at the window's right edge.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard gestureRecognizer === openRecognizer, let window = openRecognizer.view else { return true }
+            return touch.location(in: window).x >= window.bounds.width - Self.edgeWidth
         }
 
         /// Alongside the screen's own drags: the Code level's peek follows any drag (it acts only
