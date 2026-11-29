@@ -99,9 +99,13 @@ struct CodeTable: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UITableView {
-        let table = UITableView(frame: .zero, style: .plain)
+    func makeUIView(context: Context) -> CodeTableView {
+        let table = CodeTableView(frame: .zero, style: .plain)
         table.backgroundColor = .clear
+        // Out under the notch in landscape: the rows' and titles' content is kept in the safe area
+        // by their margins (`CodeTableView.sideInsets`), their backgrounds out to the edges.
+        table.insetsContentViewsToSafeArea = false
+        table.onSideInsetsChange = { [weak coordinator = context.coordinator] in coordinator?.refreshVisible() }
         // The line-number peek draws the numbers (and the blame) left of the code, in the strip
         // that uncovers as the list slides right: outside the table, which as a scroll view clipped
         // them away (the strip stayed blank).
@@ -133,7 +137,7 @@ struct CodeTable: UIViewRepresentable {
         return table
     }
 
-    func updateUIView(_ table: UITableView, context: Context) {
+    func updateUIView(_ table: CodeTableView, context: Context) {
         let coordinator = context.coordinator
         // Scrolling it does from here (reloading, keeping the top section in place) is reported
         // after this update, not during it (see `scrollViewDidScroll`).
@@ -156,7 +160,7 @@ struct CodeTable: UIViewRepresentable {
         static let headerID = "title"
 
         var parent: CodeTable
-        weak var table: UITableView?
+        weak var table: CodeTableView?
         let trackpad = TrackpadPan()
         private var sections: [CodeTableSection] = []
         private var indexByID: [Int: Int] = [:]
@@ -202,7 +206,7 @@ struct CodeTable: UIViewRepresentable {
 
         /// The titles and rows on screen, made again from the list's current state (a file
         /// downloading, a new theme): the table has the same sections.
-        private func refreshVisible() {
+        func refreshVisible() {
             guard let table else { return }
             for indexPath in table.indexPathsForVisibleRows ?? [] {
                 guard let cell = table.cellForRow(at: indexPath), sections.indices.contains(indexPath.section)
@@ -226,16 +230,22 @@ struct CodeTable: UIViewRepresentable {
         }
 
         private func configure(_ cell: UITableViewCell, id: Int) {
+            let sides = table?.sideInsets ?? .zero
             cell.contentConfiguration = UIHostingConfiguration { parent.row(id) }
-                .margins(.all, 0)
+                .margins(.vertical, 0)
+                .margins(.leading, sides.left)
+                .margins(.trailing, sides.right)
                 .minSize(width: 0, height: 0)
                 .background(parent.rowBackground(id))
         }
 
         private func configure(_ header: UITableViewHeaderFooterView, id: Int) {
             // The bar's material out to the screen's edges, in landscape under the notch too.
+            let sides = table?.sideInsets ?? .zero
             header.contentConfiguration = UIHostingConfiguration { parent.header(id) }
-                .margins(.all, 0)
+                .margins(.vertical, 0)
+                .margins(.leading, sides.left)
+                .margins(.trailing, sides.right)
                 .minSize(width: 0, height: 0)
                 .background(.bar)
         }
@@ -538,6 +548,26 @@ enum SymbolTitleHeight {
 }
 
 /// A title's view in the table, knowing its section (for its menu).
+/// The Code level's table, as wide as the window (out under the notch in landscape), which
+/// keeps its rows' content in by the window's safe area at each side.
+final class CodeTableView: UITableView {
+    /// Left and right only. The window's, not worked out from where the table is: the peek
+    /// slides it, and its rows weren't to be made again on every frame of that.
+    private(set) var sideInsets: UIEdgeInsets = .zero
+    /// They changed (it turned): the rows on screen are made again with them.
+    var onSideInsetsChange: (@MainActor () -> Void)?
+
+    override func layoutSubviews() {
+        let safe = window?.safeAreaInsets ?? .zero
+        let sides = UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right)
+        if sides != sideInsets {
+            sideInsets = sides
+            onSideInsetsChange?()
+        }
+        super.layoutSubviews()
+    }
+}
+
 final class CodeTableHeaderView: UITableViewHeaderFooterView {
     var sectionID = 0
     var hasMenu = false
