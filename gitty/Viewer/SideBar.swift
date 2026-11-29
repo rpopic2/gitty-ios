@@ -64,13 +64,11 @@ final class SideBarState {
     }
 
     /// Puts the sidebar where `reveal` says, as a pushed screen comes in: it follows the finger,
-    /// off to the right by what doesn't show, and the content goes left a third as fast. Closed,
-    /// the sidebar is past the window's right edge, not just the safe area's (`width` is the safe
-    /// area's: in landscape its edge showed in the strip beside it).
+    /// off to the right by what doesn't show, and the content goes left a third as fast. Both are
+    /// as wide as the window (`width`), so closed, the sidebar is just past its right edge.
     func placeSideBar() {
         let shown = width > 0 ? min(max(reveal / width, 0), 1) : 0
-        let away = width + (sideBarView?.window?.safeAreaInsets.right ?? 0)
-        sideBarView?.transform = CGAffineTransform(translationX: away * (1 - shown), y: 0)
+        sideBarView?.transform = CGAffineTransform(translationX: width * (1 - shown), y: 0)
         contentView?.transform = CGAffineTransform(translationX: -width * shown * Self.parallax, y: 0)
     }
 
@@ -120,14 +118,6 @@ struct SideBarContainer<Content: View, SideBar: View>: View {
             .overlay { SideBarDim(state: state) }
             .modifier(SideBarSlide(state: state, isSideBar: false))
             .accessibilityAction(named: "Show Projects") { state.open() }
-            // The window's width (which the sidebar mustn't size: as wide as the screen was, it
-            // kept everything at the landscape width after turning back).
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { width in
-                state.width = width
-                if state.isOpen { state.reveal = width }
-            }
             // Over the content, so its width never sizes the screen. Built ahead of time, off
             // screen, so the first frame of a swipe doesn't have to build its list.
             .overlay(alignment: .topTrailing) {
@@ -149,12 +139,10 @@ private struct SideBarSlide: ViewModifier {
     func body(content: Content) -> some View {
         // Both moved by their UIKit views' transforms (`SideBarState.placeSideBar`), not here.
         if isSideBar {
-            // In the safe area sideways, as the content's width (`placeSideBar` moves it past
-            // the window's edge): out into it, it started at the screen's left edge, and closed,
-            // a safe area's strip of it showed.
+            // As wide as the window, as a pushed screen: its background goes under the notch,
+            // its list stays in the safe area (`placeSideBar` moves it by its own width).
             content
-                .frame(width: state.width)
-                .ignoresSafeArea(edges: .vertical)
+                .ignoresSafeArea()
                 .allowsHitTesting(state.isOpen)
                 .accessibilityHidden(!state.isOpen)
         } else {
@@ -184,6 +172,14 @@ private struct SlidingHost<Content: View>: UIViewControllerRepresentable {
             controller.host.view.layer.shadowOffset = .zero
         } else {
             state.contentView = controller.host.view
+            // The window's width, side safe areas too, from the content's own view (SwiftUI's
+            // was the safe area's). The sidebar mustn't size it: as wide as the screen was, it
+            // kept everything at the landscape width after turning back.
+            controller.onWidthChange = { [weak state] width in
+                guard let state else { return }
+                state.width = width
+                if state.isOpen { state.reveal = width }
+            }
         }
         state.placeSideBar()
         let state = state
@@ -238,6 +234,10 @@ final class SideBarHostController: UIViewController {
         host.view.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         // A shadow (the sidebar's) along its outline, not worked out from what's drawn each frame.
         if host.view.layer.shadowOpacity > 0 { host.view.layer.shadowPath = UIBezierPath(rect: view.bounds).cgPath }
+        if view.bounds.width != reportedWidth {
+            reportedWidth = view.bounds.width
+            onWidthChange?(view.bounds.width)
+        }
     }
 
     /// Turned (the safe area beside it changed) or first in a window: placed again, so it's
@@ -248,6 +248,9 @@ final class SideBarHostController: UIViewController {
     }
 
     var onSafeAreaChange: (() -> Void)?
+    /// Its width, each time it changes (the content's: the window's).
+    var onWidthChange: ((CGFloat) -> Void)?
+    private var reportedWidth: CGFloat = 0
 
     /// Touches where the sidebar isn't (it's off screen, or still sliding in) go to the content
     /// under it.

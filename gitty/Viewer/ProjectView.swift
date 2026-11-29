@@ -44,14 +44,19 @@ struct ProjectView: View, Equatable {
     }
 
     var body: some View {
-        if projectID.isEmpty {
-            NoProjectView()
-        } else {
-            ProjectFilesView(projectID: projectID, isActive: isActive,
-                             currentAlbumID: currentAlbumID, onOpenAlbum: onOpenAlbum,
-                             onShowProject: onShowProject, onOpen: onOpen)
-                .id(projectID)  // another project starts fresh
+        Group {
+            if projectID.isEmpty {
+                NoProjectView()
+            } else {
+                ProjectFilesView(projectID: projectID, isActive: isActive,
+                                 currentAlbumID: currentAlbumID, onOpenAlbum: onOpenAlbum,
+                                 onShowProject: onShowProject, onOpen: onOpen)
+                    .id(projectID)  // another project starts fresh
+            }
         }
+        // Out to the screen's edges (in landscape, under the notch): over the Code level, its
+        // code showed in the strips beside it.
+        .background(Color(uiColor: .systemGroupedBackground))
     }
 }
 
