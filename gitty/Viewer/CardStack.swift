@@ -557,22 +557,21 @@ struct StackCaption<Detail: View>: View {
 
     static var height: CGFloat { 36 }
 
-    /// Nearest the capsule first: Set Aside at the bottom, Close Stack at the top (a flick up
-    /// closes the stack).
+    /// Nearest the capsule first: Close Stack at the bottom, Set Aside at the top.
     private var items: [FanItem] {
         var items: [FanItem] = []
-        if let setAside = actions?.setAside {
-            items.append(FanItem(id: "aside", title: String(localized: "Set Aside"),
-                                 symbolImage: "square.stack.3d.down.right", action: setAside))
+        if let close = actions?.close {
+            items.append(FanItem(id: "close", title: String(localized: "Close Stack"), symbolImage: "xmark",
+                                 isDestructive: true, action: close))
         }
         items += ownItems
         if let actions {
             items.append(FanItem(id: "stack", title: String(localized: "Show Stack"), symbolImage: "square.stack",
                                  action: actions.show))
         }
-        if let close = actions?.close {
-            items.append(FanItem(id: "close", title: String(localized: "Close Stack"), symbolImage: "xmark",
-                                 isDestructive: true, action: close))
+        if let setAside = actions?.setAside {
+            items.append(FanItem(id: "aside", title: String(localized: "Set Aside"),
+                                 symbolImage: "square.stack.3d.down.right", action: setAside))
         }
         return items
     }
