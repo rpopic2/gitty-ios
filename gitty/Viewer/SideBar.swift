@@ -69,12 +69,17 @@ final class SideBarState {
         view.transform = CGAffineTransform(translationX: away * (1 - shown), y: 0)
     }
 
-    /// Ends a drag: open or close, whichever the finger was heading for.
+    /// Ends a drag: open or close, whichever the finger was heading for. Past halfway, or past
+    /// `settleDistance`, whichever is nearer: as wide as the screen, halfway in landscape was
+    /// further than a swipe from the edge goes.
     /// - Parameter velocity: points per second, positive toward opening (leftward).
     func settle(velocity: CGFloat) {
-        let opens = velocity > 400 || (velocity > -400 && reveal > width / 2)
+        let opens = velocity > 400 || (velocity > -400 && reveal > min(width / 2, Self.settleDistance))
         opens ? open() : close()
     }
+
+    /// About halfway across a phone in portrait.
+    private static let settleDistance: CGFloat = 180
 
     /// Follows the finger while dragging.
     func track(_ value: CGFloat) {
