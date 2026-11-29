@@ -87,8 +87,9 @@ struct SetAsideChips: View {
         let latestFirst: [SetAsideStack] = stacks.reversed()
         let open = onOpen
         let items: [FanItem] = latestFirst.map { stack in
+            // A flick up opens the latest.
             FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
-                    count: stack.cardCount, action: { open(stack) })
+                    count: stack.cardCount, isFlicked: stack.id == stacks.last?.id, action: { open(stack) })
         }
         if let latest = stacks.last {
             HoldFan(items: items, isOpen: $isOpen) {

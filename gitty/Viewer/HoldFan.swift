@@ -8,6 +8,8 @@ struct FanItem: Identifiable {
     /// Cards, after the title (a stack's).
     var count: Int? = nil
     var isDestructive = false
+    /// A flick up on the capsule chooses it (one item of a fan).
+    var isFlicked = false
     /// Chosen.
     let action: @MainActor () -> Void
 }
@@ -16,7 +18,8 @@ struct FanItem: Identifiable {
 /// they come out over a blur (`isOpen`, which the screen shows), the nearest first; slide to one
 /// (it's highlighted) and let go to choose it. Let go back on the capsule and they stay out, as a
 /// menu does; anywhere else, they fold. A tap brings them out too, or folds them. A flick up
-/// (without holding) chooses the top one straight away, like the home bar's flick. The set-aside
+/// (without holding) chooses its flicked one (`FanItem.isFlicked`) straight away, like the home
+/// bar's flick. The set-aside
 /// stacks' chip and every stack page's capsule (`StackCaption`) work this way.
 struct HoldFan<Base: View>: View {
     /// Nearest the capsule first.
@@ -106,7 +109,7 @@ struct HoldFan<Base: View>: View {
     /// One touch does it all. Held (or slid up): out they come. Moving: the chip under the finger
     /// is highlighted, and they lean a little its way. Let go on one, it's chosen; back on the
     /// capsule, they stay out; anywhere else, they fold. A tap brings them out, or, while they're
-    /// out, folds them. Flicked up, without holding: the top one.
+    /// out, folds them. Flicked up, without holding: the flicked one.
     private var press: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
@@ -137,8 +140,8 @@ struct HoldFan<Base: View>: View {
                 }
                 let isTap = !ended.hasMoved && !ended.isHeld
                 let isFlick = !ended.wasOpen && !ended.isHeld && value.velocity.height < -Self.flickSpeed
-                if isFlick, let top = items.last {
-                    choose(top)
+                if isFlick, let flicked = items.first(where: \.isFlicked) {
+                    choose(flicked)
                 } else if let found = item(at: value.location) {
                     choose(found)
                 } else if ended.wasOpen || !baseFrame.insetBy(dx: -8, dy: -8).contains(value.location) {
