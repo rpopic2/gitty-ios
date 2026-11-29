@@ -836,7 +836,36 @@ final class CodeDocumentModel {
         // A file's entry is the whole file (one not indexed yet doesn't know its length).
         if symbol.kind == .file || symbol.range == NSRange(location: 0, length: full.length) { return full }
         guard NSMaxRange(symbol.range) <= full.length else { return nil }
-        return full.attributedSubstring(from: symbol.range)
+        return Self.aligned(full.attributedSubstring(from: symbol.range), at: symbol.range.location, in: full)
+    }
+
+    /// A symbol's text starts after its first line's indentation; its other lines keep theirs.
+    /// The first line gets that indentation back as an indent (and every line wraps that far
+    /// in), and the page sits left by it (`ReadOnlyTextView`): one level out, the symbol's own at
+    /// the edge. The text stays the file's, character for character. A line indented less than
+    /// the first is cut off at the edge.
+    private static func aligned(_ text: NSAttributedString, at location: Int, in full: NSAttributedString) -> NSAttributedString {
+        let string = full.string as NSString
+        let lineStart = string.lineRange(for: NSRange(location: location, length: 0)).location
+        let before = NSRange(location: lineStart, length: location - lineStart)
+        guard before.length > 0, text.length > 0,
+              string.substring(with: before).allSatisfy({ $0 == " " || $0 == "\t" })
+        else { return text }
+        let width = full.attributedSubstring(from: before).size().width
+        guard width > 0 else { return text }
+        let aligned = NSMutableAttributedString(attributedString: text)
+        let firstLine = (text.string as NSString).lineRange(for: NSRange(location: 0, length: 0))
+        func indent(_ range: NSRange, firstLine: Bool) {
+            aligned.enumerateAttribute(.paragraphStyle, in: range) { value, run, _ in
+                let style = ((value as? NSParagraphStyle) ?? .default).mutableCopy() as! NSMutableParagraphStyle
+                style.headIndent = width
+                if firstLine { style.firstLineHeadIndent = width }
+                aligned.addAttribute(.paragraphStyle, value: style, range: run)
+            }
+        }
+        indent(NSRange(location: 0, length: aligned.length), firstLine: false)
+        indent(firstLine, firstLine: true)
+        return aligned
     }
 
     /// The line of its file a symbol's page starts at (its leading comment's, if it has one).

@@ -557,9 +557,13 @@ struct ReadOnlyTextView: UIViewRepresentable {
             textView.contentInset = contentInset
             textView.verticalScrollIndicatorInsets = contentInset
         }
-        // Sideways, keep the text clear of the notch in landscape.
+        // Sideways, keep the text clear of the notch in landscape. A symbol's text sits left by its
+        // first line's indent (`CodeDocumentModel.aligned`): its own level at the edge.
         let base = RawTextStyle.insets
-        let containerInset = UIEdgeInsets(top: base.top, left: base.left + insets.leading,
+        let shift = text.length > 0
+            ? (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.firstLineHeadIndent ?? 0
+            : 0
+        let containerInset = UIEdgeInsets(top: base.top, left: base.left + insets.leading - shift,
                                           bottom: base.bottom, right: base.right + insets.trailing)
         if textView.textContainerInset != containerInset {
             textView.textContainerInset = containerInset
