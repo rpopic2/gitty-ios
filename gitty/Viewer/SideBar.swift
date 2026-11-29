@@ -144,11 +144,8 @@ private struct SideBarSlide: ViewModifier {
                 .allowsHitTesting(state.isOpen)
                 .accessibilityHidden(!state.isOpen)
         } else {
-            // Moved where it's drawn, not where it's laid out: laid out moving, UIKit's views in
-            // it took a new safe area every frame (in landscape it squeezed before it moved).
-            let reveal = state.reveal
             content
-                .visualEffect { content, _ in content.offset(x: -reveal) }
+                .offset(x: -state.reveal)
                 .accessibilityHidden(state.isOpen)
         }
     }
