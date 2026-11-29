@@ -123,10 +123,7 @@ struct SideBarContainer<Content: View, SideBar: View>: View {
                 SideBarHost(state: state, content: sideBar())
                     .modifier(SideBarSlide(state: state, isSideBar: true))
             }
-            // Out to the window's edges: in landscape, a swipe from the edge starts in the side's
-            // safe area, where nothing else is to touch (UIKit gave the touch to no view, so the
-            // window's swipes never saw it).
-            .background(ScreenEdgePan(state: state).ignoresSafeArea())
+            .background(ScreenEdgePan(state: state))
     }
 
 }
@@ -260,7 +257,8 @@ private struct ScreenEdgePan: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> InstallerView {
-        let view = InstallerView()  // behind everything: touched only where nothing else is
+        let view = InstallerView()
+        view.isUserInteractionEnabled = false
         view.recognizers = [context.coordinator.openRecognizer, context.coordinator.closeRecognizer,
                             context.coordinator.trackpadOpenRecognizer]
         return view
