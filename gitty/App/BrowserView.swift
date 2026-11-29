@@ -44,6 +44,10 @@ struct BrowserView: View {
     /// The cards and search results stacked over the open file's Code level.
     @State private var cardPath: [CardRoute] = []
 
+    private var codeTextStyle: CodeTextStyle {
+        CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme)
+    }
+
     private var currentURL: URL? {
         currentURLString.isEmpty ? nil : URL(string: currentURLString)
     }
@@ -55,7 +59,7 @@ struct BrowserView: View {
     // In parts: as one chain of modifiers it was too much for the compiler to type-check.
     var body: some View {
         albumEvents(on: screen)
-            .environment(\.codeTextStyle, CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme))
+            .environment(\.codeTextStyle, codeTextStyle)
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
             .onOpenURL(perform: openShared)
             // The file left open last time, held to the rule any opened file is: one of no
@@ -133,6 +137,13 @@ struct BrowserView: View {
             }
             // Like Mail's compose window: swiping it down sets the review aside, docked above the bar.
             .sheet(isPresented: $review.isComposingOnScreen) { ReviewComposer(draft: review) }
+            // In a view controller of its own (`SideBarContainer`), which starts a new environment:
+            // what its views share goes in again.
+            .environment(sideBar)
+            .environment(review)
+            .environment(highlights)
+            .environment(albumNaming)
+            .environment(\.codeTextStyle, codeTextStyle)
         } sideBar: {
             SideBarView(
                 selectedID: openProjectID,

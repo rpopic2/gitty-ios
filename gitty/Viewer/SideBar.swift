@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 @Observable
 final class SideBarState {
     /// How much of the sidebar shows, 0 (closed) to `width` (open). It changes on every frame
-    /// of a swipe: only the content's offset reads it (`SideBarSlide`), so nothing else redraws;
-    /// the sidebar's UIKit view is moved directly (`placeSideBar`).
+    /// of a swipe: only the dimming reads it (`SideBarDim`), so nothing else redraws; the
+    /// content's and the sidebar's UIKit views are moved directly (`placeSideBar`).
     var reveal: CGFloat = 0 {
         didSet {
             if !isAnimatingSideBar {
@@ -30,9 +30,13 @@ final class SideBarState {
     var width: CGFloat = 320 {
         didSet { placeSideBar() }
     }
-    /// The sidebar's own UIKit view (`SideBarHost`): moved by its transform, so a swipe's frames
+    /// The sidebar's own UIKit view (`SlidingHost`): moved by its transform, so a swipe's frames
     /// cost SwiftUI nothing for it, however many rows it has.
     @ObservationIgnored weak var sideBarView: UIView?
+    /// The content's, moved the same way: SwiftUI moving it (an offset) laid it out on every
+    /// frame, and UIKit's views in it took a new safe area each time (in landscape it squeezed
+    /// before it moved).
+    @ObservationIgnored weak var contentView: UIView?
     @ObservationIgnored private var isAnimatingSideBar = false
     /// The swipe from the right edge opens it. Off while a screen needs that swipe.
     var isEdgeSwipeEnabled = true
@@ -59,15 +63,17 @@ final class SideBarState {
         }
     }
 
-    /// Puts the sidebar where `reveal` says: off to the right by what doesn't show. Closed, it's
-    /// past the window's right edge, not just the content's: in landscape the content stops at
-    /// the safe area, and the sidebar's edge showed in the strip beside it.
+    /// Puts the sidebar where `reveal` says, as a pushed screen comes in: it follows the finger,
+    /// off to the right by what doesn't show, and the content goes left a third as fast (both as
+    /// wide as the window).
     func placeSideBar() {
-        guard let view = sideBarView else { return }
-        let away = width + (view.window?.safeAreaInsets.right ?? 0)
         let shown = width > 0 ? min(max(reveal / width, 0), 1) : 0
-        view.transform = CGAffineTransform(translationX: away * (1 - shown), y: 0)
+        sideBarView?.transform = CGAffineTransform(translationX: width * (1 - shown), y: 0)
+        contentView?.transform = CGAffineTransform(translationX: -width * shown * Self.parallax, y: 0)
     }
+
+    /// How far the content goes, for the sidebar's whole way: as a screen under a pushed one.
+    private static let parallax: CGFloat = 0.3
 
     /// Ends a drag: open or close, whichever the finger was heading for.
     /// - Parameter velocity: points per second, positive toward opening (leftward).
@@ -105,12 +111,15 @@ struct SideBarContainer<Content: View, SideBar: View>: View {
     // Small modifiers read it instead (`SideBarSlide`, `SideBarDim`), and SwiftUI redraws
     // just them.
     var body: some View {
-        content()
+        // In a UIKit view controller of its own, as wide as the window (it keeps its safe area
+        // inside), moved by its transform.
+        SlidingHost(state: state, isSideBar: false, content: content())
+            .ignoresSafeArea()
             .overlay { SideBarDim(state: state) }
             .modifier(SideBarSlide(state: state, isSideBar: false))
             .accessibilityAction(named: "Show Projects") { state.open() }
-            // The screen's width, from the content (which the sidebar mustn't size: as wide as
-            // the screen was, it kept everything at the landscape width after turning back).
+            // The window's width (which the sidebar mustn't size: as wide as the screen was, it
+            // kept everything at the landscape width after turning back).
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.width
             } action: { width in
@@ -120,7 +129,7 @@ struct SideBarContainer<Content: View, SideBar: View>: View {
             // Over the content, so its width never sizes the screen. Built ahead of time, off
             // screen, so the first frame of a swipe doesn't have to build its list.
             .overlay(alignment: .topTrailing) {
-                SideBarHost(state: state, content: sideBar())
+                SlidingHost(state: state, isSideBar: true, content: sideBar())
                     .modifier(SideBarSlide(state: state, isSideBar: true))
             }
             .background(ScreenEdgePan(state: state))
@@ -136,31 +145,41 @@ private struct SideBarSlide: ViewModifier {
     let isSideBar: Bool
 
     func body(content: Content) -> some View {
+        // Both moved by their UIKit views' transforms (`SideBarState.placeSideBar`), not here.
         if isSideBar {
-            // Moved by its UIKit view's transform (`SideBarState.placeSideBar`), not here.
             content
                 .frame(width: state.width)
-                .ignoresSafeArea(edges: .vertical)
+                .ignoresSafeArea()
                 .allowsHitTesting(state.isOpen)
                 .accessibilityHidden(!state.isOpen)
         } else {
             content
-                .offset(x: -state.reveal)
                 .accessibilityHidden(state.isOpen)
         }
     }
 }
 
-/// The sidebar in a UIKit view of its own (in a hosting controller), which `SideBarState` moves
-/// by its transform: SwiftUI moving it (an offset, every frame of a swipe) went through the
-/// list's layout each time, more the more rows it had.
-private struct SideBarHost<Content: View>: UIViewControllerRepresentable {
+/// The sidebar, or the content, in a UIKit view of its own (in a hosting controller), which
+/// `SideBarState` moves by its transform. SwiftUI moving them (an offset, every frame of a
+/// swipe) went through their layout each time (more the more rows the sidebar had), and the
+/// content's UIKit views took a new safe area each time.
+private struct SlidingHost<Content: View>: UIViewControllerRepresentable {
     let state: SideBarState
+    let isSideBar: Bool
     let content: Content
 
     func makeUIViewController(context: Context) -> SideBarHostController {
         let controller = SideBarHostController(rootView: root)
-        state.sideBarView = controller.host.view
+        if isSideBar {
+            state.sideBarView = controller.host.view
+            // Its edge over the content, as a pushed screen's.
+            controller.host.view.layer.shadowColor = UIColor.black.cgColor
+            controller.host.view.layer.shadowOpacity = 0.2
+            controller.host.view.layer.shadowRadius = 8
+            controller.host.view.layer.shadowOffset = .zero
+        } else {
+            state.contentView = controller.host.view
+        }
         state.placeSideBar()
         let state = state
         controller.onSafeAreaChange = { [weak state] in state?.placeSideBar() }
@@ -171,9 +190,12 @@ private struct SideBarHost<Content: View>: UIViewControllerRepresentable {
         controller.host.rootView = root
     }
 
-    /// The hosting controller starts a new environment: the sidebar's state goes in again.
+    /// The hosting controller starts a new environment: the sidebar's state goes in again (the
+    /// content's other shared things come with it, from `BrowserView`). VoiceOver's escape on
+    /// the sidebar closes it.
     private var root: AnyView {
         let state = state
+        guard isSideBar else { return AnyView(content.environment(state)) }
         return AnyView(content
             .environment(state)
             .accessibilityAction(.escape) { state.close() })
@@ -209,6 +231,8 @@ final class SideBarHostController: UIViewController {
         // Bounds and center, not the frame: its transform moves it.
         host.view.bounds = view.bounds
         host.view.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        // A shadow (the sidebar's) along its outline, not worked out from what's drawn each frame.
+        if host.view.layer.shadowOpacity > 0 { host.view.layer.shadowPath = UIBezierPath(rect: view.bounds).cgPath }
     }
 
     /// Turned (the safe area beside it changed) or first in a window: placed again, so it's
