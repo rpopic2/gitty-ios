@@ -27,6 +27,16 @@ nonisolated enum CodePieces {
         return ranges
     }
 
+    /// How far in (in spaces, tabs expanded) the line is at `location`, when only spaces and tabs
+    /// are before it there: a symbol's own indentation, which its code is shown one level out of.
+    /// 0 when there's code before it on its line.
+    static func indentation(before location: Int, in text: NSString) -> Int {
+        let start = text.lineRange(for: NSRange(location: min(location, text.length), length: 0)).location
+        let before = text.substring(with: NSRange(location: start, length: min(location, text.length) - start))
+        guard before.allSatisfy({ $0 == " " || $0 == "\t" }) else { return 0 }
+        return TabExpansion.expand(before).count
+    }
+
     /// Without the blank lines and spaces at its end (a type cut before its first member).
     static func trimmingTrailingWhitespace(_ text: String) -> String {
         var end = text.endIndex

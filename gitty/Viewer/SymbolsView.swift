@@ -691,7 +691,7 @@ private struct CodeHeader: View {
                         // above its first line, so it scrolls away with the code instead of staying
                         // with the title pinned at the top (over the code's numbers).
                         SymbolTitle(symbol: symbol, isCollapsed: isCollapsed, canCollapse: canCollapse(isCollapsed),
-                                    fileExtension: (symbol.fileURL ?? openFile).pathExtension, indent: indent)
+                                    fileExtension: (symbol.fileURL ?? openFile).pathExtension)
                             .overlay(alignment: .leading) {
                                 if isCollapsed { PeekLineNumber(peek: peek, line: symbol.line) }
                             }
@@ -1033,8 +1033,6 @@ private struct SymbolTitle: View {
     let canCollapse: Bool
     /// The symbol's file's, for its colors.
     let fileExtension: String
-    /// Steps in, in line with its folder's header (inside a group).
-    var indent = 0
     @Environment(\.codeTextStyle) private var codeTextStyle
 
     var body: some View {
@@ -1057,7 +1055,8 @@ private struct SymbolTitle: View {
                 Color.clear.frame(width: 10, height: 1)  // the icons stay lined up
             }
         }
-        .padding(.leading, RawTextStyle.insets.left + CGFloat(indent) * 16)
+        // At the edge, as its code is (and its full-screen card's): not in line with its folders.
+        .padding(.leading, RawTextStyle.insets.left)
         .padding(.trailing, 12)
         .padding(.vertical, 4)
         .frame(minHeight: symbol.kind == .file ? 36 : Self.minHeight)
@@ -1104,6 +1103,8 @@ private final class CodeBlock {
     private(set) var layouts: [CodePieceLayout]?
     /// The line of its file the code starts at, for the line peek.
     private(set) var firstLine = 1
+    /// The symbol's own indentation (in spaces): its code is shown that far left, one level out.
+    @ObservationIgnored private var indent = 0
     /// The part of the file shown: the symbol, or for a type, up to its first member.
     private let range: NSRange
     /// The open file's symbol's code, plain, ready at once.
@@ -1127,6 +1128,7 @@ private final class CodeBlock {
         self.theme = theme
         if symbol.fileURL == nil, let ownText, NSMaxRange(range) <= ownText.length {
             ownCode = CodePieces.trimmingTrailingWhitespace(TabExpansion.expand(ownText.substring(with: range)))
+            indent = CodePieces.indentation(before: range.location, in: ownText)
         } else {
             ownCode = nil
         }
@@ -1168,6 +1170,7 @@ private final class CodeBlock {
                     if let loaded = await FileTextCache.shared.code(of: range, in: file, priority: priority) {
                         plain = CodePieces.trimmingTrailingWhitespace(loaded.code)
                         firstLine = loaded.firstLine
+                        indent = loaded.indent
                     } else {
                         plain = TabExpansion.expand(preview)
                         fromPreview = true  // starts at the declaration
@@ -1183,8 +1186,9 @@ private final class CodeBlock {
                 texts = made
             }
             guard let texts, !Task.isCancelled else { return }
+            let indent = hunkLines == nil ? self.indent : 0  // a hunk's lines are the diff's
             let laidOut = await Task.detached(priority: priority) {
-                texts.map { CodePieceLayout($0, key: key) }
+                texts.map { CodePieceLayout($0, key: key, indent: indent) }
             }.value
             guard !Task.isCancelled, layoutKey == key else { return }
             layouts = laidOut
