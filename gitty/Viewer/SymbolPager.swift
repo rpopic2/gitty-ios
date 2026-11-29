@@ -302,6 +302,11 @@ final class PageTextView: UIView {
     weak var peek: UIGestureRecognizer?
     /// The same, with two fingers on a trackpad.
     weak var trackpadPeek: UIGestureRecognizer?
+    /// How far left the text sits (`CodeDocumentModel.aligned`): the text view is that much
+    /// wider, out past the page's left edge (which clips it).
+    var shift: CGFloat = 0 {
+        didSet { if shift != oldValue { setNeedsLayout() } }
+    }
 
     init(textView: UITextView) {
         self.textView = textView
@@ -337,7 +342,9 @@ final class PageTextView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         // Not while sliding: a frame is only meaningful without a transform.
-        if textView.transform == .identity { textView.frame = bounds }
+        if textView.transform == .identity {
+            textView.frame = CGRect(x: -shift, y: 0, width: bounds.width + shift, height: bounds.height)
+        }
     }
 }
 
@@ -560,10 +567,10 @@ struct ReadOnlyTextView: UIViewRepresentable {
         // Sideways, keep the text clear of the notch in landscape. A symbol's text sits left by its
         // first line's indent (`CodeDocumentModel.aligned`): its own level at the edge.
         let base = RawTextStyle.insets
-        let shift = text.length > 0
+        page.shift = text.length > 0
             ? (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.firstLineHeadIndent ?? 0
             : 0
-        let containerInset = UIEdgeInsets(top: base.top, left: base.left + insets.leading - shift,
+        let containerInset = UIEdgeInsets(top: base.top, left: base.left + insets.leading,
                                           bottom: base.bottom, right: base.right + insets.trailing)
         if textView.textContainerInset != containerInset {
             textView.textContainerInset = containerInset
