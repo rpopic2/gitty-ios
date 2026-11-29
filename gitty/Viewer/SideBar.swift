@@ -64,11 +64,13 @@ final class SideBarState {
     }
 
     /// Puts the sidebar where `reveal` says, as a pushed screen comes in: it follows the finger,
-    /// off to the right by what doesn't show, and the content goes left a third as fast (both as
-    /// wide as the window).
+    /// off to the right by what doesn't show, and the content goes left a third as fast. Closed,
+    /// the sidebar is past the window's right edge, not just the safe area's (`width` is the safe
+    /// area's: in landscape its edge showed in the strip beside it).
     func placeSideBar() {
         let shown = width > 0 ? min(max(reveal / width, 0), 1) : 0
-        sideBarView?.transform = CGAffineTransform(translationX: width * (1 - shown), y: 0)
+        let away = width + (sideBarView?.window?.safeAreaInsets.right ?? 0)
+        sideBarView?.transform = CGAffineTransform(translationX: away * (1 - shown), y: 0)
         contentView?.transform = CGAffineTransform(translationX: -width * shown * Self.parallax, y: 0)
     }
 
