@@ -149,9 +149,12 @@ private struct SideBarSlide: ViewModifier {
     func body(content: Content) -> some View {
         // Both moved by their UIKit views' transforms (`SideBarState.placeSideBar`), not here.
         if isSideBar {
+            // In the safe area sideways, as the content's width (`placeSideBar` moves it past
+            // the window's edge): out into it, it started at the screen's left edge, and closed,
+            // a safe area's strip of it showed.
             content
                 .frame(width: state.width)
-                .ignoresSafeArea()
+                .ignoresSafeArea(edges: .vertical)
                 .allowsHitTesting(state.isOpen)
                 .accessibilityHidden(!state.isOpen)
         } else {
