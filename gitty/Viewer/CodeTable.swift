@@ -57,6 +57,9 @@ struct CodeTable: UIViewRepresentable {
     /// don't get the SwiftUI environment around it).
     let header: @MainActor (Int) -> AnyView
     let row: @MainActor (Int) -> AnyView
+    /// A row's background, out to the screen's edges (its content stays in the safe area, as
+    /// titles' do on the bar's material).
+    let rowBackground: @MainActor (Int) -> Color
     /// A row with nothing to show now (a collapsed symbol's code): no height.
     let isRowEmpty: @MainActor (Int) -> Bool
     /// A section's title's or row's touch-and-hold menu, asked for only as it opens (SwiftUI's,
@@ -226,12 +229,15 @@ struct CodeTable: UIViewRepresentable {
             cell.contentConfiguration = UIHostingConfiguration { parent.row(id) }
                 .margins(.all, 0)
                 .minSize(width: 0, height: 0)
+                .background(parent.rowBackground(id))
         }
 
         private func configure(_ header: UITableViewHeaderFooterView, id: Int) {
+            // The bar's material out to the screen's edges, in landscape under the notch too.
             header.contentConfiguration = UIHostingConfiguration { parent.header(id) }
                 .margins(.all, 0)
                 .minSize(width: 0, height: 0)
+                .background(.bar)
         }
 
         func numberOfSections(in tableView: UITableView) -> Int {

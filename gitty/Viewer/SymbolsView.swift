@@ -334,8 +334,11 @@ struct SymbolsView: View, Equatable {
         let menu: @MainActor (Int, CodeTableMenuPart) -> CodeTableMenu? = { id, part in
             view.tableMenu(byID[id], part: part)
         }
+        let rowBackground: @MainActor (Int) -> Color = { id in
+            if case .folder? = byID[id] { Color(uiColor: .systemGroupedBackground) } else { Color(uiColor: RawTextStyle.backgroundColor) }
+        }
         return CodeTable(
-            sections: sections, header: header, row: row, isRowEmpty: isRowEmpty, menu: menu,
+            sections: sections, header: header, row: row, rowBackground: rowBackground, isRowEmpty: isRowEmpty, menu: menu,
             estimatedRowHeight: estimatedRow, estimatedHeaderHeight: estimatedHeader,
             initialID: start, scrollRequest: tableScroll,
             // Hidden: stays put, and leaves status-bar taps to File. While searching, the swipe
@@ -370,6 +373,10 @@ struct SymbolsView: View, Equatable {
                 onEnd: { [peek] in peek.end() }
             )
         )
+        // Out to the screen's edges (in landscape, under the notch): UIKit keeps each row's and
+        // title's content in the safe area, and their backgrounds go to the edges. The code's
+        // width is the safe area's (`container`).
+        .ignoresSafeArea(.container, edges: .horizontal)
     }
 
     /// A row under the title: a symbol's code, or a file's whole text (one without symbols).
@@ -634,7 +641,10 @@ struct SymbolsView: View, Equatable {
                 including: closesSearchOnSwipe ? .all : .subviews
             )
             .simultaneousGesture(peekGesture, including: isActive ? .all : .subviews)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            // In the safe area: the rows' content is, though the list goes out to the edges.
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width - $0.safeAreaInsets.leading - $0.safeAreaInsets.trailing
+            } action: { width in
                 if width != codeWidth { codeWidth = width }
             }
             .background(Color(uiColor: RawTextStyle.backgroundColor))
@@ -779,8 +789,7 @@ private struct FileTitle: View {
         }
         .padding(.leading, 16 + CGFloat(indent) * 16)
         .padding(.trailing, 16)
-        .frame(minHeight: 44)
-        .background(.bar)
+        .frame(minHeight: 44)  // on the bar's material: its section's (`CodeTable`)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(isDownloaded ? Text("\(name), \(count) symbols") : Text("\(name), not downloaded"))
@@ -858,8 +867,7 @@ private struct FolderHeader: View {
             }
             .padding(.leading, 16 + CGFloat(indent) * 16)
             .padding(.trailing, 16)
-            .frame(minHeight: 50)
-            .background(Color(uiColor: .systemGroupedBackground))
+            .frame(minHeight: 50)  // on its row's background (`rowBackground`)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1059,8 +1067,7 @@ private struct SymbolTitle: View {
         .padding(.leading, RawTextStyle.insets.left)
         .padding(.trailing, 12)
         .padding(.vertical, 4)
-        .frame(minHeight: symbol.kind == .file ? 36 : Self.minHeight)
-        .background(.bar)
+        .frame(minHeight: symbol.kind == .file ? 36 : Self.minHeight)  // on the bar's material: its section's
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(symbol.spokenDescription)

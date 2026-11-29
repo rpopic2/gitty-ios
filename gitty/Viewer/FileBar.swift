@@ -629,7 +629,8 @@ struct BottomBarStack: View {
         } else {
             // While the albums page rises from it, the page's own material is behind the bar:
             // with this one too, it was darker there than above and below.
-            stack.background(Material.bar.opacity(isBackgroundHidden ? 0 : 1), ignoresSafeAreaEdges: .bottom)
+            // Out to the screen's edges, in landscape under the notch too.
+            stack.background(Material.bar.opacity(isBackgroundHidden ? 0 : 1), ignoresSafeAreaEdges: [.bottom, .horizontal])
         }
     }
 
