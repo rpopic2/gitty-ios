@@ -1399,7 +1399,7 @@ struct CodeScreen: View {
     private var changesItem: [FanItem] {
         guard let projectID = model.symbolsProjectID,
               let refs = CloneIndex.shared.record(forProject: projectID)?.remoteRefs,
-              let base = refs.defaultBranch ?? ["main", "master"].first(where: refs.branches.contains)
+              let base = refs.defaultBranch ?? ["main", "master"].first(where: { refs.branches.contains($0) })
         else { return [] }
         let source = AlbumDiff.Source.comparison(base: .branch(base), head: .checkedOut, mode: .sinceSplit)
         return [FanItem(id: "changes", title: String(localized: "Changes"), symbolImage: "plusminus", action: {
