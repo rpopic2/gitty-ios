@@ -676,7 +676,10 @@ struct CodeScreen: View {
             },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
-            onNeedsSymbols: { model.needsSymbols(of: $0) },
+            // A diff's file title: its hunks (a search's: the file's symbols).
+            onNeedsSymbols: { url in
+                if search.diff != nil { search.loadHunks(of: url) } else { model.needsSymbols(of: url) }
+            },
             onOpenURL: { onOpen($0) },
             collapsed: search.collapsed,
             onShowCommit: { showBlameCommit(projectID: $0, id: $1, focus: $2) },
@@ -1228,10 +1231,22 @@ struct CodeScreen: View {
         cardPath.append(.card(id))
     }
 
-    /// A result's card, on top of the results, paging through them.
+    /// A result's card, on top of the results, paging through them. With a diff in the stack
+    /// that changes its file: the file's whole diff, at the symbol.
     private func openStackedCard(at symbol: CodeSymbol, anchor: PageAnchor?, from search: StackSearch) {
         pruneStack()
         let id = UUID()
+        let diffs = cardPath.reversed().compactMap { route -> StackSearch? in
+            if case .results(let id) = route, let page = stackedSearches[id], page.diff != nil { page } else { nil }
+        }
+        if let place = diffs.lazy.compactMap({ $0.wholeDiffPage(for: symbol, openFile: model.url) }).first {
+            stackedCards[id] = StackedCard(symbols: [place.entry], initialID: place.entry.id,
+                                           anchor: PageAnchor(line: place.line, screenY: anchor?.screenY ?? 160),
+                                           zoomSource: AnyHashable(CardRoute.results(search.id)),
+                                           depth: cardPath.count + 1)
+            cardPath.append(.card(id))
+            return
+        }
         // `SomeFile.c:980`: a file's title opens it at the line.
         let anchor = symbol.kind == .file
             ? search.lineQuery.map { PageAnchor(line: $0.line - 1, screenY: 160) } ?? anchor
@@ -1368,15 +1383,28 @@ struct CodeScreen: View {
     }
 
     /// The Code level capsule's fan: the stacks set aside here, the latest nearest (a flick
-    /// opens it), then the project (for now: it'll be in the sidebar).
+    /// opens it), then Changes, then the project (for now: it'll be in the sidebar).
     private var codeLevelItems: [FanItem] {
         let stacks = SetAsideStore.shared.stacks(at: setAsidePlace)
         let latest = stacks.last?.id
         return stacks.reversed().map { stack in
             FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
                     count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) })
-        } + [FanItem(id: "project", title: String(localized: "Project"), symbolImage: "folder",
-                     action: { mode = .project })]
+        } + changesItem + [FanItem(id: "project", title: String(localized: "Project"), symbolImage: "folder",
+                                   action: { mode = .project })]
+    }
+
+    /// Changes: what the checkout changed since it split off the default branch, like a pull
+    /// request, as a diff's page. A clone's (its default branch is known from Git).
+    private var changesItem: [FanItem] {
+        guard let projectID = model.symbolsProjectID,
+              let refs = CloneIndex.shared.record(forProject: projectID)?.remoteRefs,
+              let base = refs.defaultBranch ?? ["main", "master"].first(where: refs.branches.contains)
+        else { return [] }
+        let source = AlbumDiff.Source.comparison(base: .branch(base), head: .checkedOut, mode: .sinceSplit)
+        return [FanItem(id: "changes", title: String(localized: "Changes"), symbolImage: "plusminus", action: {
+            showDiff(AlbumNaming.DiffToShow(name: AlbumDiff.name(for: source), diff: AlbumDiff(source: source)))
+        })]
     }
 
     /// Deletes the album shown, going to the one before it (the whole project, from the first),

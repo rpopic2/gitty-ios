@@ -85,8 +85,12 @@ final class StackSearch: ResultsPageSearch {
     @ObservationIgnored let diff: AlbumDiff?
     /// Why the diff couldn't be shown (a side not downloaded, say).
     private(set) var diffError: String?
-    /// All the diff's cards: `results` are those the project's filter lets through.
+    /// All the diff's cards: `results` are those the project's filter lets through. Each file's
+    /// entry first, its hunks after it once they're read (`loadHunks`).
     @ObservationIgnored private var diffCards: [CodeSymbol] = []
+    /// What the diff's cards need to read a file's hunks.
+    @ObservationIgnored private var diffSource: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
+    @ObservationIgnored private var loadingHunks: Set<URL> = []
 
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -128,6 +132,50 @@ final class StackSearch: ResultsPageSearch {
         return String(localized: "Still reading symbols: \(progress.done.formatted()) of \(progress.total.formatted()) files.")
     }
 
+    /// A diff's file title showed: its hunks, read now (from the clone, or GitHub), after it.
+    func loadHunks(of file: URL) {
+        guard let source = diffSource, !loadingHunks.contains(file),
+              let index = diffCards.firstIndex(where: { $0.kind == .file && $0.fileURL == file && !$0.isIndexed }),
+              let path = diffCards[index].diff?.path, let change = source.changes[path]
+        else { return }
+        loadingHunks.insert(file)
+        Task { [weak self] in
+            let patch = try? await DiffAlbumContents.patch(of: path, sides: source.sides, projectID: source.project.id)
+            guard let self else { return }
+            loadingHunks.remove(file)
+            guard let index = diffCards.firstIndex(where: { $0.kind == .file && $0.fileURL == file }) else { return }
+            diffCards.replaceSubrange(index...index,
+                                      with: DiffAlbumContents.cards(for: change, patch: patch ?? "",
+                                                                    project: source.project, sides: source.sides))
+            results = model.filtered(diffCards: diffCards)
+            version += 1
+        }
+    }
+
+    /// A card for a symbol (from a search over this diff): its file's whole diff, at the
+    /// symbol's line, when the diff changes its file (`nil`: it doesn't).
+    func wholeDiffPage(for symbol: CodeSymbol, openFile: URL) -> (entry: CodeSymbol, line: Int)? {
+        let file = symbol.fileURL ?? openFile
+        guard symbol.diff == nil, let entry = diffCards.first(where: { $0.kind == .file && $0.fileURL == file }),
+              let part = entry.diff
+        else { return nil }
+        loadHunks(of: file)  // its hunks, for where the symbol is in the diff (and its list)
+        // Its line in the whole diff: the new file's lines before it, the lines removed before
+        // it, and the diff's header.
+        var removed = 0
+        for hunk in diffCards where hunk.kind == .hunk && hunk.diff?.path == part.path {
+            var lastNew = (hunk.diff?.lines.first(where: { $0.newNumber != nil })?.newNumber ?? 1) - 1
+            for line in hunk.diff?.lines ?? [] {
+                if line.kind == .removed {
+                    if lastNew < symbol.line { removed += 1 }
+                } else if let new = line.newNumber {
+                    lastNew = new
+                }
+            }
+        }
+        return (entry, (symbol.line - 1) + removed + 1)
+    }
+
     /// A diff's page, after the project's filter may have changed: the files it lets through.
     func refilter() {
         guard diff != nil else { return }
@@ -157,18 +205,23 @@ final class StackSearch: ResultsPageSearch {
         isSearching = true
         let model = model
         if let diff {
-            // A diff: its changes, from the clone (or GitHub, for a Web project).
+            // A diff: the files it changes, from the clone (or GitHub, for a Web project); each
+            // one's hunks when its title shows (`loadHunks`).
             task = Task { [weak self] in
                 var cards: [CodeSymbol] = []
                 var failure: String?
+                var source: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
                 if let projectID = model.symbolsProjectID, let project = await ProjectStore.shared.project(id: projectID) {
                     do {
-                        cards = try await DiffAlbumContents.load(diff, project: project).1
+                        let (sides, changes) = try await DiffAlbumContents.changes(diff, project: project)
+                        cards = changes.map { DiffAlbumContents.entry(for: $0, project: project, sides: sides) }
+                        source = (project, sides, Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
                     } catch {
                         failure = error.localizedDescription
                     }
                 }
                 guard !Task.isCancelled, let self else { return }
+                self.diffSource = source
                 self.diffCards = cards
                 self.results = model.filtered(diffCards: cards)
                 self.diffError = failure

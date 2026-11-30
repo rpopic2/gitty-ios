@@ -102,6 +102,18 @@ nonisolated enum DiffAlbumContents {
     /// - Throws: `CloneError.notFetched` for a side the clone hasn't downloaded,
     ///   `.historyTooShort` when where two branches split isn't downloaded.
     static func load(_ diff: AlbumDiff, project: ProjectInfo) async throws -> (DiffSides, [CodeSymbol]) {
+        let (sides, changes) = try await self.changes(diff, project: project)
+        var cards: [CodeSymbol] = []
+        for change in changes {
+            let patch = try await self.patch(of: change.path, sides: sides, projectID: project.id)
+            cards += self.cards(for: change, patch: patch, project: project, sides: sides)
+        }
+        return (sides, cards)
+    }
+
+    /// The commits it's between, and the files it changes (a project of a folder: that
+    /// folder's), without their patches: one request to Git (or GitHub).
+    static func changes(_ diff: AlbumDiff, project: ProjectInfo) async throws -> (DiffSides, [GitChange]) {
         let store = CloneStore.shared
         let projectID = project.id
         let sides: DiffSides
@@ -115,14 +127,16 @@ nonisolated enum DiffAlbumContents {
             sides = DiffSides(commit: nil, before: resolved.before, after: resolved.after)
             changes = try await store.changes(projectID: projectID, from: resolved.before, to: resolved.after)
         }
-        // A project of a folder shows that folder's changes.
         let folder = project.folder.map { $0.isEmpty ? "" : $0 + "/" } ?? ""
-        var cards: [CodeSymbol] = []
-        for change in changes where folder.isEmpty || change.path.hasPrefix(folder) {
-            let patch = try await self.patch(of: change.path, sides: sides, projectID: projectID)
-            cards += self.cards(for: change, patch: patch, project: project, sides: sides)
-        }
-        return (sides, cards)
+        return (sides, changes.filter { folder.isEmpty || $0.path.hasPrefix(folder) })
+    }
+
+    /// A changed file's entry, before its hunks are read: its title shows they're coming
+    /// (`isIndexed` false), and showing asks for them.
+    static func entry(for change: GitChange, project: ProjectInfo, sides: DiffSides) -> CodeSymbol {
+        var entry = cards(for: change, patch: "", project: project, sides: sides)[0]
+        entry.isIndexed = false
+        return entry
     }
 
     /// A file's patch between the sides: 3 lines around each change, or the whole file.
