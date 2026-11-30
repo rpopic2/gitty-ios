@@ -344,6 +344,12 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         }
     }
 
+    /// A tap on its capsule: change the search (`nil` for a diff's: a new one on top).
+    private var editAction: (@MainActor () -> Void)? {
+        guard search.isEditable else { return nil }
+        return { isEditing = true }
+    }
+
     private var capsule: some View {
         VStack(spacing: 6) {
             if let note = search.note {
@@ -356,7 +362,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
             StackCaption(depth: stackDepth, showsDepth: true, symbolImage: search.symbolName, title: search.query,
                          actions: stackActions,
                          isMenuOpen: $isMenuOpen,
-                         onTap: search.isEditable ? { isEditing = true } : nil) {
+                         onTap: editAction) {
                 if search.isPending {
                     ProgressView().controlSize(.small)
                 } else {
