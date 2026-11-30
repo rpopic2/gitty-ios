@@ -1020,6 +1020,7 @@ struct CodeScreen: View {
         SetAsideStore.shared.remove(stack.id, at: setAsidePlace)
         stackedCards.merge(live.cards) { $1 }
         stackedSearches.merge(live.searches) { $1 }
+        for search in live.searches.values { search.refilter() }  // the filter may have changed since
         stackedOccurrences.merge(live.occurrences) { $1 }
         cardPlaces.current = [:]
         cardPath = live.path
