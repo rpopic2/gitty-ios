@@ -152,7 +152,7 @@ final class StackSearch: ResultsPageSearch {
                 var failure: String?
                 if let projectID = model.symbolsProjectID, let project = await ProjectStore.shared.project(id: projectID) {
                     do {
-                        cards = try await DiffAlbumContents.load(diff, project: project).1
+                        cards = model.filtered(diffCards: try await DiffAlbumContents.load(diff, project: project).1)
                     } catch {
                         failure = error.localizedDescription
                     }

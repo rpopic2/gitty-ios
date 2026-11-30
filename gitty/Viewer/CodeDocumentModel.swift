@@ -704,14 +704,19 @@ final class CodeDocumentModel {
         }
     }
 
-    /// The diff album's cards of the files the project's filter lets through, like the list's
-    /// files (by their path in the project).
+    /// The diff album's cards of the files the project's filter lets through.
     private func filteredDiffCards() -> [CodeSymbol] {
-        guard let projectID = symbolsProjectID else { return diffAlbumCards }
+        filtered(diffCards: diffAlbumCards)
+    }
+
+    /// A diff's cards of the files the project's filter lets through, like the list's files (by
+    /// their path in the project).
+    func filtered(diffCards: [CodeSymbol]) -> [CodeSymbol] {
+        guard let projectID = symbolsProjectID else { return diffCards }
         let filter = ProjectFilterStore.standard.filter(for: projectID)
-        guard !filter.isEmpty else { return diffAlbumCards }
+        guard !filter.isEmpty else { return diffCards }
         let scope = collapseScope
-        return diffAlbumCards.filter { card in
+        return diffCards.filter { card in
             guard let address = card.fileURL?.absoluteString, address.hasPrefix(scope) else { return true }
             let relative = String(address.dropFirst(scope.count))
             return filter.matches(relative.removingPercentEncoding ?? relative)
