@@ -20,19 +20,25 @@ final class AlbumNaming {
 
     var title: LocalizedStringKey { renamingID == nil ? "New Album" : "Rename Album" }
 
-    /// A diff album just made (Make Album, in a commit's or a comparison's files), named
-    /// after them: the app shows it at the Code level (then sets this back to `nil`).
-    private(set) var madeDiffAlbum: Album?
-    /// Goes up with each one made: the project's sheets the diff was shown in close.
+    /// A diff to show (Show Diff, in a commit's or a comparison's files), named after them: the
+    /// Code level opens it as a page of its stack (then sets this back to `nil`).
+    private(set) var diffToShow: DiffToShow?
+    /// Goes up with each one shown: the project's sheets the diff was chosen in close.
     private(set) var madeDiffAlbumCount = 0
 
-    func makeDiffAlbum(named name: String, projectID: String, diff: AlbumDiff) {
-        madeDiffAlbum = AlbumStore.shared.create(named: name, projectID: projectID, diff: diff)
+    struct DiffToShow: Identifiable {
+        let id = UUID()
+        let name: String
+        let diff: AlbumDiff
+    }
+
+    func showDiff(named name: String, diff: AlbumDiff) {
+        diffToShow = DiffToShow(name: name, diff: diff)
         madeDiffAlbumCount += 1
     }
 
-    func didShowDiffAlbum() {
-        madeDiffAlbum = nil
+    func didShowDiff() {
+        diffToShow = nil
     }
 
     /// New Album: made at once with `items` in it, named after them (`AlbumStore.name(for:in:)`),

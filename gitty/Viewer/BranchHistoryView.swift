@@ -262,15 +262,15 @@ struct CommitFilesView: View {
                 Button("Compare", systemImage: "arrow.left.arrow.right") { isComparing = true }
                     .accessibilityHint("Compares this commit with another, or with the checkout")
             }
-            // Its changes as an album: a card per file and change, at the Code level.
+            // Its changes as a page of the Code level's stack: a card per file and change.
             ToolbarItem(placement: .primaryAction) {
-                Button("Make Album", systemImage: "rectangle.stack.badge.plus") {
+                Button("Show Diff", systemImage: "plusminus") {
                     let source = AlbumDiff.Source.commit(commit.id)
-                    albumNaming?.makeDiffAlbum(named: AlbumDiff.name(for: source, commitSummary: commit.summary),
-                                               projectID: projectID, diff: AlbumDiff(source: source))
+                    albumNaming?.showDiff(named: AlbumDiff.name(for: source, commitSummary: commit.summary),
+                                          diff: AlbumDiff(source: source))
                 }
                 .disabled(changes?.isEmpty ?? true)
-                .accessibilityHint("Makes an album of this commit’s changes")
+                .accessibilityHint("Shows this commit’s changes at the Code level")
             }
         }
         .navigationDestination(isPresented: $isComparing) {

@@ -227,6 +227,12 @@ struct CodeScreen: View {
             }
         }
         .onChange(of: codeTextStyle) { Task { await model.restyle() } }
+        // Show Diff, in a commit's or a comparison's files (perhaps in a sheet over Project).
+        .onChange(of: albumNaming?.diffToShow?.id) {
+            guard let shown = albumNaming?.diffToShow else { return }
+            showDiff(shown)
+            albumNaming?.didShowDiff()
+        }
         .onChange(of: browseQuery) { _, query in
             let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
             // An address being typed (or pasted) stays here, for Return.
@@ -847,6 +853,22 @@ struct CodeScreen: View {
         mode = .code
     }
 
+    /// A diff (Show Diff, in a commit's or a comparison's files): a page of its own, the first
+    /// in the stack, its hunks folded by file. Searches and cards go on top of it, as on any page.
+    private func showDiff(_ shown: AlbumNaming.DiffToShow) {
+        // The sheet it was chosen in (a branch's comparison, a commit's files) closes.
+        branchComparison = nil
+        blameCommit = nil
+        albumCommits = nil
+        historyFile = nil
+        let search = StackSearch(query: shown.name, source: Self.screenSourceID, diff: shown.diff, model: model)
+        stackedCards = [:]
+        closeSearches()
+        stackedSearches = [search.id: search]
+        cardPath = [.results(search.id)]
+        mode = .code
+    }
+
     /// The start of an https:// (or http://) address, or one.
     private static func mayBeAddress(_ text: String) -> Bool {
         let lower = text.lowercased()
@@ -963,7 +985,7 @@ struct CodeScreen: View {
             case .results(let id):
                 guard let search = stackedSearches[id] else { continue }
                 live.searches[id] = search
-                pages.append(SetAsidePage(kind: .search, query: search.query))
+                pages.append(SetAsidePage(kind: .search, query: search.query, diff: search.diff))
                 top = (search.query, search.symbolName)
             case .occurrences(let id):
                 guard let search = stackedOccurrences[id] else { continue }
@@ -1029,7 +1051,7 @@ struct CodeScreen: View {
                 route = .card(id)
             case .search:
                 guard let query = page.query else { continue }
-                let search = StackSearch(query: query, source: source, model: model)
+                let search = StackSearch(query: query, source: source, diff: page.diff, model: model)
                 live.searches[search.id] = search
                 route = .results(search.id)
             case .occurrences:
@@ -1328,7 +1350,7 @@ struct CodeScreen: View {
                 onDeleteAlbum: deleteAlbumAction,
                 // In an album: its icon before its name.
                 titleIcon: model.activeAlbum != nil ? "rectangle.stack" : nil,
-                swipe: albumSwipe
+                swipe: nil  // albums are off for now (diffs are pages of the stack): no tabs to swipe
             )
             // Blurred with the rest while the stacks are fanned out (they hang from the bar, so the
             // screen's blur, under the bar, can't cover it).

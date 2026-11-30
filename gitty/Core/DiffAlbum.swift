@@ -38,6 +38,8 @@ nonisolated struct DiffPart: Hashable, Sendable {
     /// the file's whole diff.
     var addedBefore = 0
     var removedBefore = 0
+    /// The commits it's between (a diff page's own, whatever album is shown).
+    var sides: DiffSides? = nil
 
     /// Where a hunk's line (0-based, in `lines`) is in the file's whole diff (a `wholeFile`
     /// patch: one hunk, every line of the file, its header first). Every change is in both,
@@ -118,7 +120,7 @@ nonisolated enum DiffAlbumContents {
         var cards: [CodeSymbol] = []
         for change in changes where folder.isEmpty || change.path.hasPrefix(folder) {
             let patch = try await self.patch(of: change.path, sides: sides, projectID: projectID)
-            cards += self.cards(for: change, patch: patch, project: project)
+            cards += self.cards(for: change, patch: patch, project: project, sides: sides)
         }
         return (sides, cards)
     }
@@ -133,17 +135,18 @@ nonisolated enum DiffAlbumContents {
     }
 
     /// A changed file's entry, then a card for each of its hunks.
-    static func cards(for change: GitChange, patch: String, project: ProjectInfo) -> [CodeSymbol] {
+    static func cards(for change: GitChange, patch: String, project: ProjectInfo, sides: DiffSides) -> [CodeSymbol] {
         let url = project.rawURL(for: change.path)
         let fileHash = CodeSymbol.fileHash("diff:" + change.path)
         let name = (change.path as NSString).lastPathComponent
         var cards = [CodeSymbol(id: CodeSymbol.stableID(fileHash: fileHash, index: 0), name: name, kind: .file,
                                 range: NSRange(location: 0, length: 0), line: 1, preview: "", fileURL: url,
-                                diff: DiffPart(change: change.kind, path: change.path, oldPath: change.oldPath))]
+                                diff: DiffPart(change: change.kind, path: change.path, oldPath: change.oldPath,
+                                               sides: sides))]
         var added = 0, removed = 0
         for (index, hunk) in hunks(of: UnifiedDiff(patch)).enumerated() {
             let part = DiffPart(change: change.kind, path: change.path, oldPath: change.oldPath, lines: hunk.lines,
-                                addedBefore: added, removedBefore: removed)
+                                addedBefore: added, removedBefore: removed, sides: sides)
             added += hunk.lines.filter { $0.kind == .added }.count
             removed += hunk.lines.filter { $0.kind == .removed }.count
             let first = hunk.lines.first { $0.kind == .added || $0.kind == .removed } ?? hunk.lines.first

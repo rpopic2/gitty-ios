@@ -170,12 +170,6 @@ struct BrowserView: View {
                 guard let id, let album = albumNaming.albumToShow else { return }
                 showMadeAlbum(id, album)
             }
-            // Make Album, in a diff's list of files: its album at the Code level.
-            .onChange(of: albumNaming.madeDiffAlbum?.id) { _, id in
-                guard let id else { return }
-                showAlbum(id)
-                albumNaming.didShowDiffAlbum()
-            }
             // The open album was deleted (from the Project tab, or with its project).
             .onChange(of: AlbumStore.shared.albums) { closeOpenAlbumIfGone() }
             // The open project moved to another branch or tag: the open file too, at its address

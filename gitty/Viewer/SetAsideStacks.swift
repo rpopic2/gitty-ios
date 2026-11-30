@@ -11,8 +11,10 @@ nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
     var kind: Kind
     /// A card's: the symbol it was on.
     var item: AlbumItem?
-    /// A search's or Occurrences' text.
+    /// A search's or Occurrences' text (a diff's name).
     var query: String?
+    /// A diff's page: what it compares.
+    var diff: AlbumDiff? = nil
 }
 
 /// A card stack set aside (swiped up from a card's caption, or left for another album), to come

@@ -48,11 +48,17 @@ protocol ResultsPageSearch: AnyObject, Observable {
     var placeholder: String { get }
     /// A line above the capsule (files left out, say).
     var note: String? { get }
+    /// Its text can be changed (Edit Search): not a diff's.
+    var isEditable: Bool { get }
+}
+
+extension ResultsPageSearch {
+    var isEditable: Bool { true }
 }
 
 /// A search, for a results page: the files whose name contains it (each with all its symbols),
 /// then the symbols it matches (in the album, if one is shown). The Code list itself is never
-/// filtered.
+/// filtered. Or a diff (`diff`): its changed files and their hunks, named by `query`.
 @MainActor @Observable
 final class StackSearch: ResultsPageSearch {
     /// Its results page's (`CardRoute.results`).
@@ -75,14 +81,19 @@ final class StackSearch: ResultsPageSearch {
     /// Its page opens with the search field focused (a search from the bar, which starts empty
     /// and shows results as you type).
     @ObservationIgnored let startsEditing: Bool
+    /// A diff's page: its changes are the results (`query` is its name).
+    @ObservationIgnored let diff: AlbumDiff?
+    /// Why the diff couldn't be shown (a side not downloaded, say).
+    private(set) var diffError: String?
 
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
 
     init(id: UUID = UUID(), query: String, source: AnyHashable, startsEditing: Bool = false,
-         model: CodeDocumentModel) {
+         diff: AlbumDiff? = nil, model: CodeDocumentModel) {
         self.id = id
         self.startsEditing = startsEditing
+        self.diff = diff
         self.query = query
         self.source = source
         self.model = model
@@ -94,14 +105,16 @@ final class StackSearch: ResultsPageSearch {
         isSearching || resultsQuery != query
     }
 
-    var symbolName: String { "magnifyingglass" }
+    var symbolName: String { diff == nil ? "magnifyingglass" : "plusminus" }
+    var isEditable: Bool { diff == nil }
     /// What it finds (an address only opens from the bar, over Project).
     var placeholder: String { String(localized: "Symbol · Branch · Commit") }
     /// `SomeFile.c:980`: the files it names, and the line their title opens at.
-    var lineQuery: FileLineQuery? { FileLineQuery(query) }
+    var lineQuery: FileLineQuery? { diff == nil ? FileLineQuery(query) : nil }
 
     /// While the project's symbols are still being read, the search finds only those read.
     var note: String? {
+        if diff != nil { return diffError }
         if let lineQuery {
             return String(localized: "Tap a file’s name to open it at line \(lineQuery.line).")
         }
@@ -132,6 +145,27 @@ final class StackSearch: ResultsPageSearch {
         }
         isSearching = true
         let model = model
+        if let diff {
+            // A diff: its changes, from the clone (or GitHub, for a Web project).
+            task = Task { [weak self] in
+                var cards: [CodeSymbol] = []
+                var failure: String?
+                if let projectID = model.symbolsProjectID, let project = await ProjectStore.shared.project(id: projectID) {
+                    do {
+                        cards = try await DiffAlbumContents.load(diff, project: project).1
+                    } catch {
+                        failure = error.localizedDescription
+                    }
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.results = cards
+                self.diffError = failure
+                self.resultsQuery = query
+                self.version += 1
+                self.isSearching = false
+            }
+            return
+        }
         if let target = FileLineQuery(query) {
             // A place in a file: just the files it names.
             let all = model.listSymbols, openFile = model.url
@@ -286,10 +320,11 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         }
     }
 
-    /// Its capsule's own action: change the search.
+    /// Its capsule's own action: change the search (not a diff's).
     private var ownItems: [FanItem] {
-        [FanItem(id: "edit", title: String(localized: "Edit Search"), symbolImage: search.symbolName,
-                 action: { isEditing = true })]
+        guard search.isEditable else { return [] }
+        return [FanItem(id: "edit", title: String(localized: "Edit Search"), symbolImage: search.symbolName,
+                        action: { isEditing = true })]
     }
 
     private var trimmedQuery: String {

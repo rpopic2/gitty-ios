@@ -65,17 +65,16 @@ struct CompareView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(comparison.title)
         .navigationBarTitleDisplayMode(.inline)
-        // The changes as an album: its branches as the clone has them each time it shows.
+        // The changes as a page of the Code level's stack: its files' hunks, folded by file.
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Make Album", systemImage: "rectangle.stack.badge.plus") {
+                Button("Show Diff", systemImage: "plusminus") {
                     let source = AlbumDiff.Source.comparison(base: comparison.base, head: comparison.head,
                                                              mode: comparison.mode)
-                    albumNaming?.makeDiffAlbum(named: AlbumDiff.name(for: source), projectID: projectID,
-                                               diff: AlbumDiff(source: source))
+                    albumNaming?.showDiff(named: AlbumDiff.name(for: source), diff: AlbumDiff(source: source))
                 }
                 .disabled(changes?.isEmpty ?? true)
-                .accessibilityHint("Makes an album of these changes")
+                .accessibilityHint("Shows these changes at the Code level")
             }
         }
         .navigationDestination(for: ComparedCommit.self) { item in

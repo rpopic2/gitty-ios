@@ -722,7 +722,8 @@ final class CodeDocumentModel {
     /// side), the file, the lines' numbers before and after, and the change (the page's text has
     /// one line per diff line).
     func diffSelection(for symbol: CodeSymbol, range: NSRange) -> ReviewDiffSelection? {
-        guard let part = symbol.diff, let shown = diffTexts[part.path], let sides = diffSides,
+        guard let part = symbol.diff, let sides = part.sides ?? diffSides,
+              let shown = diffTexts[Self.diffTextKey(part.path, sides)],
               range.length > 0, NSMaxRange(range) <= shown.text.length else { return nil }
         let lines = ReviewText.lines(of: range, in: shown.text.string as NSString)
         let picked = shown.diff.selection((lines.start - 1)...(lines.end - 1))
@@ -733,7 +734,7 @@ final class CodeDocumentModel {
 
     /// A comment on a whole hunk (its card's long-press menu).
     func diffSelection(forHunk symbol: CodeSymbol) -> ReviewDiffSelection? {
-        guard let part = symbol.diff, !part.lines.isEmpty, let sides = diffSides else { return nil }
+        guard let part = symbol.diff, !part.lines.isEmpty, let sides = part.sides ?? diffSides else { return nil }
         return part.reviewSelection(commit: sides.commit ?? sides.after, summary: activeAlbum?.name ?? "")
     }
 
@@ -776,18 +777,25 @@ final class CodeDocumentModel {
     /// A diff page's text: its file's whole diff, every line with the changes in it (`nil`
     /// until it's loaded; then the page shows it).
     func diffText(of part: DiffPart) -> NSAttributedString? {
-        if let known = diffTexts[part.path] { return known.text }
-        loadDiffText(part)
+        guard let sides = part.sides ?? diffSides else { return nil }
+        if let known = diffTexts[Self.diffTextKey(part.path, sides)] { return known.text }
+        loadDiffText(part, sides: sides)
         return nil
     }
 
-    private func loadDiffText(_ part: DiffPart) {
-        guard let sides = diffSides, let projectID = symbolsProjectID, !loadingDiffTexts.contains(part.path) else { return }
-        loadingDiffTexts.insert(part.path)
+    /// A file's whole diff between two commits (pages of different diffs show different ones).
+    private static func diffTextKey(_ path: String, _ sides: DiffSides) -> String {
+        [sides.commit ?? "", sides.before, sides.after, path].joined(separator: "|")
+    }
+
+    private func loadDiffText(_ part: DiffPart, sides: DiffSides) {
+        let key = Self.diffTextKey(part.path, sides)
+        guard let projectID = symbolsProjectID, !loadingDiffTexts.contains(key) else { return }
+        loadingDiffTexts.insert(key)
         let style = CodeTextStyle.current
         let path = part.path
         Task {
-            defer { loadingDiffTexts.remove(path) }
+            defer { loadingDiffTexts.remove(key) }
             guard let patch = try? await DiffAlbumContents.patch(of: path, sides: sides, projectID: projectID,
                                                                  wholeFile: true) else { return }
             let fileExtension = (path as NSString).pathExtension
@@ -796,7 +804,7 @@ final class CodeDocumentModel {
                 let diff = UnifiedDiff(patch)
                 return (diff, DiffText.render(diff, fileExtension: fileExtension, style: style))
             }.value
-            if let rendered { diffTexts[path] = (rendered.attributedString, diff) }
+            if let rendered { diffTexts[key] = (rendered.attributedString, diff) }
         }
     }
 
