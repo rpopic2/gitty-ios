@@ -1067,7 +1067,8 @@ private struct SymbolTitle: View {
         .padding(.leading, RawTextStyle.insets.left)
         .padding(.trailing, 12)
         .padding(.vertical, 4)
-        .frame(minHeight: symbol.kind == .file ? 36 : Self.minHeight)  // on the bar's material: its section's
+        .frame(minHeight: symbol.kind == .file ? 36 : Self.minHeight)
+        .background(.bar)  // its own too: on its section's alone, it showed clear
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(symbol.spokenDescription)
