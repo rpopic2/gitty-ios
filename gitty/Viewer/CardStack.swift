@@ -85,6 +85,8 @@ final class StackSearch: ResultsPageSearch {
     @ObservationIgnored let diff: AlbumDiff?
     /// Why the diff couldn't be shown (a side not downloaded, say).
     private(set) var diffError: String?
+    /// All the diff's cards: `results` are those the project's filter lets through.
+    @ObservationIgnored private var diffCards: [CodeSymbol] = []
 
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -126,6 +128,15 @@ final class StackSearch: ResultsPageSearch {
         return String(localized: "Still reading symbols: \(progress.done.formatted()) of \(progress.total.formatted()) files.")
     }
 
+    /// A diff's page, after the project's filter may have changed: the files it lets through.
+    func refilter() {
+        guard diff != nil else { return }
+        let shown = model.filtered(diffCards: diffCards)
+        guard shown != results else { return }
+        results = shown
+        version += 1
+    }
+
     /// Its page closed: stops looking.
     func cancel() {
         task?.cancel()
@@ -152,13 +163,14 @@ final class StackSearch: ResultsPageSearch {
                 var failure: String?
                 if let projectID = model.symbolsProjectID, let project = await ProjectStore.shared.project(id: projectID) {
                     do {
-                        cards = model.filtered(diffCards: try await DiffAlbumContents.load(diff, project: project).1)
+                        cards = try await DiffAlbumContents.load(diff, project: project).1
                     } catch {
                         failure = error.localizedDescription
                     }
                 }
                 guard !Task.isCancelled, let self else { return }
-                self.results = cards
+                self.diffCards = cards
+                self.results = model.filtered(diffCards: cards)
                 self.diffError = failure
                 self.resultsQuery = query
                 self.version += 1

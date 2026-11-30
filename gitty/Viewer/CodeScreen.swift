@@ -202,6 +202,8 @@ struct CodeScreen: View {
             if mode != .project { browseQuery = "" }
             // Back from Project, where the filter may have changed: index again if it did.
             if mode.showsSymbols, model.symbolIndex.isReady { model.loadProjectSymbols() }
+            // …and a diff's page shows the files it lets through now.
+            if mode.showsSymbols { for search in stackedSearches.values { search.refilter() } }
             // …and where files may have been added to the album.
             if old == .project, mode.showsSymbols { model.refreshAlbumFiles() }
         }
