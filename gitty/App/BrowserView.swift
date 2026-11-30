@@ -52,8 +52,10 @@ struct BrowserView: View {
         currentURLString.isEmpty ? nil : URL(string: currentURLString)
     }
 
+    /// None while albums are off (diffs are pages of the stack, and there are no tabs to leave
+    /// one by): the one shown before stays saved, unused.
     private var openAlbumID: UUID? {
-        UUID(uuidString: openAlbumIDString)
+        nil
     }
 
     // In parts: as one chain of modifiers it was too much for the compiler to type-check.
