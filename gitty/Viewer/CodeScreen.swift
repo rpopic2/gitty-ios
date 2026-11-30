@@ -746,6 +746,7 @@ struct CodeScreen: View {
             setAside: { setAsideStack() },
             // Every page closes, back to the Code level (nothing kept).
             close: { cardPath = [] },
+            search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
             showInCodeLevel: { showInCodeLevel($0) }
         )
     }
@@ -893,10 +894,11 @@ struct CodeScreen: View {
     /// Search on a card: its results go on top of it. Older results pages stay where they are,
     /// keeping only their query.
     /// - Parameter card: `nil`: from the Code level (a symbol's hold menu), the first page.
-    private func searchInStack(for query: String, from card: CardRoute?) {
+    /// - Parameter startsEditing: its field focused (a tap on a capsule: a new search, empty).
+    private func searchInStack(for query: String, from card: CardRoute?, startsEditing: Bool = false) {
         pruneStack()
         let source = card.map { AnyHashable($0) } ?? Self.screenSourceID
-        let search = StackSearch(query: query, source: source, model: model)
+        let search = StackSearch(query: query, source: source, startsEditing: startsEditing, model: model)
         stackedSearches[search.id] = search
         cardPath.append(.results(search.id))
     }
@@ -1336,61 +1338,42 @@ struct CodeScreen: View {
                                placeholder: String(localized: "Symbol · Branch · Commit · URL"),
                                onClose: { mode = .code }, onSubmit: submitBrowse, onCancel: { mode = .code })
         } else {
-            BottomBarStack(
-                title: barTitle,
-                isCollapsed: model.isBarCollapsed,
-                progressFraction: model.progressFraction,
-                isProgressVisible: model.isProgressVisible,
-                onExpand: { model.expandBarFromTap() },
-                onEdit: { mode = .project },
-                copyText: barAddress,
-                onPasteAndGo: onPasteAndGo,
-                searchQuery: "",  // tapping it searches
-                onShowCommits: showCommitsAction,
-                onDeleteAlbum: deleteAlbumAction,
-                // In an album: its icon before its name.
-                titleIcon: model.activeAlbum != nil ? "rectangle.stack" : nil,
-                swipe: nil  // albums are off for now (diffs are pages of the stack): no tabs to swipe
-            )
-            // Blurred with the rest while the stacks are fanned out (they hang from the bar, so the
-            // screen's blur, under the bar, can't cover it).
-            .blur(radius: areStacksFanned ? 6 : 0)
-            .opacity(areStacksFanned ? 0.6 : 1)
-            .allowsHitTesting(!areStacksFanned)
-            // The stacks set aside in this album, over the bar (in the middle; the review's
-            // capsule floats at an end).
+            // One capsule, as every page of the stack has: tap to search, hold for the stacks set
+            // aside (the latest nearest; a flick up opens it) and the project. Scrolling down
+            // hides it, as a results page's.
+            StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: barTitle,
+                         actions: nil, ownItems: codeLevelItems, isMenuOpen: $areStacksFanned,
+                         onTap: { searchInStack(for: "", from: nil, startsEditing: true) }) {
+                if model.isProgressVisible { ProgressView().controlSize(.small) }  // downloading
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity)
+            // A review set aside floats above it, at either end (swipe it across).
             .overlay(alignment: .top) {
-                if !model.isBarCollapsed, mode.showsSymbols {
-                    // Hung from its bottom, level with the review's capsule (middle to middle):
-                    // fanned out, the others go up and the chip stays where it is.
-                    Color.clear
-                        .frame(height: 0)
-                        .overlay(alignment: .bottom) {
-                            SetAsideChips(stacks: SetAsideStore.shared.stacks(at: setAsidePlace),
-                                          isOpen: $areStacksFanned,
-                                          onOpen: { reopen($0) },
-                                          onDrop: { drop($0) })
-                        }
-                        .offset(y: -(ReviewDock.floatingRise - ReviewDock.height / 2 - SetAsideChips.chipHeight / 2))
-                        .transition(.opacity)
+                if review.isDocked {
+                    ReviewDock(draft: review)
+                        .offset(y: -ReviewDock.floatingRise)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
+            .offset(y: model.isBarCollapsed ? 120 : 0)
+            .opacity(model.isBarCollapsed ? 0 : 1)
+            .allowsHitTesting(!model.isBarCollapsed)
+            .animation(.smooth(duration: 0.25), value: review.isDocked)
         }
     }
 
-    /// The bar's Show Commits: a comparison's diff album (a commit's is that one commit).
-    private var showCommitsAction: (@MainActor () -> Void)? {
-        guard let album = model.activeAlbum, case .comparison(let base, let head, let mode) = album.diff?.source
-        else { return nil }
-        let comparison = GitComparison(base: base, head: head, mode: mode)
-        let projectID = album.projectID
-        return { albumCommits = AlbumCommits(projectID: projectID, comparison: comparison) }
-    }
-
-    /// The bar's Delete Album: an album shown (the whole project can't be deleted).
-    private var deleteAlbumAction: (@MainActor () -> Void)? {
-        guard let album = model.activeAlbum else { return nil }
-        return { albumToDelete = album }
+    /// The Code level capsule's fan: the stacks set aside here, the latest nearest (a flick
+    /// opens it), then the project (for now: it'll be in the sidebar).
+    private var codeLevelItems: [FanItem] {
+        let stacks = SetAsideStore.shared.stacks(at: setAsidePlace)
+        let latest = stacks.last?.id
+        return stacks.reversed().map { stack in
+            FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
+                    count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) })
+        } + [FanItem(id: "project", title: String(localized: "Project"), symbolImage: "folder",
+                     action: { mode = .project })]
     }
 
     /// Deletes the album shown, going to the one before it (the whole project, from the first),

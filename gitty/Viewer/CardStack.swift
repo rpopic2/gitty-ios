@@ -48,7 +48,7 @@ protocol ResultsPageSearch: AnyObject, Observable {
     var placeholder: String { get }
     /// A line above the capsule (files left out, say).
     var note: String? { get }
-    /// Its text can be changed (Edit Search): not a diff's.
+    /// Its text can be changed (a tap on its capsule): not a diff's.
     var isEditable: Bool { get }
 }
 
@@ -320,13 +320,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         }
     }
 
-    /// Its capsule's own action: change the search (not a diff's).
-    private var ownItems: [FanItem] {
-        guard search.isEditable else { return [] }
-        return [FanItem(id: "edit", title: String(localized: "Edit Search"), symbolImage: search.symbolName,
-                        action: { isEditing = true })]
-    }
-
     private var trimmedQuery: String {
         search.query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -359,10 +352,11 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                     .foregroundStyle(.secondary)
             }
             // The stack's place (searches don't count: with no card under it, just the icon).
+            // A tap changes the search (a diff's starts a new one on top, as a card's does).
             StackCaption(depth: stackDepth, showsDepth: true, symbolImage: search.symbolName, title: search.query,
                          actions: stackActions,
-                         ownItems: ownItems,
-                         isMenuOpen: $isMenuOpen) {
+                         isMenuOpen: $isMenuOpen,
+                         onTap: search.isEditable ? { isEditing = true } : nil) {
                 if search.isPending {
                     ProgressView().controlSize(.small)
                 } else {
@@ -566,6 +560,8 @@ struct StackActions {
     var setAside: (@MainActor () -> Void)? = nil
     /// Close Stack in the caption's menu: every page closes at once.
     var close: (@MainActor () -> Void)? = nil
+    /// A tap on a page's capsule: a new search, on top.
+    var search: (@MainActor () -> Void)? = nil
     /// Show in Code Level in a card's caption menu (and a result's hold menu): the stack set
     /// aside, and the Code level at the symbol, unfolded.
     var showInCodeLevel: (@MainActor (CodeSymbol) -> Void)? = nil
@@ -587,6 +583,8 @@ struct StackCaption<Detail: View>: View {
     var ownItems: [FanItem] = []
     /// Its actions are fanned out (the page blurs behind them).
     @Binding var isMenuOpen: Bool
+    /// A tap (`nil`: the stack's search, `StackActions.search`).
+    var onTap: (@MainActor () -> Void)? = nil
     /// After the title (a card's file, a results page's count).
     @ViewBuilder let detail: () -> Detail
 
@@ -612,11 +610,12 @@ struct StackCaption<Detail: View>: View {
     }
 
     var body: some View {
-        HoldFan(items: items, isOpen: $isMenuOpen) {
+        // Tap: search. Hold: its actions.
+        HoldFan(items: items, isOpen: $isMenuOpen, onTap: onTap ?? actions?.search) {
             capsule
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityHint(Text("Shows its actions"))
+                .accessibilityHint(Text("Searches. Touch and hold for its actions."))
         }
     }
 

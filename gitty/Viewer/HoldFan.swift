@@ -17,14 +17,16 @@ struct FanItem: Identifiable {
 /// A capsule (`base`) whose chips fan out upwards, like a menu in iOS: hold it (or slide up) and
 /// they come out over a blur (`isOpen`, which the screen shows), the nearest first; slide to one
 /// (it's highlighted) and let go to choose it. Let go back on the capsule and they stay out, as a
-/// menu does; anywhere else, they fold. A tap brings them out too, or folds them. A flick up
-/// (without holding) chooses its flicked one (`FanItem.isFlicked`) straight away, like the home
-/// bar's flick. The set-aside
+/// menu does; anywhere else, they fold. A tap does the capsule's own thing (`onTap`: search), or
+/// folds them while they're out. A flick up (without holding) chooses its flicked one
+/// (`FanItem.isFlicked`) straight away, like the home bar's flick. The set-aside
 /// stacks' chip and every stack page's capsule (`StackCaption`) work this way.
 struct HoldFan<Base: View>: View {
     /// Nearest the capsule first.
     let items: [FanItem]
     @Binding var isOpen: Bool
+    /// A tap on the capsule (`nil`: the chips come out).
+    var onTap: (@MainActor () -> Void)? = nil
     @ViewBuilder let base: () -> Base
 
     @State private var highlighted: String?
@@ -109,7 +111,8 @@ struct HoldFan<Base: View>: View {
     /// One touch does it all. Held (or slid up): out they come. Moving: the chip under the finger
     /// is highlighted, and they lean a little its way. Let go on one, it's chosen; back on the
     /// capsule, they stay out; anywhere else, they fold. A tap brings them out, or, while they're
-    /// out, folds them. Flicked up, without holding: the flicked one.
+    /// out, folds them (otherwise it's the capsule's `onTap`). Flicked up, without holding: the
+    /// flicked one.
     private var press: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
@@ -147,7 +150,7 @@ struct HoldFan<Base: View>: View {
                 } else if ended.wasOpen || !baseFrame.insetBy(dx: -8, dy: -8).contains(value.location) {
                     isOpen = false  // let go off them, or a tap on the capsule while they're out
                 } else if isTap {
-                    isOpen = true
+                    if let onTap { onTap() } else { isOpen = true }
                 }
                 // Otherwise, let go back on the capsule after bringing them out: they stay out.
             }
