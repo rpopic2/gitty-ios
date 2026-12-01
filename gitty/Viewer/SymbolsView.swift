@@ -371,7 +371,9 @@ struct SymbolsView: View, Equatable {
                 },
                 onChange: { [peek] in peek.follow($0) },
                 onEnd: { [peek] in peek.end() }
-            )
+            ),
+            // A results page: its matches a page at a time (thousands of sections hung UIKit).
+            pageSize: query.isEmpty ? nil : 200
         )
         // Out to the screen's edges (in landscape, under the notch): UIKit keeps each row's and
         // title's content in the safe area, and their backgrounds go to the edges. The code's

@@ -365,7 +365,9 @@ final class CollapsedCodeStore {
     }
 
     func isCollapsed(_ symbol: CodeSymbol, openFile: URL, scope: String) -> Bool {
-        collapsedScopes.contains(scope) != flipped.contains(Self.key(for: symbol, openFile: openFile))
+        // The key only when there's something to look up: working it out reads the declaration,
+        // and the table asks for every result's estimated height.
+        collapsedScopes.contains(scope) != (!flipped.isEmpty && flipped.contains(Self.key(for: symbol, openFile: openFile)))
     }
 
     func isFileCollapsed(_ file: URL, scope: String) -> Bool {
