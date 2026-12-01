@@ -113,8 +113,8 @@ final class StackSearch: ResultsPageSearch {
 
     var symbolName: String { diff == nil ? "magnifyingglass" : "plusminus" }
     var isEditable: Bool { diff == nil }
-    /// What it finds (an address only opens from the bar, over Project).
-    var placeholder: String { String(localized: "Symbol · Branch · Commit") }
+    /// What it finds (an address opens with its row on top of the results).
+    var placeholder: String { String(localized: "Symbol · Branch · Commit · URL") }
     /// `SomeFile.c:980`: the files it names, and the line their title opens at.
     var lineQuery: FileLineQuery? { diff == nil ? FileLineQuery(query) : nil }
 
@@ -499,10 +499,12 @@ final class KeyboardDockController<Content: View>: UIViewController {
 enum ExactMatch: Equatable {
     case branch(String)
     case commit(GitCommit)
+    /// An https:// address: a repository, or one of its files.
+    case url(URL)
 }
 
-/// A branch or commit found exactly as typed, on top of a search's results: tap it (or press
-/// Return) to open it.
+/// A branch, commit or address found exactly as typed, on top of a search's results: tap it (or
+/// press Return) to open it.
 private struct ExactMatchRow: View {
     let match: ExactMatch
     let onOpen: @MainActor () -> Void
@@ -538,34 +540,41 @@ private struct ExactMatchRow: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .accessibilityHint(match.isBranch ? Text("Compares the checked out code with this branch")
-                                          : Text("Shows the files this commit changed"))
+        .accessibilityHint(hint)
+    }
+
+    private var hint: Text {
+        switch match {
+        case .branch: Text("Compares the checked out code with this branch")
+        case .commit: Text("Shows the files this commit changed")
+        case .url: Text("Opens the repository, or its file")
+        }
     }
 
     private var symbolImage: String {
-        match.isBranch ? "arrow.left.arrow.right" : "smallcircle.filled.circle"
+        switch match {
+        case .branch: "arrow.left.arrow.right"
+        case .commit: "smallcircle.filled.circle"
+        case .url: "link"
+        }
     }
 
     private var title: String {
         switch match {
         case .branch: String(localized: "Compare with Branch")
         case .commit(let commit): commit.summary.isEmpty ? String(localized: "Show Commit") : commit.summary
+        case .url: String(localized: "Open Link")
         }
     }
 
-    /// The branch's name; the commit's hash, author and when.
+    /// The branch's name; the commit's hash, author and when; the address.
     private var detail: String {
         switch match {
         case .branch(let name): name
         case .commit(let commit):
             commit.shortID + " · " + commit.author + " · " + commit.date.formatted(.relative(presentation: .named))
+        case .url(let url): url.absoluteString
         }
-    }
-}
-
-private extension ExactMatch {
-    var isBranch: Bool {
-        if case .branch = self { true } else { false }
     }
 }
 

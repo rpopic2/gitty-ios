@@ -41,6 +41,9 @@ final class SideBarState {
     /// The swipe from the right edge opens it. Off while a screen needs that swipe.
     var isEdgeSwipeEnabled = true
 
+    /// Pull down on the sidebar: the open project's latest (its section sets it, `ProjectSection`).
+    @ObservationIgnored var refreshProject: (@MainActor () async -> Void)?
+
     /// Any of it shows. Stored, not worked out from `reveal`, so reading it only redraws when
     /// it flips, not on every frame of a swipe.
     private(set) var isOpen = false
@@ -439,7 +442,7 @@ private struct ScreenEdgePan: UIViewRepresentable {
 }
 
 /// The sidebar: your projects, the code font, the review's format, and Settings at the bottom.
-/// Choosing a project shows it in the Project tab (with its albums).
+/// Choosing a project opens it, with its section (filter, Git, review) on top.
 struct SideBarView: View {
     /// The open project's id, or "" for none.
     let selectedID: String
@@ -478,6 +481,11 @@ struct SideBarView: View {
 
     var body: some View {
         List {
+            // The open project: its filter, Git and review.
+            if !selectedID.isEmpty {
+                ProjectSection(projectID: selectedID)
+                    .id(selectedID)  // another project starts fresh
+            }
             Section {
                 ForEach(projects) { project in
                     item(isSelected: isSelected(project.id)) { onSelect(project.id) } label: {
@@ -571,6 +579,7 @@ struct SideBarView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
+        .refreshable { await state?.refreshProject?() }
         .environment(\.defaultMinListRowHeight, 34)  // lets the option rows be shorter
         .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { result in
             switch result {

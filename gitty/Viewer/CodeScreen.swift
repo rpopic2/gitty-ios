@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// The open file and its project, with a Safari-style bar and the Photos-style selector at the
-/// bottom, which switches between the levels (`ViewMode`): the project's files, then its symbols
-/// as rows, as cards, and as whole code. A file's own page (tap its entry) is the whole file.
+/// The open file's project at the Code level: every symbol's code, with the capsule at the bottom
+/// (tap it to search). Cards and results pages stack over it. The project's filter, Git and review
+/// are in the sidebar (`ProjectSection`).
 struct CodeScreen: View {
     @State private var model: CodeDocumentModel
     /// For the pager's zoom transition, which closes it with a pinch or a swipe down. No view in
@@ -22,8 +22,7 @@ struct CodeScreen: View {
     let onShowProject: @MainActor () -> Void
     /// A file that couldn't be read, closed (see `BrowserView.closeFile`).
     let onCloseFile: @MainActor () -> Void
-    @Binding var mode: ViewMode
-    /// The project chosen in the sidebar ("" for Files), shown in Project mode.
+    /// The project chosen in the sidebar ("" for none).
     let projectID: String
     /// Just opened: the list starts at the file's own entry, not where it was left.
     let opensAtFile: Bool
@@ -42,10 +41,6 @@ struct CodeScreen: View {
     @Environment(HighlightState.self) private var highlights: HighlightState?
     /// The search results pages in `cardPath`, each with its own search (like Occurrences').
     @State private var stackedSearches: [UUID: StackSearch] = [:]
-    /// Tapping the bar shows Project with a search field, like Safari's start page (`mode` is
-    /// `.project` while it's open): the first letters typed open a results page, as Search on
-    /// a card does, the typing going on in its field.
-    @State private var browseQuery = ""
     /// The symbol on screen in each card.
     @State private var cardPlaces = CardPlaces()
     /// The stack's symbols, in a sheet (tap a page's stack icon).
@@ -120,10 +115,10 @@ struct CodeScreen: View {
     }
     /// The list hasn't started yet: when `opensAtFile`, it starts at the file's own entry.
     @State private var startsAtFile: Bool
-    /// Project has been shown at least once (it's kept from then on).
-    @State private var hasShownProject = false
-    /// The project chosen in the sidebar, for the bar in Project mode (`nil` for Files).
+    /// The project chosen in the sidebar (`nil` for none).
     @State private var project: ProjectInfo?
+    /// Closing it: the filter may have changed there, and the branch.
+    @Environment(SideBarState.self) private var sideBar: SideBarState?
     /// The review that Comment adds to.
     @Environment(ReviewDraft.self) private var review
     @AppStorage("reviewFormat") private var reviewFormat: ReviewFormat = .compact
@@ -131,7 +126,7 @@ struct CodeScreen: View {
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
 
-    init(url: URL, mode: Binding<ViewMode>, projectID: String, opensAtFile: Bool = false, albumID: UUID? = nil,
+    init(url: URL, projectID: String, opensAtFile: Bool = false, albumID: UUID? = nil,
          cardPath: Binding<[CardRoute]>, isEditingAddress: Binding<Bool>, rejectedAddress: String? = nil,
          onOpen: @escaping @MainActor (URL) -> Void, onPasteAndGo: @escaping @MainActor () -> Void,
          onOpenAlbum: @escaping @MainActor (UUID) -> Void = { _ in },
@@ -139,7 +134,6 @@ struct CodeScreen: View {
          onCloseFile: @escaping @MainActor () -> Void = {},
          store: DocumentStore = .shared) {
         _model = State(initialValue: CodeDocumentModel(url: url, store: store))
-        _mode = mode
         _cardPath = cardPath
         self.projectID = projectID
         self.opensAtFile = opensAtFile
@@ -189,7 +183,7 @@ struct CodeScreen: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    /// What the screen follows: loading, the mode, the album, the search typed in the bar, and
+    /// What the screen follows: loading, the sidebar closing, the album, the search typed in the bar, and
     /// the stack's pages.
     private func events<Content: View>(on screen: Content) -> some View {
         screen
@@ -197,15 +191,14 @@ struct CodeScreen: View {
         .task(id: projectID) {
             project = projectID.isEmpty ? nil : await ProjectStore.shared.project(id: projectID)
         }
-        .onChange(of: mode) { old, _ in
-            model.setBarCollapsed(false)
-            if mode != .project { browseQuery = "" }
-            // Back from Project, where the filter may have changed: index again if it did.
-            if mode.showsSymbols, model.symbolIndex.isReady { model.loadProjectSymbols() }
+        .onChange(of: sideBar?.isOpen) { _, isOpen in
+            guard isOpen == false else { return }
+            // The sidebar closed, where the filter may have changed: index again if it did.
+            if model.symbolIndex.isReady { model.loadProjectSymbols() }
             // …and a diff's page shows the files it lets through now.
-            if mode.showsSymbols { for search in stackedSearches.values { search.refilter() } }
+            for search in stackedSearches.values { search.refilter() }
             // …and where files may have been added to the album.
-            if old == .project, mode.showsSymbols { model.refreshAlbumFiles() }
+            model.refreshAlbumFiles()
         }
         .onChange(of: AlbumStore.shared.album(id: albumID), initial: true) { _, album in
             model.show(album: album)
@@ -215,9 +208,6 @@ struct CodeScreen: View {
 
         .modifier(FollowsCloneChanges(model: model))
         .onChange(of: AlbumStore.shared.downloadCount) { model.refreshAlbumFiles() }
-        .onChange(of: mode, initial: true) {
-            if mode == .project { hasShownProject = true }
-        }
         // The levels list the whole project, so its files are indexed right away.
         .onChange(of: model.symbolIndex.isReady, initial: true) {
             guard model.symbolIndex.isReady else { return }
@@ -229,18 +219,11 @@ struct CodeScreen: View {
             }
         }
         .onChange(of: codeTextStyle) { Task { await model.restyle() } }
-        // Show Diff, in a commit's or a comparison's files (perhaps in a sheet over Project).
+        // Show Diff, in a commit's or a comparison's files (perhaps in a sheet over the sidebar).
         .onChange(of: albumNaming?.diffToShow?.id) {
             guard let shown = albumNaming?.diffToShow else { return }
             showDiff(shown)
             albumNaming?.didShowDiff()
-        }
-        .onChange(of: browseQuery) { _, query in
-            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            // An address being typed (or pasted) stays here, for Return.
-            guard !text.isEmpty, !Self.mayBeAddress(text) else { return }
-            browseQuery = ""
-            searchFromBar(query)
         }
         .navigationDestination(for: CardRoute.self) { route in
             switch route {
@@ -355,25 +338,7 @@ struct CodeScreen: View {
     }
 
     private var content: some View {
-        ZStack {
-            document
-                .accessibilityHidden(mode == .project)
-            // Project lists files, so it doesn't depend on this file loading (or failing with a 404).
-            // Built on first use, then kept (hidden) like the symbols, so switching back is
-            // instant: it doesn't read and group the project's files again.
-            if hasShownProject {
-                let isShowingProject = mode == .project
-                ProjectView(projectID: projectID, currentURL: model.url, isActive: isShowingProject,
-                            currentAlbumID: albumID, onOpenAlbum: onOpenAlbum,
-                            onShowProject: onShowProject) { url in
-                    open(url)
-                }
-                .equatable()  // hidden, its big list mustn't redraw each time this screen does
-                .opacity(isShowingProject ? 1 : 0)
-                .allowsHitTesting(isShowingProject)
-                .accessibilityHidden(!isShowingProject)
-            }
-        }
+        document
         // The source for pages opened at the lines tapped (see `screenSourceID`).
         .matchedTransitionSource(id: Self.screenSourceID, in: pagerNamespace)
     }
@@ -387,11 +352,7 @@ struct CodeScreen: View {
             Color(uiColor: RawTextStyle.backgroundColor)
                 .ignoresSafeArea()
         case .loaded:
-            // Kept alive while Project covers it, so it keeps its exact scroll position.
             symbols
-                .opacity(mode.showsSymbols ? 1 : 0)
-                .allowsHitTesting(mode.showsSymbols)
-                .accessibilityHidden(!mode.showsSymbols)
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn’t Load File", systemImage: "exclamationmark.triangle")
@@ -440,7 +401,7 @@ struct CodeScreen: View {
             SymbolsView(
                 symbols: model.listSymbols,
                 query: "",
-                isActive: mode.showsSymbols,
+                isActive: true,
                 ownText: ownText,
                 scrollRequest: listScrollRequest,
                 initialID: { savedListSymbolID() },
@@ -810,6 +771,11 @@ struct CodeScreen: View {
     /// a cloned project's branch (any the remote has, downloaded or not), or a commit's hash (or
     /// the start of one) that the clone has, or GitHub for a Web project.
     private func exactMatch(_ text: String) async -> ExactMatch? {
+        // An address: Return opens it, as the bar's editor does (a repository or one of its files).
+        if ["https://", "http://"].contains(where: { text.lowercased().hasPrefix($0) }) {
+            if case .url(let url) = AddressParser.parse(text) { return .url(url) }
+            return nil
+        }
         guard let projectID = model.symbolsProjectID else { return nil }
         if CloneIndex.shared.record(forProject: projectID)?.remoteRefs?.branches.contains(text) == true {
             return .branch(text)
@@ -823,11 +789,13 @@ struct CodeScreen: View {
     /// A results page's branch or commit row, or Return on it: the checkout compared with the
     /// branch, or the commit's files.
     private func open(_ match: ExactMatch) {
-        guard let projectID = model.symbolsProjectID else { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        if case .url(let url) = match { return onOpen(url) }
+        guard let projectID = model.symbolsProjectID else { return }
         switch match {
         case .branch(let name): branchComparison = BranchComparison(projectID: projectID, branch: name)
         case .commit(let commit): blameCommit = BlameCommit(projectID: projectID, commit: commit)
+        case .url: break
         }
     }
 
@@ -845,23 +813,6 @@ struct CodeScreen: View {
         cardPath = Array(cardPath.prefix(through: index))
     }
 
-    /// The bar's search (over Project): a results page, the first in the stack, a card like
-    /// Occurrences': it zooms out of the screen, its field focused with what was typed, and a
-    /// swipe down or a pinch closes it back to the code. (Pushed without its zoom, it had no
-    /// zoom to close with either.)
-    private func searchFromBar(_ query: String) {
-        let search = StackSearch(query: query, source: Self.screenSourceID, startsEditing: true, model: model)
-        stackedCards = [:]
-        closeSearches()
-        stackedSearches = [search.id: search]
-        // The keyboard stays up: the bar's field hands it over to the page's.
-        KeyboardHandOff.hold()
-        cardPath = [.results(search.id)]
-        // Under it, the Code level it was searched from (not Project, whose field it was typed
-        // in): closing it goes back to the code, as Occurrences' page does.
-        mode = .code
-    }
-
     /// A diff (Show Diff, in a commit's or a comparison's files): a page of its own, the first
     /// in the stack, its hunks folded by file. Searches and cards go on top of it, as on any page.
     private func showDiff(_ shown: AlbumNaming.DiffToShow) {
@@ -875,13 +826,6 @@ struct CodeScreen: View {
         closeSearches()
         stackedSearches = [search.id: search]
         cardPath = [.results(search.id)]
-        mode = .code
-    }
-
-    /// The start of an https:// (or http://) address, or one.
-    private static func mayBeAddress(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        return ["https://", "http://"].contains { $0.hasPrefix(lower) || lower.hasPrefix($0) }
     }
 
     /// Open Whole File (a symbol's details): its file's card on top of the stack (the first, from
@@ -949,7 +893,6 @@ struct CodeScreen: View {
     private func showInCodeLevel(_ symbol: CodeSymbol) {
         let entry = codeLevelEntry(for: symbol)
         setAsideStack()
-        mode = .code
         guard let entry else { return }
         let openFile = model.url, scope = model.collapseScope
         CollapsedCodeStore.forAlbum(model.activeAlbum?.id).reveal(entry, openFile: openFile, scope: scope)
@@ -1368,12 +1311,6 @@ struct CodeScreen: View {
                 onCancel: { isEditingAddress = false }
             )
             .id(rejectedAddress)  // a new rejected share restarts the editor with it
-        } else if mode == .project {
-            // Like Safari's address field over its start page: Project shows until you type, then
-            // the symbols found. Return opens an https:// address; Cancel or a swipe down goes back.
-            SymbolSearchEditor(query: $browseQuery,
-                               placeholder: String(localized: "Symbol · Branch · Commit · URL"),
-                               onClose: { mode = .code }, onSubmit: submitBrowse, onCancel: { mode = .code })
         } else {
             // One capsule, as every page of the stack has: tap to search, hold for the stacks set
             // aside (the latest nearest; a flick up opens it) and the project. Scrolling down
@@ -1393,15 +1330,14 @@ struct CodeScreen: View {
     }
 
     /// The Code level capsule's fan: the stacks set aside here, the latest nearest (a flick
-    /// opens it), then Changes, then the project (for now: it'll be in the sidebar).
+    /// opens it), then Changes.
     private var codeLevelItems: [FanItem] {
         let stacks = SetAsideStore.shared.stacks(at: setAsidePlace)
         let latest = stacks.last?.id
         return stacks.reversed().map { stack in
             FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
                     count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) })
-        } + changesItem + [FanItem(id: "project", title: String(localized: "Project"), symbolImage: "folder",
-                                   action: { mode = .project })]
+        } + changesItem
     }
 
     /// Changes: what the checkout changed since it split off the default branch, like a pull
@@ -1521,21 +1457,8 @@ struct CodeScreen: View {
         model.activeAlbum?.name ?? model.symbolsProjectTitle ?? model.fileName
     }
 
-    /// Return in the bar's field: an https:// address opens; anything else just puts the
-    /// keyboard away, leaving the results.
-    private func submitBrowse() {
-        if case .url(let url) = AddressParser.parse(browseQuery) {
-            onOpen(url)
-        } else {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }
-    }
-
     private var barAddress: String {
-        guard mode == .project, let address = project?.webURL?.absoluteString else {
-            return model.url.absoluteString
-        }
-        return address
+        model.url.absoluteString
     }
 
 
@@ -1601,14 +1524,6 @@ struct CodeScreen: View {
             // Each project has its review ("" for files outside projects).
             review.add(selection, format: format, projectID: project?.id ?? "")
         }
-    }
-
-    /// Opening a file from Project: the Code level, at the file's own entry. The open file just
-    /// scrolls there; another file opens (and becomes the open one).
-    private func open(_ url: URL) {
-        guard url == model.url else { return onOpen(url) }
-        withAnimation(.smooth(duration: 0.3)) { mode = .code }
-        if let ownEntryID { listScrollRequest = SymbolScrollRequest(ownEntryID) }
     }
 
     /// The open file's own entry in the list (in path order among the project's files).

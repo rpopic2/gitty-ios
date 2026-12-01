@@ -8,17 +8,13 @@ import UIKit
 /// project (added if it's new); any other address is refused, with Open in Browser.
 struct BrowserView: View {
     @AppStorage("currentURL") private var currentURLString = ""
-    /// The project chosen in the sidebar, shown in Project mode; "" for none yet.
+    /// The project chosen in the sidebar (its section there); "" for none yet.
     @AppStorage("openProjectID") private var openProjectID = ""
     /// The album chosen in the sidebar, whose symbols the levels show ("" for none).
     @AppStorage("openAlbumID") private var openAlbumIDString = ""
-    @SceneStorage("viewMode") private var mode: ViewMode = .code
-    /// The file just opened (from Project, the bar or a link), which starts at its own entry in
-    /// the Code level. The file shown at launch comes back where it was left instead.
+    /// The file just opened (from the search, the bar or a link), which starts at its own entry
+    /// in the Code level. The file shown at launch comes back where it was left instead.
     @State private var openedURL: URL?
-    /// When the open file isn't in the project chosen in the sidebar: that project's file to open
-    /// on moving from Project to Files or Code, which list the open file's project.
-    @State private var projectStartURL: URL?
     /// The open project, for the bar while no file is open.
     @State private var openProject: ProjectInfo?
     @State private var isEditingAddress = false
@@ -82,15 +78,13 @@ struct BrowserView: View {
             // Again when a download ends: a project just cloned has its files.
             .task(id: [openProjectID, currentURLString, "\(GitDownloads.shared.finished[openProjectID] ?? 0)"]) {
                 let current = currentURL
-                projectStartURL = nil  // until it's known: the open file stays
                 openProject = openProjectID.isEmpty ? nil : await ProjectStore.shared.project(id: openProjectID)
-                let start = await ProjectStartFile.find(projectID: openProjectID, current: current)
-                // No file open: the project's, at the level shown.
-                if current == nil, let start, currentURL == nil {
-                    show(start, at: mode)
-                } else {
-                    projectStartURL = start
-                }
+                // No file open: the project's.
+                guard current == nil,
+                      let start = await ProjectStartFile.find(projectID: openProjectID, current: current),
+                      currentURL == nil
+                else { return }
+                show(start)
             }
             .onChange(of: isEditingAddress) { _, isEditing in
                 if !isEditing { rejectedAddress = nil }
@@ -110,7 +104,7 @@ struct BrowserView: View {
         SideBarContainer(state: sideBar) {
             NavigationStack(path: $cardPath) {
                 if let url = currentURL {
-                    CodeScreen(url: url, mode: modeBinding, projectID: openProjectID,
+                    CodeScreen(url: url, projectID: openProjectID,
                                opensAtFile: url == openedURL, albumID: openAlbumID, cardPath: $cardPath,
                                isEditingAddress: $isEditingAddress, rejectedAddress: rejectedAddress,
                                onOpen: open, onPasteAndGo: pasteAndGo, onOpenAlbum: { showAlbum($0) },
@@ -119,11 +113,11 @@ struct BrowserView: View {
                         .id(url)  // a new URL gets a fresh screen and model
                 } else {
                     // A project opens at its file (see the task on `currentURLString`): this is only
-                    // for no project yet, or one with no files (not cloned yet), with its name in the
-                    // bar (empty: "Enter URL"); tap it to paste a link.
+                    // for no project yet, or one with no files (not cloned yet: Clone is in its
+                    // section of the sidebar), with its name in the bar (empty: "Enter URL"); tap it
+                    // to paste a link.
                     ZStack(alignment: .bottom) {
-                        ProjectView(projectID: openProjectID, onOpenAlbum: { showAlbum($0) },
-                                    onShowProject: showWholeProject, onOpen: open)
+                        NoFileView(hasProject: !openProjectID.isEmpty, onShowProject: { sideBar.open() })
                         if isEditingAddress {
                             AddressEditor(initialText: rejectedAddress ?? "", showsInitialError: rejectedAddress != nil,
                                           onOpen: open, onCancel: { isEditingAddress = false })
@@ -192,11 +186,9 @@ struct BrowserView: View {
         currentURLString = moved  // a fresh screen, at the new branch
     }
 
-    /// A new album: empty, Project, to add to it from (one with something in it shows its code).
+    /// A new album: its code shows.
     private func showMadeAlbum(_ id: UUID, _ album: Album) {
-        let isEmpty = album.items.isEmpty && album.diff == nil
-        let level: ViewMode = isEmpty ? .project : .code
-        showAlbum(id, at: level)
+        showAlbum(id)
         albumNaming.didShowAlbum()
     }
 
@@ -227,27 +219,15 @@ struct BrowserView: View {
         }
     }
 
-    /// The level shown. Leaving Project for a symbol level switches to the chosen project's
-    /// file first, if the open file is in another project (see `projectStartURL`).
-    private var modeBinding: Binding<ViewMode> {
-        Binding(get: { mode }, set: { level in
-            if mode == .project, level.showsSymbols, let url = projectStartURL {
-                openFile(url, at: level)
-            } else {
-                mode = level
-            }
-        })
-    }
-
     /// Opening a file shows its code, from its own entry.
     private func open(_ url: URL) {
-        openFile(url, at: .code)
+        openFile(url)
     }
 
     /// Only a project's file opens. A GitHub file of no project of yours: its repository is
     /// added, and the file opens once its files are listed (if it's on the project's branch).
     /// Anything else is refused.
-    private func openFile(_ url: URL, at level: ViewMode) {
+    private func openFile(_ url: URL) {
         isEditingAddress = false
         if let repository = RepoLink(url) {
             openProject(repository)
@@ -255,14 +235,14 @@ struct BrowserView: View {
         }
         Task {
             if ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) != nil {
-                show(url, at: level)
+                show(url)
             } else if let repository = RepoLink(rawFile: url) {
                 let project = await ProjectStore.shared.add(repository)
                 ProjectListVersion.shared.bump()
                 showProject(project.id)
                 if let listed = try? await ProjectStore.shared.tree(for: project.id).0,
                    ProjectSymbolIndex.project(containing: url, in: [listed]) != nil {
-                    show(url, at: level)
+                    show(url)
                 }
             } else {
                 refusedURL = url
@@ -281,12 +261,10 @@ struct BrowserView: View {
         }
     }
 
-    private func show(_ url: URL, at level: ViewMode) {
+    private func show(_ url: URL) {
         Task { await OpenHistory.shared.recordOpen(url) }  // for the file a project opens at
         leaveAlbumIfOutside(url)
         openedURL = url
-        projectStartURL = nil
-        mode = level
         currentURLString = url.absoluteString  // the same URL keeps its screen: no reload
     }
 
@@ -310,12 +288,10 @@ struct BrowserView: View {
 extension BrowserView {
     /// Shows an album: its project becomes the open one, and the Code level shows what's
     /// in it (from one of the project's files, if the open file is in another project).
-    /// - Parameter level: where to go: an album just made empty goes to Project, where its
-    ///   project's files are to add.
-    private func showAlbum(_ id: UUID, at level: ViewMode = .code) {
+    private func showAlbum(_ id: UUID) {
         guard let album = AlbumStore.shared.album(id: id) else { return }
         openAlbumIDString = id.uuidString
-        showCode(of: album.projectID, at: level)
+        showCode(of: album.projectID)
     }
 
     /// The Project tab's project row: out of the album, the whole project at the Code level.
@@ -323,7 +299,7 @@ extension BrowserView {
         showProject(openProjectID)
     }
 
-    private func showCode(of projectID: String, at level: ViewMode = .code) {
+    private func showCode(of projectID: String) {
         openProjectID = projectID
         isEditingAddress = false
         sideBar.close()
@@ -333,14 +309,15 @@ extension BrowserView {
             // Another project chosen, or a file opened, meanwhile: that wins.
             guard openProjectID == projectID, currentURL == current else { return }
             if let start {
-                openFile(start, at: level)
+                openFile(start)
             } else if let current, ProjectSymbolIndex.project(containing: current,
                                                               in: await ProjectStore.shared.projects())?.id == projectID {
-                mode = level  // the open file is in it
+                return  // the open file is in it
             } else {
-                // Nothing of it to open yet (not cloned): its files, with no other project's open.
-                mode = .project
+                // Nothing of it to open yet (not cloned): no other project's file, and its section
+                // in the sidebar, with Clone.
                 currentURLString = ""
+                sideBar.open()
             }
         }
     }
@@ -355,5 +332,35 @@ extension BrowserView {
                 openAlbumIDString = ""
             }
         }
+    }
+}
+
+/// No file open: before any project, how to get one; a project with nothing to read yet (not
+/// cloned), where Clone is.
+private struct NoFileView: View {
+    let hasProject: Bool
+    let onShowProject: @MainActor () -> Void
+
+    var body: some View {
+        Group {
+            if hasProject {
+                ContentUnavailableView {
+                    Label("Nothing to Read Yet", systemImage: "arrow.down.circle")
+                } description: {
+                    Text("Clone the project from its section in the sidebar to read its files.")
+                } actions: {
+                    Button("Show Project", action: onShowProject)
+                        .buttonStyle(.borderedProminent)
+                }
+            } else {
+                ContentUnavailableView(
+                    "Start with a Repository",
+                    systemImage: "folder.badge.plus",
+                    description: Text("Paste a link to a repository on GitHub or Codeberg into the bar below to open it as a project, like https://github.com/apple/swift. Folders on this device are added from the sidebar.")
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground))
     }
 }
