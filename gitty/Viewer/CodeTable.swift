@@ -434,10 +434,14 @@ struct CodeTable: UIViewRepresentable {
             withObservationTracking {
                 parent.observeHeights()
             } onChange: { [weak self] in
+                // Where the list is now, as the change is made: by the time the task runs, the
+                // collapsed row's cell may have resized itself (its SwiftUI content shrank) and
+                // UIKit moved the rows up under the same offset. The pinned title's section was
+                // then no longer the one at the top, and the list stayed scrolled past it.
+                let anchor = MainActor.assumeIsolated { self?.topAnchor() }
                 Task { @MainActor in
                     guard let self, let table = self.table else { return }
                     self.isAnimatingHeights = true
-                    let anchor = self.topAnchor()
                     // SwiftUI's `.smooth(duration: 0.25)` (a spring without bounce), as the
                     // title's chevron and the code's fade go: UIKit's own ease in and out
                     // felt different.

@@ -523,19 +523,7 @@ struct SideBarView: View {
                     }
                     Button("Add Local Folder", systemImage: "folder.badge.plus") { isPickingFolder = true }
                 } label: {
-                    Label {
-                        // As tall as a project's row (name, then owner · branch), centered.
-                        ZStack(alignment: .leading) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: " ")
-                                Text(verbatim: " ").font(.caption)
-                            }
-                            .hidden()
-                            Text("Add Project")
-                        }
-                    } icon: {
-                        Image(systemName: "plus")
-                    }
+                    Label("Add Project", systemImage: "plus")
                 }
             } header: {
                 Text("Projects")
@@ -544,6 +532,7 @@ struct SideBarView: View {
                     Text("A project is a repository on GitHub or Codeberg, a folder of one on GitHub, or a folder on this device.")
                 }
             }
+            .environment(\.defaultMinListRowHeight, 34)  // one line each, as dense as the options
             // Options: denser rows than the lists above.
             Section("Code") {
                 HStack(spacing: 8) {
@@ -572,6 +561,7 @@ struct SideBarView: View {
                 CodePreviewLine(font: codeFont, size: codeFontSize, theme: syntaxTheme)
                     .optionRow()
             }
+            .environment(\.defaultMinListRowHeight, 34)  // lets the option rows be shorter
             Section {
                 Picker("Comments", selection: $reviewFormat) {
                     Text("Compact").tag(ReviewFormat.compact)
@@ -586,11 +576,11 @@ struct SideBarView: View {
                 Text(optionsFooter)
                     .font(.caption2)
             }
+            .environment(\.defaultMinListRowHeight, 34)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
         .refreshable { await state?.refreshProject?() }
-        .environment(\.defaultMinListRowHeight, 34)  // lets the option rows be shorter
         .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url): addLocalFolder(url)
@@ -744,7 +734,7 @@ struct SideBarView: View {
     }
 }
 
-/// A project: its name, then owner · branch (and folder).
+/// A project, on one line: its name, then owner · branch (and folder).
 private struct SideBarProjectRow: View {
     let project: ProjectInfo
     /// Cloning or pulling, perhaps while another project shows. Read here, so only the row
@@ -753,18 +743,20 @@ private struct SideBarProjectRow: View {
 
     var body: some View {
         Label {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(project.title)
-                        .lineLimit(1)
-                    Text([project.subtitle, project.ref].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+            // One line: the name, then owner · branch (and folder), smaller.
+            HStack(spacing: 6) {
+                Text(project.title)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Text([project.subtitle, project.ref].compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 if isDownloading {
                     Spacer(minLength: 0)
                     ProgressView()
+                        .controlSize(.small)
                         .accessibilityLabel("Downloading")
                 }
             }
