@@ -169,6 +169,14 @@ struct ProjectSection: View {
                     await loadRefs()
                 }
             }
+            // Delete Clone, swiping the project in the sidebar: Clone again, GitHub's branches.
+            .onChange(of: CloneChanges.shared.deletedClones[projectID]) {
+                Task {
+                    clone = nil
+                    await loadRefs()
+                    await refreshStorage()
+                }
+            }
             // Opened again: files may have downloaded meanwhile.
             .onChange(of: sideBar?.isOpen) { _, isOpen in
                 if isOpen == true {

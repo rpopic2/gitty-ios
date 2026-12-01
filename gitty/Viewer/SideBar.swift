@@ -456,6 +456,8 @@ struct SideBarView: View {
     @State private var newProjectAddress = ""
     /// Add Local Folder's picker, and why a folder couldn't be added.
     @State private var isPickingFolder = false
+    /// Delete Clone swiped on a project: asks first.
+    @State private var cloneToDelete: ProjectInfo?
     @State private var folderError: String?
     /// The code font and its size, for pages and the symbol levels.
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
@@ -494,6 +496,14 @@ struct SideBarView: View {
                     .swipeActions {
                         Button(role: .destructive) { delete(project) } label: {
                             Label("Delete", systemImage: "trash")
+                        }
+                        // A clone downloaded here (your own folder isn't the app's to delete):
+                        // its files go, the project stays.
+                        if let record = CloneIndex.shared.record(forProject: project.id), !record.isLocal {
+                            Button { cloneToDelete = project } label: {
+                                Label("Delete Clone", systemImage: "externaldrive.badge.minus")
+                            }
+                            .tint(.orange)
                         }
                     }
                     .accessibilityAction(named: "Move Up") { move(project, by: -1) }
@@ -586,6 +596,13 @@ struct SideBarView: View {
             case .success(let url): addLocalFolder(url)
             case .failure(let error): folderError = error.localizedDescription
             }
+        }
+        .confirmationDialog("Delete the clone?",
+                            isPresented: Binding(get: { cloneToDelete != nil }, set: { if !$0 { cloneToDelete = nil } }),
+                            titleVisibility: .visible, presenting: cloneToDelete) { project in
+            Button("Delete Clone", role: .destructive) { deleteClone(of: project) }
+        } message: { _ in
+            Text("Its files are removed from this device. They download one by one again when you open them.")
         }
         .alert("Couldn’t Add Folder", isPresented: Binding(get: { folderError != nil },
                                                            set: { if !$0 { folderError = nil } })) {
@@ -700,6 +717,15 @@ struct SideBarView: View {
         .buttonStyle(.plain)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
+    }
+
+    /// Deletes the project's clone: it stays, its files downloading one by one again.
+    private func deleteClone(of project: ProjectInfo) {
+        GitDownloads.shared.cancel(projectID: project.id)  // a pull going on
+        Task {
+            await CloneStore.shared.delete(projectID: project.id)
+            CloneChanges.shared.didDeleteClone(project.id)
+        }
     }
 
     /// Removes the project from the list, with its clone and albums. Files downloaded one by

@@ -839,6 +839,13 @@ final class CloneChanges {
         fetches[projectID, default: 0] += 1
     }
 
+    /// Delete Clone (the project's swipe in the sidebar): its section shows Clone again.
+    private(set) var deletedClones: [String: Int] = [:]
+
+    func didDeleteClone(_ projectID: String) {
+        deletedClones[projectID, default: 0] += 1
+    }
+
     func didChangeFilter(_ projectID: String) {
         filters[projectID, default: 0] += 1
     }
