@@ -814,6 +814,8 @@ final class CloneChanges {
 
     private(set) var pulls: [String: Int] = [:]
     private(set) var fetches: [String: Int] = [:]
+    /// The filter changed (editing it ended with other patterns): the Code level indexes again.
+    private(set) var filters: [String: Int] = [:]
     /// The last branch or tag switch, per project: its files' addresses before and after (a
     /// GitHub project's have the branch in them; a local folder's stay the same).
     private(set) var switches: [String: RefSwitch] = [:]
@@ -835,5 +837,9 @@ final class CloneChanges {
 
     func didFetch(_ projectID: String) {
         fetches[projectID, default: 0] += 1
+    }
+
+    func didChangeFilter(_ projectID: String) {
+        filters[projectID, default: 0] += 1
     }
 }

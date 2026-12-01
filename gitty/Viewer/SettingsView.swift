@@ -113,7 +113,7 @@ struct SettingsView: View {
         } header: {
             Text("Storage")
         } footer: {
-            Text("Saved files open offline and never expire. They download again only when you pull to refresh. A clone has a whole project; delete it by swiping its Pull row in the project’s section of the sidebar.")
+            Text("Saved files open offline and never expire. They download again only when you pull to refresh. A clone has a whole project; delete it by swiping the project in the sidebar, which removes the project too.")
         }
     }
 

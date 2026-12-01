@@ -117,8 +117,6 @@ struct CodeScreen: View {
     @State private var startsAtFile: Bool
     /// The project chosen in the sidebar (`nil` for none).
     @State private var project: ProjectInfo?
-    /// Closing it: the filter may have changed there, and the branch.
-    @Environment(SideBarState.self) private var sideBar: SideBarState?
     /// The review that Comment adds to.
     @Environment(ReviewDraft.self) private var review
     @AppStorage("reviewFormat") private var reviewFormat: ReviewFormat = .compact
@@ -183,7 +181,7 @@ struct CodeScreen: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    /// What the screen follows: loading, the sidebar closing, the album, the search typed in the bar, and
+    /// What the screen follows: loading, the filter, the album, the search typed in the bar, and
     /// the stack's pages.
     private func events<Content: View>(on screen: Content) -> some View {
         screen
@@ -191,14 +189,11 @@ struct CodeScreen: View {
         .task(id: projectID) {
             project = projectID.isEmpty ? nil : await ProjectStore.shared.project(id: projectID)
         }
-        .onChange(of: sideBar?.isOpen) { _, isOpen in
-            guard isOpen == false else { return }
-            // The sidebar closed, where the filter may have changed: index again if it did.
+        // The filter changed in the sidebar (once editing it ended): index again…
+        .onChange(of: CloneChanges.shared.filters[model.symbolsProjectID ?? ""]) {
             if model.symbolIndex.isReady { model.loadProjectSymbols() }
             // …and a diff's page shows the files it lets through now.
             for search in stackedSearches.values { search.refilter() }
-            // …and where files may have been added to the album.
-            model.refreshAlbumFiles()
         }
         .onChange(of: AlbumStore.shared.album(id: albumID), initial: true) { _, album in
             model.show(album: album)

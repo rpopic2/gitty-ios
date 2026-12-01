@@ -32,7 +32,6 @@ struct ProjectSection: View {
     @State private var cloneError: (any Error)?
     /// What the error alert is about (cloning, or a local folder's checkout or refresh).
     @State private var errorTitle = String(localized: "Couldn’t Clone")
-    @State private var isConfirmingDeleteClone = false
     /// The whole repository's files' size, roughly what Clone downloads (compressed, less).
     @State private var repositoryBytes: Int64 = 0
     /// Branches and tags, for the branch row.
@@ -160,11 +159,6 @@ struct ProjectSection: View {
                 Button("Not Now", role: .cancel) {}
             } message: { _ in
                 Text("Where they split isn’t downloaded yet, so its album can’t show the changes. Loading fetches older commits until it’s found.")
-            }
-            .confirmationDialog("Delete the clone?", isPresented: $isConfirmingDeleteClone, titleVisibility: .visible) {
-                Button("Delete Clone", role: .destructive) { deleteClone() }
-            } message: {
-                Text("Its files are removed from this device. They download one by one again when you open them.")
             }
             .downloadConfirmation(downloads)
             // A download ended, perhaps started by this project's view before it was left: show
@@ -331,6 +325,7 @@ struct ProjectSection: View {
         let new = FileFilter(filterText.trimmingCharacters(in: .whitespaces))
         guard new != filter else { return }
         filter = new
+        CloneChanges.shared.didChangeFilter(projectID)  // the Code level indexes again
     }
 
     // MARK: Review
@@ -471,13 +466,6 @@ struct ProjectSection: View {
                 gitLabel("Pull", systemImage: "arrow.triangle.2.circlepath", detail: newCommitsText(clone.newCommits))
             }
             .accessibilityHint("Downloads the branch’s latest commits and moves it forward to them")
-            .swipeActions {
-                if !clone.isLocal {
-                    Button(role: .destructive) { isConfirmingDeleteClone = true } label: {
-                        Label("Delete Clone", systemImage: "trash")
-                    }
-                }
-            }
         } else if clone != nil {
             refreshRow
         } else {
@@ -644,15 +632,6 @@ struct ProjectSection: View {
     private func show(_ project: ProjectInfo, _ tree: ProjectTree) {
         repositoryBytes = Self.bytes(of: tree)
         state = .loaded(project, tree)
-    }
-
-    private func deleteClone() {
-        Task {
-            await CloneStore.shared.delete(projectID: projectID)
-            clone = nil
-            await loadRefs()  // GitHub's again
-            await refreshStorage()
-        }
     }
 
     /// Clone failed: why, and signing in when GitHub turned it away.
