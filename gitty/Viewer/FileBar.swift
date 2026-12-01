@@ -546,8 +546,6 @@ struct BottomBarStack: View {
     let titleIcon: String?
     /// Swiping the bar sideways switches albums, like Safari's tabs (`nil`: it doesn't).
     let swipe: BarSwipe?
-    /// A review set aside shows above the bar, like a minimized Mail draft.
-    @Environment(ReviewDraft.self) private var review: ReviewDraft?
     @Environment(\.barBackgroundHidden) private var isBackgroundHidden
     /// How far the bar is dragged sideways (its neighbours follow it).
     @State private var dragX: CGFloat = 0
@@ -614,14 +612,6 @@ struct BottomBarStack: View {
                               searchQuery: searchQuery, onClearSearch: onClearSearch,
                               onShowCommits: onShowCommits, onDeleteAlbum: onDeleteAlbum,
                               titleIcon: titleIcon, reactsToTouch: swipe == nil))
-        }
-        // A review set aside floats above the bar, at either end (swipe it across): not part of it.
-        .overlay(alignment: .top) {
-            if !isCollapsed, let review, review.isDocked {
-                ReviewDock(draft: review)
-                    .offset(y: -ReviewDock.floatingRise)  // all of it above, clear of the bar
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
         }
 
         if #available(iOS 26.0, *) {

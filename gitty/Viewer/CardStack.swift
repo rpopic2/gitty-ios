@@ -672,9 +672,8 @@ struct StackCaption<Detail: View>: View {
 
     static var height: CGFloat { 36 }
 
-    /// A review set aside: its button beside the capsule, at the end it was swiped to.
+    /// The review in progress: Review in the fan, on every page.
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
-    @AppStorage("reviewDockOnLeft") private var isReviewOnLeft = false
 
     /// Nearest the capsule first: Set Aside at the bottom (and a flick up), Close Stack at the top.
     private var items: [FanItem] {
@@ -684,6 +683,11 @@ struct StackCaption<Detail: View>: View {
                                  symbolImage: "square.stack.3d.down.right", isFlicked: true, action: setAside))
         }
         items += ownItems
+        // The review in progress (also after its composer's X): it opens again.
+        if let review, review.hasDraft {
+            items.append(FanItem(id: "review", title: String(localized: "Review"), symbolImage: "text.bubble",
+                                 action: { review.open(projectID: review.projectID) }))
+        }
         if let actions {
             items.append(FanItem(id: "stack", title: String(localized: "Show Stack"), symbolImage: "square.stack",
                                  action: actions.show))
@@ -696,25 +700,12 @@ struct StackCaption<Detail: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            if isReviewOnLeft { reviewButton }
-            // Tap: search. Hold: its actions.
-            HoldFan(items: items, isOpen: $isMenuOpen, onTap: onTap ?? actions?.search) {
-                capsule
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint(Text("Searches. Touch and hold for its actions."))
-            }
-            if !isReviewOnLeft { reviewButton }
-        }
-        .animation(.smooth(duration: 0.25), value: review?.isDocked)
-    }
-
-    @ViewBuilder
-    private var reviewButton: some View {
-        if let review, review.isDocked {
-            ReviewDock(draft: review, inline: true)
-                .transition(.opacity.combined(with: .scale))
+        // Tap: search. Hold: its actions.
+        HoldFan(items: items, isOpen: $isMenuOpen, onTap: onTap ?? actions?.search) {
+            capsule
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint(Text("Searches. Touch and hold for its actions."))
         }
     }
 

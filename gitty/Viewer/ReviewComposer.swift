@@ -238,8 +238,6 @@ struct ReviewDock: View {
     let draft: ReviewDraft
     /// On a screen over the app, which shows the composer itself.
     var overSheet = false
-    /// Beside a stack page's capsule, as high as it (not floating above the bar).
-    var inline = false
 
     /// Its height on screen, with the space above it.
     static let height: CGFloat = 44
@@ -253,22 +251,18 @@ struct ReviewDock: View {
     /// How far it's dragged toward the other side.
     @State private var dragX: CGFloat = 0
 
-    /// A small capsule at one end, beside a page's capsule (or floating above the bar): the
-    /// review's icon. Tap it to open the review; swipe it to the other end; touch and hold it to
-    /// close or share it.
+    /// A small capsule at one end, floating above a commit's diff caption (stack pages have
+    /// Review in their capsule's fan): the review's icon. Tap it to open the review; swipe it to
+    /// the other end; touch and hold it to close or share it.
     var body: some View {
-        if inline {
-            button
-        } else {
-            button
-                .padding(.horizontal, FileBarMetrics.fieldHorizontalMargin + 4)
-                .frame(maxWidth: .infinity, alignment: isOnLeft ? .leading : .trailing)
-                .padding(.bottom, 8)
-        }
+        button
+            .padding(.horizontal, FileBarMetrics.fieldHorizontalMargin + 4)
+            .frame(maxWidth: .infinity, alignment: isOnLeft ? .leading : .trailing)
+            .padding(.bottom, 8)
     }
 
     private var button: some View {
-        let height = inline ? StackCaption<EmptyView>.height : Self.height
+        let height = Self.height
         return Button { draft.resume(overSheet: overSheet) } label: {
             Image(systemName: "text.bubble")
                 .foregroundStyle(.tint)
