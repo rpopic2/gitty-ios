@@ -15,6 +15,8 @@ nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
     var query: String?
     /// A diff's page: what it compares.
     var diff: AlbumDiff? = nil
+    /// A card's: where its page was left.
+    var anchor: PageAnchor? = nil
 }
 
 /// A card stack set aside (swiped up from a card's caption, or left for another album), to come

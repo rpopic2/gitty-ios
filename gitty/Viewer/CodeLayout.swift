@@ -343,7 +343,7 @@ nonisolated struct BlameFocus: Hashable, Sendable {
 
 /// Where to open a page: its `line` (0-based, from the page's first) goes where it was on
 /// screen, its top at `screenY` (window coordinates), so opening it barely moves anything.
-nonisolated struct PageAnchor: Equatable, Sendable {
+nonisolated struct PageAnchor: Codable, Hashable, Sendable {
     let line: Int
     let screenY: CGFloat
 }

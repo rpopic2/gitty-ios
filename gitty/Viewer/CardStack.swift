@@ -615,6 +615,8 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
 @MainActor @Observable
 final class CardPlaces {
     var current: [UUID: Int] = [:]
+    /// Where each card's pages were left (by symbol): a stack set aside opens there again.
+    @ObservationIgnored var anchors: [UUID: [Int: PageAnchor]] = [:]
 }
 
 /// What a stack page's capsule offers (`StackCaption`), and its stack's sheet.

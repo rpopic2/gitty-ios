@@ -505,6 +505,7 @@ struct CodeScreen: View {
                                         depth: 1)]
         closeSearches()
         cardPlaces.current = [:]
+        cardPlaces.anchors = [:]
         cardPath = [.card(id)]
     }
 
@@ -521,6 +522,7 @@ struct CodeScreen: View {
                                         depth: 1)]
         closeSearches()
         cardPlaces.current = [:]
+        cardPlaces.anchors = [:]
         cardPath = [.card(id)]
     }
 
@@ -597,6 +599,7 @@ struct CodeScreen: View {
             onFindOccurrences: { findOccurrences(of: $0, from: route) },
             onOpenWholeFile: { openWholeFile(from: $0) },
             pageAnchors: card.pageAnchors,
+            onLeave: { places.anchors[id, default: [:]][$0] = $1 },
             // The page shows the symbol's own text, which starts where the symbol does.
             onComment: { symbol, range in
                 // A diff page's text is the diff: the comment is on its lines.
@@ -981,13 +984,15 @@ struct CodeScreen: View {
             case .card(let id):
                 guard let card = stackedCards[id] else { continue }
                 let current = cardPlaces.current[id] ?? card.initialID
-                // Back on the symbol it was on (where it was tapped, if it's still that one).
-                live.cards[id] = StackedCard(symbols: card.symbols, initialID: current,
-                                             anchor: current == card.initialID ? card.anchor : nil,
+                // Back on the symbol it was on, where each page was left (or where it was tapped).
+                let left = cardPlaces.anchors[id] ?? [:]
+                let anchor = left[current] ?? (current == card.initialID ? card.anchor : nil)
+                live.cards[id] = StackedCard(symbols: card.symbols, initialID: current, anchor: anchor,
                                              zoomSource: card.zoomSource, depth: card.depth,
-                                             pageAnchors: card.pageAnchors)
+                                             pageAnchors: card.pageAnchors.merging(left) { $1 })
                 let symbol = card.symbols.first { $0.id == current }
-                pages.append(SetAsidePage(kind: .card, item: symbol.map { AlbumItem($0, openFile: model.url) }))
+                pages.append(SetAsidePage(kind: .card, item: symbol.map { AlbumItem($0, openFile: model.url) },
+                                          anchor: anchor))
                 if let symbol { top = (symbol.name, symbol.kind.systemImage) }
             case .results(let id):
                 guard let search = stackedSearches[id] else { continue }
@@ -1026,6 +1031,7 @@ struct CodeScreen: View {
         for search in live.searches.values { search.refilter() }  // the filter may have changed since
         stackedOccurrences.merge(live.occurrences) { $1 }
         cardPlaces.current = [:]
+        cardPlaces.anchors = [:]
         cardPath = live.path
     }
 
@@ -1054,7 +1060,7 @@ struct CodeScreen: View {
                 guard let item = page.item, let symbol = symbol(for: item, in: all) else { continue }
                 let id = UUID()
                 let symbols = list.contains { $0.id == symbol.id } ? list : [symbol]
-                live.cards[id] = StackedCard(symbols: symbols, initialID: symbol.id, anchor: nil,
+                live.cards[id] = StackedCard(symbols: symbols, initialID: symbol.id, anchor: page.anchor,
                                              zoomSource: source, depth: live.path.count + 1)
                 route = .card(id)
             case .search:

@@ -37,6 +37,8 @@ struct SymbolPager: View {
     /// Where pages other than the first open (a symbol's id: the line, and where it goes on
     /// screen), like `initialAnchor` for the first: an occurrence's line.
     let pageAnchors: [Int: PageAnchor]
+    /// A page's place, each time its scrolling stops (`PageAnchor`, as `pageAnchors` take it).
+    let onLeave: (@MainActor (Int, PageAnchor) -> Void)?
     /// Comment in a page's text menu, with the range in the symbol's text.
     let onComment: @MainActor (CodeSymbol, NSRange) -> Void
     /// The line of its file a page's text starts at, for the line-number peek.
@@ -77,6 +79,7 @@ struct SymbolPager: View {
          onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)? = nil,
          onOpenWholeFile: (@MainActor (CodeSymbol) -> Void)? = nil,
          pageAnchors: [Int: PageAnchor] = [:],
+         onLeave: (@MainActor (Int, PageAnchor) -> Void)? = nil,
          onComment: @escaping @MainActor (CodeSymbol, NSRange) -> Void,
          firstLine: @escaping @MainActor (CodeSymbol) -> Int,
          albumMenu: (@MainActor (CodeSymbol, NSRange) -> UIMenu?)? = nil,
@@ -95,6 +98,7 @@ struct SymbolPager: View {
         self.onFindOccurrences = onFindOccurrences
         self.onOpenWholeFile = onOpenWholeFile
         self.pageAnchors = pageAnchors
+        self.onLeave = onLeave
         self.onComment = onComment
         self.firstLine = firstLine
         self.albumMenu = albumMenu
@@ -162,6 +166,11 @@ struct SymbolPager: View {
                                     onRefresh: refreshAction(for: symbol),
                                     lineNumbering: lineNumbering(for: symbol),
                                     onScrollDown: { isCaptionHidden = $0 },
+                                    onPlace: onLeave.map { leave in
+                                        { (place: PageAnchor) in
+                                            leave(symbol.id, PageAnchor(line: place.line, screenY: place.screenY + safeArea.top))
+                                        }
+                                    },
                                     // The page's text view starts below the status bar.
                                     startAnchor: (symbol.id == initialID ? initialAnchor : pageAnchors[symbol.id])
                                         .map { PageAnchor(line: $0.line, screenY: $0.screenY - safeArea.top) }
@@ -459,6 +468,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
     var lineNumbering: LineNumbering? = nil
     /// The reader scrolled down (`true`: hide what covers the text) or back up.
     var onScrollDown: (@MainActor (Bool) -> Void)? = nil
+    /// Where the page is, each time its scrolling stops: its top line and where it is on screen.
+    var onPlace: (@MainActor (PageAnchor) -> Void)? = nil
     /// Opens with this line's top this far below the text view's top (`screenY`), once its
     /// text is there: so a page opened from the Code level shows the lines that were on screen.
     /// Never past either end, so a page that fits doesn't scroll.
@@ -544,6 +555,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         coordinator.lineNumbering = lineNumbering
         coordinator.onScrollDown = onScrollDown
         coordinator.positionURL = positionURL
+        coordinator.onPlace = onPlace
         coordinator.positionStore = positionStore
 
         let contentInset = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
@@ -618,6 +630,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         private var gutter: LineNumberGutter?
         var positionURL: URL?
         var positionStore: ReadingPositionStore = .standard
+        var onPlace: (@MainActor (PageAnchor) -> Void)?
 
         /// The page's identifiers, made the first time Highlight needs them.
         private var identifiers: IdentifierMap?
@@ -1145,8 +1158,32 @@ struct ReadOnlyTextView: UIViewRepresentable {
         }
 
         func save(_ textView: UITextView) {
+            if let onPlace, let anchor = currentAnchor(in: textView) { onPlace(anchor) }
             guard let positionURL, let position = currentPosition(in: textView) else { return }
             positionStore.save(position, for: positionURL)
+        }
+
+        /// The line at the top of the page, and where it starts on screen (`scroll(to:in:)`'s).
+        func currentAnchor(in textView: UITextView) -> PageAnchor? {
+            let text: NSString = textView.textStorage.mutableString  // `string` would copy it all
+            guard text.length > 0 else { return nil }
+            let y = max(0, textView.contentOffset.y + textView.adjustedContentInset.top - textView.textContainerInset.top)
+            let layoutManager = textView.layoutManager
+            let index = layoutManager.characterIndexForGlyph(
+                at: layoutManager.glyphIndex(for: CGPoint(x: 0, y: y), in: textView.textContainer))
+            // Its line: the newlines before it, and where that line starts.
+            var line = 0, start = 0, location = 0
+            while true {
+                let found = text.range(of: "\n", options: .literal,
+                                       range: NSRange(location: location, length: max(0, index - location)))
+                guard found.location != NSNotFound else { break }
+                line += 1
+                location = NSMaxRange(found)
+                start = location
+            }
+            let rect = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: min(start, text.length - 1)),
+                                                      effectiveRange: nil)
+            return PageAnchor(line: line, screenY: rect.minY + textView.textContainerInset.top - textView.contentOffset.y)
         }
 
         /// The line at the top of the page and how far it's scrolled past.
