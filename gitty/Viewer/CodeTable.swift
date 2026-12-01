@@ -411,11 +411,21 @@ struct CodeTable: UIViewRepresentable {
                 Task { @MainActor in
                     guard let self, let table = self.table else { return }
                     self.isAnimatingHeights = true
+                    let anchor = self.topAnchor()
                     // SwiftUI's `.smooth(duration: 0.25)` (a spring without bounce), as the
                     // title's chevron and the code's fade go: UIKit's own ease in and out
                     // felt different.
                     UIView.animate(springDuration: 0.25, bounce: 0) {
                         table.performBatchUpdates(nil)
+                        // The pinned title's code closed: the title stays at the top, with what
+                        // comes after it right below (not scrolled away past it).
+                        if let anchor, let index = self.indexByID[anchor.id] {
+                            let rect = table.rect(forSection: index)
+                            if rect.height <= anchor.offset {
+                                let y = rect.minY - table.adjustedContentInset.top
+                                table.setContentOffset(CGPoint(x: 0, y: self.clamped(y)), animated: false)
+                            }
+                        }
                     } completion: { _ in
                         self.fadeInHidden()
                     }
