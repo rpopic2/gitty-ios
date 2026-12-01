@@ -61,8 +61,6 @@ struct SymbolPager: View {
     @State private var hasPaged = false
     /// The identifier highlighted on every page (Highlight in the text menu).
     @Environment(HighlightState.self) private var highlights: HighlightState?
-    /// A review set aside stays docked at the bottom, above the caption.
-    @Environment(ReviewDraft.self) private var review: ReviewDraft?
     /// A page takes its text again when the code font changes.
     @Environment(\.codeTextStyle) private var codeTextStyle
 
@@ -200,7 +198,7 @@ struct SymbolPager: View {
                     }
                 }
 
-                // The caption, then a set-aside review under it: both hide while you scroll down.
+                // The caption (a set-aside review's button beside it): hides while you scroll down.
                 VStack(spacing: 0) {
                     if let current {
                         SymbolCaption(symbol: current, fileName: (current.fileURL ?? openFile).displayFileName,
@@ -210,22 +208,11 @@ struct SymbolPager: View {
                             .padding(.bottom, 8)
                     }
                 }
-                // A review set aside floats above the caption, at either end (swipe it across).
-                .overlay(alignment: .top) {
-                    if let review, review.isDocked {
-                        ReviewDock(draft: review)
-                            .offset(y: -ReviewDock.floatingRise)  // all of it above, clear of the bar
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
-                }
-                .offset(y: isCaptionHidden
-                    ? SymbolCaption.reservedHeight + (review?.isDocked == true ? ReviewDock.reservedHeight : 0) + 40
-                    : 0)
+                .offset(y: isCaptionHidden ? SymbolCaption.reservedHeight + 40 : 0)
                 .opacity(isCaptionHidden ? 0 : 1)
                 .allowsHitTesting(!isCaptionHidden)
                 .accessibilityHidden(isCaptionHidden)
                 .animation(.smooth(duration: 0.25), value: isCaptionHidden)
-                .animation(.smooth(duration: 0.25), value: review?.isDocked)
             }
             .animation(.smooth(duration: 0.25), value: isCaptionMenuOpen)
         }

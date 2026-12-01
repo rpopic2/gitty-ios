@@ -314,8 +314,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     /// The capsule's actions are fanned out (the page blurs behind them).
     @State private var isMenuOpen = false
     @Environment(\.dismiss) private var dismiss
-    /// A review set aside floats above the capsule, as on every page of the stack.
-    @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
     init(search: Search, stackDepth: Int, stackActions: StackActions?,
          exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil,
@@ -347,15 +345,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
             if !isEditing {
                 capsule
                     .padding(.bottom, 8)
-                    .overlay(alignment: .top) {
-                        if let review, review.isDocked {
-                            ReviewDock(draft: review)
-                                .offset(y: -ReviewDock.floatingRise)
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        }
-                    }
-                    .animation(.smooth(duration: 0.25), value: review?.isDocked)
-                    .offset(y: isBarHidden ? 120 + ReviewDock.reservedHeight : 0)
+                    .offset(y: isBarHidden ? 120 : 0)
                     .opacity(isBarHidden ? 0 : 1)
                     .allowsHitTesting(!isBarHidden)
                     .animation(.smooth(duration: 0.25), value: isBarHidden)
@@ -671,6 +661,10 @@ struct StackCaption<Detail: View>: View {
 
     static var height: CGFloat { 36 }
 
+    /// A review set aside: its button beside the capsule, at the end it was swiped to.
+    @Environment(ReviewDraft.self) private var review: ReviewDraft?
+    @AppStorage("reviewDockOnLeft") private var isReviewOnLeft = false
+
     /// Nearest the capsule first: Set Aside at the bottom (and a flick up), Close Stack at the top.
     private var items: [FanItem] {
         var items: [FanItem] = []
@@ -691,12 +685,25 @@ struct StackCaption<Detail: View>: View {
     }
 
     var body: some View {
-        // Tap: search. Hold: its actions.
-        HoldFan(items: items, isOpen: $isMenuOpen, onTap: onTap ?? actions?.search) {
-            capsule
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint(Text("Searches. Touch and hold for its actions."))
+        HStack(spacing: 8) {
+            if isReviewOnLeft { reviewButton }
+            // Tap: search. Hold: its actions.
+            HoldFan(items: items, isOpen: $isMenuOpen, onTap: onTap ?? actions?.search) {
+                capsule
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint(Text("Searches. Touch and hold for its actions."))
+            }
+            if !isReviewOnLeft { reviewButton }
+        }
+        .animation(.smooth(duration: 0.25), value: review?.isDocked)
+    }
+
+    @ViewBuilder
+    private var reviewButton: some View {
+        if let review, review.isDocked {
+            ReviewDock(draft: review, inline: true)
+                .transition(.opacity.combined(with: .scale))
         }
     }
 

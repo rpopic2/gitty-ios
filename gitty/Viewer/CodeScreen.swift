@@ -1380,18 +1380,9 @@ struct CodeScreen: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 8)
             .frame(maxWidth: .infinity)
-            // A review set aside floats above it, at either end (swipe it across).
-            .overlay(alignment: .top) {
-                if review.isDocked {
-                    ReviewDock(draft: review)
-                        .offset(y: -ReviewDock.floatingRise)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
             .offset(y: model.isBarCollapsed ? 120 : 0)
             .opacity(model.isBarCollapsed ? 0 : 1)
             .allowsHitTesting(!model.isBarCollapsed)
-            .animation(.smooth(duration: 0.25), value: review.isDocked)
         }
     }
 
