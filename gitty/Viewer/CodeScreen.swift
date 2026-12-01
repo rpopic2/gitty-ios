@@ -1236,6 +1236,19 @@ struct CodeScreen: View {
     private func openStackedCard(at symbol: CodeSymbol, anchor: PageAnchor?, from search: StackSearch) {
         pruneStack()
         let id = UUID()
+        // A diff's hunk (or file): its file's whole diff, at the hunk (at the line tapped,
+        // where it was on screen), paging through the diff's other files.
+        if let diff = symbol.diff {
+            let files = search.results.filter { $0.kind == .file && $0.diff != nil }
+            guard let entry = files.first(where: { $0.diff?.path == diff.path }) else { return }
+            let line = symbol.kind == .hunk ? diff.wholeDiffLine(of: anchor?.line ?? diff.firstChange) : 0
+            stackedCards[id] = StackedCard(symbols: files, initialID: entry.id,
+                                           anchor: PageAnchor(line: line, screenY: anchor?.screenY ?? 160),
+                                           zoomSource: AnyHashable(CardRoute.results(search.id)),
+                                           depth: cardPath.count + 1)
+            cardPath.append(.card(id))
+            return
+        }
         let diffs = cardPath.reversed().compactMap { route -> StackSearch? in
             if case .results(let id) = route, let page = stackedSearches[id], page.diff != nil { page } else { nil }
         }
