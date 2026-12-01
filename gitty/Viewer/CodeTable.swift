@@ -111,6 +111,7 @@ struct CodeTable: UIViewRepresentable {
         // by their margins (`CodeTableView.sideInsets`), their backgrounds out to the edges.
         table.insetsContentViewsToSafeArea = false
         table.onSideInsetsChange = { [weak coordinator = context.coordinator] in coordinator?.refreshVisible() }
+        table.onLayout = { [weak coordinator = context.coordinator] in coordinator?.holdTitle() }
         // The line-number peek draws the numbers (and the blame) left of the code, in the strip
         // that uncovers as the list slides right: outside the table, which as a scroll view clipped
         // them away (the strip stayed blank).
@@ -434,11 +435,8 @@ struct CodeTable: UIViewRepresentable {
             withObservationTracking {
                 parent.observeHeights()
             } onChange: { [weak self] in
-                // Where the list is now, as the change is made: by the time the task runs, the
-                // collapsed row's cell may have resized itself (its SwiftUI content shrank) and
-                // UIKit moved the rows up under the same offset. The pinned title's section was
-                // then no longer the one at the top, and the list stayed scrolled past it.
-                let anchor = MainActor.assumeIsolated { self?.topAnchor() }
+                // Where the list is now, as the change is made (see `heldTitle`).
+                MainActor.assumeIsolated { self?.heldTitle = self?.topAnchor() }
                 Task { @MainActor in
                     guard let self, let table = self.table else { return }
                     self.isAnimatingHeights = true
@@ -447,16 +445,9 @@ struct CodeTable: UIViewRepresentable {
                     // felt different.
                     UIView.animate(springDuration: 0.25, bounce: 0) {
                         table.performBatchUpdates(nil)
-                        // The pinned title's code closed: the title stays at the top, with what
-                        // comes after it right below (not scrolled away past it).
-                        if let anchor, let index = self.indexByID[anchor.id], index < self.shown {
-                            let rect = table.rect(forSection: index)
-                            if rect.height <= anchor.offset {
-                                let y = rect.minY - table.adjustedContentInset.top
-                                table.setContentOffset(CGPoint(x: 0, y: self.clamped(y)), animated: false)
-                            }
-                        }
+                        self.holdTitle()
                     } completion: { _ in
+                        self.heldTitle = nil
                         self.fadeInHidden()
                     }
                     self.isAnimatingHeights = false
@@ -467,6 +458,23 @@ struct CodeTable: UIViewRepresentable {
         }
 
         // MARK: Places
+
+        /// The section at the top as a title was tapped to collapse its code, and how far its
+        /// start was above the screen's top: while the heights change, the list keeps that
+        /// title at the top with what comes after it right below, not scrolled on past it.
+        /// Kept until the heights' animation ends (or a drag), and held after every layout: the
+        /// collapsed row's cell also resizes itself (its SwiftUI content shrank), and UIKit then
+        /// moved the rows up under the same offset, after this table's own update had placed it.
+        private var heldTitle: (id: Int, offset: CGFloat)?
+
+        /// The held title's code closed under the screen's top: back to its start.
+        func holdTitle() {
+            guard let held = heldTitle, let table, let index = indexByID[held.id], index < shown else { return }
+            let rect = table.rect(forSection: index)
+            guard rect.height <= held.offset else { return }  // still in its code: nothing moved
+            let y = clamped(rect.minY - table.adjustedContentInset.top)
+            if abs(table.contentOffset.y - y) > 0.5 { table.contentOffset.y = y }
+        }
 
         /// The section at the top of the screen: the last one starting above it.
         private func topIndex() -> Int? {
@@ -564,6 +572,7 @@ struct CodeTable: UIViewRepresentable {
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            heldTitle = nil  // the reader's scrolling from here
             parent.onScrollingChange?(true)
             parent.onBeginDragging(scrollView.contentOffset.y)
         }
@@ -601,6 +610,8 @@ final class CodeTableView: UITableView {
     private(set) var sideInsets: UIEdgeInsets = .zero
     /// They changed (it turned): the rows on screen are made again with them.
     var onSideInsetsChange: (@MainActor () -> Void)?
+    /// After each layout (a title held at the top while heights change, `Coordinator.holdTitle`).
+    var onLayout: (@MainActor () -> Void)?
 
     override func layoutSubviews() {
         let safe = window?.safeAreaInsets ?? .zero
@@ -610,6 +621,7 @@ final class CodeTableView: UITableView {
             onSideInsetsChange?()
         }
         super.layoutSubviews()
+        onLayout?()
     }
 }
 
