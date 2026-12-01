@@ -252,18 +252,13 @@ struct ReviewDock: View {
     @State private var dragX: CGFloat = 0
 
     /// A small capsule floating at one end, above the bar (or a page's caption): the review's
-    /// icon and how many comments it has. Tap it to open the review; swipe it to the other end;
+    /// icon. Tap it to open the review; swipe it to the other end;
     /// touch and hold it to close or share it.
     var body: some View {
         Button { draft.resume(overSheet: overSheet) } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "text.bubble")
-                    .foregroundStyle(.tint)
-                Text(draft.commentCount, format: .number)
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-            }
-            .padding(.horizontal, 14)
+            Image(systemName: "text.bubble")
+                .foregroundStyle(.tint)
+                .padding(.horizontal, 14)
             .frame(height: Self.height)
             .contentShape(Capsule())
         }
@@ -303,7 +298,7 @@ struct ReviewDock: View {
         .frame(maxWidth: .infinity, alignment: isOnLeft ? .leading : .trailing)
         .padding(.bottom, 8)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Review, ^[\(draft.commentCount) comment](inflect: true)"))
+        .accessibilityLabel(Text("Review"))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens the review")
         .accessibilityAction { draft.resume(overSheet: overSheet) }

@@ -314,6 +314,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     /// The capsule's actions are fanned out (the page blurs behind them).
     @State private var isMenuOpen = false
     @Environment(\.dismiss) private var dismiss
+    /// A review set aside floats above the capsule, as on every page of the stack.
+    @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
     init(search: Search, stackDepth: Int, stackActions: StackActions?,
          exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil,
@@ -345,7 +347,15 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
             if !isEditing {
                 capsule
                     .padding(.bottom, 8)
-                    .offset(y: isBarHidden ? 120 : 0)
+                    .overlay(alignment: .top) {
+                        if let review, review.isDocked {
+                            ReviewDock(draft: review)
+                                .offset(y: -ReviewDock.floatingRise)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
+                    }
+                    .animation(.smooth(duration: 0.25), value: review?.isDocked)
+                    .offset(y: isBarHidden ? 120 + ReviewDock.reservedHeight : 0)
                     .opacity(isBarHidden ? 0 : 1)
                     .allowsHitTesting(!isBarHidden)
                     .animation(.smooth(duration: 0.25), value: isBarHidden)
