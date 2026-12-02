@@ -451,8 +451,8 @@ private struct ScreenEdgePan: UIViewRepresentable {
     }
 }
 
-/// The sidebar: the open project (filter, Git, review) under its name, which opens your projects'
-/// sheet; the code font, the review's format, and Settings at the bottom.
+/// The sidebar: the open project's row, which opens your projects' sheet, then its filter, Git
+/// and review; the code font, the review's format, and Settings at the bottom.
 struct SideBarView: View {
     /// The open project's id, or "" for none.
     let selectedID: String
@@ -489,12 +489,11 @@ struct SideBarView: View {
         List {
             // The open project (its title opens the projects' sheet): its filter, Git and review.
             if !selectedID.isEmpty {
-                ProjectSection(projectID: selectedID, title: selectedTitle) { isChoosingProject = true }
+                ProjectSection(projectID: selectedID, project: selectedProject) { isChoosingProject = true }
                     .id(selectedID)  // another project starts fresh
             } else {
                 Section {
-                } header: {
-                    ProjectTitleButton(title: String(localized: "Choose Project")) { isChoosingProject = true }
+                    ProjectHeaderRow(project: nil) { isChoosingProject = true }
                 }
             }
             // Options: denser rows than the lists above.
@@ -552,8 +551,6 @@ struct SideBarView: View {
                               onSelect(id)
                           },
                           onDelete: onDelete)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { settingsButton }
         .background(Color(uiColor: .systemGroupedBackground))
@@ -576,9 +573,9 @@ struct SideBarView: View {
         return comments + " " + kind
     }
 
-    /// The open project's name, for the title (empty until the list is read).
-    private var selectedTitle: String {
-        projects.first { $0.id == selectedID }?.title ?? ""
+    /// The open project, for its row on top (`nil` until the list is read).
+    private var selectedProject: ProjectInfo? {
+        projects.first { $0.id == selectedID }
     }
 
     private var settingsButton: some View {
@@ -595,29 +592,50 @@ struct SideBarView: View {
     }
 }
 
-/// The title at the top of the sidebar, the open project's (or Choose Project): tap it for the
-/// projects' sheet.
-struct ProjectTitleButton: View {
-    let title: String
+/// The open project's row, at the top of the sidebar: its icon, name, where it's from and the
+/// space it takes on this device (or Choose Project, with none open). Tap it for the projects'
+/// sheet.
+struct ProjectHeaderRow: View {
+    let project: ProjectInfo?
     let action: @MainActor () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text(verbatim: title)
-                    .font(.title2.bold())
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            HStack(spacing: 12) {
+                Image(systemName: project?.symbolImage ?? "folder")
+                    .font(.title2)
+                    .foregroundStyle(.tint)
+                    .frame(width: 32)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: project?.title ?? String(localized: "Choose Project"))
+                        .font(.headline)
+                        .lineLimit(1)
+                    if let subtitle = project?.subtitle, !subtitle.isEmpty {
+                        Text(verbatim: subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: 8)
+                if let project, let bytes = ProjectSizes.shared.bytes[project.id], bytes > 0 {
+                    Text(bytes, format: .byteCount(style: .file))
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("\(bytes.formatted(.byteCount(style: .file))) on this device")
+                }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
             .foregroundStyle(.primary)
+            .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .textCase(nil)
-        .padding(.bottom, 4)
         .accessibilityHint("Chooses another project")
     }
 }

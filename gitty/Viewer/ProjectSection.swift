@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The open project, at the top of the sidebar under its name (tap it for the projects' sheet,
-/// where the space each takes shows): the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
+/// The open project, at the top of the sidebar: its row (where it's from, the space it takes;
+/// tap it for the projects' sheet), the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
 /// at the Code level, Git (the branch or tag, Clone, Pull, Fetch, History) and its review. Pull
 /// the sidebar down, or tap Fetch, for the project's latest (a clone fetches).
 ///
@@ -10,8 +10,8 @@ import UIKit
 /// there), not on the section: modifiers on a section can go to each of its rows.
 struct ProjectSection: View {
     let projectID: String
-    /// Its name, in large type on top: tap it for the projects' sheet (`onChooseProject`).
-    let title: String
+    /// Its row on top (as listed, until it's read here): tap it for the projects' sheet.
+    let project: ProjectInfo?
     let onChooseProject: @MainActor () -> Void
     /// Whether the sidebar shows: closing it ends editing the filter, opening it measures the
     /// space taken again (files may have downloaded meanwhile).
@@ -74,12 +74,13 @@ struct ProjectSection: View {
 
     var body: some View {
         Section {
+            ProjectHeaderRow(project: loadedProject ?? project, action: onChooseProject)
+        }
+        Section {
             presentations(on: firstRow)
             if case .loaded(let project, _) = state {
                 rows(project: project)
             }
-        } header: {
-            ProjectTitleButton(title: loadedProject?.title ?? title, action: onChooseProject)
         }
         .environment(\.defaultMinListRowHeight, 53)  // a fifth taller than a list's usual rows
         if case .loaded(let project, _) = state {
