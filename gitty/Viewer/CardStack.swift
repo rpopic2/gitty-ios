@@ -90,7 +90,10 @@ final class StackSearch: ResultsPageSearch {
     @ObservationIgnored private var diffCards: [CodeSymbol] = []
     /// What the diff's cards need to read a file's hunks.
     @ObservationIgnored private var diffSource: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
-    @ObservationIgnored private var loadingHunks: Set<URL> = []
+    /// The hunks being read, by file.
+    @ObservationIgnored private var hunkLoads: [URL: Task<Void, Never>] = [:]
+    /// Waiting for the diff's files (`diffLoaded`).
+    @ObservationIgnored private var loadWaiters: [CheckedContinuation<Void, Never>] = []
 
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -134,15 +137,14 @@ final class StackSearch: ResultsPageSearch {
 
     /// A diff's file title showed: its hunks, read now (from the clone, or GitHub), after it.
     func loadHunks(of file: URL) {
-        guard let source = diffSource, !loadingHunks.contains(file),
+        guard let source = diffSource, hunkLoads[file] == nil,
               let index = diffCards.firstIndex(where: { $0.kind == .file && $0.fileURL == file && !$0.isIndexed }),
               let path = diffCards[index].diff?.path, let change = source.changes[path]
         else { return }
-        loadingHunks.insert(file)
-        Task { [weak self] in
+        hunkLoads[file] = Task { [weak self] in
             let patch = try? await DiffAlbumContents.patch(of: path, sides: source.sides, projectID: source.project.id)
             guard let self else { return }
-            loadingHunks.remove(file)
+            hunkLoads[file] = nil
             guard let index = diffCards.firstIndex(where: { $0.kind == .file && $0.fileURL == file }) else { return }
             diffCards.replaceSubrange(index...index,
                                       with: DiffAlbumContents.cards(for: change, patch: patch ?? "",
@@ -160,20 +162,43 @@ final class StackSearch: ResultsPageSearch {
               let part = entry.diff
         else { return nil }
         loadHunks(of: file)  // its hunks, for where the symbol is in the diff (and its list)
-        // Its line in the whole diff: the new file's lines before it, the lines removed before
-        // it, and the diff's header.
+        return (entry, wholeDiffLine(ofNewLine: symbol.line, path: part.path))
+    }
+
+    /// A line of a changed file (1-based, in its newer version) in the file's whole diff: the
+    /// new file's lines before it, the lines removed before it, and the diff's header. Counted
+    /// from the file's hunks read so far (`hunksLoaded`).
+    func wholeDiffLine(ofNewLine target: Int, path: String) -> Int {
         var removed = 0
-        for hunk in diffCards where hunk.kind == .hunk && hunk.diff?.path == part.path {
+        for hunk in diffCards where hunk.kind == .hunk && hunk.diff?.path == path {
             var lastNew = (hunk.diff?.lines.first(where: { $0.newNumber != nil })?.newNumber ?? 1) - 1
             for line in hunk.diff?.lines ?? [] {
                 if line.kind == .removed {
-                    if lastNew < symbol.line { removed += 1 }
+                    if lastNew < target { removed += 1 }
                 } else if let new = line.newNumber {
                     lastNew = new
                 }
             }
         }
-        return (entry, (symbol.line - 1) + removed + 1)
+        return (target - 1) + removed + 1
+    }
+
+    /// Once the diff's files are listed (at once if they are).
+    func diffLoaded() async {
+        guard diff != nil, isPending else { return }
+        await withCheckedContinuation { loadWaiters.append($0) }
+    }
+
+    /// Once a file's hunks are read (at once if they are).
+    func hunksLoaded(of file: URL) async {
+        loadHunks(of: file)
+        await hunkLoads[file]?.value
+    }
+
+    private func resumeWaiters() {
+        let waiters = loadWaiters
+        loadWaiters = []
+        for waiter in waiters { waiter.resume() }
     }
 
     /// A diff's page, after the project's filter may have changed: the files it lets through.
@@ -189,6 +214,7 @@ final class StackSearch: ResultsPageSearch {
     func cancel() {
         task?.cancel()
         task = nil
+        resumeWaiters()
     }
 
     private func start() {
@@ -228,6 +254,7 @@ final class StackSearch: ResultsPageSearch {
                 self.resultsQuery = query
                 self.version += 1
                 self.isSearching = false
+                self.resumeWaiters()
             }
             return
         }

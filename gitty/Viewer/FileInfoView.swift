@@ -2,28 +2,33 @@ import SwiftUI
 
 /// A file's info, like a photo's in Photos: tap a page's caption (or a file in Project) to see it.
 /// Its path, size and lines, its last change and its history (from the project's clone, or
-/// GitHub's for a Web project), and a link to it on github.com. Tap a commit to see what it changed.
+/// GitHub's for a Web project), and a link to it on github.com. Tap a commit for its diff, a page
+/// of the stack with this file's card on top (this closes).
 struct FileInfoView: View {
     @State private var model: FileInfoModel
-    /// The commit whose diff is open, full screen.
-    @State private var diffPage: CommitPage?
-    /// The diff zooms out of its commit's row, and closes like a symbol's card.
-    @Namespace private var diffNamespace
     @Environment(\.dismiss) private var dismiss
+    /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
+    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
     @Environment(\.openURL) private var openURL
 
     /// Open, in place of Done: from the Project tab, where a tap on a file shows this first.
     private let onOpen: (@MainActor () -> Void)?
     /// Open Whole File: the file's card, stacked, at the symbol this was opened from.
     private let onOpenWholeFile: (@MainActor () -> Void)?
+    /// A diff's file: what happened to it, and the commit (or the two compared).
+    private let diff: DiffPart?
+    /// The diff's commit, read from the clone once the project's known.
+    @State private var diffCommit: GitCommit?
 
     /// - Parameters:
     ///   - knownSize: its size from the project's file list, for a file that isn't downloaded.
     ///   - onOpen: shows an Open button that opens the file's code.
     ///   - onOpenWholeFile: shows Open Whole File (from a symbol: its file, stacked).
-    init(url: URL, knownSize: Int? = nil, onOpen: (@MainActor () -> Void)? = nil,
+    ///   - diff: a diff's file (its card): its change and commit, first.
+    init(url: URL, knownSize: Int? = nil, diff: DiffPart? = nil, onOpen: (@MainActor () -> Void)? = nil,
          onOpenWholeFile: (@MainActor () -> Void)? = nil) {
         _model = State(initialValue: FileInfoModel(url: url, knownSize: knownSize))
+        self.diff = diff
         self.onOpen = onOpen
         self.onOpenWholeFile = onOpenWholeFile
     }
@@ -31,6 +36,7 @@ struct FileInfoView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let diff { changeSection(diff) }
                 fileSection
                 if let location = model.location {
                     lastChangeSection(location)
@@ -57,13 +63,48 @@ struct FileInfoView: View {
             }
         }
         .task { await model.load() }
-        .fullScreenCover(item: $diffPage) { page in
-            CommitDiffView(projectID: page.projectID, commit: page.commit, startPath: page.path)
-                .navigationTransition(.zoom(sourceID: page.id, in: diffNamespace))
+        .task(id: model.location?.project.id) {
+            guard let projectID = model.location?.project.id, let id = diff?.sides?.commit else { return }
+            diffCommit = try? await CloneStore.shared.commit(projectID: projectID, id: id)
         }
     }
 
     // MARK: Sections
+
+    /// A diff's file: what happened to it (and its old name), then the commit, or the two
+    /// compared.
+    private func changeSection(_ diff: DiffPart) -> some View {
+        Section("Change") {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(diff.change.title)
+                    if let oldPath = diff.oldPath {
+                        Text("from \(oldPath)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+            } icon: {
+                Image(systemName: diff.change.systemImage)
+                    .foregroundStyle(diff.change.tint)
+            }
+            if let commit = diffCommit {
+                VStack(alignment: .leading, spacing: 4) {
+                    CommitRow(commit: commit)
+                    Text(commit.id)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            } else if let sides = diff.sides, sides.commit == nil {
+                // A comparison: the two commits compared.
+                Text(verbatim: String(sides.before.prefix(7)) + " → " + String(sides.after.prefix(7)))
+                    .font(.callout.monospaced())
+                    .textSelection(.enabled)
+            }
+        }
+    }
 
     private var fileSection: some View {
         Section {
@@ -135,11 +176,11 @@ struct FileInfoView: View {
         }
     }
 
-    /// A commit: tap for its diff, full screen, at this file.
+    /// A commit: tap for its diff, this file's card on top.
     private func commitLink(_ commit: GitCommit, location: ProjectFileLocation) -> some View {
-        let page = CommitPage(projectID: location.project.id, commit: commit, path: location.path)
-        return Button {
-            diffPage = page
+        Button {
+            dismiss()
+            albumNaming?.showCommit(commit, path: location.path)
         } label: {
             HStack {
                 CommitRow(commit: commit)
@@ -152,17 +193,7 @@ struct FileInfoView: View {
             .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
-        .matchedTransitionSource(id: page.id, in: diffNamespace)
     }
-}
-
-/// A commit to show the diff of, from a file's history.
-private struct CommitPage: Hashable, Identifiable {
-    let projectID: String
-    let commit: GitCommit
-    let path: String
-
-    var id: String { commit.id + "/" + path }
 }
 
 /// The commit's first line, then its author, when and its short hash.

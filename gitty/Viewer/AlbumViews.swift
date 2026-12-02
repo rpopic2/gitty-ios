@@ -30,11 +30,22 @@ final class AlbumNaming {
         let id = UUID()
         let name: String
         let diff: AlbumDiff
+        /// A file to open its card at, on top of the diff's page (its path in the repository).
+        var path: String? = nil
+        /// Where in that file (1-based, in the diff's newer version): its change on screen.
+        var line: Int? = nil
     }
 
-    func showDiff(named name: String, diff: AlbumDiff) {
-        diffToShow = DiffToShow(name: name, diff: diff)
+    func showDiff(named name: String, diff: AlbumDiff, path: String? = nil, line: Int? = nil) {
+        diffToShow = DiffToShow(name: name, diff: diff, path: path, line: line)
         madeDiffAlbumCount += 1
+    }
+
+    /// A commit's changes, as a page of the stack (a file's card on top, at a line, if given).
+    func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil) {
+        let source = AlbumDiff.Source.commit(commit.id)
+        showDiff(named: AlbumDiff.name(for: source, commitSummary: commit.summary),
+                 diff: AlbumDiff(source: source), path: path, line: line)
     }
 
     func didShowDiff() {

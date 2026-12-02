@@ -132,7 +132,7 @@ struct BrowserView: View {
                 }
             }
             // Like Mail's compose window: swiping it down sets the review aside, docked above the bar.
-            .sheet(isPresented: $review.isComposingOnScreen) { ReviewComposer(draft: review) }
+            .sheet(isPresented: $review.isComposing) { ReviewComposer(draft: review) }
             // In a view controller of its own (`SideBarContainer`), which starts a new environment:
             // what its views share goes in again.
             .environment(sideBar)

@@ -4,8 +4,8 @@ import SwiftUI
 /// clone (a Web project's on GitHub, its branch as the checkout): by default what the second changed since it split off the first (`main...feature`,
 /// like a pull request), or switched to the direct difference (`main..feature`). Above the
 /// changed files, the sides (tap one to change it), the commits in between, and how many files
-/// changed. Tap a file for its diff, full screen (swipe sideways for the others), as a
-/// commit's. Push it in a navigation stack.
+/// changed. Tap a file for the diff, a page of the stack with that file's card on top (swipe
+/// sideways for the others); a commit for its own. Push it in a navigation stack.
 struct CompareView: View {
     let projectID: String
     @State private var comparison: GitComparison
@@ -16,28 +16,15 @@ struct CompareView: View {
     @State private var errorMessage: String?
     @State private var isWorking = false
     @State private var choosing: Which?
-    @State private var diffStart: DiffStart?
     /// For the side picker: the branches and tags, and which the clone has (`nil`: not cloned,
     /// all of them on GitHub).
     @State private var refs: ProjectRefs?
     @State private var fetched: Set<String>?
-    @Namespace private var diffNamespace
     @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
 
     private enum Which: String, Identifiable {
         case base, head
         var id: String { rawValue }
-    }
-
-    private struct DiffStart: Identifiable {
-        let path: String
-        var id: String { path }
-    }
-
-    /// A commit in between, opened from here (its own type, so it doesn't take the stack's
-    /// other commit pages' destination).
-    struct ComparedCommit: Hashable {
-        let commit: GitCommit
     }
 
     init(projectID: String, base: GitSide, head: GitSide) {
@@ -68,17 +55,10 @@ struct CompareView: View {
         // The changes as a page of the Code level's stack: its files' hunks, folded by file.
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Show Diff", systemImage: "plusminus") {
-                    let source = AlbumDiff.Source.comparison(base: comparison.base, head: comparison.head,
-                                                             mode: comparison.mode)
-                    albumNaming?.showDiff(named: AlbumDiff.name(for: source), diff: AlbumDiff(source: source))
-                }
+                Button("Show Diff", systemImage: "plusminus") { showDiff() }
                 .disabled(changes?.isEmpty ?? true)
                 .accessibilityHint("Shows these changes at the Code level")
             }
-        }
-        .navigationDestination(for: ComparedCommit.self) { item in
-            CommitFilesView(projectID: projectID, commit: item.commit)
         }
         .task(id: comparison) { await load() }
         .task { await loadRefs() }
@@ -91,13 +71,12 @@ struct CompareView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .fullScreenCover(item: $diffStart) { start in
-            if let resolved {
-                CommitDiffView(projectID: projectID, commit: resolved.afterCommit, startPath: start.path,
-                               knownChanges: changes, comparison: resolved)
-                    .navigationTransition(.zoom(sourceID: start.path, in: diffNamespace))
-            }
-        }
+    }
+
+    /// The comparison's diff, a page of the stack (a file's card on top, if given).
+    private func showDiff(at path: String? = nil) {
+        let source = AlbumDiff.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
+        albumNaming?.showDiff(named: AlbumDiff.name(for: source), diff: AlbumDiff(source: source), path: path)
     }
 
     // MARK: Sections
@@ -166,9 +145,10 @@ struct CompareView: View {
             } else {
                 DisclosureGroup {
                     ForEach(resolved.commits) { commit in
-                        NavigationLink(value: ComparedCommit(commit: commit)) {
+                        Button { albumNaming?.showCommit(commit) } label: {
                             CommitRow(commit: commit)
                         }
+                        .foregroundStyle(.primary)
                     }
                 } label: {
                     Text(resolved.hasMoreCommits
@@ -183,11 +163,10 @@ struct CompareView: View {
     private func filesSection(_ changes: [GitChange]) -> some View {
         Section {
             ForEach(changes) { change in
-                Button { diffStart = DiffStart(path: change.path) } label: {
+                Button { showDiff(at: change.path) } label: {
                     ChangeRow(change: change)
                 }
                 .foregroundStyle(.primary)
-                .matchedTransitionSource(id: change.path, in: diffNamespace)
             }
             if changes.isEmpty {
                 Text("No differences.").foregroundStyle(.secondary)
@@ -247,6 +226,7 @@ struct CompareView: View {
 struct ComparisonCommitsView: View {
     let projectID: String
     let comparison: GitComparison
+    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
 
     @State private var resolved: ResolvedComparison?
     @State private var errorMessage: String?
@@ -256,9 +236,10 @@ struct ComparisonCommitsView: View {
             if let resolved {
                 Section {
                     ForEach(resolved.commits) { commit in
-                        NavigationLink(value: CompareView.ComparedCommit(commit: commit)) {
+                        Button { albumNaming?.showCommit(commit) } label: {
                             CommitRow(commit: commit)
                         }
+                        .foregroundStyle(.primary)
                     }
                     if resolved.commits.isEmpty {
                         Text("No commits in between.").foregroundStyle(.secondary)
@@ -279,9 +260,6 @@ struct ComparisonCommitsView: View {
         }
         .navigationTitle(comparison.title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(for: CompareView.ComparedCommit.self) { item in
-            CommitFilesView(projectID: projectID, commit: item.commit)
-        }
         .task(id: comparison) {
             do {
                 resolved = try await CloneStore.shared.compare(comparison, projectID: projectID)

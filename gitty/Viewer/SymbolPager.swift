@@ -211,6 +211,7 @@ struct SymbolPager: View {
                 VStack(spacing: 0) {
                     if let current {
                         SymbolCaption(symbol: current, fileName: (current.fileURL ?? openFile).displayFileName,
+                                      diffPlace: diffPlace(of: current),
                                       stackDepth: stackDepth, stackActions: stackActions,
                                       isMenuOpen: $isCaptionMenuOpen,
                                       onInfo: infoAction(for: current))
@@ -227,7 +228,7 @@ struct SymbolPager: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $infoFile) { file in
-            FileInfoView(url: file.url, onOpenWholeFile: file.symbol.flatMap { symbol in
+            FileInfoView(url: file.url, diff: file.diff, onOpenWholeFile: file.symbol.flatMap { symbol in
                 onOpenWholeFile.map { open in { open(symbol) } }
             })
                 .presentationDetents([.medium, .large])
@@ -244,11 +245,20 @@ struct SymbolPager: View {
         }
     }
 
-    /// Tapping a page's caption: the info panel of its file.
+    /// Tapping a page's caption: the info panel of its file (a diff's: of its change too).
     private func infoAction(for symbol: CodeSymbol) -> @MainActor () -> Void {
         let url = symbol.fileURL ?? openFile
         let from = symbol.kind == .file ? nil : symbol
-        return { infoFile = InfoFile(url: url, symbol: from) }
+        let diff = symbol.diff
+        return { infoFile = InfoFile(url: url, symbol: from, diff: diff) }
+    }
+
+    /// A diff's file among the diff's changed files ("3 of 7"); `nil` for anything else.
+    private func diffPlace(of symbol: CodeSymbol) -> String? {
+        guard symbol.diff != nil, symbols.count > 1,
+              let index = symbols.firstIndex(where: { $0.id == symbol.id })
+        else { return nil }
+        return String(localized: "\(index + 1) of \(symbols.count)")
     }
 
     /// A page's numbers: counted from its symbol's line in its file; a diff page's from each
@@ -349,6 +359,8 @@ private struct InfoFile: Identifiable {
     let url: URL
     /// The symbol it was opened from (`nil`: a file's own page), for Open Whole File.
     let symbol: CodeSymbol?
+    /// A diff's file: its change, and the commits it's between.
+    var diff: DiffPart? = nil
     var id: URL { url }
 }
 
@@ -381,6 +393,8 @@ private struct SymbolCaption: View {
     let symbol: CodeSymbol
     /// The symbol's file's name, after its name.
     let fileName: String
+    /// A diff's file: its place among the diff's files ("3 of 7"), after its name.
+    let diffPlace: String?
     /// The card's place in the stack: shown before the symbol from 2 up.
     let stackDepth: Int
     let stackActions: StackActions?
@@ -403,10 +417,11 @@ private struct SymbolCaption: View {
         return items
     }
 
-    init(symbol: CodeSymbol, fileName: String, stackDepth: Int, stackActions: StackActions?,
+    init(symbol: CodeSymbol, fileName: String, diffPlace: String?, stackDepth: Int, stackActions: StackActions?,
          isMenuOpen: Binding<Bool>, onInfo: @escaping @MainActor () -> Void) {
         self.symbol = symbol
         self.fileName = fileName
+        self.diffPlace = diffPlace
         self.stackDepth = stackDepth
         self.stackActions = stackActions
         _isMenuOpen = isMenuOpen
@@ -414,12 +429,19 @@ private struct SymbolCaption: View {
     }
 
     var body: some View {
-        StackCaption(depth: stackDepth, showsDepth: stackDepth > 1, symbolImage: symbol.kind.systemImage,
+        // A diff's file: what happened to it (added, modified…) in place of the file's icon.
+        StackCaption(depth: stackDepth, showsDepth: stackDepth > 1,
+                     symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
                      title: symbol.name, actions: stackActions, ownItems: ownItems,
                      isMenuOpen: $isMenuOpen) {
             // Its file's name (peek for the line numbers). A file's own page needs nothing more
-            // than its name.
-            if symbol.kind != .file {
+            // than its name; a diff's file, its place among the diff's.
+            if let diffPlace {
+                Text(verbatim: "· " + diffPlace)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if symbol.kind != .file {
                 Text(verbatim: "· " + fileName)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)

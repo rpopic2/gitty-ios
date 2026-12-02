@@ -47,16 +47,6 @@ struct CodeScreen: View {
     @State private var isShowingStack = false
     /// The card to go back to once that sheet has gone (a symbol tapped in it).
     @State private var stackJump: CardRoute?
-    /// A commit tapped in the blame (the peek's second stop): its files and diffs, in a sheet.
-    @State private var blameCommit: BlameCommit?
-
-    private struct BlameCommit: Identifiable {
-        let projectID: String
-        let commit: GitCommit
-        /// The file and line the blame was tapped on: first in the list, its diff opening there.
-        var focus: BlameFocus? = nil
-        var id: String { commit.id }
-    }
 
     /// A branch's comparison with the checkout (its name typed in a search, then Return).
     @State private var branchComparison: BranchComparison?
@@ -242,18 +232,6 @@ struct CodeScreen: View {
             }
         }) {
             stackSheet
-        }
-        .sheet(item: $blameCommit) { item in
-            NavigationStack {
-                CommitFilesView(projectID: item.projectID, commit: item.commit, focus: item.focus)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { blameCommit = nil }
-                        }
-                    }
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
         }
         .sheet(item: $albumCommits) { item in
             NavigationStack {
@@ -782,24 +760,32 @@ struct CodeScreen: View {
     }
 
     /// A results page's branch or commit row, or Return on it: the checkout compared with the
-    /// branch, or the commit's files.
+    /// branch, or the commit's diff.
     private func open(_ match: ExactMatch) {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if case .url(let url) = match { return onOpen(url) }
         guard let projectID = model.symbolsProjectID else { return }
         switch match {
         case .branch(let name): branchComparison = BranchComparison(projectID: projectID, branch: name)
-        case .commit(let commit): blameCommit = BlameCommit(projectID: projectID, commit: commit)
+        case .commit(let commit): showCommit(commit)
         case .url: break
         }
     }
 
-    /// A commit tapped in the blame: looked up in the clone, then shown.
+    /// A commit tapped in the blame: looked up in the clone, then its diff, the blamed file's
+    /// card on top at the line.
     private func showBlameCommit(projectID: String, id: String, focus: BlameFocus?) {
         Task {
             guard let commit = try? await CloneStore.shared.commit(projectID: projectID, id: id) else { return }
-            blameCommit = BlameCommit(projectID: projectID, commit: commit, focus: focus)
+            showCommit(commit, path: focus?.path, line: focus?.line)
         }
+    }
+
+    /// A commit's diff, as a page of the stack (a file's card on top, at a line, if given).
+    private func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil) {
+        let source = AlbumDiff.Source.commit(commit.id)
+        showDiff(AlbumNaming.DiffToShow(name: AlbumDiff.name(for: source, commitSummary: commit.summary),
+                                        diff: AlbumDiff(source: source), path: path, line: line))
     }
 
     /// Back to a card of the stack: everything above it closes.
@@ -808,19 +794,43 @@ struct CodeScreen: View {
         cardPath = Array(cardPath.prefix(through: index))
     }
 
-    /// A diff (Show Diff, in a commit's or a comparison's files): a page of its own, the first
-    /// in the stack, its hunks folded by file. Searches and cards go on top of it, as on any page.
+    /// A diff (a commit, a comparison, Changes): a page of the stack, on top of what's stacked
+    /// (from the Code level, the first), its hunks folded by file. Searches and cards go on top
+    /// of it, as on any page. With a file: its card on top, once the diff's files are listed.
     private func showDiff(_ shown: AlbumNaming.DiffToShow) {
-        // The sheet it was chosen in (a branch's comparison, a commit's files) closes.
+        // The sheet it was chosen in (a branch's comparison, a comparison's commits) closes.
         branchComparison = nil
-        blameCommit = nil
         albumCommits = nil
         historyFile = nil
-        let search = StackSearch(query: shown.name, source: Self.screenSourceID, diff: shown.diff, model: model)
-        stackedCards = [:]
-        closeSearches()
-        stackedSearches = [search.id: search]
-        cardPath = [.results(search.id)]
+        pruneStack()
+        let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
+        let search = StackSearch(query: shown.name, source: source, diff: shown.diff, model: model)
+        stackedSearches[search.id] = search
+        cardPath.append(.results(search.id))
+        if let path = shown.path {
+            Task { await openDiffCard(path: path, line: shown.line, in: search) }
+        }
+    }
+
+    /// A file's whole diff, on top of its diff's page (`showDiff`), at a line of its newer version.
+    private func openDiffCard(path: String, line: Int?, in search: StackSearch) async {
+        await search.diffLoaded()
+        // Left meanwhile, or the file isn't shown (the project's filter leaves it out).
+        guard cardPath.last == .results(search.id) else { return }
+        let files = search.results.filter { $0.kind == .file && $0.diff != nil }
+        guard let entry = files.first(where: { $0.diff?.path == path || $0.diff?.oldPath == path }) else { return }
+        var place = 0
+        if let line, let file = entry.fileURL, let part = entry.diff {
+            await search.hunksLoaded(of: file)
+            place = search.wholeDiffLine(ofNewLine: line, path: part.path)
+        }
+        guard cardPath.last == .results(search.id) else { return }
+        let id = UUID()
+        stackedCards[id] = StackedCard(symbols: files, initialID: entry.id,
+                                       anchor: PageAnchor(line: place, screenY: 160),
+                                       zoomSource: AnyHashable(CardRoute.results(search.id)),
+                                       depth: cardPath.count + 1)
+        cardPath.append(.card(id))
     }
 
     /// Open Whole File (a symbol's details): its file's card on top of the stack (the first, from
@@ -1466,7 +1476,7 @@ struct CodeScreen: View {
     /// and the change (`ReviewDiffSelection`), at the end of the project's review.
     private func comment(onDiff selection: ReviewDiffSelection?) {
         guard let selection, let projectID = model.symbolsProjectID else { return }
-        review.add(selection, format: reviewFormat, projectID: projectID, overSheet: false)
+        review.add(selection, format: reviewFormat, projectID: projectID)
     }
 
     /// Comment on a whole file or folder: its path (as the review names files) at the end of the

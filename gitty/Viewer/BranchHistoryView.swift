@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The history of the branch (or tag) a project is on, newest first, from its clone (a Web
-/// project's from GitHub). Tap a commit for the files it changed, and a file for its diff.
+/// project's from GitHub). Tap a commit for its diff, a page of the stack (this closes).
 struct BranchHistoryView: View {
     @State private var model: BranchHistoryModel
     /// A commit held: compared with the checkout.
@@ -9,6 +9,8 @@ struct BranchHistoryView: View {
     /// Asks before a big download on a mobile network.
     @State private var downloads = DownloadGuard()
     @Environment(\.dismiss) private var dismiss
+    /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
+    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
 
     init(projectID: String) {
         _model = State(initialValue: BranchHistoryModel(projectID: projectID))
@@ -26,9 +28,6 @@ struct BranchHistoryView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
-            }
-            .navigationDestination(for: GitCommit.self) { commit in
-                CommitFilesView(projectID: model.projectID, commit: commit)
             }
             .navigationDestination(item: $comparedCommit) { commit in
                 CompareView(projectID: model.projectID, base: .commit(commit.id), head: .checkedOut)
@@ -54,9 +53,10 @@ struct BranchHistoryView: View {
                 }
             }
             ForEach(model.commits) { commit in
-                NavigationLink(value: commit) {
+                Button { albumNaming?.showCommit(commit) } label: {
                     CommitRow(commit: commit)
                 }
+                .foregroundStyle(.primary)
                 // Touch and hold: what's changed since this commit (change either side there).
                 .contextMenu {
                     Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
@@ -159,135 +159,6 @@ final class BranchHistoryModel {
             canFetchOlder = result.reachedDownloadedStart
         } catch {
             errorMessage = error.localizedDescription
-        }
-    }
-}
-
-/// A commit: its message, author, date and hash, then the files it changed. Tap a file for
-/// its diff, full screen (swipe sideways for the others).
-struct CommitFilesView: View {
-    let projectID: String
-    let commit: GitCommit
-    /// Opened from a line's blame: that file comes first (marked), and its diff opens at the
-    /// line's change.
-    var focus: BlameFocus? = nil
-
-    @State private var changes: [GitChange]?
-    @State private var errorMessage: String?
-    @State private var diffStart: DiffStart?
-    /// Compare (the toolbar): this commit with the checkout, or anything else.
-    @State private var isComparing = false
-    /// The diff zooms out of its file's row, and closes like a symbol's card.
-    @Namespace private var diffNamespace
-    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
-
-    private struct DiffStart: Identifiable {
-        let path: String
-        /// Where in the file the diff opens (the blamed line), if anywhere.
-        var line: Int? = nil
-        var id: String { path }
-    }
-
-    /// The changes, the blamed file first.
-    private func ordered(_ changes: [GitChange]) -> [GitChange] {
-        guard let path = focus?.path, let index = changes.firstIndex(where: { $0.path == path }) else { return changes }
-        var ordered = changes
-        ordered.insert(ordered.remove(at: index), at: 0)
-        return ordered
-    }
-
-    var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(commit.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                         ? String(localized: "No message")
-                         : commit.message.trimmingCharacters(in: .whitespacesAndNewlines))
-                        .textSelection(.enabled)
-                    Text("\(commit.author) · \(commit.date.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Text(commit.id)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-                .padding(.vertical, 2)
-            }
-            Section {
-                if let changes {
-                    ForEach(ordered(changes)) { change in
-                        let isFocus = change.path == focus?.path
-                        Button {
-                            diffStart = DiffStart(path: change.path, line: isFocus ? focus?.line : nil)
-                        } label: {
-                            HStack {
-                                ChangeRow(change: change)
-                                if isFocus {
-                                    // The file whose blame was tapped.
-                                    Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                                        .foregroundStyle(.tint)
-                                        .accessibilityLabel("The line you tapped")
-                                }
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                        .matchedTransitionSource(id: change.path, in: diffNamespace)
-                    }
-                    if changes.isEmpty {
-                        Text("This commit didn’t change any files.").foregroundStyle(.secondary)
-                    }
-                } else if let errorMessage {
-                    Text(errorMessage).foregroundStyle(.red)
-                } else {
-                    HStack {
-                        ProgressView()
-                        Text("Loading files…").foregroundStyle(.secondary)
-                    }
-                }
-            } header: {
-                if let changes { Text("\(changes.count) Files") } else { Text("Files") }
-            } footer: {
-                if commit.isBoundary {
-                    Text("This is where the downloaded history starts, so it shows every file as added.")
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle(commit.shortID)
-        .navigationBarTitleDisplayMode(.inline)
-        // What's changed since this commit, up to the checkout (either side can be changed there).
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Compare", systemImage: "arrow.left.arrow.right") { isComparing = true }
-                    .accessibilityHint("Compares this commit with another, or with the checkout")
-            }
-            // Its changes as a page of the Code level's stack: a card per file and change.
-            ToolbarItem(placement: .primaryAction) {
-                Button("Show Diff", systemImage: "plusminus") {
-                    let source = AlbumDiff.Source.commit(commit.id)
-                    albumNaming?.showDiff(named: AlbumDiff.name(for: source, commitSummary: commit.summary),
-                                          diff: AlbumDiff(source: source))
-                }
-                .disabled(changes?.isEmpty ?? true)
-                .accessibilityHint("Shows this commit’s changes at the Code level")
-            }
-        }
-        .navigationDestination(isPresented: $isComparing) {
-            CompareView(projectID: projectID, base: .commit(commit.id), head: .checkedOut)
-        }
-        .task {
-            guard changes == nil else { return }
-            do {
-                changes = try await CloneStore.shared.changes(projectID: projectID, commit: commit.id)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
-        .fullScreenCover(item: $diffStart) { start in
-            CommitDiffView(projectID: projectID, commit: commit, startPath: start.path, knownChanges: changes,
-                           startLine: start.line)
-                .navigationTransition(.zoom(sourceID: start.path, in: diffNamespace))
         }
     }
 }
