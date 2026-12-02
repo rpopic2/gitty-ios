@@ -63,7 +63,7 @@ struct CompareView: View {
         .task(id: comparison) { await load() }
         .task { await loadRefs() }
         .sheet(item: $choosing) { which in
-            BranchPicker(refs: refs, current: nil, recent: RecentRefsStore.standard.names(for: projectID),
+            BranchPicker(projectID: projectID, refs: refs, current: nil, recent: RecentRefsStore.standard.names(for: projectID),
                          downloaded: fetched,
                          onChooseSide: { side in
                              if which == .base { comparison.base = side } else { comparison.head = side }

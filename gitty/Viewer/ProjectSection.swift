@@ -721,7 +721,7 @@ struct ProjectSection: View {
     /// Compare Against…: the same picker, but what's chosen is compared with the checkout (a
     /// branch, a tag, or a commit by its hash).
     private func comparisonPicker(current: String?) -> some View {
-        BranchPicker(refs: refs, current: current, recent: RecentRefsStore.standard.names(for: projectID),
+        BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentRefsStore.standard.names(for: projectID),
                      downloaded: fetchedRefs,
                      onChooseSide: { side in pendingComparison = Comparing(head: side) },
                      offersCheckedOut: false, title: "Compare Against",
@@ -737,7 +737,7 @@ struct ProjectSection: View {
         if clone != nil {
             onCompare = { ref in pendingComparison = Comparing(head: GitSide(ref)) }
         }
-        return BranchPicker(refs: refs, current: current, recent: RecentRefsStore.standard.names(for: projectID),
+        return BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentRefsStore.standard.names(for: projectID),
                             downloaded: downloaded,
                             onChoose: { switchRef(to: $0) },
                             onCompare: onCompare,
