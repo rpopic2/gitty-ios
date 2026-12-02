@@ -183,6 +183,30 @@ final class StackSearch: ResultsPageSearch {
         return (target - 1) + removed + 1
     }
 
+    /// The diff's files shown (each one's entry), in its order.
+    var diffFiles: [CodeSymbol] {
+        results.filter { $0.kind == .file && $0.diff != nil }
+    }
+
+    /// The project the diff is in (`nil` until its files are listed).
+    var diffProjectID: String? { diffSource?.project.id }
+
+    /// The lines the diff adds and removes in the files shown, from each one's patch (`nil`:
+    /// its files aren't listed yet).
+    func lineTotals() async -> (added: Int, removed: Int)? {
+        guard let source = diffSource else { return nil }
+        var added = 0, removed = 0
+        for path in diffFiles.compactMap(\.diff?.path) {
+            guard !Task.isCancelled else { return nil }
+            guard let patch = try? await DiffAlbumContents.patch(of: path, sides: source.sides,
+                                                                 projectID: source.project.id) else { continue }
+            for line in UnifiedDiff(patch).lines {
+                if line.kind == .added { added += 1 } else if line.kind == .removed { removed += 1 }
+            }
+        }
+        return (added, removed)
+    }
+
     /// Once the diff's files are listed (at once if they are).
     func diffLoaded() async {
         guard diff != nil, isPending else { return }
@@ -333,6 +357,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     var exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil
     /// That row tapped, or Return on it.
     var onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil
+    /// Show Info in its capsule's fan (a diff's page: the diff's own info). `nil`: none.
+    var onInfo: (@MainActor () -> Void)? = nil
     @State private var match: ExactMatch?
 
     @State private var isEditing: Bool
@@ -345,6 +371,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     init(search: Search, stackDepth: Int, stackActions: StackActions?,
          exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil,
          onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil,
+         onInfo: (@MainActor () -> Void)? = nil,
          shownCount: @escaping @MainActor ([CodeSymbol]) -> Int,
          @ViewBuilder list: @escaping (_ symbols: [CodeSymbol], _ query: String,
                                        _ bar: ResultsBar) -> Results) {
@@ -353,6 +380,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         self.stackActions = stackActions
         self.exactMatch = exactMatch
         self.onOpenMatch = onOpenMatch
+        self.onInfo = onInfo
         self.shownCount = shownCount
         self.list = list
         _isEditing = State(initialValue: search.startsEditing)
@@ -457,6 +485,10 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
             // A tap changes the search (a diff's starts a new one on top, as a card's does).
             StackCaption(depth: stackDepth, showsDepth: true, symbolImage: search.symbolName, title: search.query,
                          actions: stackActions,
+                         ownItems: onInfo.map { info in
+                             [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle",
+                                      action: info)]
+                         } ?? [],
                          isMenuOpen: $isMenuOpen,
                          onTap: editAction) {
                 if search.isPending {

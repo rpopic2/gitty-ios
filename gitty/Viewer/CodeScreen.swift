@@ -48,6 +48,14 @@ struct CodeScreen: View {
     /// The card to go back to once that sheet has gone (a symbol tapped in it).
     @State private var stackJump: CardRoute?
 
+    /// A diff page's Show Info: the diff's commit (or comparison), totals and files.
+    @State private var diffInfo: DiffInfoItem?
+
+    private struct DiffInfoItem: Identifiable {
+        let search: StackSearch
+        var id: UUID { search.id }
+    }
+
     /// A branch's comparison with the checkout (its name typed in a search, then Return).
     @State private var branchComparison: BranchComparison?
     /// A comparison's diff album's commits (the bar's Show Commits).
@@ -232,6 +240,14 @@ struct CodeScreen: View {
             }
         }) {
             stackSheet
+        }
+        .sheet(item: $diffInfo) { item in
+            DiffInfoView(search: item.search, onOpenFile: { file in
+                diffInfo = nil
+                openStackedCard(at: file, anchor: nil, from: item.search)
+            })
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(item: $albumCommits) { item in
             NavigationStack {
@@ -565,6 +581,7 @@ struct CodeScreen: View {
                                 stackActions: stackActions,
                                 exactMatch: { await exactMatch($0) },
                                 onOpenMatch: { open($0) },
+                                onInfo: search.diff == nil ? nil : { diffInfo = DiffInfoItem(search: search) },
                                 shownCount: { results in
                                     results.filter { !search.collapsed.isHidden($0, openFile: openFile, scope: scope) }.count
                                 }) { symbols, query, bar in
@@ -798,8 +815,10 @@ struct CodeScreen: View {
     /// (from the Code level, the first), its hunks folded by file. Searches and cards go on top
     /// of it, as on any page. With a file: its card on top, once the diff's files are listed.
     private func showDiff(_ shown: AlbumNaming.DiffToShow) {
-        // The sheet it was chosen in (a branch's comparison, a comparison's commits) closes.
+        // The sheet it was chosen in (a branch's comparison, a comparison's commits, a diff's
+        // info) closes.
         branchComparison = nil
+        diffInfo = nil
         albumCommits = nil
         historyFile = nil
         pruneStack()

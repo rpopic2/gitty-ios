@@ -15,32 +15,18 @@ struct FileInfoView: View {
     private let onOpen: (@MainActor () -> Void)?
     /// Open Whole File: the file's card, stacked, at the symbol this was opened from.
     private let onOpenWholeFile: (@MainActor () -> Void)?
-    /// A diff's file: what happened to it, and the commit (or the two compared).
+    /// A diff's file: what happened to it (the diff itself has its own info, on its page).
     private let diff: DiffPart?
-    /// The diff's changed files (its card's pages): tap one to go to it.
-    private let diffFiles: [CodeSymbol]
-    /// The page it was opened from, marked among `diffFiles`.
-    private let currentID: Int?
-    private let onSelectDiffFile: (@MainActor (Int) -> Void)?
-    /// The diff's commit, read from the clone once the project's known.
-    @State private var diffCommit: GitCommit?
-    /// The file's lines added and removed in the diff.
-    @State private var lineCounts: (added: Int, removed: Int)?
 
     /// - Parameters:
     ///   - knownSize: its size from the project's file list, for a file that isn't downloaded.
     ///   - onOpen: shows an Open button that opens the file's code.
     ///   - onOpenWholeFile: shows Open Whole File (from a symbol: its file, stacked).
-    ///   - diff: a diff's file (its card): its change and commit, first.
-    ///   - diffFiles: the diff's files, listed; choosing one calls `onSelectDiffFile`.
-    init(url: URL, knownSize: Int? = nil, diff: DiffPart? = nil, diffFiles: [CodeSymbol] = [],
-         currentID: Int? = nil, onSelectDiffFile: (@MainActor (Int) -> Void)? = nil,
+    ///   - diff: a diff's file (its card): what happened to it, first.
+    init(url: URL, knownSize: Int? = nil, diff: DiffPart? = nil,
          onOpen: (@MainActor () -> Void)? = nil, onOpenWholeFile: (@MainActor () -> Void)? = nil) {
         _model = State(initialValue: FileInfoModel(url: url, knownSize: knownSize))
         self.diff = diff
-        self.diffFiles = diffFiles
-        self.currentID = currentID
-        self.onSelectDiffFile = onSelectDiffFile
         self.onOpen = onOpen
         self.onOpenWholeFile = onOpenWholeFile
     }
@@ -50,7 +36,6 @@ struct FileInfoView: View {
             List {
                 if let diff { changeSection(diff) }
                 fileSection
-                if diffFiles.count > 1 { diffFilesSection }
                 if let location = model.location {
                     lastChangeSection(location)
                     historySection(location)
@@ -76,62 +61,12 @@ struct FileInfoView: View {
             }
         }
         .task { await model.load() }
-        .task(id: model.location?.project.id) {
-            guard let projectID = model.location?.project.id, let diff, let sides = diff.sides else { return }
-            if let id = sides.commit { diffCommit = try? await CloneStore.shared.commit(projectID: projectID, id: id) }
-            // Its lines added and removed, from its patch.
-            if let patch = try? await DiffAlbumContents.patch(of: diff.path, sides: sides, projectID: projectID) {
-                let lines = UnifiedDiff(patch).lines
-                lineCounts = (lines.filter { $0.kind == .added }.count, lines.filter { $0.kind == .removed }.count)
-            }
-        }
+
     }
 
     // MARK: Sections
 
-    /// The diff's changed files: tap one to go to it (the one shown is checked).
-    private var diffFilesSection: some View {
-        Section("\(diffFiles.count) Files Changed") {
-            ForEach(diffFiles) { file in
-                Button {
-                    dismiss()
-                    onSelectDiffFile?(file.id)
-                } label: {
-                    HStack(spacing: 10) {
-                        if let change = file.diff?.change {
-                            Image(systemName: change.systemImage)
-                                .foregroundStyle(change.tint)
-                                .accessibilityLabel(Text(change.title))
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: ((file.diff?.path ?? file.name) as NSString).lastPathComponent)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            let folder = ((file.diff?.path ?? "") as NSString).deletingLastPathComponent
-                            if !folder.isEmpty {
-                                Text(verbatim: folder)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.head)
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        if file.id == currentID {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(.tint)
-                                .accessibilityLabel("Shown")
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .foregroundStyle(.primary)
-            }
-        }
-    }
-
-    /// A diff's file: what happened to it (and its old name), then the commit, or the two
-    /// compared.
+    /// A diff's file: what happened to it (and its old name).
     private func changeSection(_ diff: DiffPart) -> some View {
         Section("Change") {
             Label {
@@ -147,29 +82,6 @@ struct FileInfoView: View {
             } icon: {
                 Image(systemName: diff.change.systemImage)
                     .foregroundStyle(diff.change.tint)
-            }
-            if let lineCounts {
-                HStack(spacing: 12) {
-                    Text(verbatim: "+\(lineCounts.added)").foregroundStyle(.green)
-                    Text(verbatim: "−\(lineCounts.removed)").foregroundStyle(.red)
-                }
-                .font(.callout.monospacedDigit())
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(lineCounts.added) lines added, \(lineCounts.removed) removed")
-            }
-            if let commit = diffCommit {
-                VStack(alignment: .leading, spacing: 4) {
-                    CommitRow(commit: commit)
-                    Text(commit.id)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-            } else if let sides = diff.sides, sides.commit == nil {
-                // A comparison: the two commits compared.
-                Text(verbatim: String(sides.before.prefix(7)) + " → " + String(sides.after.prefix(7)))
-                    .font(.callout.monospaced())
-                    .textSelection(.enabled)
             }
         }
     }
