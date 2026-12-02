@@ -64,10 +64,13 @@ struct HoldFan<Base: View>: View {
     /// From one chip to the next.
     private static var step: CGFloat { FanChip.height + 8 }
 
-    /// How far past a chip's left edge the finger goes for it to close.
-    private static var closeDistance: CGFloat { 30 }
+    /// How far left of the screen's middle (the capsule's) the finger goes for a chip to close,
+    /// the same for every chip, short or long.
+    private static var closeDistance: CGFloat { 140 }
     /// How far a chip about to close moves aside (it snaps there; it doesn't follow the finger).
     private static var closeShift: CGFloat { 48 }
+    /// Its snap there and back: a quadratic ease out, quick to start and settling into place.
+    private static var closeSnap: Animation { .timingCurve(0.25, 0.46, 0.45, 0.94, duration: 0.2) }
 
     var body: some View {
         base()
@@ -118,7 +121,7 @@ struct HoldFan<Base: View>: View {
             .frame(maxWidth: 260)
             .offset(x: isClosing ? -Self.closeShift : 0, y: y)
             .opacity(isClosing ? 0.6 : 1)
-            .animation(.smooth(duration: 0.2), value: isClosing)
+            .animation(Self.closeSnap, value: isClosing)
             .transition(.move(edge: .leading).combined(with: .opacity))
             .opacity(isOpen ? 1 : 0)
     }
@@ -193,17 +196,15 @@ struct HoldFan<Base: View>: View {
         return abs(point.x - baseFrame.midX) <= halfWidth ? item : nil
     }
 
-    /// A closable chip the finger is past the left edge of, on its row (a little further than
-    /// its edge: `closeDistance`).
+    /// A closable chip whose row the finger is on, far enough left of the screen's middle
+    /// (`closeDistance`; the chips are centred there, over the capsule).
     private func closableItem(at point: CGPoint) -> FanItem? {
-        guard isOpen else { return nil }
+        guard isOpen, point.x < baseFrame.midX - Self.closeDistance else { return nil }
         let aboveBase = baseFrame.maxY - point.y - baseFrame.height - 4
         guard aboveBase >= 0 else { return nil }
         let place = Int((aboveBase / Self.step).rounded(.down))
         guard items.indices.contains(place), items[place].onClose != nil else { return nil }
-        let item = items[place]
-        let left = baseFrame.midX - (chipWidths[item.id] ?? 260) / 2
-        return point.x < left - Self.closeDistance ? item : nil
+        return items[place]
     }
 
     private func choose(_ item: FanItem) {

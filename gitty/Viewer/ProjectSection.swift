@@ -341,7 +341,7 @@ struct ProjectSection: View {
                         Button { shownSharedReview = shared } label: {
                             reviewRow(title: String(localized: "Last Shared"), systemImage: "checkmark.bubble",
                                       detail: Self.comments(shared.commentCount)
-                                          + " · " + shared.date.formatted(date: .abbreviated, time: .shortened))
+                                          + " · " + shared.date.formatted(.relative(presentation: .named)))
                         }
                         .swipeActions {
                             Button(role: .destructive) { review.deleteShared(projectID: project.id) } label: {
@@ -648,9 +648,12 @@ struct ProjectSection: View {
         .disabled(isSwitchingRef || download != nil)
         .accessibilityLabel("Branch")
         .accessibilityValue(Text(verbatim: project.ref ?? ""))
-        // Touch and hold: compare the checkout with another branch, tag or commit (the clone has
-        // what's compared).
+        // Touch and hold: copy its name, or compare the checkout with another branch, tag or
+        // commit (the clone has what's compared).
         .contextMenu {
+            if let ref = project.ref {
+                Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = ref }
+            }
             if clone != nil {
                 Button("Compare Against…", systemImage: "arrow.left.arrow.right") {
                     isPickingComparison = true

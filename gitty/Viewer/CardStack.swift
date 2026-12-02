@@ -718,10 +718,12 @@ struct StackCaption<Detail: View>: View {
                                  symbolImage: "square.stack.3d.down.right", isFlicked: true, action: setAside))
         }
         items += ownItems
-        // The review in progress (also after its composer's X): it opens again.
+        // The review in progress (also after its composer's X): it opens again. Slid off to the
+        // left, it's deleted, as a stack set aside closes.
         if let review, review.hasDraft {
             items.append(FanItem(id: "review", title: String(localized: "Review"), symbolImage: "text.bubble",
-                                 action: { review.open(projectID: review.projectID) }))
+                                 action: { review.open(projectID: review.projectID) },
+                                 onClose: { review.delete(projectID: review.projectID) }))
         }
         if let actions {
             items.append(FanItem(id: "stack", title: String(localized: "Show Stack"), symbolImage: "square.stack",

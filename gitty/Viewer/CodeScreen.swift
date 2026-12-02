@@ -1335,7 +1335,7 @@ struct CodeScreen: View {
     }
 
     /// The Code level capsule's fan: the stacks set aside here, the latest nearest (a flick
-    /// opens it), then Changes.
+    /// opens it).
     private var codeLevelItems: [FanItem] {
         let stacks = SetAsideStore.shared.stacks(at: setAsidePlace)
         let latest = stacks.last?.id
@@ -1343,20 +1343,7 @@ struct CodeScreen: View {
             FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
                     count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) },
                     onClose: { drop(stack) })
-        } + changesItem
-    }
-
-    /// Changes: what the checkout changed since it split off the default branch, like a pull
-    /// request, as a diff's page. A clone's (its default branch is known from Git).
-    private var changesItem: [FanItem] {
-        guard let projectID = model.symbolsProjectID,
-              let refs = CloneIndex.shared.record(forProject: projectID)?.remoteRefs,
-              let base = refs.defaultBranch ?? ["main", "master"].first(where: { refs.branches.contains($0) })
-        else { return [] }
-        let source = AlbumDiff.Source.comparison(base: .branch(base), head: .checkedOut, mode: .sinceSplit)
-        return [FanItem(id: "changes", title: String(localized: "Changes"), symbolImage: "plusminus", action: {
-            showDiff(AlbumNaming.DiffToShow(name: AlbumDiff.name(for: source), diff: AlbumDiff(source: source)))
-        })]
+        }
     }
 
     /// Deletes the album shown, going to the one before it (the whole project, from the first),

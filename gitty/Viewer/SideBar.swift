@@ -405,12 +405,22 @@ private struct ScreenEdgePan: UIViewRepresentable {
                 let velocity = openRecognizer.velocity(in: window)
                 return velocity.x < 0 && -velocity.x > abs(velocity.y)  // mostly leftward
             }
-            // Only for the sidebar itself: not for a sheet over it (Settings).
+            // Only for the sidebar itself: not for a sheet over it (Settings), nor while a row's
+            // swipe actions (Delete) are out: swiping right puts those away, as in any list.
             guard state.isOpen, let window = closeRecognizer.view as? UIWindow,
-                  window.rootViewController?.presentedViewController == nil
+                  window.rootViewController?.presentedViewController == nil,
+                  !Self.showsSwipeActions(state.sideBarView)
             else { return false }
             let velocity = closeRecognizer.velocity(in: window)
             return velocity.x > 0 && velocity.x > abs(velocity.y)  // mostly rightward
+        }
+
+        /// A list row's swipe actions are out somewhere in `view`. UIKit has no public way to
+        /// ask, so it looks for the view that holds them while it shows.
+        private static func showsSwipeActions(_ view: UIView?) -> Bool {
+            guard let view, !view.isHidden, view.alpha > 0 else { return false }
+            if view.bounds.width > 1, NSStringFromClass(type(of: view)).contains("SwipeAction") { return true }
+            return view.subviews.contains { showsSwipeActions($0) }
         }
 
         /// The edge drag only takes a touch that starts at the window's right edge.
