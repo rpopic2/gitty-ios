@@ -56,6 +56,7 @@ final class GitDownloads {
                 active.remove(projectID)
             }
             finished[projectID, default: 0] += 1
+            ProjectSizes.shared.invalidate(projectID)  // cloned, fetched, pulled…
         }
     }
 

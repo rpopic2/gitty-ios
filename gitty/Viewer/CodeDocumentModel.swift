@@ -227,6 +227,7 @@ final class CodeDocumentModel {
             finishProgress(token)
             switch result {
             case .updated(let document):
+                ProjectSizes.shared.invalidate(symbolsProjectID)  // downloaded, or a newer copy
                 await show(document)
             case .notModified(let document):
                 // Normally the text is already on screen and nothing changes.
@@ -408,6 +409,7 @@ final class CodeDocumentModel {
                 }
             }
             await ProjectSymbolIndex.shared.saveIndex()
+            ProjectSizes.shared.invalidate(project.id)  // its saved symbols
             guard !Task.isCancelled else { return }
             indexingTask = nil
             publishSymbols()
@@ -467,6 +469,7 @@ final class CodeDocumentModel {
         Task {
             do {
                 _ = try await store.fetch(file)
+                ProjectSizes.shared.invalidate(symbolsProjectID)
             } catch {
                 refreshError = error.localizedDescription
             }

@@ -827,11 +827,13 @@ final class CloneChanges {
     }
 
     func didSwitch(_ projectID: String, from oldPrefix: String, to newPrefix: String) {
+        ProjectSizes.shared.invalidate(projectID)
         let count = (switches[projectID]?.count ?? 0) + 1
         switches[projectID] = RefSwitch(count: count, oldPrefix: oldPrefix, newPrefix: newPrefix)
     }
 
     func didPull(_ projectID: String) {
+        ProjectSizes.shared.invalidate(projectID)
         pulls[projectID, default: 0] += 1
     }
 
@@ -843,6 +845,7 @@ final class CloneChanges {
     private(set) var deletedClones: [String: Int] = [:]
 
     func didDeleteClone(_ projectID: String) {
+        ProjectSizes.shared.invalidate(projectID)
         deletedClones[projectID, default: 0] += 1
     }
 

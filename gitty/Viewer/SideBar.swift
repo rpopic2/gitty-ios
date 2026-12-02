@@ -725,6 +725,7 @@ struct SideBarView: View {
         GitDownloads.shared.cancel(projectID: project.id)  // a clone going on
         ProjectFilterStore.standard.remove(for: project.id)
         AlbumStore.shared.deleteAlbums(inProject: project.id)
+        ProjectSizes.shared.forget(project.id)
         onDelete(project.id)
         Task {
             await CloneStore.shared.delete(projectID: project.id)
@@ -741,14 +742,13 @@ private struct SideBarProjectRow: View {
     /// Cloning or pulling, perhaps while another project shows. Read here, so only the row
     /// redraws when it changes, not the whole sidebar.
     private var isDownloading: Bool { GitDownloads.shared.active.contains(project.id) }
-    /// Its clone or the files downloaded one by one, and its saved symbols (`nil`: not known yet).
-    @State private var storedBytes: Int64?
-    /// Measured as the sidebar opens (files may have downloaded meanwhile), not while it's away.
+    /// The space it takes (`ProjectSizes`, saved): measured again only once it's changed, while
+    /// the sidebar shows.
+    private var storedBytes: Int64? { ProjectSizes.shared.bytes[project.id] }
     @Environment(SideBarState.self) private var sideBar: SideBarState?
 
-    /// When to measure again: the sidebar opening, a download ending, the clone deleted.
     private var measureKey: String {
-        "\(sideBar?.isOpen ?? true) \(GitDownloads.shared.finished[project.id] ?? 0) \(CloneChanges.shared.deletedClones[project.id] ?? 0)"
+        "\(sideBar?.isOpen ?? true) \(ProjectSizes.shared.needsMeasuring(project.id))"
     }
 
     var body: some View {
@@ -784,22 +784,8 @@ private struct SideBarProjectRow: View {
         }
         .task(id: measureKey) {
             guard sideBar?.isOpen != false else { return }
-            storedBytes = await Self.storedBytes(of: project)
+            await ProjectSizes.shared.measure(project)
         }
-    }
-
-    /// The space a project takes on this device: its clone (or the files downloaded one by one)
-    /// and its saved symbol index.
-    private static func storedBytes(of project: ProjectInfo) async -> Int64 {
-        let projectID = project.id
-        let record = await CloneStore.shared.record(forProject: projectID)
-        var bytes = await Task.detached(priority: .utility) {
-            (record.map { CloneIndex.shared.bytes(of: $0) } ?? 0) + ProjectSymbolIndex.savedBytes(projectID: projectID)
-        }.value
-        if record == nil, let prefix = project.rawURL(for: "")?.absoluteString {
-            bytes += await DocumentStore.shared.downloadedBytes(under: prefix)
-        }
-        return bytes
     }
 }
 
