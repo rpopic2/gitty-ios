@@ -223,12 +223,18 @@ struct HoldFan<Base: View>: View {
 struct FanChip: View {
     let title: String
     let symbolImage: String
+    /// A set-aside stack's cards: the chip is a small card (a folded corner, the count in a
+    /// badge), not a menu item's pill.
     var count: Int? = nil
     var isDestructive = false
     /// Under the finger: letting go chooses it.
     var isHighlighted = false
 
     static let height: CGFloat = 36
+
+    private var shape: AnyShape {
+        count == nil ? AnyShape(Capsule()) : AnyShape(FoldedCard())
+    }
 
     var body: some View {
         let label = HStack(spacing: 6) {
@@ -238,28 +244,72 @@ struct FanChip: View {
                 .foregroundStyle(isDestructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if let count {
-                HStack(spacing: 2) {
-                    Image(systemName: "square.stack")
-                    Text(count, format: .number)
-                        .monospacedDigit()
-                }
-                .foregroundStyle(.secondary)
-            }
         }
         .font(.subheadline)
         .padding(.horizontal, 14)
         .frame(height: Self.height)
-        .background(isHighlighted ? Color.accentColor.opacity(0.18) : .clear, in: Capsule())
+        .background(isHighlighted ? Color.accentColor.opacity(0.18) : .clear, in: shape)
 
         Group {
             if #available(iOS 26.0, *) {
-                label.glassEffect(.regular, in: Capsule())
+                label.glassEffect(.regular, in: shape)
             } else {
-                label.background(.bar, in: Capsule())
+                label.background(.bar, in: shape)
+            }
+        }
+        // The fold's flap, and the count.
+        .overlay(alignment: .topTrailing) {
+            if count != nil {
+                FoldFlap()
+                    .fill(.secondary.opacity(0.35))
+                    .frame(width: FoldedCard.fold, height: FoldedCard.fold)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if let count {
+                Text(count, format: .number)
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 18, minHeight: 18)
+                    .background(isDestructive ? Color.red : Color.accentColor, in: Capsule())
+                    .offset(x: -6, y: -7)
+                    .accessibilityLabel(Text("^[\(count) card](inflect: true)"))
             }
         }
         .scaleEffect(isHighlighted ? 1.06 : 1)
         .animation(.smooth(duration: 0.15), value: isHighlighted)
+    }
+}
+
+/// A small card, its top right corner folded down (a set-aside stack's chip).
+private struct FoldedCard: Shape {
+    static let fold: CGFloat = 10
+    private let radius: CGFloat = 8
+
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + radius, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - Self.fold, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY + Self.fold))
+        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.minY), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY), radius: radius)
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// The folded corner's flap, in its own square (top right of the card).
+private struct FoldFlap: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.closeSubpath()
+        return p
     }
 }
