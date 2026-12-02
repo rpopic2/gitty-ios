@@ -3,14 +3,13 @@ import UIKit
 
 /// A file's info, like a photo's in Photos: tap a page's caption (or a file in Project) to see it.
 /// Its path, size and lines, its last change and its history (from the project's clone, or
-/// GitHub's for a Web project), and a link to it on github.com. Tap a commit for its diff, a page
+/// GitHub's for a Web project). Tap a commit for its diff, a page
 /// of the stack with this file's card on top (this closes).
 struct FileInfoView: View {
     @State private var model: FileInfoModel
     @Environment(\.dismiss) private var dismiss
     /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
-    @Environment(\.openURL) private var openURL
 
     /// Open, in place of Done: from the Project tab, where a tap on a file shows this first.
     private let onOpen: (@MainActor () -> Void)?
@@ -140,14 +139,6 @@ struct FileInfoView: View {
                     onShowInCodeLevel()
                 } label: {
                     Label("Show in Code Level", systemImage: "list.bullet.indent")
-                }
-            }
-            // Not for a diff's file: the link is to the file on its branch, not to this change.
-            if diff == nil, let webURL = model.location?.webURL, let forge = model.location?.project.link?.forge {
-                Button {
-                    openURL(webURL)
-                } label: {
-                    Label("Open on \(forge.name)", systemImage: "arrow.up.right.square")
                 }
             }
         }
