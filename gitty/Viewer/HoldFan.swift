@@ -64,6 +64,11 @@ struct HoldFan<Base: View>: View {
     /// From one chip to the next.
     private static var step: CGFloat { FanChip.height + 8 }
 
+    /// How far beside a chip the finger still chooses it.
+    private static var chipMargin: CGFloat { 4 }
+    /// A long chip closes this far left of the screen's middle (where the chips are centred),
+    /// before the finger is off it: a short one, as soon as the finger leaves it.
+    private static var closeReach: CGFloat { 100 }
     /// How far a chip about to close moves aside (it slides there; it doesn't follow the finger).
     private static var closeShift: CGFloat { 48 }
     /// Its slide there and back: a quadratic ease out.
@@ -145,10 +150,11 @@ struct HoldFan<Base: View>: View {
                 if !isOpen, t.height < -12 { isOpen = true }  // slid up: no need to wait for the hold
                 guard isOpen else { return }
                 lean = CGSize(width: t.width * Self.leaning, height: t.height * Self.leaning)
-                let found = item(at: value.location)
-                if found?.id != highlighted { highlighted = found?.id }
                 let closable = closableItem(at: value.location)?.id
                 if closable != closing { closing = closable }
+                // About to close: not chosen as well.
+                let found = closable == nil ? item(at: value.location) : nil
+                if found?.id != highlighted { highlighted = found?.id }
             }
             .onEnded { value in
                 holdTask?.cancel()
@@ -189,12 +195,12 @@ struct HoldFan<Base: View>: View {
         let place = Int((aboveBase / Self.step).rounded(.down))
         guard items.indices.contains(place) else { return nil }
         let item = items[place]
-        // Just the chip: off its left edge, a closable one is about to close instead.
-        let halfWidth = (chipWidths[item.id] ?? 260) / 2
+        let halfWidth = (chipWidths[item.id] ?? 260) / 2 + Self.chipMargin
         return abs(point.x - baseFrame.midX) <= halfWidth ? item : nil
     }
 
-    /// A closable chip whose row the finger is on, the moment the finger leaves it on the left.
+    /// A closable chip whose row the finger is on, once the finger has left it on the left, or
+    /// gone `closeReach` left of the middle, whichever comes first (a long chip's edge is far).
     private func closableItem(at point: CGPoint) -> FanItem? {
         guard isOpen else { return nil }
         let aboveBase = baseFrame.maxY - point.y - baseFrame.height - 4
@@ -202,8 +208,9 @@ struct HoldFan<Base: View>: View {
         let place = Int((aboveBase / Self.step).rounded(.down))
         guard items.indices.contains(place), items[place].onClose != nil else { return nil }
         let item = items[place]
-        let left = baseFrame.midX - (chipWidths[item.id] ?? 260) / 2
-        return point.x < left ? item : nil
+        let offChip = baseFrame.midX - (chipWidths[item.id] ?? 260) / 2 - Self.chipMargin
+        let reach = baseFrame.midX - Self.closeReach
+        return point.x < max(offChip, reach) ? item : nil
     }
 
     private func choose(_ item: FanItem) {
