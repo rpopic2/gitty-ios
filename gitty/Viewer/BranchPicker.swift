@@ -23,10 +23,39 @@ nonisolated struct RecentRefsStore: @unchecked Sendable {
     private func key(_ projectID: String) -> String { "recentRefs:" + projectID }
 }
 
+/// When each of a project's branches and tags was first listed on this device, so the newest
+/// come first (one a fetch just found, at the top). The first list's are all the same.
+nonisolated struct RefDatesStore: @unchecked Sendable {
+    static let standard = RefDatesStore(defaults: .standard)
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    func dates(for projectID: String) -> [String: Double] {
+        defaults.dictionary(forKey: key(projectID)) as? [String: Double] ?? [:]
+    }
+
+    /// The names listed now: the ones not seen before dated now, the ones gone forgotten.
+    func note(_ names: [String], for projectID: String) -> [String: Double] {
+        let known = dates(for: projectID)
+        let now = Date.now.timeIntervalSince1970
+        let dates = Dictionary(names.map { ($0, known[$0] ?? now) }, uniquingKeysWith: { first, _ in first })
+        if dates != known { defaults.set(dates, forKey: key(projectID)) }
+        return dates
+    }
+
+    private func key(_ projectID: String) -> String { "refDates:" + projectID }
+}
+
 /// Choosing a branch or tag: searched as symbols are (`SymbolSearch.matchingNames`, the part
-/// after the last `/` counting most), the ones used lately first. On a cloned project, each says
+/// after the last `/` counting most), the ones used lately first, then the newest (as first
+/// listed here: `RefDatesStore`). On a cloned project, each says
 /// whether the clone has it (an iPhone) or not (a cloud: choosing one asks to pull it).
 struct BranchPicker: View {
+    let projectID: String
     let refs: ProjectRefs?
     let current: String?
     let recent: [String]
@@ -35,7 +64,7 @@ struct BranchPicker: View {
     let downloaded: Set<String>?
     /// A branch or tag other than the current one chosen.
     var onChoose: @MainActor (GitRef) -> Void = { _ in }
-    /// Choosing a comparison's side instead (`CompareView`): the checkout and commits (typed
+    /// Choosing a comparison's side instead (a diff's info, `DiffInfoView`): the checkout and commits (typed
     /// as hashes) can be chosen too.
     var onChooseSide: (@MainActor (GitSide) -> Void)? = nil
     /// Choosing a side: the checkout is offered too (not when it's what's compared against).
@@ -56,6 +85,8 @@ struct BranchPicker: View {
     @State private var toPull: GitRef?
     @State private var isFetching = false
     @State private var fetchError: String?
+    /// When each was first listed (`RefDatesStore`), noted as the list comes and changes.
+    @State private var dates: [String: Double]?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -86,6 +117,11 @@ struct BranchPicker: View {
                 Text(message)
             }
             .navigationBarTitleDisplayMode(.inline)
+            // A fetch's new branches and tags, dated now: they come first.
+            .task(id: refs) {
+                guard let refs else { return }
+                dates = RefDatesStore.standard.note(refs.branches + refs.tags, for: projectID)
+            }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: onChooseSide == nil ? Text("Search Branches and Tags")
                                                     : Text("Branch, Tag or Commit Hash"))
@@ -116,8 +152,8 @@ struct BranchPicker: View {
     }
 
     private func list(_ refs: ProjectRefs) -> some View {
-        let branches = SymbolSearch.matchingNames(query, in: refs.branches)
-        let tags = SymbolSearch.matchingNames(query, in: refs.tags)
+        let branches = SymbolSearch.matchingNames(query, in: newestFirst(refs.branches))
+        let tags = SymbolSearch.matchingNames(query, in: newestFirst(refs.tags))
         let recentShown = query.isEmpty ? recent.filter { refs.branches.contains($0) || refs.tags.contains($0) } : []
         return List {
             if let onChooseSide {
@@ -153,6 +189,18 @@ struct BranchPicker: View {
                     .listRowBackground(Color.clear)
             }
         }
+    }
+
+    /// The newest first (equally new ones as listed). Searching ranks them, these first among
+    /// equal matches.
+    private func newestFirst(_ names: [String]) -> [String] {
+        let dates = dates ?? RefDatesStore.standard.dates(for: projectID)  // before the first note
+        return names.enumerated()
+            .sorted { a, b in
+                let (da, db) = (dates[a.element] ?? .infinity, dates[b.element] ?? .infinity)
+                return da != db ? da > db : a.offset < b.offset
+            }
+            .map(\.element)
     }
 
     private func sideRow(_ side: GitSide, _ choose: @escaping @MainActor (GitSide) -> Void) -> some View {

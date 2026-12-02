@@ -42,20 +42,6 @@ final class CodeDocumentModel {
     private(set) var collapseScope: String
     /// Other files' text, for their symbols' pages. Loaded when a page needs it; a few are kept.
     private var otherTexts: [URL: NSAttributedString] = [:]
-    /// The album the list shows instead of the whole project, when it's this project's.
-    var activeAlbum: Album? {
-        guard let album, album.projectID == symbolsProjectID else { return nil }
-        return album
-    }
-    /// The album chosen in the sidebar (see `show(album:)`).
-    private(set) var album: Album?
-    /// `activeAlbum`'s entries in the list (see `AlbumContents`).
-    private(set) var albumSymbols: [CodeSymbol] = []
-    /// The text of the files with lines in the album, for those entries.
-    @ObservationIgnored private var albumTexts: [URL: NSString] = [:]
-    @ObservationIgnored private var loadingAlbumTexts: Set<URL> = []
-    /// Files of the album that weren't in the list, indexed again for once.
-    @ObservationIgnored private var reindexedForAlbum: Set<URL> = []
     private(set) var isBarCollapsed = false
     /// Goes up each time the reader taps the collapsed bar, so the text view can stop a fling.
     private(set) var barTapCount = 0
@@ -159,23 +145,14 @@ final class CodeDocumentModel {
         await reloadAfterPull(under: record.rawPrefix)
     }
 
-    /// The project was fetched in Project: a comparison's diff album shows its branches as
-    /// they are now.
-    func cloneFetched() {
-        if activeAlbum?.diff != nil { reloadDiffAlbum() }
-    }
-
-    /// After a pull: the new text of the open file, the project's files indexed again (the
-    /// album shown follows them), and a diff album worked out again.
+    /// After a pull: the new text of the open file, and the project's files indexed again.
     private func reloadAfterPull(under rawPrefix: String) async {
         await FileTextCache.shared.forget(under: rawPrefix)
-        albumTexts.removeAll()
         otherTexts.removeAll()
         textOrder.removeAll()
         if url.absoluteString.hasPrefix(rawPrefix), let document = await store.cached(url) { await show(document) }
         loadedFilter = nil  // index the project's files again
         loadProjectSymbols()
-        if activeAlbum?.diff != nil { reloadDiffAlbum() }
     }
 
     /// The code font changed: style the text again (the same text, so the symbols stay). Other
@@ -199,7 +176,6 @@ final class CodeDocumentModel {
         do {
             _ = try await store.fetch(file)
             await FileTextCache.shared.forget(file)
-            albumTexts[file] = nil
             otherTexts[file] = nil
             textOrder.removeAll { $0 == file }
             loadedFilter = nil  // index the project's files again (only the changed one is redone)
@@ -227,6 +203,7 @@ final class CodeDocumentModel {
             finishProgress(token)
             switch result {
             case .updated(let document):
+                ProjectSizes.shared.invalidate(symbolsProjectID)  // downloaded, or a newer copy
                 await show(document)
             case .notModified(let document):
                 // Normally the text is already on screen and nothing changes.
@@ -408,6 +385,7 @@ final class CodeDocumentModel {
                 }
             }
             await ProjectSymbolIndex.shared.saveIndex()
+            ProjectSizes.shared.invalidate(project.id)  // its saved symbols
             guard !Task.isCancelled else { return }
             indexingTask = nil
             publishSymbols()
@@ -467,6 +445,7 @@ final class CodeDocumentModel {
         Task {
             do {
                 _ = try await store.fetch(file)
+                ProjectSizes.shared.invalidate(symbolsProjectID)
             } catch {
                 refreshError = error.localizedDescription
             }
@@ -524,8 +503,6 @@ final class CodeDocumentModel {
             lastSearchPrepare = .now
             prepareSearch(for: combined)
         }
-        publishAlbum()
-        indexAlbumFilesIfNeeded()
     }
 
     /// The Code level's list is scrolling (dragged, coasting or moved): new lists wait until it
@@ -580,215 +557,69 @@ final class CodeDocumentModel {
     @ObservationIgnored private var publishVersion = 0
     @ObservationIgnored private var publishCompletions: [@MainActor () -> Void] = []
 
-    // MARK: - Album
+    // MARK: - Diffs
 
-    /// Shows only `album` in the list (when it's this project's), or the whole list (`nil`).
-    /// Its files that aren't in the list (added from Project, just downloaded) are indexed.
-    func show(album: Album?) {
-        guard album != self.album else { return }
-        self.album = album
-        diffAlbumShown = nil  // a diff album is worked out again each time it shows
-        publishAlbum()
-        indexAlbumFilesIfNeeded()
-    }
-
-    /// Back from Project, where files may have been added to the album (and downloaded): any
-    /// that aren't in the list yet are indexed.
-    func refreshAlbumFiles() {
-        reindexedForAlbum.removeAll()
-        indexAlbumFilesIfNeeded()
-    }
-
-    private func indexAlbumFilesIfNeeded() {
-        guard let album = activeAlbum, case .ready(let all) = symbolIndex, projectSymbolsLoaded else { return }
-        let listed = Set(all.lazy.filter { $0.kind == .file }.map { $0.fileURL ?? self.url })
-        let missing = Set(album.items.map(\.file)).subtracting(listed).subtracting(reindexedForAlbum)
-        guard !missing.isEmpty else { return }
-        reindexedForAlbum.formUnion(missing)
-        loadedFilter = nil  // index the project's files again (the ones indexed before are kept)
-        loadProjectSymbols()
-    }
-
-    /// Works out `albumSymbols`, loading the text of files with lines in the album first.
-    private func publishAlbum() {
-        if let album = activeAlbum, let diff = album.diff {
-            publishDiffAlbum(album, diff)
-            return
-        }
-        diffAlbumState = nil
-        guard let album = activeAlbum, case .ready(let all) = symbolIndex else {
-            if !albumSymbols.isEmpty { albumSymbols = [] }
-            return
-        }
-        var texts = albumTexts
-        for file in AlbumContents.filesWithLines(in: album) where texts[file] == nil {
-            if file == url, let plainText {
-                texts[file] = plainText
-            } else {
-                loadAlbumText(of: file)
-            }
-        }
-        albumSymbols = AlbumContents.symbols(of: album, in: all, openFile: url, texts: texts)
-    }
-
-    private func loadAlbumText(of file: URL) {
-        guard !loadingAlbumTexts.contains(file) else { return }
-        loadingAlbumTexts.insert(file)
-        Task {
-            let text = await FileTextCache.shared.text(of: file)
-            loadingAlbumTexts.remove(file)
-            guard let text else { return }
-            albumTexts[file] = text as NSString
-            publishAlbum()
-        }
-    }
-
-    // MARK: - Diff album
-
-    /// A diff album being worked out, or why it can't show.
-    enum DiffAlbumState: Equatable {
-        case loading
-        /// A side of its comparison isn't in the clone (its label): Pull downloads it.
-        case notDownloaded(String)
-        /// Where its branches split isn't downloaded.
-        case historyTooShort
-        case failed(String)
-    }
-
-    private(set) var diffAlbumState: DiffAlbumState?
-    /// The commits the diff album's cards are between, for their pages.
-    @ObservationIgnored private(set) var diffSides: DiffSides?
-    /// The diff album the cards are for (worked out once each time it shows).
-    @ObservationIgnored private var diffAlbumShown: UUID?
-    @ObservationIgnored private var diffAlbumTask: Task<Void, Never>?
-    /// All the diff album's cards; the list shows those of the files the project's filter lets
-    /// through (the others are still in the album).
-    @ObservationIgnored private var diffAlbumCards: [CodeSymbol] = []
     /// Diff pages' text: a changed file's whole diff (by path), loaded when its page needs it,
     /// and the diff it shows, line for line (for comments).
     private var diffTexts: [String: (text: NSAttributedString, diff: UnifiedDiff)] = [:]
     @ObservationIgnored private var loadingDiffTexts: Set<String> = []
 
-    /// Works out a diff album's cards from the clone, offline: a comparison as its branches are
-    /// in the clone now.
-    private func publishDiffAlbum(_ album: Album, _ diff: AlbumDiff) {
-        guard diffAlbumShown != album.id else {
-            // Shown already: only the filter may have changed.
-            let shown = filteredDiffCards()
-            if shown != albumSymbols { albumSymbols = shown }
-            return
-        }
-        diffAlbumShown = album.id
-        diffAlbumTask?.cancel()
-        diffAlbumCards = []
-        albumSymbols = []
-        diffTexts = [:]
-        diffAlbumState = .loading
-        diffAlbumTask = Task {
-            guard let project = await ProjectStore.shared.project(id: album.projectID) else { return }
-            do {
-                let (sides, cards) = try await DiffAlbumContents.load(diff, project: project)
-                guard !Task.isCancelled, activeAlbum?.id == album.id else { return }
-                diffSides = sides
-                diffAlbumCards = cards
-                albumSymbols = filteredDiffCards()
-                diffAlbumState = nil
-            } catch {
-                guard !Task.isCancelled, activeAlbum?.id == album.id else { return }
-                switch error {
-                case CloneError.notFetched(let side): diffAlbumState = .notDownloaded(side)
-                case CloneError.historyTooShort: diffAlbumState = .historyTooShort
-                default: diffAlbumState = .failed(error.localizedDescription)
-                }
-            }
-        }
-    }
-
-    /// The diff album's cards of the files the project's filter lets through, like the list's
-    /// files (by their path in the project).
-    private func filteredDiffCards() -> [CodeSymbol] {
-        guard let projectID = symbolsProjectID else { return diffAlbumCards }
+    /// A diff's cards of the files the project's filter lets through, like the list's files (by
+    /// their path in the project).
+    func filtered(diffCards: [CodeSymbol]) -> [CodeSymbol] {
+        guard let projectID = symbolsProjectID else { return diffCards }
         let filter = ProjectFilterStore.standard.filter(for: projectID)
-        guard !filter.isEmpty else { return diffAlbumCards }
+        guard !filter.isEmpty else { return diffCards }
         let scope = collapseScope
-        return diffAlbumCards.filter { card in
+        return diffCards.filter { card in
             guard let address = card.fileURL?.absoluteString, address.hasPrefix(scope) else { return true }
             let relative = String(address.dropFirst(scope.count))
             return filter.matches(relative.removingPercentEncoding ?? relative)
         }
     }
 
-    /// A comment on lines selected on a diff page: the album's commit (a comparison's newer
-    /// side), the file, the lines' numbers before and after, and the change (the page's text has
+    /// A comment on lines selected on a diff page: its commit (a comparison's newer side), the file, the lines' numbers before and after, and the change (the page's text has
     /// one line per diff line).
     func diffSelection(for symbol: CodeSymbol, range: NSRange) -> ReviewDiffSelection? {
-        guard let part = symbol.diff, let shown = diffTexts[part.path], let sides = diffSides,
+        guard let part = symbol.diff, let sides = part.sides,
+              let shown = diffTexts[Self.diffTextKey(part.path, sides)],
               range.length > 0, NSMaxRange(range) <= shown.text.length else { return nil }
         let lines = ReviewText.lines(of: range, in: shown.text.string as NSString)
         let picked = shown.diff.selection((lines.start - 1)...(lines.end - 1))
         return ReviewDiffSelection(path: part.path, oldPath: part.oldPath, commit: sides.commit ?? sides.after,
-                                   summary: activeAlbum?.name ?? "", oldLines: picked.old, newLines: picked.new,
+                                   summary: "", oldLines: picked.old, newLines: picked.new,
                                    diff: picked.text)
     }
 
     /// A comment on a whole hunk (its card's long-press menu).
     func diffSelection(forHunk symbol: CodeSymbol) -> ReviewDiffSelection? {
-        guard let part = symbol.diff, !part.lines.isEmpty, let sides = diffSides else { return nil }
-        return part.reviewSelection(commit: sides.commit ?? sides.after, summary: activeAlbum?.name ?? "")
-    }
-
-    /// The diff album's side that isn't downloaded: Pull fetches it (its latest commit, nothing
-    /// checked out), then the album shows.
-    func pullDiffAlbumSide(_ label: String) async throws {
-        guard let album = activeAlbum, case .comparison(let base, let head, _) = album.diff?.source,
-              let projectID = symbolsProjectID else { return }
-        for side in [base, head] where side.label == label {
-            switch side {
-            case .branch(let name): try await CloneStore.shared.fetchRef(.branch(name), projectID: projectID)
-            case .tag(let name): try await CloneStore.shared.fetchRef(.tag(name), projectID: projectID)
-            default: continue
-            }
-        }
-        reloadDiffAlbum()
-    }
-
-    /// More history for the diff album's branches, so where they split can be found.
-    func loadMoreDiffAlbumHistory() async throws {
-        guard let album = activeAlbum, case .comparison(let base, let head, _) = album.diff?.source,
-              let projectID = symbolsProjectID else { return }
-        var refs: [GitRef] = []
-        for side in [base, head] {
-            switch side {
-            case .branch(let name): refs.append(GitRef.branch(name))
-            case .tag(let name): refs.append(GitRef.tag(name))
-            default: break
-            }
-        }
-        try await CloneStore.shared.loadMoreHistory(for: refs, projectID: projectID)
-        reloadDiffAlbum()
-    }
-
-    func reloadDiffAlbum() {
-        diffAlbumShown = nil
-        publishAlbum()
+        guard let part = symbol.diff, !part.lines.isEmpty, let sides = part.sides else { return nil }
+        return part.reviewSelection(commit: sides.commit ?? sides.after, summary: "")
     }
 
     /// A diff page's text: its file's whole diff, every line with the changes in it (`nil`
     /// until it's loaded; then the page shows it).
     func diffText(of part: DiffPart) -> NSAttributedString? {
-        if let known = diffTexts[part.path] { return known.text }
-        loadDiffText(part)
+        guard let sides = part.sides else { return nil }
+        if let known = diffTexts[Self.diffTextKey(part.path, sides)] { return known.text }
+        loadDiffText(part, sides: sides)
         return nil
     }
 
-    private func loadDiffText(_ part: DiffPart) {
-        guard let sides = diffSides, let projectID = symbolsProjectID, !loadingDiffTexts.contains(part.path) else { return }
-        loadingDiffTexts.insert(part.path)
+    /// A file's whole diff between two commits (pages of different diffs show different ones).
+    private static func diffTextKey(_ path: String, _ sides: DiffSides) -> String {
+        [sides.commit ?? "", sides.before, sides.after, path].joined(separator: "|")
+    }
+
+    private func loadDiffText(_ part: DiffPart, sides: DiffSides) {
+        let key = Self.diffTextKey(part.path, sides)
+        guard let projectID = symbolsProjectID, !loadingDiffTexts.contains(key) else { return }
+        loadingDiffTexts.insert(key)
         let style = CodeTextStyle.current
         let path = part.path
         Task {
-            defer { loadingDiffTexts.remove(path) }
-            guard let patch = try? await DiffAlbumContents.patch(of: path, sides: sides, projectID: projectID,
+            defer { loadingDiffTexts.remove(key) }
+            guard let patch = try? await DiffContents.patch(of: path, sides: sides, projectID: projectID,
                                                                  wholeFile: true) else { return }
             let fileExtension = (path as NSString).pathExtension
             // `RenderedText` carries it back from the background (it's Sendable).
@@ -796,13 +627,12 @@ final class CodeDocumentModel {
                 let diff = UnifiedDiff(patch)
                 return (diff, DiffText.render(diff, fileExtension: fileExtension, style: style))
             }.value
-            if let rendered { diffTexts[path] = (rendered.attributedString, diff) }
+            if let rendered { diffTexts[key] = (rendered.attributedString, diff) }
         }
     }
 
-    /// The list the levels show: the album's entries, or every symbol.
+    /// The list the levels show: every symbol.
     var listSymbols: [CodeSymbol] {
-        if activeAlbum != nil { return albumSymbols }
         if case .ready(let symbols) = symbolIndex { return symbols }
         return []
     }
@@ -830,13 +660,42 @@ final class CodeDocumentModel {
     /// The text of one symbol, styled like the file. `nil` while another file's text is loading.
     /// A file's own entry gets the file's text object itself, the same one until it's refreshed.
     func text(of symbol: CodeSymbol) -> NSAttributedString? {
-        // A diff album's card: its file's whole diff.
+        // A diff's card: its file's whole diff.
         if let diff = symbol.diff { return diffText(of: diff) }
         guard let full = fullText(of: symbol.fileURL) else { return nil }
         // A file's entry is the whole file (one not indexed yet doesn't know its length).
         if symbol.kind == .file || symbol.range == NSRange(location: 0, length: full.length) { return full }
         guard NSMaxRange(symbol.range) <= full.length else { return nil }
-        return full.attributedSubstring(from: symbol.range)
+        return Self.aligned(full.attributedSubstring(from: symbol.range), at: symbol.range.location, in: full)
+    }
+
+    /// A symbol's text starts after its first line's indentation; its other lines keep theirs.
+    /// The first line gets that indentation back as an indent (and every line wraps that far
+    /// in), and the page sits left by it (`ReadOnlyTextView`): one level out, the symbol's own at
+    /// the edge. The text stays the file's, character for character. A line indented less than
+    /// the first is cut off at the edge.
+    private static func aligned(_ text: NSAttributedString, at location: Int, in full: NSAttributedString) -> NSAttributedString {
+        let string = full.string as NSString
+        let lineStart = string.lineRange(for: NSRange(location: location, length: 0)).location
+        let before = NSRange(location: lineStart, length: location - lineStart)
+        guard before.length > 0, text.length > 0,
+              string.substring(with: before).allSatisfy({ $0 == " " || $0 == "\t" })
+        else { return text }
+        let width = full.attributedSubstring(from: before).size().width
+        guard width > 0 else { return text }
+        let aligned = NSMutableAttributedString(attributedString: text)
+        let firstLine = (text.string as NSString).lineRange(for: NSRange(location: 0, length: 0))
+        func indent(_ range: NSRange, firstLine: Bool) {
+            aligned.enumerateAttribute(.paragraphStyle, in: range) { value, run, _ in
+                let style = ((value as? NSParagraphStyle) ?? .default).mutableCopy() as! NSMutableParagraphStyle
+                style.headIndent = width
+                if firstLine { style.firstLineHeadIndent = width }
+                aligned.addAttribute(.paragraphStyle, value: style, range: run)
+            }
+        }
+        indent(NSRange(location: 0, length: aligned.length), firstLine: false)
+        indent(firstLine, firstLine: true)
+        return aligned
     }
 
     /// The line of its file a symbol's page starts at (its leading comment's, if it has one).

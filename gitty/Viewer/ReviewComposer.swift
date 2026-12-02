@@ -40,28 +40,9 @@ final class ReviewDraft {
     }
     var commentCount: Int { reviews[projectID]?.commentCount ?? 0 }
 
-    /// The composer sheet is up. Swiping it down sets the draft aside (docked above the bar).
+    /// The composer sheet is up. Swiping it down sets the draft aside (Review, in any capsule's
+    /// fan, brings it back).
     var isComposing = false
-    /// It's up over a sheet (a file's info, commenting on a diff), which presents it itself:
-    /// the screen under that sheet can't.
-    private(set) var composesOverSheet = false
-
-    /// For the screen's own `sheet(isPresented:)`.
-    var isComposingOnScreen: Bool {
-        get { isComposing && !composesOverSheet }
-        set { if !newValue { isComposing = false } }
-    }
-
-    /// For a sheet's `sheet(isPresented:)` (see `composesOverSheet`).
-    var isComposingOverSheet: Bool {
-        get { isComposing && composesOverSheet }
-        set {
-            if !newValue {
-                isComposing = false
-                composesOverSheet = false
-            }
-        }
-    }
     /// Changes whenever the cursor should go to the end of the text (a comment was added).
     private(set) var cursorRequest = UUID()
 
@@ -90,6 +71,10 @@ final class ReviewDraft {
 
     var hasDraft: Bool { reviews[projectID]?.hasDraft ?? false }
 
+    /// A draft that isn't hidden (its composer's X, or slid off in the fan): Review shows in the
+    /// fan. A new comment, or opening it from the sidebar, shows it again.
+    var isShown: Bool { hasDraft && !(reviews[projectID]?.isPutAway ?? false) }
+
     /// A project's review, for its view.
     func review(for projectID: String) -> ProjectReview {
         reviews[projectID] ?? ProjectReview()
@@ -99,24 +84,21 @@ final class ReviewDraft {
     /// composer, cursor ready.
     func add(_ selection: ReviewSelection, format: ReviewFormat, projectID: String) {
         add(block: ReviewText.block(for: selection, format: format), format: format,
-            projectID: projectID, overSheet: false)
+            projectID: projectID)
     }
 
     /// A comment on a whole file or folder: just its path.
     func add(path: String, format: ReviewFormat, projectID: String) {
         add(block: ReviewText.block(forPath: path, format: format), format: format,
-            projectID: projectID, overSheet: false)
+            projectID: projectID)
     }
 
-    /// A comment on lines of a diff: from the file info sheet (`overSheet`), or a diff album's
-    /// card or page (on the screen itself).
-    func add(_ selection: ReviewDiffSelection, format: ReviewFormat, projectID: String,
-             overSheet: Bool = true) {
-        add(block: ReviewText.block(for: selection, format: format), format: format,
-            projectID: projectID, overSheet: overSheet)
+    /// A comment on lines of a diff (a diff's card or page).
+    func add(_ selection: ReviewDiffSelection, format: ReviewFormat, projectID: String) {
+        add(block: ReviewText.block(for: selection, format: format), format: format, projectID: projectID)
     }
 
-    private func add(block: String, format: ReviewFormat, projectID: String, overSheet: Bool) {
+    private func add(block: String, format: ReviewFormat, projectID: String) {
         self.projectID = projectID
         var review = reviews[projectID] ?? ProjectReview()
         if !review.hasDraft { review.commentCount = 0 }
@@ -125,16 +107,12 @@ final class ReviewDraft {
         review.isPutAway = false
         reviews[projectID] = review
         cursorRequest = UUID()
-        composesOverSheet = overSheet
         isComposing = true
     }
 
     /// Brings a set-aside draft back.
-    /// - Parameter overSheet: from a screen presented over the app (a full-screen diff), which
-    ///   shows the composer itself (see `composesOverSheet`).
-    func resume(overSheet: Bool = false) {
+    func resume() {
         cursorRequest = UUID()
-        composesOverSheet = overSheet
         isComposing = true
     }
 
@@ -145,14 +123,10 @@ final class ReviewDraft {
         resume()
     }
 
-    /// The draft is set aside: its dock shows (unless it was closed with the X).
-    var isDocked: Bool { hasDraft && !isComposing && !(reviews[projectID]?.isPutAway ?? false) }
-
     /// The composer's X: it closes, and the dock goes; the review stays in its project's view.
     func putAway() {
         reviews[projectID, default: ProjectReview()].isPutAway = true
         isComposing = false
-        composesOverSheet = false
     }
 
     /// Shared: it becomes the project's last shared review, and the next comment starts a new one.
@@ -164,7 +138,6 @@ final class ReviewDraft {
         review.isPutAway = false
         reviews[projectID] = review
         isComposing = false
-        composesOverSheet = false
     }
 
     /// Deletes a project's review in progress (from its view).
@@ -173,7 +146,6 @@ final class ReviewDraft {
         reviews[projectID]?.commentCount = 0
         if projectID == self.projectID {
             isComposing = false
-            composesOverSheet = false
         }
         clean(projectID)
     }
@@ -228,100 +200,6 @@ struct ReviewComposer: View {
         let draft = draft
         TextSharer.share(draft.text) { completed in
             if completed { draft.didShare() }
-        }
-    }
-}
-
-/// The docked review above the bottom bar (or a full-screen card's caption), like a minimized
-/// Mail draft. Tap to bring it back.
-struct ReviewDock: View {
-    let draft: ReviewDraft
-    /// On a screen over the app, which shows the composer itself.
-    var overSheet = false
-
-    /// Its height on screen, with the space above it.
-    static let height: CGFloat = 44
-    static let reservedHeight: CGFloat = height + 8
-    /// How far above the top of what it floats over (the bar, a caption) it sits: its height,
-    /// its space below, and a little more.
-    static let floatingRise: CGFloat = reservedHeight + 6
-
-    /// Which side it floats at: swipe it left or right to move it (saved on this device).
-    @AppStorage("reviewDockOnLeft") private var isOnLeft = false
-    /// How far it's dragged toward the other side.
-    @State private var dragX: CGFloat = 0
-
-    /// A small capsule floating at one end, above the bar (or a page's caption): the review's
-    /// icon and how many comments it has. Tap it to open the review; swipe it to the other end;
-    /// touch and hold it to close or share it.
-    var body: some View {
-        Button { draft.resume(overSheet: overSheet) } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "text.bubble")
-                    .foregroundStyle(.tint)
-                Text(draft.commentCount, format: .number)
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-            }
-            .padding(.horizontal, 14)
-            .frame(height: Self.height)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .modifier(DockBackground())
-        // Touch and hold: Close (the review stays in its project's view, as the composer's X
-        // leaves it) or Share (the share sheet, as the composer's Share).
-        .contentShape(.contextMenuPreview, Capsule())
-        .contextMenu {
-            Button("Share", systemImage: "square.and.arrow.up") {
-                let draft = draft
-                TextSharer.share(draft.text) { completed in
-                    if completed { draft.didShare() }
-                }
-            }
-            Button("Close", systemImage: "xmark") { draft.putAway() }
-        }
-        .offset(x: dragX)
-        .gesture(
-            DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                .onChanged { value in
-                    // Toward the other side freely; away from it, only a little.
-                    let dx = value.translation.width
-                    let toward = isOnLeft ? dx > 0 : dx < 0
-                    dragX = toward ? dx : dx / (1 + abs(dx) / 30)
-                }
-                .onEnded { value in
-                    let dx = value.translation.width, flung = value.predictedEndTranslation.width
-                    let moves = isOnLeft ? dx > 100 || flung > 200 : dx < -100 || flung < -200
-                    withAnimation(.spring(duration: 0.35)) {
-                        if moves { isOnLeft.toggle() }
-                        dragX = 0
-                    }
-                }
-        )
-        .padding(.horizontal, FileBarMetrics.fieldHorizontalMargin + 4)
-        .frame(maxWidth: .infinity, alignment: isOnLeft ? .leading : .trailing)
-        .padding(.bottom, 8)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Review, ^[\(draft.commentCount) comment](inflect: true)"))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Opens the review")
-        .accessibilityAction { draft.resume(overSheet: overSheet) }
-        .accessibilityAction(named: isOnLeft ? Text("Move to the Right") : Text("Move to the Left")) {
-            withAnimation(.spring(duration: 0.35)) { isOnLeft.toggle() }
-        }
-    }
-}
-
-/// Glass on iOS 26, a bar-material capsule before.
-private struct DockBackground: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: Capsule())
-        } else {
-            content
-                .background(.bar, in: Capsule())
-                .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
         }
     }
 }

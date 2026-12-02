@@ -48,11 +48,17 @@ protocol ResultsPageSearch: AnyObject, Observable {
     var placeholder: String { get }
     /// A line above the capsule (files left out, say).
     var note: String? { get }
+    /// Its text can be changed (a tap on its capsule): not a diff's.
+    var isEditable: Bool { get }
+}
+
+extension ResultsPageSearch {
+    var isEditable: Bool { true }
 }
 
 /// A search, for a results page: the files whose name contains it (each with all its symbols),
-/// then the symbols it matches (in the album, if one is shown). The Code list itself is never
-/// filtered.
+/// then the symbols it matches. The Code list itself is never
+/// filtered. Or a diff (`diff`): its changed files and their hunks, named by `query`.
 @MainActor @Observable
 final class StackSearch: ResultsPageSearch {
     /// Its results page's (`CardRoute.results`).
@@ -75,14 +81,31 @@ final class StackSearch: ResultsPageSearch {
     /// Its page opens with the search field focused (a search from the bar, which starts empty
     /// and shows results as you type).
     @ObservationIgnored let startsEditing: Bool
+    /// A diff's page: its changes are the results (`query` is its name). A comparison's changes
+    /// in place (`compare`), from its info.
+    private(set) var diff: DiffSpec?
+    /// Why the diff couldn't be shown (a side not downloaded, say).
+    private(set) var diffError: String?
+    /// The same, as it was thrown (its info offers Download for what's missing).
+    @ObservationIgnored private(set) var diffFailure: (any Error)?
+    /// All the diff's cards: `results` are those the project's filter lets through. Each file's
+    /// entry first, its hunks after it once they're read (`loadHunks`).
+    @ObservationIgnored private var diffCards: [CodeSymbol] = []
+    /// What the diff's cards need to read a file's hunks.
+    @ObservationIgnored private var diffSource: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
+    /// The hunks being read, by file.
+    @ObservationIgnored private var hunkLoads: [URL: Task<Void, Never>] = [:]
+    /// Waiting for the diff's files (`diffLoaded`).
+    @ObservationIgnored private var loadWaiters: [CheckedContinuation<Void, Never>] = []
 
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
 
     init(id: UUID = UUID(), query: String, source: AnyHashable, startsEditing: Bool = false,
-         model: CodeDocumentModel) {
+         diff: DiffSpec? = nil, model: CodeDocumentModel) {
         self.id = id
         self.startsEditing = startsEditing
+        self.diff = diff
         self.query = query
         self.source = source
         self.model = model
@@ -94,13 +117,16 @@ final class StackSearch: ResultsPageSearch {
         isSearching || resultsQuery != query
     }
 
-    var symbolName: String { "magnifyingglass" }
-    var placeholder: String { String(localized: "Search Files and Symbols") }
+    var symbolName: String { diff == nil ? "magnifyingglass" : "plusminus" }
+    var isEditable: Bool { diff == nil }
+    /// What it finds (an address opens with its row on top of the results).
+    var placeholder: String { String(localized: "Symbol · Branch · Commit · URL") }
     /// `SomeFile.c:980`: the files it names, and the line their title opens at.
-    var lineQuery: FileLineQuery? { FileLineQuery(query) }
+    var lineQuery: FileLineQuery? { diff == nil ? FileLineQuery(query) : nil }
 
     /// While the project's symbols are still being read, the search finds only those read.
     var note: String? {
+        if diff != nil { return diffError }
         if let lineQuery {
             return String(localized: "Tap a file’s name to open it at line \(lineQuery.line).")
         }
@@ -112,10 +138,124 @@ final class StackSearch: ResultsPageSearch {
         return String(localized: "Still reading symbols: \(progress.done.formatted()) of \(progress.total.formatted()) files.")
     }
 
+    /// A diff's file title showed: its hunks, read now (from the clone, or GitHub), after it.
+    func loadHunks(of file: URL) {
+        guard let source = diffSource, hunkLoads[file] == nil,
+              let index = diffCards.firstIndex(where: { $0.kind == .file && $0.fileURL == file && !$0.isIndexed }),
+              let path = diffCards[index].diff?.path, let change = source.changes[path]
+        else { return }
+        hunkLoads[file] = Task { [weak self] in
+            let patch = try? await DiffContents.patch(of: path, sides: source.sides, projectID: source.project.id)
+            guard let self else { return }
+            hunkLoads[file] = nil
+            guard let index = diffCards.firstIndex(where: { $0.kind == .file && $0.fileURL == file }) else { return }
+            diffCards.replaceSubrange(index...index,
+                                      with: DiffContents.cards(for: change, patch: patch ?? "",
+                                                                    project: source.project, sides: source.sides))
+            results = model.filtered(diffCards: diffCards)
+            version += 1
+        }
+    }
+
+    /// A card for a symbol (from a search over this diff): its file's whole diff, at the
+    /// symbol's line, when the diff changes its file (`nil`: it doesn't).
+    func wholeDiffPage(for symbol: CodeSymbol, openFile: URL) -> (entry: CodeSymbol, line: Int)? {
+        let file = symbol.fileURL ?? openFile
+        guard symbol.diff == nil, let entry = diffCards.first(where: { $0.kind == .file && $0.fileURL == file }),
+              let part = entry.diff
+        else { return nil }
+        loadHunks(of: file)  // its hunks, for where the symbol is in the diff (and its list)
+        return (entry, wholeDiffLine(ofNewLine: symbol.line, path: part.path))
+    }
+
+    /// A line of a changed file (1-based, in its newer version) in the file's whole diff: the
+    /// new file's lines before it, the lines removed before it, and the diff's header. Counted
+    /// from the file's hunks read so far (`hunksLoaded`).
+    func wholeDiffLine(ofNewLine target: Int, path: String) -> Int {
+        var removed = 0
+        for hunk in diffCards where hunk.kind == .hunk && hunk.diff?.path == path {
+            var lastNew = (hunk.diff?.lines.first(where: { $0.newNumber != nil })?.newNumber ?? 1) - 1
+            for line in hunk.diff?.lines ?? [] {
+                if line.kind == .removed {
+                    if lastNew < target { removed += 1 }
+                } else if let new = line.newNumber {
+                    lastNew = new
+                }
+            }
+        }
+        return (target - 1) + removed + 1
+    }
+
+    /// The diff's files shown (each one's entry), in its order.
+    var diffFiles: [CodeSymbol] {
+        results.filter { $0.kind == .file && $0.diff != nil }
+    }
+
+    /// The project it searches.
+    var projectID: String? { model.symbolsProjectID }
+
+    /// Another comparison on the same page (a side changed in its info, swapped, or the other
+    /// way of comparing): its files follow, and its name.
+    func compare(_ comparison: GitComparison) {
+        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
+        diff = DiffSpec(source: source)
+        let name = DiffSpec.name(for: source)
+        if name == query { start() } else { query = name }  // a new name starts it itself
+    }
+
+    /// The same diff read again (what was missing, downloaded).
+    func reload() {
+        start()
+    }
+
+    /// The lines the diff adds and removes in the files shown, from each one's patch (`nil`:
+    /// its files aren't listed yet).
+    func lineTotals() async -> (added: Int, removed: Int)? {
+        guard let source = diffSource else { return nil }
+        var added = 0, removed = 0
+        for path in diffFiles.compactMap(\.diff?.path) {
+            guard !Task.isCancelled else { return nil }
+            guard let patch = try? await DiffContents.patch(of: path, sides: source.sides,
+                                                                 projectID: source.project.id) else { continue }
+            for line in UnifiedDiff(patch).lines {
+                if line.kind == .added { added += 1 } else if line.kind == .removed { removed += 1 }
+            }
+        }
+        return (added, removed)
+    }
+
+    /// Once the diff's files are listed (at once if they are).
+    func diffLoaded() async {
+        guard diff != nil, isPending else { return }
+        await withCheckedContinuation { loadWaiters.append($0) }
+    }
+
+    /// Once a file's hunks are read (at once if they are).
+    func hunksLoaded(of file: URL) async {
+        loadHunks(of: file)
+        await hunkLoads[file]?.value
+    }
+
+    private func resumeWaiters() {
+        let waiters = loadWaiters
+        loadWaiters = []
+        for waiter in waiters { waiter.resume() }
+    }
+
+    /// A diff's page, after the project's filter may have changed: the files it lets through.
+    func refilter() {
+        guard diff != nil else { return }
+        let shown = model.filtered(diffCards: diffCards)
+        guard shown != results else { return }
+        results = shown
+        version += 1
+    }
+
     /// Its page closed: stops looking.
     func cancel() {
         task?.cancel()
         task = nil
+        resumeWaiters()
     }
 
     private func start() {
@@ -131,6 +271,35 @@ final class StackSearch: ResultsPageSearch {
         }
         isSearching = true
         let model = model
+        if let diff {
+            // A diff: the files it changes, from the clone (or GitHub, for a Web project); each
+            // one's hunks when its title shows (`loadHunks`).
+            task = Task { [weak self] in
+                var cards: [CodeSymbol] = []
+                var failure: (any Error)?
+                var source: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
+                if let projectID = model.symbolsProjectID, let project = await ProjectStore.shared.project(id: projectID) {
+                    do {
+                        let (sides, changes) = try await DiffContents.changes(diff, project: project)
+                        cards = changes.map { DiffContents.entry(for: $0, project: project, sides: sides) }
+                        source = (project, sides, Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
+                    } catch {
+                        failure = error
+                    }
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.diffSource = source
+                self.diffCards = cards
+                self.results = model.filtered(diffCards: cards)
+                self.diffError = failure?.localizedDescription
+                self.diffFailure = failure
+                self.resultsQuery = query
+                self.version += 1
+                self.isSearching = false
+                self.resumeWaiters()
+            }
+            return
+        }
         if let target = FileLineQuery(query) {
             // A place in a file: just the files it names.
             let all = model.listSymbols, openFile = model.url
@@ -157,7 +326,6 @@ final class StackSearch: ResultsPageSearch {
                 return
             }
             let all = model.listSymbols
-            let album: Set<Int>? = model.activeAlbum == nil ? nil : Set(model.albumSymbols.map(\.id))
             let files = await Task.detached(priority: .userInitiated) {
                 FileNameSearch.symbols(inFilesNamed: query, in: all, maxRank: 5)
             }.value
@@ -165,10 +333,9 @@ final class StackSearch: ResultsPageSearch {
             var listedIDs: Set<Int> = []
             for await matches in stream {
                 guard !Task.isCancelled, let self else { return }
-                let shown = album.map { ids in matches.filter { ids.contains($0.id) } } ?? matches
                 // Rows already showing keep their places; matches found since go after them, best
                 // first (each batch is ranked again, so a better one would push the others down).
-                for symbol in files + shown where listedIDs.insert(symbol.id).inserted {
+                for symbol in files + matches where listedIDs.insert(symbol.id).inserted {
                     listed.append(symbol)
                 }
                 self.results = listed
@@ -201,11 +368,14 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     /// The list, for the results so far and their query.
     @ViewBuilder let list: (_ symbols: [CodeSymbol], _ query: String, _ bar: ResultsBar) -> Results
 
-    /// The branch whose name is exactly what's typed (`nil`: none). A row on top of the results
-    /// compares the checkout with it, as Return does.
-    var branchNamed: (@MainActor (String) -> String?)? = nil
-    /// That row tapped, or Return on a branch's name: its comparison.
-    var onCompareBranch: (@MainActor (String) -> Void)? = nil
+    /// What's typed is exactly a branch's name or a commit's hash (`nil`: neither). A row on top
+    /// of the results opens it, as Return does.
+    var exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil
+    /// That row tapped, or Return on it.
+    var onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil
+    /// Show Info in its capsule's fan (a diff's page: the diff's own info). `nil`: none.
+    var onInfo: (@MainActor () -> Void)? = nil
+    @State private var match: ExactMatch?
 
     @State private var isEditing: Bool
     /// Scrolling down hides the capsule; scrolling up shows it.
@@ -215,16 +385,18 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     @Environment(\.dismiss) private var dismiss
 
     init(search: Search, stackDepth: Int, stackActions: StackActions?,
-         branchNamed: (@MainActor (String) -> String?)? = nil,
-         onCompareBranch: (@MainActor (String) -> Void)? = nil,
+         exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil,
+         onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil,
+         onInfo: (@MainActor () -> Void)? = nil,
          shownCount: @escaping @MainActor ([CodeSymbol]) -> Int,
          @ViewBuilder list: @escaping (_ symbols: [CodeSymbol], _ query: String,
                                        _ bar: ResultsBar) -> Results) {
         self.search = search
         self.stackDepth = stackDepth
         self.stackActions = stackActions
-        self.branchNamed = branchNamed
-        self.onCompareBranch = onCompareBranch
+        self.exactMatch = exactMatch
+        self.onOpenMatch = onOpenMatch
+        self.onInfo = onInfo
         self.shownCount = shownCount
         self.list = list
         _isEditing = State(initialValue: search.startsEditing)
@@ -260,7 +432,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                                        placeholder: search.placeholder,
                                        onClose: { isEditing = false },
                                        onSubmit: {
-                                           if let branch, let onCompareBranch { onCompareBranch(branch) } else { isEditing = false }
+                                           if let match, let onOpenMatch { onOpenMatch(match) } else { isEditing = false }
                                        },
                                        // A search begun in the bar goes on being typed here.
                                        selectsAll: !search.startsEditing)
@@ -273,42 +445,49 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         .onChange(of: isEditing) {
             if !isEditing, isQueryEmpty { dismiss() }
         }
+        // Looked up a moment after typing stops (a Web project's commit asks GitHub).
+        .task(id: trimmedQuery) {
+            match = nil
+            guard let exactMatch, !trimmedQuery.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let found = await exactMatch(trimmedQuery)
+            if !Task.isCancelled { match = found }
+        }
     }
 
-    /// Its capsule's own action: change the search.
-    private var ownItems: [FanItem] {
-        [FanItem(id: "edit", title: String(localized: "Edit Search"), symbolImage: search.symbolName,
-                 action: { isEditing = true })]
+    private var trimmedQuery: String {
+        search.query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var isQueryEmpty: Bool {
-        search.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// What's typed is a branch's whole name (one the clone hasn't downloaded too: its
-    /// comparison offers the download).
-    private var branch: String? {
-        guard onCompareBranch != nil, !isQueryEmpty else { return nil }
-        return branchNamed?(search.query.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
+    private var isQueryEmpty: Bool { trimmedQuery.isEmpty }
 
     @ViewBuilder
     private var content: some View {
         if isQueryEmpty {
             Color(uiColor: .systemGroupedBackground)  // waiting for the first letters
         } else {
-            let branch = branch
             VStack(spacing: 0) {
-                if let branch, let onCompareBranch {
-                    BranchResultRow(name: branch) { onCompareBranch(branch) }
+                if let match, let onOpenMatch {
+                    ExactMatchRow(match: match) { onOpenMatch(match) }
                 }
-                // A branch found: no No Results under it.
-                SearchResultsContent(search: search, showsNoResults: branch == nil) { symbols, query in
+                // A branch or commit found: no No Results under it.
+                SearchResultsContent(search: search, showsNoResults: match == nil) { symbols, query in
                     list(symbols, query, ResultsBar(isHidden: { isBarHidden }, setHidden: { isBarHidden = $0 }))
                 }
             }
+            // The whole screen, the row at the top, whatever's under it: with nothing found but a
+            // branch or commit, the page was only as tall as its row, and the capsule (at the
+            // bottom of the page) came up over it in the middle of the screen.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Color(uiColor: .systemGroupedBackground))
         }
+    }
+
+    /// A tap on its capsule: change the search (`nil` for a diff's: a new one on top).
+    private var editAction: (@MainActor () -> Void)? {
+        guard search.isEditable else { return nil }
+        return { isEditing = true }
     }
 
     private var capsule: some View {
@@ -319,10 +498,15 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                     .foregroundStyle(.secondary)
             }
             // The stack's place (searches don't count: with no card under it, just the icon).
+            // A tap changes the search (a diff's starts a new one on top, as a card's does).
             StackCaption(depth: stackDepth, showsDepth: true, symbolImage: search.symbolName, title: search.query,
                          actions: stackActions,
-                         ownItems: ownItems,
-                         isMenuOpen: $isMenuOpen) {
+                         ownItems: onInfo.map { info in
+                             [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle",
+                                      action: info)]
+                         } ?? [],
+                         isMenuOpen: $isMenuOpen,
+                         onTap: editAction) {
                 if search.isPending {
                     ProgressView().controlSize(.small)
                 } else {
@@ -390,23 +574,31 @@ final class KeyboardDockController<Content: View>: UIViewController {
     }
 }
 
-/// A branch named exactly as typed, on top of a search's results: tap it (or press Return) to
-/// compare the checkout with it.
-private struct BranchResultRow: View {
-    let name: String
-    let onCompare: @MainActor () -> Void
+/// What's typed, found exactly: a branch (compared with the checkout) or a commit (its files).
+enum ExactMatch: Equatable {
+    case branch(String)
+    case commit(GitCommit)
+    /// An https:// address: a repository, or one of its files.
+    case url(URL)
+}
+
+/// A branch, commit or address found exactly as typed, on top of a search's results: tap it (or
+/// press Return) to open it.
+private struct ExactMatchRow: View {
+    let match: ExactMatch
+    let onOpen: @MainActor () -> Void
 
     var body: some View {
-        Button(action: onCompare) {
+        Button(action: onOpen) {
             HStack(spacing: 12) {
-                Image(systemName: "arrow.left.arrow.right")
+                Image(systemName: symbolImage)
                     .foregroundStyle(.tint)
                     .frame(width: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Compare with Branch")
+                    Text(title)
                         .foregroundStyle(.primary)
-                    Text(verbatim: name)
+                    Text(verbatim: detail)
                         .font(.footnote.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -427,7 +619,41 @@ private struct BranchResultRow: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .accessibilityHint(Text("Compares the checked out code with this branch"))
+        .accessibilityHint(hint)
+    }
+
+    private var hint: Text {
+        switch match {
+        case .branch: Text("Compares the checked out code with this branch")
+        case .commit: Text("Shows the files this commit changed")
+        case .url: Text("Opens the repository, or its file")
+        }
+    }
+
+    private var symbolImage: String {
+        switch match {
+        case .branch: "arrow.left.arrow.right"
+        case .commit: "smallcircle.filled.circle"
+        case .url: "link"
+        }
+    }
+
+    private var title: String {
+        switch match {
+        case .branch: String(localized: "Compare with Branch")
+        case .commit(let commit): commit.summary.isEmpty ? String(localized: "Show Commit") : commit.summary
+        case .url: String(localized: "Open Link")
+        }
+    }
+
+    /// The branch's name; the commit's hash, author and when; the address.
+    private var detail: String {
+        switch match {
+        case .branch(let name): name
+        case .commit(let commit):
+            commit.shortID + " · " + commit.author + " · " + commit.date.formatted(.relative(presentation: .named))
+        case .url(let url): url.absoluteString
+        }
     }
 }
 
@@ -466,33 +692,35 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
     }
 
     private func placeholder<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
+        // In a stack, so an empty one (nothing to say) still takes the space below the row.
+        ZStack {
+            Color.clear
+            content()
+        }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemGroupedBackground))
     }
 }
 
-/// The symbol on screen in each card of the stack (paging changes it), for the stack's list and
-/// its album. Only the stack icons read it, so a page turn redraws just them.
+/// The symbol on screen in each card of the stack (paging changes it), for the stack's list. Only the stack icons read it, so a page turn redraws just them.
 @MainActor @Observable
 final class CardPlaces {
     var current: [UUID: Int] = [:]
+    /// Where each card's pages were left (by symbol): a stack set aside opens there again.
+    @ObservationIgnored var anchors: [UUID: [Int: PageAnchor]] = [:]
 }
 
 /// What a stack page's capsule offers (`StackCaption`), and its stack's sheet.
 struct StackActions {
-    /// Show Stack: the stack's symbols, in a sheet (where they can go into an album).
+    /// Show Stack: the stack's symbols, in a sheet.
     let show: @MainActor () -> Void
-    /// The stack's symbols, as album items (read when the menu shows).
-    let albumItems: @MainActor () -> [AlbumItem]
-    let albumContext: AlbumMenuContext?
-    /// The stack went into an album (added, or a new one): it becomes that album.
-    var onAddedToAlbum: (@MainActor (UUID) -> Void)? = nil
     /// Sets the stack aside (the chip over the bar brings it back): Set Aside in the caption's
     /// menu.
     var setAside: (@MainActor () -> Void)? = nil
     /// Close Stack in the caption's menu: every page closes at once.
     var close: (@MainActor () -> Void)? = nil
+    /// A tap on a page's capsule: a new search, on top.
+    var search: (@MainActor () -> Void)? = nil
     /// Show in Code Level in a card's caption menu (and a result's hold menu): the stack set
     /// aside, and the Code level at the symbol, unfolded.
     var showInCodeLevel: (@MainActor (CodeSymbol) -> Void)? = nil
@@ -501,7 +729,7 @@ struct StackActions {
 /// A stack page's capsule at the bottom, a card's or a results page's: "▣ 3 | icon title detail".
 /// Tap or hold it for its actions, fanned out as the set-aside stacks' chip does (`HoldFan`), from
 /// the capsule up: Close Stack, the page's own (a card's Show Info, a results page's Edit
-/// Search…), Show Stack (the stack's symbols, where they can go into an album), Set Aside.
+/// Search…), Show Stack (the stack's symbols), Set Aside.
 struct StackCaption<Detail: View>: View {
     /// The page's place in the stack (0: none, the icon alone).
     let depth: Int
@@ -514,36 +742,49 @@ struct StackCaption<Detail: View>: View {
     var ownItems: [FanItem] = []
     /// Its actions are fanned out (the page blurs behind them).
     @Binding var isMenuOpen: Bool
+    /// A tap (`nil`: the stack's search, `StackActions.search`).
+    var onTap: (@MainActor () -> Void)? = nil
     /// After the title (a card's file, a results page's count).
     @ViewBuilder let detail: () -> Detail
 
     static var height: CGFloat { 36 }
 
-    /// Nearest the capsule first: Close Stack at the bottom, Set Aside at the top.
+    /// The review in progress: Review in the fan, on every page.
+    @Environment(ReviewDraft.self) private var review: ReviewDraft?
+
+    /// Nearest the capsule first: Set Aside at the bottom (and a flick up), Close Stack at the top.
     private var items: [FanItem] {
         var items: [FanItem] = []
-        if let close = actions?.close {
-            items.append(FanItem(id: "close", title: String(localized: "Close Stack"), symbolImage: "xmark",
-                                 isDestructive: true, action: close))
+        if let setAside = actions?.setAside {
+            items.append(FanItem(id: "aside", title: String(localized: "Set Aside"),
+                                 symbolImage: "square.stack.3d.down.right", isFlicked: true, action: setAside))
         }
         items += ownItems
+        // The review in progress: it opens again. Slid off to the left, it's hidden (kept, in
+        // the sidebar), as its composer's X does.
+        if let review, review.isShown {
+            items.append(FanItem(id: "review", title: String(localized: "Review"), symbolImage: "text.bubble",
+                                 action: { review.open(projectID: review.projectID) },
+                                 onClose: { review.putAway() }))
+        }
         if let actions {
             items.append(FanItem(id: "stack", title: String(localized: "Show Stack"), symbolImage: "square.stack",
                                  action: actions.show))
         }
-        if let setAside = actions?.setAside {
-            items.append(FanItem(id: "aside", title: String(localized: "Set Aside"),
-                                 symbolImage: "square.stack.3d.down.right", action: setAside))
+        if let close = actions?.close {
+            items.append(FanItem(id: "close", title: String(localized: "Close Stack"), symbolImage: "xmark",
+                                 isDestructive: true, action: close))
         }
         return items
     }
 
     var body: some View {
-        HoldFan(items: items, isOpen: $isMenuOpen) {
+        // Tap: search. Hold: its actions.
+        HoldFan(items: items, isOpen: $isMenuOpen, onTap: onTap ?? actions?.search) {
             capsule
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityHint(Text("Shows its actions"))
+                .accessibilityHint(Text("Searches. Touch and hold for its actions."))
         }
     }
 
@@ -585,13 +826,11 @@ struct StackCaption<Detail: View>: View {
 }
 
 /// The stack's symbols (each card's, as it is now, the bottom card's first), in a sheet: the
-/// same code blocks as the Code level. Tap one to go back to its card. The button at the top
-/// adds them all to an album.
+/// same code blocks as the Code level. Tap one to go back to its card.
 struct StackSheet<List: View>: View {
     let actions: StackActions
     @ViewBuilder let list: () -> List
     @Environment(\.dismiss) private var dismiss
-    @Environment(AlbumNaming.self) private var naming: AlbumNaming?
 
     var body: some View {
         NavigationStack {
@@ -599,39 +838,10 @@ struct StackSheet<List: View>: View {
                 .navigationTitle("Stack")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    if let context = actions.albumContext {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Menu {
-                                AlbumMenuItems(items: actions.albumItems(), context: context,
-                                       onAdd: actions.onAddedToAlbum)
-                            } label: {
-                                Label("Add to Album", systemImage: "rectangle.stack.badge.plus")
-                            }
-                        }
-                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { dismiss() }
                     }
                 }
-        }
-        // Rename asks for the name over this sheet, not the app: its alert can't show while
-        // the sheet is up, and trying closed the sheet.
-        .modifier(OptionalAlbumNamingAlert(naming: naming))
-        .onAppear { naming?.host = Self.namingHost }
-        .onDisappear { if naming?.host == Self.namingHost { naming?.host = nil } }
-    }
-
-    static var namingHost: String { "stackSheet" }
-}
-
-private struct OptionalAlbumNamingAlert: ViewModifier {
-    let naming: AlbumNaming?
-
-    func body(content: Content) -> some View {
-        if let naming {
-            content.modifier(AlbumNamingAlert(naming: naming, host: "stackSheet", onCreated: { _ in }))
-        } else {
-            content
         }
     }
 }

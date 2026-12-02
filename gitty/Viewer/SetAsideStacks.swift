@@ -10,12 +10,16 @@ nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
 
     var kind: Kind
     /// A card's: the symbol it was on.
-    var item: AlbumItem?
-    /// A search's or Occurrences' text.
+    var item: CodeItem?
+    /// A search's or Occurrences' text (a diff's name).
     var query: String?
+    /// A diff's page: what it compares.
+    var diff: DiffSpec? = nil
+    /// A card's: where its page was left.
+    var anchor: PageAnchor? = nil
 }
 
-/// A card stack set aside (swiped up from a card's caption, or left for another album), to come
+/// A card stack set aside (swiped up from a card's caption), to come
 /// back to from the chip over the bar.
 nonisolated struct SetAsideStack: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
@@ -27,7 +31,7 @@ nonisolated struct SetAsideStack: Codable, Identifiable, Hashable, Sendable {
     var cardCount: Int
 }
 
-/// The stacks set aside, for each place (an album, or a project as a whole), oldest first, kept
+/// The stacks set aside, for each place (a project), oldest first, kept
 /// on this device.
 @MainActor @Observable
 final class SetAsideStore {
@@ -65,52 +69,5 @@ final class SetAsideStore {
     private func save() {
         guard let data = try? JSONEncoder().encode(Saved(stacks: stacks)) else { return }
         defaults.set(data, forKey: Self.key)
-    }
-}
-
-// MARK: - The chip
-
-/// The stacks set aside in the album shown, in a chip over the bar: the latest's top page and
-/// how many cards it has (or how many stacks there are). Hold it (or tap it) and the stacks fan
-/// out, the latest nearest; choose one to open it (`HoldFan`).
-struct SetAsideChips: View {
-    let stacks: [SetAsideStack]
-    /// Fanned out (the screen blurs behind it).
-    @Binding var isOpen: Bool
-    let onOpen: @MainActor (SetAsideStack) -> Void
-    let onDrop: @MainActor (SetAsideStack) -> Void
-
-    /// A chip's height.
-    static var chipHeight: CGFloat { FanChip.height }
-
-    var body: some View {
-        let latestFirst: [SetAsideStack] = stacks.reversed()
-        let open = onOpen
-        let items: [FanItem] = latestFirst.map { stack in
-            FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
-                    count: stack.cardCount, action: { open(stack) })
-        }
-        if let latest = stacks.last {
-            HoldFan(items: items, isOpen: $isOpen) {
-                mainChip(latest)
-            }
-            .transition(.scale(scale: 0.8).combined(with: .opacity))
-            .animation(.smooth(duration: 0.25), value: stacks.map(\.id))
-            .accessibilityElement(children: .combine)
-            .accessibilityActions {
-                ForEach(latestFirst) { stack in
-                    Button(String(localized: "Remove \(stack.title)")) { onDrop(stack) }
-                }
-            }
-        }
-    }
-
-    /// The latest stack, or how many there are.
-    private func mainChip(_ latest: SetAsideStack) -> some View {
-        let several: Bool = stacks.count > 1
-        let title: String = several ? String(localized: "\(stacks.count) Stacks") : latest.title
-        let image: String = isOpen ? "chevron.down" : (several ? "square.stack.3d.up" : latest.symbolImage)
-        return FanChip(title: title, symbolImage: image, count: several ? nil : latest.cardCount)
-            .frame(maxWidth: 220)
     }
 }

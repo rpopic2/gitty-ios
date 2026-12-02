@@ -46,8 +46,8 @@ struct SymbolsView: View, Equatable {
     /// While searching: a swipe on the list closes the search field (the filter stays). That
     /// swipe only closes it: the list doesn't scroll and the bar doesn't shrink.
     let onCloseSearch: (@MainActor () -> Void)?
-    /// For the long-press menus' Add to Album (`nil`: the file isn't in a project).
-    let albumContext: AlbumMenuContext?
+    /// The file is in a project: its long-press menus have Show History.
+    let isInProject: Bool
     /// The long-press menu's Show History: a file's info and history.
     /// Show History: a file's, and the symbol it was asked from (`nil` for a file's title).
     let onShowHistory: (@MainActor (URL, CodeSymbol?) -> Void)?
@@ -99,7 +99,7 @@ struct SymbolsView: View, Equatable {
     /// Handed to the table's titles and rows: its cells don't get the environment around it.
     @Environment(\.codeMark) private var codeMark
     @Environment(HighlightState.self) private var highlights: HighlightState?
-    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     /// Scrolls the table: the pager closing on another symbol.
     @State private var tableScroll: CodeTableScrollRequest?
 
@@ -117,7 +117,7 @@ struct SymbolsView: View, Equatable {
          onOpenAt: (@MainActor (CodeSymbol, PageAnchor) -> Void)? = nil,
          onBarCollapsedChange: @escaping @MainActor (Bool) -> Void,
          onCloseSearch: (@MainActor () -> Void)? = nil,
-         albumContext: AlbumMenuContext? = nil,
+         isInProject: Bool = false,
          onShowHistory: (@MainActor (URL, CodeSymbol?) -> Void)? = nil,
          onDownloadFile: (@MainActor (URL) -> Void)? = nil,
          downloadingFiles: Set<URL> = [],
@@ -152,7 +152,7 @@ struct SymbolsView: View, Equatable {
         self.onOpenAt = onOpenAt
         self.onBarCollapsedChange = onBarCollapsedChange
         self.onCloseSearch = onCloseSearch
-        self.albumContext = albumContext
+        self.isInProject = isInProject
         self.onShowHistory = onShowHistory
         self.onDownloadFile = onDownloadFile
         self.downloadingFiles = downloadingFiles
@@ -171,7 +171,7 @@ struct SymbolsView: View, Equatable {
             && lhs.openFile == rhs.openFile && lhs.collapseScope == rhs.collapseScope
             && lhs.rootFolderName == rhs.rootFolderName
             && (lhs.onCloseSearch == nil) == (rhs.onCloseSearch == nil)
-            && lhs.albumContext == rhs.albumContext && (lhs.onShowHistory == nil) == (rhs.onShowHistory == nil)
+            && lhs.isInProject == rhs.isInProject && (lhs.onShowHistory == nil) == (rhs.onShowHistory == nil)
             && lhs.downloadingFiles == rhs.downloadingFiles && lhs.collapsed === rhs.collapsed
             && lhs.folders?.count == rhs.folders?.count
             && (lhs.onShowCommit == nil) == (rhs.onShowCommit == nil)
@@ -236,7 +236,7 @@ struct SymbolsView: View, Equatable {
                             isDark: colorScheme == .dark)
             : nil
         // The whole project's list (in path order, with its folders) under its folders' headers;
-        // any other list (an album's, results) as it comes.
+        // any other list (results) as it comes.
         return table(folders.map(groupedRows) ?? plainRows)
             .modifier(PeekShift(peek: peek))  // the whole list slides while peeking
     }
@@ -334,8 +334,11 @@ struct SymbolsView: View, Equatable {
         let menu: @MainActor (Int, CodeTableMenuPart) -> CodeTableMenu? = { id, part in
             view.tableMenu(byID[id], part: part)
         }
+        let rowBackground: @MainActor (Int) -> Color = { id in
+            if case .folder? = byID[id] { Color(uiColor: .systemGroupedBackground) } else { Color(uiColor: RawTextStyle.backgroundColor) }
+        }
         return CodeTable(
-            sections: sections, header: header, row: row, isRowEmpty: isRowEmpty, menu: menu,
+            sections: sections, header: header, row: row, rowBackground: rowBackground, isRowEmpty: isRowEmpty, menu: menu,
             estimatedRowHeight: estimatedRow, estimatedHeaderHeight: estimatedHeader,
             initialID: start, scrollRequest: tableScroll,
             // Hidden: stays put, and leaves status-bar taps to File. While searching, the swipe
@@ -368,8 +371,14 @@ struct SymbolsView: View, Equatable {
                 },
                 onChange: { [peek] in peek.follow($0) },
                 onEnd: { [peek] in peek.end() }
-            )
+            ),
+            // A results page: its matches a page at a time (thousands of sections hung UIKit).
+            pageSize: query.isEmpty ? nil : 200
         )
+        // Out to the screen's edges (in landscape, under the notch): UIKit keeps each row's and
+        // title's content in the safe area, and their backgrounds go to the edges. The code's
+        // width is the safe area's (`container`).
+        .ignoresSafeArea(.container, edges: .horizontal)
     }
 
     /// A row under the title: a symbol's code, or a file's whole text (one without symbols).
@@ -398,7 +407,7 @@ struct SymbolsView: View, Equatable {
             .environment(\.codeTextStyle, codeTextStyle)
             .environment(\.codeMark, codeMark)
             .environment(highlights)
-            .environment(albumNaming)
+            .environment(diffRequests)
             .id(id))
     }
 
@@ -441,8 +450,8 @@ struct SymbolsView: View, Equatable {
     }
 
     /// A folder's or a group's touch-and-hold menu (UIKit's, made when it opens): a folder's
-    /// Collapse (open) or Expand All (folded), a group's fold or unfold; comment on it; a folder's also adds its files to an album, and folds or
-    /// unfolds every folder. Its preview is its whole path from the project's top (the header
+    /// Collapse (open) or Expand All (folded), a group's fold or unfold; comment on it; a
+    /// folder's also folds or unfolds every folder. Its preview is its whole path from the project's top (the header
     /// cuts a long one short) and how many files it has.
     private func folderMenu(_ header: FolderRows.Header) -> CodeTableMenu {
         let collapsed = collapsed
@@ -472,10 +481,6 @@ struct SymbolsView: View, Equatable {
                 collapsed.setFolderLevel(open: $0, group.path, files: group.files, scope: scope)
             })
             if let comment { items.append(action("Comment", "text.bubble") { comment(group.path) }) }
-            if let albumContext {
-                items += AlbumUIMenu.elements(for: group.files.map { AlbumItem.file($0) }, context: albumContext,
-                                              naming: albumNaming)
-            }
             path = group.path.isEmpty ? rootFolderName : rootFolderName + "/" + group.path
             fileCount = group.fileCount
         }
@@ -507,7 +512,7 @@ struct SymbolsView: View, Equatable {
             // A file's: where it is, not the start of its text.
             let path = symbol.kind == .file ? pathInProject(symbol.fileURL ?? openFile) : nil
             // Tapping the preview opens the card, as Open does.
-            return CodeTableMenu(menu: menu.menu(naming: albumNaming),
+            return CodeTableMenu(menu: menu.menu(),
                                  preview: { path.map { FilePathPreview.controller(name: symbol.name, path: $0) }
                                      ?? menu.preview(style: style) },
                                  onPreviewTap: { menu.onOpen(symbol) })
@@ -552,8 +557,7 @@ struct SymbolsView: View, Equatable {
     }
 
     /// The long-press menu of a symbol's title or code: a small preview (not a snapshot of what
-    /// may be hundreds of lines), Open, Show History, the text items (see `CodeMenu`) and Add
-    /// to Album.
+    /// may be hundreds of lines), Open, Show History and the text items (see `CodeMenu`).
     private func contextMenu(for symbol: CodeSymbol, part: CodeMenu.Part) -> CodeMenu {
         let onOpen = onOpen
         let onOpenURL = onOpenURL
@@ -573,7 +577,7 @@ struct SymbolsView: View, Equatable {
             // Not downloaded: open the file itself, which downloads it.
             if !symbol.isDownloaded, let url = symbol.fileURL, let onOpenURL { onOpenURL(url) } else { onOpen(symbol) }
         }
-        return CodeMenu(symbol: symbol, part: part, openFile: openFile, albumContext: albumContext,
+        return CodeMenu(symbol: symbol, part: part, openFile: openFile, isInProject: isInProject,
                         onOpen: open,
                         onShowInCodeLevel: onShowInCodeLevel,
                         onShowHistory: onShowHistory,
@@ -634,7 +638,10 @@ struct SymbolsView: View, Equatable {
                 including: closesSearchOnSwipe ? .all : .subviews
             )
             .simultaneousGesture(peekGesture, including: isActive ? .all : .subviews)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            // In the safe area: the rows' content is, though the list goes out to the edges.
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width - $0.safeAreaInsets.leading - $0.safeAreaInsets.trailing
+            } action: { width in
                 if width != codeWidth { codeWidth = width }
             }
             .background(Color(uiColor: RawTextStyle.backgroundColor))
@@ -647,8 +654,7 @@ struct SymbolsView: View, Equatable {
 }
 
 /// A title: tap it to collapse or expand what's under it (a symbol's code, or a file's
-/// symbols); touch and hold for Add to Album (and on a file's, Collapse All and Expand All in
-/// it). Hidden (but still one view) in a collapsed file. Observes the collapsed state itself, so
+/// symbols); touch and hold for its menu (on a file's, Collapse All and Expand All in it). Hidden (but still one view) in a collapsed file. Observes the collapsed state itself, so
 /// a tap redraws just the titles and blocks on screen, not the list.
 private struct CodeHeader: View {
     let symbol: CodeSymbol
@@ -691,7 +697,7 @@ private struct CodeHeader: View {
                         // above its first line, so it scrolls away with the code instead of staying
                         // with the title pinned at the top (over the code's numbers).
                         SymbolTitle(symbol: symbol, isCollapsed: isCollapsed, canCollapse: canCollapse(isCollapsed),
-                                    fileExtension: (symbol.fileURL ?? openFile).pathExtension, indent: indent)
+                                    fileExtension: (symbol.fileURL ?? openFile).pathExtension)
                             .overlay(alignment: .leading) {
                                 if isCollapsed { PeekLineNumber(peek: peek, line: symbol.line) }
                             }
@@ -745,7 +751,7 @@ private struct FileTitle: View {
     var isIndexed = true
     /// Steps in, in line with its folder's header (inside a group).
     var indent = 0
-    /// A diff album's file: how it changed (a badge before its name; `count` is its hunks).
+    /// A diff's file: how it changed (a badge before its name; `count` is its hunks).
     var change: GitChange.Kind? = nil
 
     var body: some View {
@@ -779,8 +785,7 @@ private struct FileTitle: View {
         }
         .padding(.leading, 16 + CGFloat(indent) * 16)
         .padding(.trailing, 16)
-        .frame(minHeight: 44)
-        .background(.bar)
+        .frame(minHeight: 44)  // on the bar's material: its section's (`CodeTable`)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(isDownloaded ? Text("\(name), \(count) symbols") : Text("\(name), not downloaded"))
@@ -858,8 +863,7 @@ private struct FolderHeader: View {
             }
             .padding(.leading, 16 + CGFloat(indent) * 16)
             .padding(.trailing, 16)
-            .frame(minHeight: 50)
-            .background(Color(uiColor: .systemGroupedBackground))
+            .frame(minHeight: 50)  // on its row's background (`rowBackground`)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1033,8 +1037,6 @@ private struct SymbolTitle: View {
     let canCollapse: Bool
     /// The symbol's file's, for its colors.
     let fileExtension: String
-    /// Steps in, in line with its folder's header (inside a group).
-    var indent = 0
     @Environment(\.codeTextStyle) private var codeTextStyle
 
     var body: some View {
@@ -1057,11 +1059,12 @@ private struct SymbolTitle: View {
                 Color.clear.frame(width: 10, height: 1)  // the icons stay lined up
             }
         }
-        .padding(.leading, RawTextStyle.insets.left + CGFloat(indent) * 16)
+        // At the edge, as its code is (and its full-screen card's): not in line with its folders.
+        .padding(.leading, RawTextStyle.insets.left)
         .padding(.trailing, 12)
         .padding(.vertical, 4)
         .frame(minHeight: symbol.kind == .file ? 36 : Self.minHeight)
-        .background(.bar)
+        .background(.bar)  // its own too: on its section's alone, it showed clear
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(symbol.spokenDescription)
@@ -1104,6 +1107,8 @@ private final class CodeBlock {
     private(set) var layouts: [CodePieceLayout]?
     /// The line of its file the code starts at, for the line peek.
     private(set) var firstLine = 1
+    /// The symbol's own indentation (in spaces): its code is shown that far left, one level out.
+    @ObservationIgnored private var indent = 0
     /// The part of the file shown: the symbol, or for a type, up to its first member.
     private let range: NSRange
     /// The open file's symbol's code, plain, ready at once.
@@ -1127,6 +1132,7 @@ private final class CodeBlock {
         self.theme = theme
         if symbol.fileURL == nil, let ownText, NSMaxRange(range) <= ownText.length {
             ownCode = CodePieces.trimmingTrailingWhitespace(TabExpansion.expand(ownText.substring(with: range)))
+            indent = CodePieces.indentation(before: range.location, in: ownText)
         } else {
             ownCode = nil
         }
@@ -1150,7 +1156,7 @@ private final class CodeBlock {
         // The title shows the declaration: the code leaves its line out.
         let dropsDeclaration = symbol.kind != .file && symbol.kind != .lines && symbol.kind != .hunk
         let declarationLine = symbol.line
-        // A diff album's hunk: its lines, from the diff, not from the file.
+        // A diff's hunk: its lines, from the diff, not from the file.
         let hunkLines = symbol.kind == .hunk ? symbol.diff?.lines : nil
         task = Task {
             var texts = known
@@ -1168,6 +1174,7 @@ private final class CodeBlock {
                     if let loaded = await FileTextCache.shared.code(of: range, in: file, priority: priority) {
                         plain = CodePieces.trimmingTrailingWhitespace(loaded.code)
                         firstLine = loaded.firstLine
+                        indent = loaded.indent
                     } else {
                         plain = TabExpansion.expand(preview)
                         fromPreview = true  // starts at the declaration
@@ -1183,8 +1190,9 @@ private final class CodeBlock {
                 texts = made
             }
             guard let texts, !Task.isCancelled else { return }
+            let indent = hunkLines == nil ? self.indent : 0  // a hunk's lines are the diff's
             let laidOut = await Task.detached(priority: priority) {
-                texts.map { CodePieceLayout($0, key: key) }
+                texts.map { CodePieceLayout($0, key: key, indent: indent) }
             }.value
             guard !Task.isCancelled, layoutKey == key else { return }
             layouts = laidOut
@@ -1505,15 +1513,14 @@ struct CodeTextActions {
     /// its path.
     var onCommentOnFile: (@MainActor (URL) -> Void)? = nil
     var onCommentOnFolder: (@MainActor (String) -> Void)? = nil
-    /// A diff album's hunk: a comment on its change.
+    /// A diff's hunk: a comment on its change.
     var onCommentOnDiff: (@MainActor (CodeSymbol) -> Void)? = nil
 }
 
 /// The long-press menu of a symbol's title and code: a small preview (tap it to open the
 /// card), then Show in Code Level (on a results page) and Show History; then the items selecting text on its page has (Comment, Definition,
 /// Occurrences, Copy, Share), for what was held: a title's text (its declaration, or a file's
-/// name), or for the code, the title and its code together (all a block shows); then Add to
-/// Album. UIKit's menu, made only when it opens (the table asks for it): as SwiftUI's on every
+/// name), or for the code, the title and its code together (all a block shows). UIKit's menu, made only when it opens (the table asks for it): as SwiftUI's on every
 /// row, every row on screen made all of it each time it was drawn.
 private struct CodeMenu {
     enum Part { case title, code }
@@ -1521,7 +1528,8 @@ private struct CodeMenu {
     let symbol: CodeSymbol
     let part: Part
     let openFile: URL
-    let albumContext: AlbumMenuContext?
+    /// In a project: Show History.
+    let isInProject: Bool
     let onOpen: @MainActor (CodeSymbol) -> Void
     /// A results page's: the Code level at it (see `SymbolsView.onShowInCodeLevel`).
     let onShowInCodeLevel: (@MainActor (CodeSymbol) -> Void)?
@@ -1535,14 +1543,14 @@ private struct CodeMenu {
     /// A file's title: Collapse All or Expand All in it.
     let levelAction: UIAction?
 
-    func menu(naming: AlbumNaming?) -> UIMenu {
+    func menu() -> UIMenu {
         let file = symbol.fileURL ?? openFile
         // No Open: tapping the preview opens the card.
         var first: [UIMenuElement] = []
         if let onShowInCodeLevel {
             first.append(action("Show in Code Level", "list.bullet.indent") { onShowInCodeLevel(symbol) })
         }
-        if albumContext != nil, let onShowHistory {
+        if isInProject, let onShowHistory {
             first.append(action("Show History", "clock.arrow.circlepath") {
                 onShowHistory(file, symbol.kind == .file ? nil : symbol)
             })
@@ -1550,16 +1558,10 @@ private struct CodeMenu {
         if part == .title, let levelAction {
             first.append(levelAction)
         }
-        var sections: [UIMenuElement] = [
+        return UIMenu(children: [
             UIMenu(options: .displayInline, children: first),
             UIMenu(options: .displayInline, children: symbol.diff.map(diffItems) ?? textItems),
-        ]
-        // A diff's card belongs to its diff album only.
-        if let albumContext, symbol.diff == nil {
-            sections += AlbumUIMenu.elements(for: [AlbumItem(symbol, openFile: openFile)], context: albumContext,
-                                             download: symbol.isDownloaded ? nil : symbol.fileURL, naming: naming)
-        }
-        return UIMenu(children: sections)
+        ])
     }
 
     /// The small preview: the title and first lines (not a snapshot of what may be hundreds of
@@ -1634,11 +1636,11 @@ private struct CodeMenu {
         return items
     }
 
-    /// A diff album's card: Copy and Share the change as a unified diff (a hunk's lines, or a
+    /// A diff's card: Copy and Share the change as a unified diff (a hunk's lines, or a
     /// file's path for its title). Its text is the diff's, not the file's, so nothing reads it
     /// from the file.
     private func diffItems(_ diff: DiffPart) -> [UIMenuElement] {
-        let text = diff.lines.isEmpty ? diff.path : DiffAlbumContents.unified(diff.lines, header: symbol.name)
+        let text = diff.lines.isEmpty ? diff.path : DiffContents.unified(diff.lines, header: symbol.name)
         var items: [UIMenuElement] = []
         if !diff.lines.isEmpty, let onCommentOnDiff = textActions?.onCommentOnDiff {
             let symbol = symbol
@@ -1922,7 +1924,7 @@ private struct BlameStrip: View {
     }
 }
 
-/// How a diff album's file changed, before its name: added (a green plus), deleted (a red
+/// How a diff's file changed, before its name: added (a green plus), deleted (a red
 /// minus), modified (an orange pencil), renamed or copied (a blue arrow).
 struct ChangeBadge: View {
     let change: GitChange.Kind

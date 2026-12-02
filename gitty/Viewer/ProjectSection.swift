@@ -1,22 +1,20 @@
 import SwiftUI
 import UIKit
 
-/// The open project in the Project tab: its row (with the space it takes on this device), the
-/// filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files at the Code level,
-/// Git (the branch or tag, Clone or Pull, History) and its review (its albums are on their own
-/// page, `AlbumsOverview`). The files
-/// themselves are at the Code level. Pull down to refresh the file list, or fetch a clone.
-struct ProjectFilesView: View {
+/// The open project, at the top of the sidebar (the space it takes is on its row in the list):
+/// the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
+/// at the Code level, Git (the branch or tag, Clone, Pull, Fetch, History) and its review. Pull
+/// the sidebar down, or tap Fetch, for the project's latest (a clone fetches).
+///
+/// One section of the sidebar's list. Its sheets and alerts hang on its first row (always
+/// there), not on the section: modifiers on a section can go to each of its rows.
+struct ProjectSection: View {
     let projectID: String
-    /// False while the Code level covers it (see `ProjectView`).
-    let isActive: Bool
-    let onOpen: @MainActor (URL) -> Void
-    /// The album shown, marked in the list.
-    let currentAlbumID: UUID?
-    let onOpenAlbum: @MainActor (UUID) -> Void
-    /// The whole project's album row: the whole project (out of an album), at the Code level.
-    let onShowProject: @MainActor () -> Void
-    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
+    /// Whether the sidebar shows: closing it ends editing the filter, opening it measures the
+    /// space taken again (files may have downloaded meanwhile).
+    @Environment(SideBarState.self) private var sideBar: SideBarState?
+    /// Show Diff in History or Compare: the diff's page shows, so these close.
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     /// The project's review, in progress and last shared.
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
     @State private var shownSharedReview: SharedReview?
@@ -29,12 +27,9 @@ struct ProjectFilesView: View {
     private var download: GitDownloads.Download? { GitDownloads.shared.download(for: projectID) }
     /// Asks before a big download on a mobile network.
     @State private var downloads = DownloadGuard()
-    /// The space the project takes on this device: its clone, or the files downloaded one by one.
-    @State private var storedBytes: Int64?
     @State private var cloneError: (any Error)?
     /// What the error alert is about (cloning, or a local folder's checkout or refresh).
     @State private var errorTitle = String(localized: "Couldn’t Clone")
-    @State private var isConfirmingDeleteClone = false
     /// The whole repository's files' size, roughly what Clone downloads (compressed, less).
     @State private var repositoryBytes: Int64 = 0
     /// Branches and tags, for the branch row.
@@ -51,7 +46,6 @@ struct ProjectFilesView: View {
     /// Compare Against… (the branch row's long-press menu): the picker, to choose what to
     /// compare the checkout with.
     @State private var isPickingComparison = false
-    @State private var comparing: Comparing?
 
     private struct Comparing: Identifiable {
         let head: GitSide
@@ -59,17 +53,6 @@ struct ProjectFilesView: View {
     }
     /// A branch or tag chosen that the clone hasn't downloaded: asks to pull it.
     @State private var refToPull: GitRef?
-    /// Just switched: diff albums comparing with the checkout whose split isn't downloaded. Asks
-    /// to load the history back to it.
-    @State private var historyNeeded: HistoryNeeded?
-
-    private struct HistoryNeeded: Identifiable {
-        /// What they compare the checkout with ("main"), for the question.
-        let others: [String]
-        /// The comparisons, to tell when the split is in.
-        let comparisons: [GitComparison]
-        var id: String { others.joined(separator: ",") }
-    }
 
     @State private var isSignedIn = false
     @State private var isSigningIn = false
@@ -86,33 +69,46 @@ struct ProjectFilesView: View {
         case failed(any Error)
     }
 
-    // An explicit init (not the memberwise one) so passing in an existing `@MainActor` closure
-    // doesn't warn about converting it to `@Sendable`.
-    init(projectID: String, isActive: Bool,
-         currentAlbumID: UUID? = nil, onOpenAlbum: @escaping @MainActor (UUID) -> Void = { _ in },
-         onShowProject: @escaping @MainActor () -> Void = {},
-         onOpen: @escaping @MainActor (URL) -> Void) {
-        self.projectID = projectID
-        self.isActive = isActive
-        self.currentAlbumID = currentAlbumID
-        self.onOpenAlbum = onOpenAlbum
-        self.onShowProject = onShowProject
-        self.onOpen = onOpen
+    var body: some View {
+        Section {
+            presentations(on: firstRow)
+            if case .loaded(let project, _) = state {
+                rows(project: project)
+            }
+        } header: {
+            Text(verbatim: loadedProject?.title ?? "")
+        }
+        if case .loaded(let project, _) = state {
+            Section("Review") {
+                reviewRows(project: project)
+            }
+            .environment(\.defaultMinListRowHeight, 34)  // one line each, as the project list's
+        }
     }
 
-    var body: some View {
+    private var loadedProject: ProjectInfo? {
+        if case .loaded(let project, _) = state { return project }
+        return nil
+    }
+
+    /// What the section does besides its rows, on its first row (see the type's comment).
+    private func presentations<Content: View>(on content: Content) -> some View {
         content
-            .task { await load(refresh: false) }  // once: switching modes keeps this view
+            .task {
+                sideBar?.refreshProject = { await refresh() }
+                if case .loading = state { await load(refresh: false) }  // once, not on each appearance
+            }
             .sheet(isPresented: $isSigningIn) {
                 GitHubSignInView {
                     isSigningIn = false
                     Task { await load(refresh: true) }
                 }
             }
-            // Make Album in a diff shown over the project: the album shows, so these close.
-            .onChange(of: albumNaming?.madeDiffAlbumCount) {
+            // Show Diff in History or Compare: its page shows on the Code level, so these close,
+            // and the sidebar too.
+            .onChange(of: diffRequests?.requestCount) {
                 isShowingHistory = false
-                comparing = nil
+                sideBar?.close()
             }
             .sheet(isPresented: $isShowingHistory, onDismiss: {
                 // It may have cloned the project.
@@ -144,22 +140,6 @@ struct ProjectFilesView: View {
             } message: { ref in
                 Text("Pull downloads its latest commit into the clone and shows its files. Until then the project stays on \(clone?.ref.name ?? "its branch").")
             }
-            // Just switched: an album comparing with the checkout needs older history.
-            .confirmationDialog(
-                historyNeeded.map { String(localized: "Comparing with \($0.others.joined(separator: ", ")) needs older history") } ?? "",
-                isPresented: Binding(get: { historyNeeded != nil }, set: { if !$0 { historyNeeded = nil } }),
-                titleVisibility: .visible, presenting: historyNeeded
-            ) { needed in
-                Button("Load History") { loadHistory(to: needed) }
-                Button("Not Now", role: .cancel) {}
-            } message: { _ in
-                Text("Where they split isn’t downloaded yet, so its album can’t show the changes. Loading fetches older commits until it’s found.")
-            }
-            .confirmationDialog("Delete the clone?", isPresented: $isConfirmingDeleteClone, titleVisibility: .visible) {
-                Button("Delete Clone", role: .destructive) { deleteClone() }
-            } message: {
-                Text("Its files are removed from this device. They download one by one again when you open them.")
-            }
             .downloadConfirmation(downloads)
             // A download ended, perhaps started by this project's view before it was left: show
             // what it did (the clone, the branch, the space taken).
@@ -169,110 +149,98 @@ struct ProjectFilesView: View {
                     await loadRefs()
                 }
             }
-            // Back from the Code level: files may have downloaded meanwhile.
-            .onChange(of: isActive) { _, isActive in
-                if isActive {
-                    Task { await refreshStorage() }
-                } else {
-                    // Left for the Code level while typing: it stays alive underneath, so the
-                    // field wouldn't end editing by itself.
+            // Delete Clone, swiping the project in the sidebar: Clone again, GitHub's branches.
+            .onChange(of: CloneChanges.shared.deletedClones[projectID]) {
+                Task {
+                    clone = nil
+                    await loadRefs()
+                }
+            }
+            // Closed while typing: it stays alive off screen, so the field wouldn't end editing
+            // by itself.
+            .onChange(of: sideBar?.isOpen) { _, isOpen in
+                if isOpen != true {
                     isEditingFilter = false
                     applyFilter()
                 }
             }
     }
 
+    /// Pull down on the sidebar, or Fetch: a repository on this device fetches with Git (Pull
+    /// then checks the new commits out); a folder without Git is read again; a Web project's file
+    /// list comes from GitHub again.
+    private func refresh() async {
+        if let clone, CloneIndex.shared.isRepository(clone) {
+            await fetchClone()
+        } else if clone != nil {
+            await refreshLocalFolder()
+        } else {
+            await load(refresh: true)
+        }
+    }
+
     // MARK: Content
 
+    /// The filter; while loading, a spinner; failing, why.
     @ViewBuilder
-    private var content: some View {
+    private var firstRow: some View {
         switch state {
         case .loading:
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(uiColor: .systemGroupedBackground))
+            HStack {
+                Spacer()
+                ProgressView()
+                Spacer()
+            }
         case .failed(let error):
-            ContentUnavailableView {
+            VStack(alignment: .leading, spacing: 8) {
                 Label("Couldn’t Load Project", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(failureMessage(for: error))
-            } actions: {
-                failureActions(for: error)
-            }
-            .background(Color(uiColor: .systemGroupedBackground))
-        case .loaded(let project, let tree):
-            list(project: project, tree: tree)
-        }
-    }
-
-    private func list(project: ProjectInfo, tree: ProjectTree) -> some View {
-        List {
-            Section {
-                // The whole project is the first album, on the albums page (`AlbumsOverview`).
-                header(project: project, tree: tree)
-            }
-            Section("Filter") {
-                filterRow
-            }
-            // The same rows for every project, each where it applies: Git's with a repository (a
-            // clone, your folder, or a Web project that can be cloned), Refresh alone without.
-            Section(hasGit(project) ? "Git" : "Folder") {
-                if hasGit(project) { branchRow(project: project) }
-                pullRow(project: project)
-                if hasGit(project) { historyRow }
-            }
-            // The files are at the Code level (by folder, every file folded); here, the albums.
-            reviewSection(project: project)
-            // The albums are on their own page: swipe up on the Code level's bar.
-        }
-        .listStyle(.insetGrouped)
-        .contentMargins(.bottom, FileBarMetrics.expandedHeight, for: .scrollContent)
-        .scrollDismissesKeyboard(.immediately)  // any swipe hides the keyboard
-        // Pull down: a repository on this device fetches with Git (Pull then checks the new
-        // commits out; your folder is read again too); a folder without Git is read again; a Web
-        // project's file list comes from GitHub again.
-        .refreshable {
-            if let clone, CloneIndex.shared.isRepository(clone) {
-                await fetchClone()
-            } else if clone != nil {
-                await refreshLocalFolder()
-            } else {
-                await load(refresh: true)
-            }
-        }
-        .scrollDisabled(!isActive)  // hidden: leaves status-bar taps to the mode on screen
-    }
-
-    /// Git's rows apply: a repository on this device, or a Web project (Clone makes it one).
-    private func hasGit(_ project: ProjectInfo) -> Bool {
-        clone.map { CloneIndex.shared.isRepository($0) } ?? (project.link != nil)
-    }
-
-    /// The project's name, its owner, and the space it takes on this device.
-    private func header(project: ProjectInfo, tree: ProjectTree) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: project.symbolImage)
-                .font(.title2)
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(project.title)
                     .font(.headline)
-                    .lineLimit(1)
-                Text(project.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if let storedBytes, storedBytes > 0 {
-                Text(storedBytes, format: .byteCount(style: .file))
+                Text(failureMessage(for: error))
                     .font(.footnote)
-                    .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("\(storedBytes.formatted(.byteCount(style: .file))) on this device")
+                HStack(spacing: 16) {
+                    failureActions(for: error)
+                }
+                .buttonStyle(.borderless)  // each button, not the whole row
             }
+            .padding(.vertical, 4)
+        case .loaded:
+            filterRow
         }
+    }
+
+    /// Git's rows (the filter is the first row).
+    @ViewBuilder
+    private func rows(project: ProjectInfo) -> some View {
+        // The same rows for every project, each where it applies: Git's with a repository (a
+        // clone, your folder, or a Web project that can be cloned), Refresh alone without.
+        if hasGit(project) { branchRow(project: project) }
+        pullRow(project: project)
+        fetchRow
+        if hasGit(project) { historyRow }
+    }
+
+    /// Fetch: what Pull would bring, without checking it out (a clone); a Web project's files
+    /// listed again. A folder without Git has Refresh as its Pull row already.
+    @ViewBuilder
+    private var fetchRow: some View {
+        if download == nil, clone.map({ CloneIndex.shared.isRepository($0) }) ?? true {
+            Button { Task { await refresh() } } label: {
+                if clone == nil {
+                    gitLabel("Refresh", systemImage: "arrow.clockwise", detail: nil)
+                } else {
+                    gitLabel("Fetch", systemImage: "arrow.down.circle.dotted", detail: nil)
+                }
+            }
+            .accessibilityHint(clone == nil ? "Lists the project’s files again"
+                               : "Downloads the branch’s latest commits without moving it to them")
+        }
+    }
+
+    /// Git's rows apply: a repository on this device, or a Web project (Clone makes it one). A
+    /// repository that's only read from a clone (Codeberg's) has just Clone until it's cloned.
+    private func hasGit(_ project: ProjectInfo) -> Bool {
+        clone.map { CloneIndex.shared.isRepository($0) } ?? (project.webLink != nil)
     }
 
     /// Tap to edit; saved as you type, and the Code level follows it when it shows.
@@ -316,6 +284,7 @@ struct ProjectFilesView: View {
         let new = FileFilter(filterText.trimmingCharacters(in: .whitespaces))
         guard new != filter else { return }
         filter = new
+        CloneChanges.shared.didChangeFilter(projectID)  // the Code level indexes again
     }
 
     // MARK: Review
@@ -324,13 +293,13 @@ struct ProjectFilesView: View {
     /// one shared (tap to read, copy or share again). Closing the composer with its X keeps it
     /// here. Always shown: with neither, how to start one.
     @ViewBuilder
-    private func reviewSection(project: ProjectInfo) -> some View {
+    private func reviewRows(project: ProjectInfo) -> some View {
         if let review {
             let state = review.review(for: project.id)
-            Section("Review") {
+            Group {
                 if !state.hasDraft, state.shared == nil {
                     reviewRow(title: String(localized: "No Review Yet"), systemImage: "text.bubble",
-                              detail: String(localized: "Hold code, a file or a folder, or select text, and choose Comment."))
+                              detail: String(localized: "Hold code and choose Comment"))
                         .accessibilityElement(children: .combine)
                 } else {
                     if state.hasDraft {
@@ -348,7 +317,7 @@ struct ProjectFilesView: View {
                         Button { shownSharedReview = shared } label: {
                             reviewRow(title: String(localized: "Last Shared"), systemImage: "checkmark.bubble",
                                       detail: Self.comments(shared.commentCount)
-                                          + " · " + shared.date.formatted(date: .abbreviated, time: .shortened))
+                                          + " · " + shared.date.formatted(.relative(presentation: .named)))
                         }
                         .swipeActions {
                             Button(role: .destructive) { review.deleteShared(projectID: project.id) } label: {
@@ -365,14 +334,18 @@ struct ProjectFilesView: View {
         count == 1 ? String(localized: "1 comment") : String(localized: "\(count) comments")
     }
 
+    /// One line, as a project's in the list: the title, then the detail, smaller.
     private func reviewRow(title: String, systemImage: String, detail: String) -> some View {
         Label {
-            VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
                 Text(title)
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
                 Text(detail)
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         } icon: {
             Image(systemName: systemImage)
@@ -419,7 +392,6 @@ struct ProjectFilesView: View {
                 hasLoadedFilter = true
             }
             state = .loaded(project, tree)
-            await refreshStorage()
         } catch {
             if case .loaded = state, refresh { return }  // keep the list; the pull just ends
             isSignedIn = await GitHubAuth.shared.isSignedIn
@@ -456,13 +428,6 @@ struct ProjectFilesView: View {
                 gitLabel("Pull", systemImage: "arrow.triangle.2.circlepath", detail: newCommitsText(clone.newCommits))
             }
             .accessibilityHint("Downloads the branch’s latest commits and moves it forward to them")
-            .swipeActions {
-                if !clone.isLocal {
-                    Button(role: .destructive) { isConfirmingDeleteClone = true } label: {
-                        Label("Delete Clone", systemImage: "trash")
-                    }
-                }
-            }
         } else if clone != nil {
             refreshRow
         } else {
@@ -543,20 +508,6 @@ struct ProjectFilesView: View {
         }
     }
 
-    /// The space the project takes on this device, for its row.
-    /// The clone or the files downloaded one by one, and the saved symbol index.
-    private func refreshStorage() async {
-        let projectID = projectID
-        let record = await CloneStore.shared.record(forProject: projectID)
-        var bytes = await Task.detached(priority: .utility) {
-            (record.map { CloneIndex.shared.bytes(of: $0) } ?? 0) + ProjectSymbolIndex.savedBytes(projectID: projectID)
-        }.value
-        if record == nil, case .loaded(let project, _) = state, let prefix = project.rawURL(for: "")?.absoluteString {
-            bytes += await DocumentStore.shared.downloadedBytes(under: prefix)
-        }
-        storedBytes = bytes
-    }
-
     /// Clone, asking first on a mobile network when it's big.
     private func cloneTapped(_ project: ProjectInfo) {
         let bytes = repositoryBytes
@@ -591,7 +542,7 @@ struct ProjectFilesView: View {
                     await loadRefs()
                     throw error
                 }
-                CloneChanges.shared.didFetch(projectID)  // a comparison's album follows its branches
+                CloneChanges.shared.didFetch(projectID)  // a comparison's diff follows its branches
                 clone = await CloneStore.shared.record(forProject: projectID)
                 await loadRefs()
             }
@@ -629,15 +580,6 @@ struct ProjectFilesView: View {
     private func show(_ project: ProjectInfo, _ tree: ProjectTree) {
         repositoryBytes = Self.bytes(of: tree)
         state = .loaded(project, tree)
-    }
-
-    private func deleteClone() {
-        Task {
-            await CloneStore.shared.delete(projectID: projectID)
-            clone = nil
-            await loadRefs()  // GitHub's again
-            await refreshStorage()
-        }
     }
 
     /// Clone failed: why, and signing in when GitHub turned it away.
@@ -682,9 +624,12 @@ struct ProjectFilesView: View {
         .disabled(isSwitchingRef || download != nil)
         .accessibilityLabel("Branch")
         .accessibilityValue(Text(verbatim: project.ref ?? ""))
-        // Touch and hold: compare the checkout with another branch, tag or commit (the clone has
-        // what's compared).
+        // Touch and hold: copy its name, or compare the checkout with another branch, tag or
+        // commit (the clone has what's compared).
         .contextMenu {
+            if let ref = project.ref {
+                Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = ref }
+            }
             if clone != nil {
                 Button("Compare Against…", systemImage: "arrow.left.arrow.right") {
                     isPickingComparison = true
@@ -692,34 +637,26 @@ struct ProjectFilesView: View {
                 }
             }
         }
-        .sheet(isPresented: $isPickingRef, onDismiss: {
-            comparing = pendingComparison
-            pendingComparison = nil
-        }) {
+        .sheet(isPresented: $isPickingRef, onDismiss: showPendingComparison) {
             branchPicker(current: project.ref)
         }
-        .sheet(isPresented: $isPickingComparison, onDismiss: {
-            comparing = pendingComparison
-            pendingComparison = nil
-        }) {
+        .sheet(isPresented: $isPickingComparison, onDismiss: showPendingComparison) {
             comparisonPicker(current: project.ref)
         }
-        .sheet(item: $comparing) { item in
-            NavigationStack {
-                CompareView(projectID: projectID, base: .checkedOut, head: item.head)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { comparing = nil }
-                        }
-                    }
-            }
-        }
+    }
+
+    /// A side chosen in a picker, once it's gone: the checkout compared with it, as a diff page
+    /// with its info up (where the sides can be changed).
+    private func showPendingComparison() {
+        guard let pending = pendingComparison else { return }
+        pendingComparison = nil
+        diffRequests?.showComparison(GitComparison(base: .checkedOut, head: pending.head))
     }
 
     /// Compare Against…: the same picker, but what's chosen is compared with the checkout (a
     /// branch, a tag, or a commit by its hash).
     private func comparisonPicker(current: String?) -> some View {
-        BranchPicker(refs: refs, current: current, recent: RecentRefsStore.standard.names(for: projectID),
+        BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentRefsStore.standard.names(for: projectID),
                      downloaded: fetchedRefs,
                      onChooseSide: { side in pendingComparison = Comparing(head: side) },
                      offersCheckedOut: false, title: "Compare Against",
@@ -735,7 +672,7 @@ struct ProjectFilesView: View {
         if clone != nil {
             onCompare = { ref in pendingComparison = Comparing(head: GitSide(ref)) }
         }
-        return BranchPicker(refs: refs, current: current, recent: RecentRefsStore.standard.names(for: projectID),
+        return BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentRefsStore.standard.names(for: projectID),
                             downloaded: downloaded,
                             onChoose: { switchRef(to: $0) },
                             onCompare: onCompare,
@@ -835,42 +772,6 @@ struct ProjectFilesView: View {
         let (shown, shownTree) = try await ProjectStore.shared.setRef(shownName, for: projectID, tree: tree)
         show(shown, shownTree)
         announceSwitch(from: project, to: shown)
-        Task { await checkComparisons() }
-    }
-
-    /// The diff albums that compare with the checkout (since they split): those whose split
-    /// isn't in the clone now ask to load it.
-    private func checkComparisons() async {
-        var others: [String] = [], comparisons: [GitComparison] = []
-        for album in AlbumStore.shared.albums(inProject: projectID) {
-            guard case .comparison(let base, let head, let mode) = album.diff?.source, mode == .sinceSplit,
-                  base == .checkedOut || head == .checkedOut
-            else { continue }
-            let comparison = GitComparison(base: base, head: head, mode: mode)
-            do {
-                _ = try await CloneStore.shared.compare(comparison, projectID: projectID)
-            } catch CloneError.historyTooShort {
-                for side in [base, head] where side != .checkedOut && !others.contains(side.label) {
-                    others.append(side.label)
-                }
-                comparisons.append(comparison)
-            } catch {
-                continue  // a side not downloaded: its album offers to pull it
-            }
-        }
-        guard !comparisons.isEmpty else { return }
-        historyNeeded = HistoryNeeded(others: others, comparisons: comparisons)
-    }
-
-    /// Fetches older commits, a step at a time, until every comparison's split is in (or the
-    /// whole history is). Shown in the Pull row, with Cancel.
-    private func loadHistory(to needed: HistoryNeeded) {
-        startDownload(String(localized: "Loading history…")) { _ in
-            for comparison in needed.comparisons {
-                try await CloneStore.shared.download(for: comparison, projectID: projectID)
-            }
-            CloneChanges.shared.didFetch(projectID)  // the albums show their changes
-        }
     }
 
     /// The open file follows the project to its new branch or tag (`BrowserView`).

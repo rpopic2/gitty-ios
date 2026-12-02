@@ -68,7 +68,7 @@ nonisolated enum Occurrences {
         return map.occurrences(of: identifier)
     }
 
-    /// The 0-based line `location` is on, from `lineStarts` (see `AlbumContents.lineStarts`).
+    /// The 0-based line `location` is on, from `lineStarts` (see `LineEntries.lineStarts`).
     static func line(of location: Int, lineStarts starts: [Int]) -> Int {
         var low = 0, high = starts.count
         while low < high {

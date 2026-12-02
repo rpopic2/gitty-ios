@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// The open file and its project, with a Safari-style bar and the Photos-style selector at the
-/// bottom, which switches between the levels (`ViewMode`): the project's files, then its symbols
-/// as rows, as cards, and as whole code. A file's own page (tap its entry) is the whole file.
+/// The open file's project at the Code level: every symbol's code, with the capsule at the bottom
+/// (tap it to search). Cards and results pages stack over it. The project's filter, Git and review
+/// are in the sidebar (`ProjectSection`).
 struct CodeScreen: View {
     @State private var model: CodeDocumentModel
     /// For the pager's zoom transition, which closes it with a pinch or a swipe down. No view in
@@ -16,20 +16,12 @@ struct CodeScreen: View {
     let rejectedAddress: String?
     let onOpen: @MainActor (URL) -> Void
     let onPasteAndGo: @MainActor () -> Void
-    /// An album chosen in the Project tab.
-    let onOpenAlbum: @MainActor (UUID) -> Void
-    /// The Project tab's project row: the whole project (out of an album).
-    let onShowProject: @MainActor () -> Void
     /// A file that couldn't be read, closed (see `BrowserView.closeFile`).
     let onCloseFile: @MainActor () -> Void
-    @Binding var mode: ViewMode
-    /// The project chosen in the sidebar ("" for Files), shown in Project mode.
+    /// The project chosen in the sidebar ("" for none).
     let projectID: String
     /// Just opened: the list starts at the file's own entry, not where it was left.
     let opensAtFile: Bool
-    /// The album chosen in the sidebar: the levels show only what's in it (when it's of the
-    /// open file's project).
-    let albumID: UUID?
 
     /// The cards and search results pushed over the Code level (`CardRoute`).
     @Binding var cardPath: [CardRoute]
@@ -42,42 +34,19 @@ struct CodeScreen: View {
     @Environment(HighlightState.self) private var highlights: HighlightState?
     /// The search results pages in `cardPath`, each with its own search (like Occurrences').
     @State private var stackedSearches: [UUID: StackSearch] = [:]
-    /// Tapping the bar shows Project with a search field, like Safari's start page (`mode` is
-    /// `.project` while it's open): the first letters typed open a results page, as Search on
-    /// a card does, the typing going on in its field.
-    @State private var browseQuery = ""
     /// The symbol on screen in each card.
     @State private var cardPlaces = CardPlaces()
     /// The stack's symbols, in a sheet (tap a page's stack icon).
     @State private var isShowingStack = false
     /// The card to go back to once that sheet has gone (a symbol tapped in it).
     @State private var stackJump: CardRoute?
-    /// A commit tapped in the blame (the peek's second stop): its files and diffs, in a sheet.
-    @State private var blameCommit: BlameCommit?
 
-    private struct BlameCommit: Identifiable {
-        let projectID: String
-        let commit: GitCommit
-        /// The file and line the blame was tapped on: first in the list, its diff opening there.
-        var focus: BlameFocus? = nil
-        var id: String { commit.id }
-    }
+    /// A diff page's Show Info: the diff's commit (or comparison), totals and files.
+    @State private var diffInfo: DiffInfoItem?
 
-    /// A branch's comparison with the checkout (its name typed in a search, then Return).
-    @State private var branchComparison: BranchComparison?
-    /// A comparison's diff album's commits (the bar's Show Commits).
-    @State private var albumCommits: AlbumCommits?
-
-    private struct AlbumCommits: Identifiable {
-        let projectID: String
-        let comparison: GitComparison
-        var id: String { comparison.title }
-    }
-
-    private struct BranchComparison: Identifiable {
-        let projectID: String
-        let branch: String
-        var id: String { branch }
+    private struct DiffInfoItem: Identifiable {
+        let search: StackSearch
+        var id: UUID { search.id }
     }
 
     /// What's folded in that sheet: its own, not the Code level's.
@@ -86,16 +55,7 @@ struct CodeScreen: View {
     @State private var listScrollRequest: SymbolScrollRequest?
     /// The file whose info and history are showing (Show History in the Code level's menu).
     @State private var historyFile: HistoryFile?
-    /// Pull or Load More History failed, for a diff album.
-    @State private var diffAlbumError: String?
     @State private var historyDetent: PresentationDetent = .large
-    /// Delete Album chosen in the bar's menu, waiting to be confirmed.
-    @State private var albumToDelete: Album?
-    /// The albums page (swiped up from the bar): open or not, and how far it's dragged. Its own
-    /// object, read only by the page, so dragging it doesn't redraw this whole screen.
-    @State private var albumsPageState = AlbumsPageState()
-    /// The code following the bar swiped sideways (read only by its offset).
-    @State private var albumSlide = AlbumSlideState()
     /// The stacks set aside while the app runs, as they were (`SetAsideStore` keeps what makes
     /// them again, for after a relaunch).
     @State private var liveStacks: [UUID: LiveStack] = [:]
@@ -120,37 +80,27 @@ struct CodeScreen: View {
     }
     /// The list hasn't started yet: when `opensAtFile`, it starts at the file's own entry.
     @State private var startsAtFile: Bool
-    /// Project has been shown at least once (it's kept from then on).
-    @State private var hasShownProject = false
-    /// The project chosen in the sidebar, for the bar in Project mode (`nil` for Files).
-    @State private var project: ProjectInfo?
     /// The review that Comment adds to.
     @Environment(ReviewDraft.self) private var review
     @AppStorage("reviewFormat") private var reviewFormat: ReviewFormat = .compact
     /// The code font: when it changes, the pages' text is styled again.
     @Environment(\.codeTextStyle) private var codeTextStyle
-    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(url: URL, mode: Binding<ViewMode>, projectID: String, opensAtFile: Bool = false, albumID: UUID? = nil,
+    init(url: URL, projectID: String, opensAtFile: Bool = false,
          cardPath: Binding<[CardRoute]>, isEditingAddress: Binding<Bool>, rejectedAddress: String? = nil,
          onOpen: @escaping @MainActor (URL) -> Void, onPasteAndGo: @escaping @MainActor () -> Void,
-         onOpenAlbum: @escaping @MainActor (UUID) -> Void = { _ in },
-         onShowProject: @escaping @MainActor () -> Void = {},
          onCloseFile: @escaping @MainActor () -> Void = {},
          store: DocumentStore = .shared) {
         _model = State(initialValue: CodeDocumentModel(url: url, store: store))
-        _mode = mode
         _cardPath = cardPath
         self.projectID = projectID
         self.opensAtFile = opensAtFile
-        self.albumID = albumID
         _startsAtFile = State(initialValue: opensAtFile)
         _isEditingAddress = isEditingAddress
         self.rejectedAddress = rejectedAddress
         self.onOpen = onOpen
         self.onPasteAndGo = onPasteAndGo
-        self.onOpenAlbum = onOpenAlbum
-        self.onShowProject = onShowProject
         self.onCloseFile = onCloseFile
     }
 
@@ -159,16 +109,13 @@ struct CodeScreen: View {
         dialogs(on: events(on: screen))
     }
 
-    /// The code, the albums page and the bar.
+    /// The code and the bar.
     private var screen: some View {
         ZStack(alignment: .bottom) {
             // Behind the code as it slides aside with the bar.
             Color(uiColor: RawTextStyle.backgroundColor)
                 .ignoresSafeArea()
             content
-                .modifier(AlbumSlide(state: albumSlide))
-            // Under the bar: swiped up, the bar itself rises, the page hanging from it.
-            albumsPage
             // The stacks set aside fanned out over the bar: the rest blurs, as under a menu. A tap
             // on it folds them.
             if areStacksFanned {
@@ -182,57 +129,39 @@ struct CodeScreen: View {
             // scrolling undisturbed.
             bottom
                 .animation(.smooth(duration: 0.3), value: model.isBarCollapsed)
-                .modifier(AlbumsBarLift(state: albumsPageState))
         }
         .animation(.smooth(duration: 0.25), value: areStacksFanned)
         .overlay(alignment: .top) { StatusBarBackdrop() }
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    /// What the screen follows: loading, the mode, the album, the search typed in the bar, and
-    /// the stack's pages.
+    /// What the screen follows: loading, the filter, diffs asked for, and the stack's pages.
     private func events<Content: View>(on screen: Content) -> some View {
         screen
         .task { await model.load() }
-        .task(id: projectID) {
-            project = projectID.isEmpty ? nil : await ProjectStore.shared.project(id: projectID)
+        // The filter changed in the sidebar (once editing it ended): index again…
+        .onChange(of: CloneChanges.shared.filters[model.symbolsProjectID ?? ""]) {
+            if model.symbolIndex.isReady { model.loadProjectSymbols() }
+            // …and a diff's page shows the files it lets through now.
+            for search in stackedSearches.values { search.refilter() }
         }
-        .onChange(of: mode) { old, _ in
-            model.setBarCollapsed(false)
-            if mode != .project { browseQuery = "" }
-            // Back from Project, where the filter may have changed: index again if it did.
-            if mode.showsSymbols, model.symbolIndex.isReady { model.loadProjectSymbols() }
-            // …and where files may have been added to the album.
-            if old == .project, mode.showsSymbols { model.refreshAlbumFiles() }
-        }
-        .onChange(of: AlbumStore.shared.album(id: albumID), initial: true) { _, album in
-            model.show(album: album)
-        }
-        // Swiped to another album: its code slides in.
-        .onChange(of: model.activeAlbum?.id) { albumSlide.albumChanged() }
-
         .modifier(FollowsCloneChanges(model: model))
-        .onChange(of: AlbumStore.shared.downloadCount) { model.refreshAlbumFiles() }
-        .onChange(of: mode, initial: true) {
-            if mode == .project { hasShownProject = true }
-        }
         // The levels list the whole project, so its files are indexed right away.
         .onChange(of: model.symbolIndex.isReady, initial: true) {
             guard model.symbolIndex.isReady else { return }
             model.loadProjectSymbols()
-            // A stack whose album came back before its symbols were read.
+            // A stack reopened before the symbols were read.
             if let stack = pendingReopen {
                 pendingReopen = nil
                 reopen(stack)
             }
         }
         .onChange(of: codeTextStyle) { Task { await model.restyle() } }
-        .onChange(of: browseQuery) { _, query in
-            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            // An address being typed (or pasted) stays here, for Return.
-            guard !text.isEmpty, !Self.mayBeAddress(text) else { return }
-            browseQuery = ""
-            searchFromBar(query)
+        // Show Diff, in a commit's or a comparison's files (perhaps in a sheet over the sidebar).
+        .onChange(of: diffRequests?.diffToShow?.id) {
+            guard let shown = diffRequests?.diffToShow else { return }
+            showDiff(shown)
+            diffRequests?.didShowDiff()
         }
         .navigationDestination(for: CardRoute.self) { route in
             switch route {
@@ -257,67 +186,22 @@ struct CodeScreen: View {
         }) {
             stackSheet
         }
-        .sheet(item: $blameCommit) { item in
-            NavigationStack {
-                CommitFilesView(projectID: item.projectID, commit: item.commit, focus: item.focus)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { blameCommit = nil }
-                        }
-                    }
-            }
+        .sheet(item: $diffInfo) { item in
+            DiffInfoView(search: item.search, onOpenFile: { file in
+                diffInfo = nil
+                openStackedCard(at: file, anchor: nil, from: item.search)
+            })
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $albumCommits) { item in
-            NavigationStack {
-                ComparisonCommitsView(projectID: item.projectID, comparison: item.comparison)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { albumCommits = nil }
-                        }
-                    }
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $branchComparison) { item in
-            NavigationStack {
-                CompareView(projectID: item.projectID, base: .checkedOut, head: .branch(item.branch))
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { branchComparison = nil }
-                        }
-                    }
-            }
-        }
-        .sheet(item: $historyFile) { file in
-            // All the way up, for the history: it can be pulled down to half.
-            FileInfoView(url: file.url, onOpenWholeFile: file.symbol.map { symbol in { openWholeFile(from: symbol) } })
-                .presentationDetents([.medium, .large], selection: $historyDetent)
-                .presentationDragIndicator(.visible)
-        }
-        // Delete Album in the bar's menu: asked first, like Photos.
-        .confirmationDialog(albumToDeleteTitle, isPresented: isAskingToDeleteAlbum,
-                            titleVisibility: .visible, presenting: albumToDelete) { album in
-            Button("Delete Album", role: .destructive) { delete(album) }
-        } message: { _ in
-            Text("What’s in it stays in the project.")
         }
         .alert("Couldn’t Refresh", isPresented: refreshAlertIsPresented, presenting: model.refreshError) { _ in
             Button("OK", role: .cancel) {}
         } message: { message in
             Text(message)
         }
-        .alert("Couldn’t Download", isPresented: isShowingDiffAlbumError, presenting: diffAlbumError) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { message in
-            Text(message)
-        }
     }
 
-    /// Pulled or fetched in Project: the open file, the project's files and the album shown
-    /// (a diff album too) as the clone has them now.
+    /// Pulled in the sidebar: the open file and the project's files as the clone has them now.
     private struct FollowsCloneChanges: ViewModifier {
         let model: CodeDocumentModel
 
@@ -325,7 +209,6 @@ struct CodeScreen: View {
             let projectID = model.symbolsProjectID ?? ""
             content
                 .onChange(of: CloneChanges.shared.pulls[projectID]) { Task { await model.clonePulled() } }
-                .onChange(of: CloneChanges.shared.fetches[projectID]) { model.cloneFetched() }
                 // Another branch checked out in a local folder: the same addresses, new files.
                 // (A GitHub project's open file moves to the new branch's address instead.)
                 .onChange(of: CloneChanges.shared.switches[projectID]) { _, change in
@@ -334,38 +217,8 @@ struct CodeScreen: View {
         }
     }
 
-    private var albumToDeleteTitle: String {
-        albumToDelete.map { "Delete “\($0.name)”?" } ?? ""
-    }
-
-    private var isAskingToDeleteAlbum: Binding<Bool> {
-        Binding(get: { albumToDelete != nil }, set: { if !$0 { albumToDelete = nil } })
-    }
-
-    private var isShowingDiffAlbumError: Binding<Bool> {
-        Binding(get: { diffAlbumError != nil }, set: { if !$0 { diffAlbumError = nil } })
-    }
-
     private var content: some View {
-        ZStack {
-            document
-                .accessibilityHidden(mode == .project)
-            // Project lists files, so it doesn't depend on this file loading (or failing with a 404).
-            // Built on first use, then kept (hidden) like the symbols, so switching back is
-            // instant: it doesn't read and group the project's files again.
-            if hasShownProject {
-                let isShowingProject = mode == .project
-                ProjectView(projectID: projectID, currentURL: model.url, isActive: isShowingProject,
-                            currentAlbumID: albumID, onOpenAlbum: onOpenAlbum,
-                            onShowProject: onShowProject) { url in
-                    open(url)
-                }
-                .equatable()  // hidden, its big list mustn't redraw each time this screen does
-                .opacity(isShowingProject ? 1 : 0)
-                .allowsHitTesting(isShowingProject)
-                .accessibilityHidden(!isShowingProject)
-            }
-        }
+        document
         // The source for pages opened at the lines tapped (see `screenSourceID`).
         .matchedTransitionSource(id: Self.screenSourceID, in: pagerNamespace)
     }
@@ -379,11 +232,7 @@ struct CodeScreen: View {
             Color(uiColor: RawTextStyle.backgroundColor)
                 .ignoresSafeArea()
         case .loaded:
-            // Kept alive while Project covers it, so it keeps its exact scroll position.
             symbols
-                .opacity(mode.showsSymbols ? 1 : 0)
-                .allowsHitTesting(mode.showsSymbols)
-                .accessibilityHidden(!mode.showsSymbols)
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn’t Load File", systemImage: "exclamationmark.triangle")
@@ -415,28 +264,16 @@ struct CodeScreen: View {
                     description: Text("No definitions were found in this file or the project’s downloaded files.")
                 )
             }
-        // Not a diff album: its cards come once it's compared (the list's overlay says so meanwhile).
-        case .ready where model.activeAlbum != nil && model.activeAlbum?.diff == nil && model.albumSymbols.isEmpty:
-            placeholder {
-                ContentUnavailableView(
-                    model.activeAlbum?.name ?? "",
-                    systemImage: "rectangle.stack",
-                    description: Text("Nothing in this album yet. To add a symbol or a file, touch and hold it, then choose Add to Album; on a page, select lines.")
-                )
-            }
         case .ready:
-            // The list's own place, fixed as it's made: a list on its way out (the album just
-            // switched) saved its middle card as the new album's place, so coming back to that
-            // album found no such card and started at the top.
-            let place = listPlace
+            let file = model.url
             SymbolsView(
                 symbols: model.listSymbols,
                 query: "",
-                isActive: mode.showsSymbols,
+                isActive: true,
                 ownText: ownText,
                 scrollRequest: listScrollRequest,
                 initialID: { savedListSymbolID() },
-                onCenteredSymbolChange: { saveListPosition($0, at: place) },
+                onCenteredSymbolChange: { saveListPosition($0, for: file) },
                 isBarCollapsed: { model.isBarCollapsed },
                 barTapCount: model.barTapCount,
                 openFile: model.url,
@@ -445,19 +282,17 @@ struct CodeScreen: View {
                 onOpen: { openPager(at: $0, anchor: nil) },
                 onOpenAt: { openPager(at: $0, anchor: $1) },
                 onBarCollapsedChange: { model.setBarCollapsed($0) },
-                albumContext: albumContext,
+                isInProject: model.symbolsProjectID != nil,
                 onShowHistory: { url, symbol in
                     historyDetent = .large
                     historyFile = HistoryFile(url: url, symbol: symbol)
                 },
                 onDownloadFile: { model.download(file: $0) },
                 downloadingFiles: model.downloadingFiles,
-                // The whole project's list shows its folders; an album's is as you made it.
-                folders: model.activeAlbum == nil ? model.folderGroups : nil,
+                folders: model.folderGroups,
                 onNeedsSymbols: { model.needsSymbols(of: $0) },
                 onOpenURL: { onOpen($0) },
-                // Each album folds on its own (the whole project's are the shared ones).
-                collapsed: CollapsedCodeStore.forAlbum(model.activeAlbum?.id),
+                collapsed: .shared,
                 onShowCommit: { showBlameCommit(projectID: $0, id: $1, focus: $2) },
                 showsWholeFiles: true,
                 textActions: codeTextActions(from: nil),
@@ -466,11 +301,10 @@ struct CodeScreen: View {
             )
             // The bar collapsing redraws this screen, not the list.
             .equatable()
-            // A diff album that can't show its cards yet says why, over the empty list.
-            .overlay { diffAlbumNote }
-            // A fresh list for each album, and once the project's files are in, when the open file
-            // showed alone before them (the list finds its symbol by name). Searches go on results pages: this list is never filtered.
-            .id([model.activeAlbum?.id.uuidString ?? "", model.projectSymbolsLoaded ? "project" : "file"])
+            // A fresh list once the project's files are in, when the open file showed alone
+            // before them (the list finds its symbol by name). Searches go on results pages: this
+            // list is never filtered.
+            .id(model.projectSymbolsLoaded)
         case .unsupportedLanguage:
             placeholder {
                 ContentUnavailableView(
@@ -487,7 +321,6 @@ struct CodeScreen: View {
     private static let screenSourceID = AnyHashable("codeScreen")
 
     private func openPager(at symbol: CodeSymbol, anchor: PageAnchor?) {
-        if let diff = symbol.diff { return openDiffPage(at: symbol, diff, anchor: anchor) }
         let id = UUID()
         // Where its code was tapped, the page opens at those lines and fades in over them
         // (zooming from the whole screen) instead of zooming from the middle.
@@ -497,76 +330,8 @@ struct CodeScreen: View {
                                         depth: 1)]
         closeSearches()
         cardPlaces.current = [:]
+        cardPlaces.anchors = [:]
         cardPath = [.card(id)]
-    }
-
-    /// A diff album's card: its file's whole diff, full screen, at the hunk (at the line tapped,
-    /// where it was on screen), paging through the album's other files.
-    private func openDiffPage(at symbol: CodeSymbol, _ diff: DiffPart, anchor: PageAnchor?) {
-        let files = model.listSymbols.filter { $0.kind == .file && $0.diff != nil }
-        guard let entry = files.first(where: { $0.diff?.path == diff.path }) else { return }
-        let line = symbol.kind == .hunk ? diff.wholeDiffLine(of: anchor?.line ?? diff.firstChange) : 0
-        let id = UUID()
-        stackedCards = [id: StackedCard(symbols: files, initialID: entry.id,
-                                        anchor: PageAnchor(line: line, screenY: anchor?.screenY ?? 160),
-                                        zoomSource: anchor == nil ? AnyHashable(symbol.id) : Self.screenSourceID,
-                                        depth: 1)]
-        closeSearches()
-        cardPlaces.current = [:]
-        cardPath = [.card(id)]
-    }
-
-    /// A diff album that can't show its cards (yet): comparing, a side isn't downloaded (Pull
-    /// it), its history is too short, or no changes.
-    @ViewBuilder
-    private var diffAlbumNote: some View {
-        if let state = model.diffAlbumState {
-            Group {
-                switch state {
-                case .loading:
-                    ProgressView("Comparing…")
-                case .notDownloaded(let side):
-                    ContentUnavailableView {
-                        Label("“\(side)” Isn’t Downloaded", systemImage: "icloud.and.arrow.down")
-                    } description: {
-                        Text("This album compares it as the clone has it. Pull downloads its latest commit (nothing is checked out).")
-                    } actions: {
-                        Button("Pull \(side)") { Task { await runDiffAlbumAction { try await model.pullDiffAlbumSide(side) } } }
-                            .buttonStyle(.borderedProminent)
-                    }
-                case .historyTooShort:
-                    ContentUnavailableView {
-                        Label("Where They Split Isn’t Downloaded", systemImage: "clock.arrow.circlepath")
-                    } description: {
-                        Text("The clone’s history doesn’t go back far enough to compare them.")
-                    } actions: {
-                        Button("Load More History") {
-                            Task { await runDiffAlbumAction { try await model.loadMoreDiffAlbumHistory() } }
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                case .failed(let message):
-                    ContentUnavailableView("Couldn’t Show the Changes", systemImage: "exclamationmark.triangle",
-                                           description: Text(message))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(uiColor: .systemGroupedBackground))
-        } else if model.activeAlbum?.diff != nil, model.listSymbols.isEmpty {
-            ContentUnavailableView("No Changes", systemImage: "checkmark",
-                                   description: Text("The two sides have the same files now."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(uiColor: .systemGroupedBackground))
-        }
-    }
-
-    /// Pull or Load More History for the diff album, its error shown if it fails.
-    private func runDiffAlbumAction(_ action: @escaping @MainActor () async throws -> Void) async {
-        do {
-            try await action()
-        } catch {
-            if !Task.isCancelled { diffAlbumError = error.localizedDescription }
-        }
     }
 
     /// A card in the stack: the one opened from the list, or one opened from search results.
@@ -589,6 +354,7 @@ struct CodeScreen: View {
             onFindOccurrences: { findOccurrences(of: $0, from: route) },
             onOpenWholeFile: { openWholeFile(from: $0) },
             pageAnchors: card.pageAnchors,
+            onLeave: { places.anchors[id, default: [:]][$0] = $1 },
             // The page shows the symbol's own text, which starts where the symbol does.
             onComment: { symbol, range in
                 // A diff page's text is the diff: the comment is on its lines.
@@ -600,7 +366,6 @@ struct CodeScreen: View {
                         inFile: symbol.fileURL)
             },
             firstLine: { model.firstLine(of: $0) },
-            albumMenu: albumMenuAction,
             stackDepth: stackNumber(of: route),
             stackActions: stackActions
         )
@@ -618,8 +383,9 @@ struct CodeScreen: View {
         let scope = model.collapseScope
         return StackResultsView(search: search, stackDepth: stackNumber(of: route),
                                 stackActions: stackActions,
-                                branchNamed: { branchNamed($0) },
-                                onCompareBranch: { compareBranch(named: $0) },
+                                exactMatch: { await exactMatch($0) },
+                                onOpenMatch: { open($0) },
+                                onInfo: search.diff == nil ? nil : { diffInfo = DiffInfoItem(search: search) },
                                 shownCount: { results in
                                     results.filter { !search.collapsed.isHidden($0, openFile: openFile, scope: scope) }.count
                                 }) { symbols, query, bar in
@@ -661,14 +427,17 @@ struct CodeScreen: View {
             onOpen: { openStackedCard(at: $0, anchor: nil, from: search) },
             onOpenAt: { openStackedCard(at: $0, anchor: $1, from: search) },
             onBarCollapsedChange: bar.setHidden,
-            albumContext: albumContext,
+            isInProject: model.symbolsProjectID != nil,
             onShowHistory: { url, symbol in
                 historyDetent = .large
                 historyFile = HistoryFile(url: url, symbol: symbol)
             },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
-            onNeedsSymbols: { model.needsSymbols(of: $0) },
+            // A diff's file title: its hunks (a search's: the file's symbols).
+            onNeedsSymbols: { url in
+                if search.diff != nil { search.loadHunks(of: url) } else { model.needsSymbols(of: url) }
+            },
             onOpenURL: { onOpen($0) },
             collapsed: search.collapsed,
             onShowCommit: { showBlameCommit(projectID: $0, id: $1, focus: $2) },
@@ -717,10 +486,9 @@ struct CodeScreen: View {
         return cardPath.prefix(index + 1).filter { if case .card = $0 { true } else { false } }.count
     }
 
-    /// A page's stack icon: tap for the stack's symbols, touch and hold to add them to an album.
+    /// A page's capsule's stack actions: the stack's symbols, Set Aside, Close Stack, search.
     private var stackActions: StackActions {
-        let openFile = model.url
-        return StackActions(
+        StackActions(
             show: {
                 // Its symbols start collapsed to their titles, a list to choose from.
                 let folds = CollapsedCodeStore.temporary()
@@ -728,18 +496,10 @@ struct CodeScreen: View {
                 stackSheetFolds = folds
                 isShowingStack = true
             },
-            albumItems: { stackedSymbols().map { AlbumItem($0.symbol, openFile: openFile) } },
-            albumContext: albumContext,
-            // The stack becomes the album: every page closes, and the Code level shows it.
-            onAddedToAlbum: { id in
-                stackJump = nil
-                isShowingStack = false
-                cardPath = []
-                onOpenAlbum(id)
-            },
             setAside: { setAsideStack() },
             // Every page closes, back to the Code level (nothing kept).
             close: { cardPath = [] },
+            search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
             showInCodeLevel: { showInCodeLevel($0) }
         )
     }
@@ -791,31 +551,52 @@ struct CodeScreen: View {
         .presentationDragIndicator(.visible)
     }
 
-    /// Return on a branch's whole name (pasted, like a pull request's): what it changed since it
-    /// split off the checkout, as Compare does. `false` for anything else (or a project that
-    /// isn't cloned: comparing needs the clone).
-    /// The cloned project's branch named exactly `name` (any the remote has, downloaded or not).
-    private func branchNamed(_ name: String) -> String? {
-        guard let projectID = model.symbolsProjectID,
-              let refs = CloneIndex.shared.record(forProject: projectID)?.remoteRefs,
-              refs.branches.contains(name)
+    /// What's typed (pasted, like a pull request's branch or a commit from a log) is exactly:
+    /// a cloned project's branch (any the remote has, downloaded or not), or a commit's hash (or
+    /// the start of one) that the clone has, or GitHub for a Web project.
+    private func exactMatch(_ text: String) async -> ExactMatch? {
+        // An address: Return opens it, as the bar's editor does (a repository or one of its files).
+        if ["https://", "http://"].contains(where: { text.lowercased().hasPrefix($0) }) {
+            if case .url(let url) = AddressParser.parse(text) { return .url(url) }
+            return nil
+        }
+        guard let projectID = model.symbolsProjectID else { return nil }
+        if CloneIndex.shared.record(forProject: projectID)?.remoteRefs?.branches.contains(text) == true {
+            return .branch(text)
+        }
+        guard let hash = GitSide.commitHash(in: text),
+              let commit = try? await CloneStore.shared.commit(projectID: projectID, id: hash)
         else { return nil }
-        return name
+        return .commit(commit)
     }
 
-    /// A results page's branch row, or Return on a branch's name: the checkout compared with it.
-    private func compareBranch(named name: String) {
-        guard let projectID = model.symbolsProjectID else { return }
+    /// A results page's branch or commit row, or Return on it: the checkout compared with the
+    /// branch, or the commit's diff.
+    private func open(_ match: ExactMatch) {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        branchComparison = BranchComparison(projectID: projectID, branch: name)
+        if case .url(let url) = match { return onOpen(url) }
+        guard let projectID = model.symbolsProjectID else { return }
+        switch match {
+        case .branch(let name): showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
+        case .commit(let commit): showCommit(commit)
+        case .url: break
+        }
     }
 
-    /// A commit tapped in the blame: looked up in the clone, then shown.
+    /// A commit tapped in the blame: looked up in the clone, then its diff, the blamed file's
+    /// card on top at the line.
     private func showBlameCommit(projectID: String, id: String, focus: BlameFocus?) {
         Task {
             guard let commit = try? await CloneStore.shared.commit(projectID: projectID, id: id) else { return }
-            blameCommit = BlameCommit(projectID: projectID, commit: commit, focus: focus)
+            showCommit(commit, path: focus?.path, line: focus?.line)
         }
+    }
+
+    /// A commit's diff, as a page of the stack (a file's card on top, at a line, if given).
+    private func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil) {
+        let source = DiffSpec.Source.commit(commit.id)
+        showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source, commitSummary: commit.summary),
+                                        diff: DiffSpec(source: source), path: path, line: line))
     }
 
     /// Back to a card of the stack: everything above it closes.
@@ -824,27 +605,56 @@ struct CodeScreen: View {
         cardPath = Array(cardPath.prefix(through: index))
     }
 
-    /// The bar's search (over Project): a results page, the first in the stack, a card like
-    /// Occurrences': it zooms out of the screen, its field focused with what was typed, and a
-    /// swipe down or a pinch closes it back to the code. (Pushed without its zoom, it had no
-    /// zoom to close with either.)
-    private func searchFromBar(_ query: String) {
-        let search = StackSearch(query: query, source: Self.screenSourceID, startsEditing: true, model: model)
-        stackedCards = [:]
-        closeSearches()
-        stackedSearches = [search.id: search]
-        // The keyboard stays up: the bar's field hands it over to the page's.
-        KeyboardHandOff.hold()
-        cardPath = [.results(search.id)]
-        // Under it, the Code level it was searched from (not Project, whose field it was typed
-        // in): closing it goes back to the code, as Occurrences' page does.
-        mode = .code
+    /// A diff (a commit, a comparison, Changes): a page of the stack, on top of what's stacked
+    /// (from the Code level, the first), its hunks folded by file. Searches and cards go on top
+    /// of it, as on any page. With a file: its card on top, once the diff's files are listed.
+    private func showDiff(_ shown: DiffRequests.DiffToShow) {
+        // The sheet it was chosen in (a diff's info, a file's history) closes.
+        diffInfo = nil
+        historyFile = nil
+        pruneStack()
+        let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
+        let search = StackSearch(query: shown.name, source: source, diff: shown.diff, model: model)
+        stackedSearches[search.id] = search
+        cardPath.append(.results(search.id))
+        if let path = shown.path {
+            Task { await openDiffCard(path: path, line: shown.line, in: search) }
+        }
+        if shown.showsInfo {
+            // Once the page has come in: a sheet presented while it's pushed didn't show.
+            Task {
+                try? await Task.sleep(for: .milliseconds(450))
+                if cardPath.last == .results(search.id) { diffInfo = DiffInfoItem(search: search) }
+            }
+        }
     }
 
-    /// The start of an https:// (or http://) address, or one.
-    private static func mayBeAddress(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        return ["https://", "http://"].contains { $0.hasPrefix(lower) || lower.hasPrefix($0) }
+    /// A comparison's diff, its info up (to change the sides there).
+    private func showComparison(_ comparison: GitComparison) {
+        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
+        showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source), diff: DiffSpec(source: source),
+                                        showsInfo: true))
+    }
+
+    /// A file's whole diff, on top of its diff's page (`showDiff`), at a line of its newer version.
+    private func openDiffCard(path: String, line: Int?, in search: StackSearch) async {
+        await search.diffLoaded()
+        // Left meanwhile, or the file isn't shown (the project's filter leaves it out).
+        guard cardPath.last == .results(search.id) else { return }
+        let files = search.results.filter { $0.kind == .file && $0.diff != nil }
+        guard let entry = files.first(where: { $0.diff?.path == path || $0.diff?.oldPath == path }) else { return }
+        var place = 0
+        if let line, let file = entry.fileURL, let part = entry.diff {
+            await search.hunksLoaded(of: file)
+            place = search.wholeDiffLine(ofNewLine: line, path: part.path)
+        }
+        guard cardPath.last == .results(search.id) else { return }
+        let id = UUID()
+        stackedCards[id] = StackedCard(symbols: files, initialID: entry.id,
+                                       anchor: PageAnchor(line: place, screenY: 160),
+                                       zoomSource: AnyHashable(CardRoute.results(search.id)),
+                                       depth: cardPath.count + 1)
+        cardPath.append(.card(id))
     }
 
     /// Open Whole File (a symbol's details): its file's card on top of the stack (the first, from
@@ -865,10 +675,11 @@ struct CodeScreen: View {
     /// Search on a card: its results go on top of it. Older results pages stay where they are,
     /// keeping only their query.
     /// - Parameter card: `nil`: from the Code level (a symbol's hold menu), the first page.
-    private func searchInStack(for query: String, from card: CardRoute?) {
+    /// - Parameter startsEditing: its field focused (a tap on a capsule: a new search, empty).
+    private func searchInStack(for query: String, from card: CardRoute?, startsEditing: Bool = false) {
         pruneStack()
         let source = card.map { AnyHashable($0) } ?? Self.screenSourceID
-        let search = StackSearch(query: query, source: source, model: model)
+        let search = StackSearch(query: query, source: source, startsEditing: startsEditing, model: model)
         stackedSearches[search.id] = search
         cardPath.append(.results(search.id))
     }
@@ -889,11 +700,9 @@ struct CodeScreen: View {
 
     // MARK: Stacks set aside
 
-    /// Where the stacks set aside belong: the album shown, or the project as a whole (outside
-    /// projects, the open file).
+    /// Where the stacks set aside belong: the project (outside projects, the open file).
     private var setAsidePlace: String {
-        if let album = model.activeAlbum { return "album:" + album.id.uuidString }
-        return "project:" + (model.symbolsProjectID ?? model.url.absoluteString)
+        "project:" + (model.symbolsProjectID ?? model.url.absoluteString)
     }
 
     /// Sets the open stack aside: it closes (back to the Code level), and the chip over the bar
@@ -911,10 +720,9 @@ struct CodeScreen: View {
     private func showInCodeLevel(_ symbol: CodeSymbol) {
         let entry = codeLevelEntry(for: symbol)
         setAsideStack()
-        mode = .code
         guard let entry else { return }
         let openFile = model.url, scope = model.collapseScope
-        CollapsedCodeStore.forAlbum(model.activeAlbum?.id).reveal(entry, openFile: openFile, scope: scope)
+        CollapsedCodeStore.shared.reveal(entry, openFile: openFile, scope: scope)
         // In the same update: the list makes its new rows, then scrolls (`SymbolsView`).
         listScrollRequest = SymbolScrollRequest(entry.id)
     }
@@ -946,18 +754,20 @@ struct CodeScreen: View {
             case .card(let id):
                 guard let card = stackedCards[id] else { continue }
                 let current = cardPlaces.current[id] ?? card.initialID
-                // Back on the symbol it was on (where it was tapped, if it's still that one).
-                live.cards[id] = StackedCard(symbols: card.symbols, initialID: current,
-                                             anchor: current == card.initialID ? card.anchor : nil,
+                // Back on the symbol it was on, where each page was left (or where it was tapped).
+                let left = cardPlaces.anchors[id] ?? [:]
+                let anchor = left[current] ?? (current == card.initialID ? card.anchor : nil)
+                live.cards[id] = StackedCard(symbols: card.symbols, initialID: current, anchor: anchor,
                                              zoomSource: card.zoomSource, depth: card.depth,
-                                             pageAnchors: card.pageAnchors)
+                                             pageAnchors: card.pageAnchors.merging(left) { $1 })
                 let symbol = card.symbols.first { $0.id == current }
-                pages.append(SetAsidePage(kind: .card, item: symbol.map { AlbumItem($0, openFile: model.url) }))
+                pages.append(SetAsidePage(kind: .card, item: symbol.map { CodeItem($0, openFile: model.url) },
+                                          anchor: anchor))
                 if let symbol { top = (symbol.name, symbol.kind.systemImage) }
             case .results(let id):
                 guard let search = stackedSearches[id] else { continue }
                 live.searches[id] = search
-                pages.append(SetAsidePage(kind: .search, query: search.query))
+                pages.append(SetAsidePage(kind: .search, query: search.query, diff: search.diff))
                 top = (search.query, search.symbolName)
             case .occurrences(let id):
                 guard let search = stackedOccurrences[id] else { continue }
@@ -988,12 +798,14 @@ struct CodeScreen: View {
         SetAsideStore.shared.remove(stack.id, at: setAsidePlace)
         stackedCards.merge(live.cards) { $1 }
         stackedSearches.merge(live.searches) { $1 }
+        for search in live.searches.values { search.refilter() }  // the filter may have changed since
         stackedOccurrences.merge(live.occurrences) { $1 }
         cardPlaces.current = [:]
+        cardPlaces.anchors = [:]
         cardPath = live.path
     }
 
-    /// A stack set aside, thrown away (swiped off its chip).
+    /// A stack set aside, thrown away (its chip slid off to the left in the fan).
     private func drop(_ stack: SetAsideStack) {
         if let live = liveStacks.removeValue(forKey: stack.id) {
             for search in live.searches.values where !cardPath.contains(.results(search.id)) { search.cancel() }
@@ -1018,12 +830,12 @@ struct CodeScreen: View {
                 guard let item = page.item, let symbol = symbol(for: item, in: all) else { continue }
                 let id = UUID()
                 let symbols = list.contains { $0.id == symbol.id } ? list : [symbol]
-                live.cards[id] = StackedCard(symbols: symbols, initialID: symbol.id, anchor: nil,
+                live.cards[id] = StackedCard(symbols: symbols, initialID: symbol.id, anchor: page.anchor,
                                              zoomSource: source, depth: live.path.count + 1)
                 route = .card(id)
             case .search:
                 guard let query = page.query else { continue }
-                let search = StackSearch(query: query, source: source, model: model)
+                let search = StackSearch(query: query, source: source, diff: page.diff, model: model)
                 live.searches[search.id] = search
                 route = .results(search.id)
             case .occurrences:
@@ -1038,21 +850,19 @@ struct CodeScreen: View {
         return live.path.isEmpty ? nil : live
     }
 
-    /// The symbol an album item is now (as an album finds it).
-    private func symbol(for item: AlbumItem, in all: [CodeSymbol]) -> CodeSymbol? {
-        var texts: [URL: NSString] = [:]
-        if case .lines(let lines) = item,
-           let text = model.fullText(of: lines.file == model.url ? nil : lines.file) {
-            texts[lines.file] = text.string as NSString
+    /// The symbol a kept item is now (`LineEntries.symbol(for:in:openFile:text:)`).
+    private func symbol(for item: CodeItem, in all: [CodeSymbol]) -> CodeSymbol? {
+        var text: NSString?
+        if case .lines(let lines) = item {
+            text = model.fullText(of: lines.file == model.url ? nil : lines.file).map { $0.string as NSString }
         }
-        let album = Album(name: "", projectID: "", items: [item])
-        return AlbumContents.symbols(of: album, in: all, openFile: model.url, texts: texts).first
+        return LineEntries.symbol(for: item, in: all, openFile: model.url, text: text)
     }
 
     // MARK: Occurrences
 
     /// Occurrences on a card: where the selection is used, as a whole word, in the project's
-    /// downloaded files that pass its filter (in the album shown, if any), on a page over the card. The pages highlight it.
+    /// downloaded files that pass its filter, on a page over the card. The pages highlight it.
     /// - Parameter card: `nil`: from the Code level (a symbol's hold menu), the first page.
     private func findOccurrences(of query: OccurrenceTerm, from card: CardRoute?) {
         pruneStack()
@@ -1068,26 +878,8 @@ struct CodeScreen: View {
         cardPath.append(.occurrences(search.id))
     }
 
-    /// Occurrences of `query` in the project's downloaded files (see `findOccurrences`), or in
-    /// what the album shown has: its whole files, and in its other files only its symbols' and
-    /// lines' code (a diff album: its changes' own lines).
+    /// Occurrences of `query` in the project's downloaded files (see `findOccurrences`).
     private func occurrenceSearch(for query: OccurrenceTerm, source: AnyHashable) -> OccurrenceSearch {
-        // A diff album: in its changes themselves (both sides), not the checkout's files.
-        if model.activeAlbum?.diff != nil {
-            return OccurrenceSearch(query: query, source: source, diffCards: model.listSymbols)
-        }
-        var whole: Set<URL> = []
-        var parts: [URL: [NSRange]] = [:]
-        if model.activeAlbum != nil {
-            for entry in model.listSymbols {
-                let file = entry.fileURL ?? model.url
-                if entry.kind == .file {
-                    whole.insert(file)
-                } else {
-                    parts[file, default: []].append(entry.range)
-                }
-            }
-        }
         var files: [OccurrenceFile] = []
         var skipped = 0
         let symbols = indexedSymbols
@@ -1097,20 +889,10 @@ struct CodeScreen: View {
             while end < symbols.count, symbols[end].kind != .file { end += 1 }
             let entry = symbols[start]
             let url = entry.fileURL ?? model.url
-            // What's looked through (`nil`: all of it); a file out of the album, nothing.
-            let within: [NSRange]?
-            if model.activeAlbum == nil || whole.contains(url) {
-                within = nil
-            } else if let inAlbum = parts[url] {
-                within = inAlbum
-            } else {
-                start = end
-                continue
-            }
             if entry.kind == .file {
                 if entry.isDownloaded {
                     files.append(OccurrenceFile(url: url, fileURL: entry.fileURL, entry: entry,
-                                                symbols: Array(symbols[start..<end]), within: within))
+                                                symbols: Array(symbols[start..<end]), within: nil))
                 } else {
                     skipped += 1
                 }
@@ -1140,7 +922,7 @@ struct CodeScreen: View {
                 onOpen: { openOccurrence($0, anchor: nil, in: search, route: route) },
                 onOpenAt: { openOccurrence($0, anchor: $1, in: search, route: route) },
                 onBarCollapsedChange: bar.setHidden,
-                albumContext: albumContext,
+                isInProject: model.symbolsProjectID != nil,
                 onShowHistory: { url, symbol in
                     historyDetent = .large
                     historyFile = HistoryFile(url: url, symbol: symbol)
@@ -1166,7 +948,7 @@ struct CodeScreen: View {
         pruneStack()
         let id = UUID()
         let depth = cardPath.count + 1
-        // A diff album's hunk: its file's whole diff, at the first line with it.
+        // A diff's hunk: its file's whole diff, at the first line with it.
         if let diff = symbol.diff {
             let files = model.listSymbols.filter { $0.kind == .file && $0.diff != nil }
             guard let entry = files.first(where: { $0.diff?.path == diff.path }) else { return }
@@ -1195,10 +977,35 @@ struct CodeScreen: View {
         cardPath.append(.card(id))
     }
 
-    /// A result's card, on top of the results, paging through them.
+    /// A result's card, on top of the results, paging through them. With a diff in the stack
+    /// that changes its file: the file's whole diff, at the symbol.
     private func openStackedCard(at symbol: CodeSymbol, anchor: PageAnchor?, from search: StackSearch) {
         pruneStack()
         let id = UUID()
+        // A diff's hunk (or file): its file's whole diff, at the hunk (at the line tapped,
+        // where it was on screen), paging through the diff's other files.
+        if let diff = symbol.diff {
+            let files = search.results.filter { $0.kind == .file && $0.diff != nil }
+            guard let entry = files.first(where: { $0.diff?.path == diff.path }) else { return }
+            let line = symbol.kind == .hunk ? diff.wholeDiffLine(of: anchor?.line ?? diff.firstChange) : 0
+            stackedCards[id] = StackedCard(symbols: files, initialID: entry.id,
+                                           anchor: PageAnchor(line: line, screenY: anchor?.screenY ?? 160),
+                                           zoomSource: AnyHashable(CardRoute.results(search.id)),
+                                           depth: cardPath.count + 1)
+            cardPath.append(.card(id))
+            return
+        }
+        let diffs = cardPath.reversed().compactMap { route -> StackSearch? in
+            if case .results(let id) = route, let page = stackedSearches[id], page.diff != nil { page } else { nil }
+        }
+        if let place = diffs.lazy.compactMap({ $0.wholeDiffPage(for: symbol, openFile: model.url) }).first {
+            stackedCards[id] = StackedCard(symbols: [place.entry], initialID: place.entry.id,
+                                           anchor: PageAnchor(line: place.line, screenY: anchor?.screenY ?? 160),
+                                           zoomSource: AnyHashable(CardRoute.results(search.id)),
+                                           depth: cardPath.count + 1)
+            cardPath.append(.card(id))
+            return
+        }
         // `SomeFile.c:980`: a file's title opens it at the line.
         let anchor = symbol.kind == .file
             ? search.lineQuery.map { PageAnchor(line: $0.line - 1, screenY: 160) } ?? anchor
@@ -1220,30 +1027,6 @@ struct CodeScreen: View {
         if case .ready(let symbols) = model.symbolIndex { symbols } else { [] }
     }
 
-    /// For Add to Album in the menus: the open file's project, and the album shown.
-    private var albumContext: AlbumMenuContext? {
-        model.symbolsProjectID.map {
-            AlbumMenuContext(projectID: $0, shownAlbumID: model.activeAlbum?.id, scope: model.collapseScope,
-                             projectTitle: model.symbolsProjectTitle ?? "")
-        }
-    }
-
-    /// Add to Album in a page's text menu: the selected lines of the symbol's file.
-    private var albumMenuAction: (@MainActor (CodeSymbol, NSRange) -> UIMenu?)? {
-        guard let context = albumContext else { return nil }
-        let naming = albumNaming
-        return { symbol, range in
-            guard let full = model.fullText(of: symbol.fileURL) else { return nil }
-            let text = full.string as NSString
-            let inFile = NSRange(location: symbol.range.location + range.location, length: range.length)
-            guard inFile.length > 0, NSMaxRange(inFile) <= text.length else { return nil }
-            let lines = ReviewText.lines(of: inFile, in: text)
-            let item = AlbumItem.lines(AlbumLines(file: symbol.fileURL ?? model.url, start: lines.start, end: lines.end))
-            return AlbumTextMenu.menu(for: item, context: context, naming: naming)
-        }
-    }
-
-
     /// Where the list starts: the file's own entry when it was just opened, otherwise where it
     /// was left last time this file was open.
     private func savedListSymbolID() -> Int? {
@@ -1252,33 +1035,14 @@ struct CodeScreen: View {
             if model.projectSymbolsLoaded { startsAtFile = false }
             return ownEntryID
         }
-        // Each album keeps its own place, like a Safari tab.
-        if let album = model.activeAlbum {
-            return ReadingPositionStore.standard.symbolsPosition(forAlbum: album.id)?.symbolID(in: model.listSymbols)
-        }
         return ReadingPositionStore.standard.symbolsPosition(for: model.url)?.symbolID(in: model.listSymbols)
     }
 
     /// Saves the card in the middle of the Symbols list, like File saves its place. It changes
     /// only when another card reaches the middle (a few times a second at most), and the save is
     /// a few bytes. (Searches go on results pages, so this list is always the whole one.)
-    private func saveListPosition(_ symbol: CodeSymbol, at place: ListPlace) {
-        switch place {
-        case .album(let id):
-            ReadingPositionStore.standard.saveSymbolsPosition(SymbolsPosition(symbol), forAlbum: id)
-        case .file(let url):
-            ReadingPositionStore.standard.saveSymbolsPosition(SymbolsPosition(symbol), for: url)
-        }
-    }
-
-    /// Where the list's place is kept: an album's own, or (the whole project) the open file's.
-    private enum ListPlace {
-        case album(UUID)
-        case file(URL)
-    }
-
-    private var listPlace: ListPlace {
-        model.activeAlbum.map { .album($0.id) } ?? .file(model.url)
+    private func saveListPosition(_ symbol: CodeSymbol, for file: URL) {
+        ReadingPositionStore.standard.saveSymbolsPosition(SymbolsPosition(symbol), for: file)
     }
 
     /// Full-screen, opaque, so the hidden file text never shows through.
@@ -1301,189 +1065,43 @@ struct CodeScreen: View {
                 onCancel: { isEditingAddress = false }
             )
             .id(rejectedAddress)  // a new rejected share restarts the editor with it
-        } else if mode == .project {
-            // Like Safari's address field over its start page: Project shows until you type, then
-            // the symbols found. Return opens an https:// address; Cancel or a swipe down goes back.
-            SymbolSearchEditor(query: $browseQuery,
-                               placeholder: String(localized: "Search or Enter Address"),
-                               onClose: { mode = .code }, onSubmit: submitBrowse, onCancel: { mode = .code })
         } else {
-            BottomBarStack(
-                title: barTitle,
-                isCollapsed: model.isBarCollapsed,
-                progressFraction: model.progressFraction,
-                isProgressVisible: model.isProgressVisible,
-                onExpand: { model.expandBarFromTap() },
-                onEdit: { mode = .project },
-                copyText: barAddress,
-                onPasteAndGo: onPasteAndGo,
-                searchQuery: "",  // tapping it searches
-                onShowCommits: showCommitsAction,
-                onDeleteAlbum: deleteAlbumAction,
-                // In an album: its icon before its name.
-                titleIcon: model.activeAlbum != nil ? "rectangle.stack" : nil,
-                swipe: albumSwipe
-            )
-            // Blurred with the rest while the stacks are fanned out (they hang from the bar, so the
-            // screen's blur, under the bar, can't cover it).
-            .blur(radius: areStacksFanned ? 6 : 0)
-            .opacity(areStacksFanned ? 0.6 : 1)
-            .allowsHitTesting(!areStacksFanned)
-            // The stacks set aside in this album, over the bar (in the middle; the review's
-            // capsule floats at an end).
-            .overlay(alignment: .top) {
-                if !model.isBarCollapsed, mode.showsSymbols {
-                    // Hung from its bottom, level with the review's capsule (middle to middle):
-                    // fanned out, the others go up and the chip stays where it is.
-                    Color.clear
-                        .frame(height: 0)
-                        .overlay(alignment: .bottom) {
-                            SetAsideChips(stacks: SetAsideStore.shared.stacks(at: setAsidePlace),
-                                          isOpen: $areStacksFanned,
-                                          onOpen: { reopen($0) },
-                                          onDrop: { drop($0) })
-                        }
-                        .offset(y: -(ReviewDock.floatingRise - ReviewDock.height / 2 - SetAsideChips.chipHeight / 2))
-                        .transition(.opacity)
-                }
+            // One capsule, as every page of the stack has: tap to search, hold for the stacks set
+            // aside (the latest nearest; a flick up opens it) and the project. Scrolling down
+            // hides it, as a results page's.
+            StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: barTitle,
+                         actions: nil, ownItems: codeLevelItems, isMenuOpen: $areStacksFanned,
+                         onTap: { searchInStack(for: "", from: nil, startsEditing: true) }) {
+                if model.isProgressVisible { ProgressView().controlSize(.small) }  // downloading
             }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity)
+            .offset(y: model.isBarCollapsed ? 120 : 0)
+            .opacity(model.isBarCollapsed ? 0 : 1)
+            .allowsHitTesting(!model.isBarCollapsed)
         }
     }
 
-    /// The bar's Show Commits: a comparison's diff album (a commit's is that one commit).
-    private var showCommitsAction: (@MainActor () -> Void)? {
-        guard let album = model.activeAlbum, case .comparison(let base, let head, let mode) = album.diff?.source
-        else { return nil }
-        let comparison = GitComparison(base: base, head: head, mode: mode)
-        let projectID = album.projectID
-        return { albumCommits = AlbumCommits(projectID: projectID, comparison: comparison) }
-    }
-
-    /// The bar's Delete Album: an album shown (the whole project can't be deleted).
-    private var deleteAlbumAction: (@MainActor () -> Void)? {
-        guard let album = model.activeAlbum else { return nil }
-        return { albumToDelete = album }
-    }
-
-    /// Deletes the album shown, going to the one before it (the whole project, from the first),
-    /// like closing a Safari tab.
-    private func delete(_ album: Album) {
-        let albums = AlbumStore.shared.albums(inProject: album.projectID)
-        if let index = albums.firstIndex(where: { $0.id == album.id }), index > 0 {
-            onOpenAlbum(albums[index - 1].id)
-        } else {
-            onShowProject()
-        }
-        AlbumStore.shared.delete(album.id)
-    }
-
-    /// Swiping the bar sideways, like Safari's tabs: through the project's albums, the whole
-    /// project first. Past the last, a new empty album (not while the last one is empty).
-    private var albumSwipe: BarSwipe? {
-        guard let projectID = model.symbolsProjectID else { return nil }
-        let albums = AlbumStore.shared.albums(inProject: projectID)
-        // 0: the whole project; then each album, as Project lists them.
-        let index = model.activeAlbum.flatMap { album in albums.firstIndex { $0.id == album.id } }.map { $0 + 1 } ?? 0
-        let whole = BarSwipe.Neighbour(title: model.symbolsProjectTitle ?? model.fileName, icon: nil)
-        let neighbour = { (place: Int) -> BarSwipe.Neighbour in
-            place == 0 ? whole : BarSwipe.Neighbour(title: albums[place - 1].name, icon: "rectangle.stack")
-        }
-        let previous: BarSwipe.Neighbour? = index > 0 ? neighbour(index - 1) : nil
-        // A new album past the last, unless the last is still empty (use that one first).
-        let lastIsEmpty = albums.last.map { $0.items.isEmpty && $0.diff == nil } ?? false
-        let next: BarSwipe.Neighbour? = index < albums.count ? neighbour(index + 1)
-            : lastIsEmpty ? nil
-            : BarSwipe.Neighbour(title: AlbumStore.shared.freeName(AlbumStore.name(for: [], in: AlbumMenuContext(projectID: projectID, shownAlbumID: nil)), projectID: projectID), icon: "plus", isNew: true)
-        let showProject = onShowProject, openAlbum = onOpenAlbum, naming = albumNaming
-        return BarSwipe(previous: previous, next: next, currentID: model.activeAlbum?.id.uuidString ?? "",
-                        onSwitch: { forward in
-            let place = forward ? index + 1 : index - 1
-            if place <= 0 {
-                showProject()
-            } else if place <= albums.count {
-                openAlbum(albums[place - 1].id)
-            } else {
-                // Shown by the app: an empty one goes to Project, to add to it from.
-                naming?.begin(in: AlbumMenuContext(projectID: projectID, shownAlbumID: nil), opensAlbum: true)
-            }
-        }, onLift: { distance in
-            let page = albumsPageState
-            if distance > 0, page.drag == 0, !page.isShowing { page.projectDetail = projectDetail() }
-            page.lift(distance)
-        }, onLiftEnded: { distance, predicted in
-            albumsPageState.settle(opens: distance > 120 || predicted > 320)
-        }, isAway: { albumsPageState.isActive },
-        onDrag: { albumSlide.follow($0) },
-        onRelease: { albumSlide.release(switching: $0) })
-    }
-
-    // MARK: Albums page
-
-    /// Under the whole project's tile: its branch or tag, and how many files (both known here).
-    private func projectDetail() -> String {
-        let files = indexedSymbols.reduce(0) { $1.kind == .file ? $0 + 1 : $0 }
-        let count = String(localized: "\(files) files")
-        guard let projectID = model.symbolsProjectID,
-              let ref = CloneIndex.shared.record(forProject: projectID)?.ref.name ?? project?.ref
-        else { return count }
-        return ref + " · " + count
-    }
-
-    /// The albums page, over everything: below the screen until the bar is swiped up, rising
-    /// with the finger; open, its top drags it down.
-    @ViewBuilder
-    private var albumsPage: some View {
-        if let projectID = model.symbolsProjectID {
-            let page = albumsPageState
-            AlbumsPageHost(state: page) {
-                AlbumsOverview(
-                    projectID: projectID,
-                    projectTitle: model.symbolsProjectTitle ?? model.fileName,
-                    projectDetail: page.projectDetail,
-                    currentAlbumID: model.activeAlbum?.id,
-                    onShowProject: {
-                        onShowProject()
-                        page.settle(opens: false)
-                    },
-                    onOpen: { id in
-                        onOpenAlbum(id)
-                        page.settle(opens: false)
-                    },
-                    onDelete: { delete($0) },
-                    onClose: { page.settle(opens: false) },
-                    onDragDown: { page.drag = $0 },
-                    onDragDownEnded: { distance, predicted in
-                        page.settle(opens: !(distance > 120 || predicted > 320))
-                    }
-                )
-            }
-            // A new album made on it (+) shows: the page closes for it.
-            .onChange(of: AlbumStore.shared.albums(inProject: projectID).count) { old, new in
-                if new > old, page.isShowing { page.settle(opens: false) }
-            }
+    /// The Code level capsule's fan: the stacks set aside here, the latest nearest (a flick
+    /// opens it).
+    private var codeLevelItems: [FanItem] {
+        let stacks = SetAsideStore.shared.stacks(at: setAsidePlace)
+        let latest = stacks.last?.id
+        return stacks.reversed().map { stack in
+            FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
+                    count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) },
+                    onClose: { drop(stack) })
         }
     }
 
-    /// The album shown, or the open file's project, or (outside projects) the file.
+    /// The open file's project, or (outside projects) the file.
     private var barTitle: String {
-        model.activeAlbum?.name ?? model.symbolsProjectTitle ?? model.fileName
-    }
-
-    /// Return in the bar's field: an https:// address opens; anything else just puts the
-    /// keyboard away, leaving the results.
-    private func submitBrowse() {
-        if case .url(let url) = AddressParser.parse(browseQuery) {
-            onOpen(url)
-        } else {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }
+        model.symbolsProjectTitle ?? model.fileName
     }
 
     private var barAddress: String {
-        guard mode == .project, let address = project?.webURL?.absoluteString else {
-            return model.url.absoluteString
-        }
-        return address
+        model.url.absoluteString
     }
 
 
@@ -1492,11 +1110,11 @@ struct CodeScreen: View {
         SymbolSearch.query(fromSelection: selection)
     }
 
-    /// Comment on lines of a diff album's change: the commit, the file, both sides' line numbers
+    /// Comment on lines of a diff's change: the commit, the file, both sides' line numbers
     /// and the change (`ReviewDiffSelection`), at the end of the project's review.
     private func comment(onDiff selection: ReviewDiffSelection?) {
         guard let selection, let projectID = model.symbolsProjectID else { return }
-        review.add(selection, format: reviewFormat, projectID: projectID, overSheet: false)
+        review.add(selection, format: reviewFormat, projectID: projectID)
     }
 
     /// Comment on a whole file or folder: its path (as the review names files) at the end of the
@@ -1549,14 +1167,6 @@ struct CodeScreen: View {
             // Each project has its review ("" for files outside projects).
             review.add(selection, format: format, projectID: project?.id ?? "")
         }
-    }
-
-    /// Opening a file from Project: the Code level, at the file's own entry. The open file just
-    /// scrolls there; another file opens (and becomes the open one).
-    private func open(_ url: URL) {
-        guard url == model.url else { return onOpen(url) }
-        withAnimation(.smooth(duration: 0.3)) { mode = .code }
-        if let ownEntryID { listScrollRequest = SymbolScrollRequest(ownEntryID) }
     }
 
     /// The open file's own entry in the list (in path order among the project's files).

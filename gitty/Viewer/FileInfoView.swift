@@ -1,32 +1,32 @@
 import SwiftUI
 
 /// A file's info, like a photo's in Photos: tap a page's caption (or a file in Project) to see it.
-/// Its path, size and lines, its last change and its history (from the project's clone: Clone
-/// first if there's none), and a link to it on github.com. Tap a commit to see what it changed.
+/// Its path, size and lines, its last change and its history (from the project's clone, or
+/// GitHub's for a Web project), and a link to it on github.com. Tap a commit for its diff, a page
+/// of the stack with this file's card on top (this closes).
 struct FileInfoView: View {
     @State private var model: FileInfoModel
-    /// The commit whose diff is open, full screen.
-    @State private var diffPage: CommitPage?
-    /// Asks before a big download on a mobile network.
-    @State private var downloads = DownloadGuard()
-    @State private var cloneTask: Task<Void, Never>?
-    /// The diff zooms out of its commit's row, and closes like a symbol's card.
-    @Namespace private var diffNamespace
     @Environment(\.dismiss) private var dismiss
+    /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     @Environment(\.openURL) private var openURL
 
     /// Open, in place of Done: from the Project tab, where a tap on a file shows this first.
     private let onOpen: (@MainActor () -> Void)?
     /// Open Whole File: the file's card, stacked, at the symbol this was opened from.
     private let onOpenWholeFile: (@MainActor () -> Void)?
+    /// A diff's file: what happened to it (the diff itself has its own info, on its page).
+    private let diff: DiffPart?
 
     /// - Parameters:
     ///   - knownSize: its size from the project's file list, for a file that isn't downloaded.
     ///   - onOpen: shows an Open button that opens the file's code.
     ///   - onOpenWholeFile: shows Open Whole File (from a symbol: its file, stacked).
-    init(url: URL, knownSize: Int? = nil, onOpen: (@MainActor () -> Void)? = nil,
-         onOpenWholeFile: (@MainActor () -> Void)? = nil) {
+    ///   - diff: a diff's file (its card): what happened to it, first.
+    init(url: URL, knownSize: Int? = nil, diff: DiffPart? = nil,
+         onOpen: (@MainActor () -> Void)? = nil, onOpenWholeFile: (@MainActor () -> Void)? = nil) {
         _model = State(initialValue: FileInfoModel(url: url, knownSize: knownSize))
+        self.diff = diff
         self.onOpen = onOpen
         self.onOpenWholeFile = onOpenWholeFile
     }
@@ -34,14 +34,11 @@ struct FileInfoView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let diff { changeSection(diff) }
                 fileSection
                 if let location = model.location {
-                    if model.clone == nil {
-                        cloneSection(location)
-                    } else {
-                        lastChangeSection(location)
-                        historySection(location)
-                    }
+                    lastChangeSection(location)
+                    historySection(location)
                 } else if model.hasLoaded {
                     Section {
                         Text("History is shown for files in a project, at the branch the project is on.")
@@ -63,15 +60,31 @@ struct FileInfoView: View {
                 }
             }
         }
-        .downloadConfirmation(downloads)
         .task { await model.load() }
-        .fullScreenCover(item: $diffPage) { page in
-            CommitDiffView(projectID: page.projectID, commit: page.commit, startPath: page.path)
-                .navigationTransition(.zoom(sourceID: page.id, in: diffNamespace))
-        }
+
     }
 
     // MARK: Sections
+
+    /// A diff's file: what happened to it (and its old name).
+    private func changeSection(_ diff: DiffPart) -> some View {
+        Section("Change") {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(diff.change.title)
+                    if let oldPath = diff.oldPath {
+                        Text("from \(oldPath)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+            } icon: {
+                Image(systemName: diff.change.systemImage)
+                    .foregroundStyle(diff.change.tint)
+            }
+        }
+    }
 
     private var fileSection: some View {
         Section {
@@ -94,49 +107,13 @@ struct FileInfoView: View {
                     Label("Open Whole File", systemImage: "doc.text")
                 }
             }
-            if let webURL = model.location?.webURL {
+            // Not for a diff's file: the link is to the file on its branch, not to this change.
+            if diff == nil, let webURL = model.location?.webURL, let forge = model.location?.project.link?.forge {
                 Button {
                     openURL(webURL)
                 } label: {
-                    Label("Open on GitHub", systemImage: "arrow.up.right.square")
+                    Label("Open on \(forge.name)", systemImage: "arrow.up.right.square")
                 }
-            }
-        }
-    }
-
-    private func cloneSection(_ location: ProjectFileLocation) -> some View {
-        Section {
-            if let progress = model.cloneProgress {
-                HStack {
-                    ProgressView(value: progress.fraction)
-                    Text(DownloadGuard.progressText(progress, estimate: model.cloneEstimate))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Button("Cancel", systemImage: "xmark.circle.fill") { cloneTask?.cancel() }
-                        .labelStyle(.iconOnly)
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .buttonStyle(.borderless)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Cloning")
-            } else {
-                Button {
-                    let projectID = location.project.id
-                    Task {
-                        await downloads.run(estimate: { await DownloadGuard.cloneEstimate(projectID: projectID) },
-                                            isCheap: true) { estimate in
-                            cloneTask = Task { await model.clone(estimate: estimate) }
-                        }
-                    }
-                } label: {
-                    Label("Clone to See History", systemImage: "arrow.down.circle")
-                }
-            }
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Clone downloads \(location.project.title) with Git, its latest commit only; then as much history as this file needs.")
-                if let error = model.errorMessage { Text(error).foregroundStyle(.red) }
             }
         }
     }
@@ -180,11 +157,11 @@ struct FileInfoView: View {
         }
     }
 
-    /// A commit: tap for its diff, full screen, at this file.
+    /// A commit: tap for its diff, this file's card on top.
     private func commitLink(_ commit: GitCommit, location: ProjectFileLocation) -> some View {
-        let page = CommitPage(projectID: location.project.id, commit: commit, path: location.path)
-        return Button {
-            diffPage = page
+        Button {
+            dismiss()
+            diffRequests?.showCommit(commit, path: location.path)
         } label: {
             HStack {
                 CommitRow(commit: commit)
@@ -197,17 +174,7 @@ struct FileInfoView: View {
             .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
-        .matchedTransitionSource(id: page.id, in: diffNamespace)
     }
-}
-
-/// A commit to show the diff of, from a file's history.
-private struct CommitPage: Hashable, Identifiable {
-    let projectID: String
-    let commit: GitCommit
-    let path: String
-
-    var id: String { commit.id + "/" + path }
 }
 
 /// The commit's first line, then its author, when and its short hash.
@@ -240,10 +207,6 @@ final class FileInfoModel {
     private(set) var location: ProjectFileLocation?
     private(set) var hasLoaded = false
     private(set) var sizeSummary: String?
-    private(set) var clone: CloneRecord?
-    private(set) var cloneProgress: FetchProgress?
-    /// Roughly how much the clone downloads.
-    private(set) var cloneEstimate: Int64?
     private(set) var history: [GitCommit] = []
     /// More of the clone's commits to look through.
     private(set) var hasMoreHere = false
@@ -277,32 +240,8 @@ final class FileInfoModel {
             sizeSummary = ByteCountFormatter.string(fromByteCount: Int64(knownSize), countStyle: .file)
                 + " · " + String(localized: "Not downloaded")
         }
-        if let location { clone = await CloneStore.shared.record(forProject: location.project.id) }
         hasLoaded = true
-        if clone != nil { await loadHistory() }
-    }
-
-    /// Clones the project, then shows the history.
-    func clone(estimate: Int64? = nil) async {
-        guard let project = location?.project else { return }
-        errorMessage = nil
-        cloneEstimate = estimate
-        cloneProgress = .start
-        let (updates, continuation) = AsyncStream.makeStream(of: FetchProgress.self, bufferingPolicy: .bufferingNewest(1))
-        let listener = Task {
-            for await update in updates where cloneProgress != nil { cloneProgress = update }
-        }
-        do {
-            try await CloneStore.shared.clone(project) { continuation.yield($0) }
-            continuation.finish()
-            clone = await CloneStore.shared.record(forProject: project.id)
-        } catch {
-            continuation.finish()
-            if !Task.isCancelled { errorMessage = error.localizedDescription }  // Cancel isn't an error
-        }
-        listener.cancel()
-        cloneProgress = nil
-        if clone != nil { await loadHistory() }
+        await loadHistory()
     }
 
     /// Looks further back through the commits already in the clone (no download).
@@ -323,7 +262,8 @@ final class FileInfoModel {
     }
 
     /// The file's commits in the clone, offline: nothing is fetched here (Fetch Older does that,
-    /// when asked; a fresh shallow clone only knows the file is there).
+    /// when asked; a fresh shallow clone only knows the file is there). A Web project's, from
+    /// GitHub.
     private func loadHistory() async {
         guard let location else { return }
         let projectID = location.project.id

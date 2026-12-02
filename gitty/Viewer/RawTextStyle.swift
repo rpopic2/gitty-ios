@@ -70,10 +70,9 @@ nonisolated enum RawTextStyle {
     /// The menu shown for selected text: only Copy, Select All, Share and Search Web.
     /// Call it from `textView(_:editMenuForTextIn:suggestedActions:)`.
     @MainActor
-    /// `extra` goes first, `trailing` after the system's items (on the menu's next page).
-    static func editMenu(from suggested: [UIMenuElement], adding extra: [UIMenuElement] = [],
-                         trailing: [UIMenuElement] = []) -> UIMenu {
-        UIMenu(children: extra + keptMenuElements(suggested) + trailing)
+    /// `extra` goes first.
+    static func editMenu(from suggested: [UIMenuElement], adding extra: [UIMenuElement] = []) -> UIMenu {
+        UIMenu(children: extra + keptMenuElements(suggested))
     }
 
     /// "Comment" for any selection: adds a comment on it to the review.

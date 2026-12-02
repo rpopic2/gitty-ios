@@ -1,8 +1,8 @@
 import Foundation
 
-/// What a diff album shows (`Album.diff`): the changes of a commit, or between two branches,
+/// What a diff shows: the changes of a commit, or between two branches,
 /// tags or commits. Made from a commit's or a comparison's list of changed files.
-nonisolated struct AlbumDiff: Codable, Hashable, Sendable {
+nonisolated struct DiffSpec: Codable, Hashable, Sendable {
     enum Source: Codable, Hashable, Sendable {
         /// A commit's changes, against its first parent: always the same.
         case commit(String)
@@ -13,7 +13,7 @@ nonisolated struct AlbumDiff: Codable, Hashable, Sendable {
 
     let source: Source
 
-    /// The album's name: the commit's message, or the comparison's "main...feature".
+    /// Its name: the commit's message, or the comparison's "main...feature".
     static func name(for source: Source, commitSummary: String? = nil) -> String {
         switch source {
         case .commit(let id):
@@ -25,7 +25,7 @@ nonisolated struct AlbumDiff: Codable, Hashable, Sendable {
     }
 }
 
-/// A diff album's card (`CodeSymbol.diff`): a changed file's entry, or one of its hunks.
+/// A diff's card (`CodeSymbol.diff`): a changed file's entry, or one of its hunks.
 nonisolated struct DiffPart: Hashable, Sendable {
     let change: GitChange.Kind
     /// The file's path in the repository (after the change; before it, for a deleted file).
@@ -38,6 +38,8 @@ nonisolated struct DiffPart: Hashable, Sendable {
     /// the file's whole diff.
     var addedBefore = 0
     var removedBefore = 0
+    /// The commits it's between (its diff page's).
+    var sides: DiffSides? = nil
 
     /// Where a hunk's line (0-based, in `lines`) is in the file's whole diff (a `wholeFile`
     /// patch: one hunk, every line of the file, its header first). Every change is in both,
@@ -85,21 +87,21 @@ nonisolated struct DiffPart: Hashable, Sendable {
     }
 }
 
-/// The commits a diff album's changes are between, as the clone has them now.
+/// The commits a diff's changes are between, as the clone has them now.
 nonisolated struct DiffSides: Hashable, Sendable {
-    /// A commit's album: its changes against its first parent (`before` isn't used).
+    /// A commit's diff: its changes against its first parent (`before` isn't used).
     let commit: String?
     let before: String
     let after: String
 }
 
-/// A diff album's cards, from the clone (offline): each changed file's entry, then its hunks
+/// A diff's cards, from the clone (offline): each changed file's entry, then its hunks
 /// (each like a symbol under its file's title: its title is the code it's in, as Git finds it
 /// for the hunk's header, or its lines).
-nonisolated enum DiffAlbumContents {
-    /// - Throws: `CloneError.notFetched` for a side the clone hasn't downloaded,
-    ///   `.historyTooShort` when where two branches split isn't downloaded.
-    static func load(_ diff: AlbumDiff, project: ProjectInfo) async throws -> (DiffSides, [CodeSymbol]) {
+nonisolated enum DiffContents {
+    /// The commits it's between, and the files it changes (a project of a folder: that
+    /// folder's), without their patches: one request to Git (or GitHub).
+    static func changes(_ diff: DiffSpec, project: ProjectInfo) async throws -> (DiffSides, [GitChange]) {
         let store = CloneStore.shared
         let projectID = project.id
         let sides: DiffSides
@@ -113,14 +115,16 @@ nonisolated enum DiffAlbumContents {
             sides = DiffSides(commit: nil, before: resolved.before, after: resolved.after)
             changes = try await store.changes(projectID: projectID, from: resolved.before, to: resolved.after)
         }
-        // A project of a folder shows that folder's changes.
         let folder = project.folder.map { $0.isEmpty ? "" : $0 + "/" } ?? ""
-        var cards: [CodeSymbol] = []
-        for change in changes where folder.isEmpty || change.path.hasPrefix(folder) {
-            let patch = try await self.patch(of: change.path, sides: sides, projectID: projectID)
-            cards += self.cards(for: change, patch: patch, project: project)
-        }
-        return (sides, cards)
+        return (sides, changes.filter { folder.isEmpty || $0.path.hasPrefix(folder) })
+    }
+
+    /// A changed file's entry, before its hunks are read: its title shows they're coming
+    /// (`isIndexed` false), and showing asks for them.
+    static func entry(for change: GitChange, project: ProjectInfo, sides: DiffSides) -> CodeSymbol {
+        var entry = cards(for: change, patch: "", project: project, sides: sides)[0]
+        entry.isIndexed = false
+        return entry
     }
 
     /// A file's patch between the sides: 3 lines around each change, or the whole file.
@@ -133,17 +137,18 @@ nonisolated enum DiffAlbumContents {
     }
 
     /// A changed file's entry, then a card for each of its hunks.
-    static func cards(for change: GitChange, patch: String, project: ProjectInfo) -> [CodeSymbol] {
+    static func cards(for change: GitChange, patch: String, project: ProjectInfo, sides: DiffSides) -> [CodeSymbol] {
         let url = project.rawURL(for: change.path)
         let fileHash = CodeSymbol.fileHash("diff:" + change.path)
         let name = (change.path as NSString).lastPathComponent
         var cards = [CodeSymbol(id: CodeSymbol.stableID(fileHash: fileHash, index: 0), name: name, kind: .file,
                                 range: NSRange(location: 0, length: 0), line: 1, preview: "", fileURL: url,
-                                diff: DiffPart(change: change.kind, path: change.path, oldPath: change.oldPath))]
+                                diff: DiffPart(change: change.kind, path: change.path, oldPath: change.oldPath,
+                                               sides: sides))]
         var added = 0, removed = 0
         for (index, hunk) in hunks(of: UnifiedDiff(patch)).enumerated() {
             let part = DiffPart(change: change.kind, path: change.path, oldPath: change.oldPath, lines: hunk.lines,
-                                addedBefore: added, removedBefore: removed)
+                                addedBefore: added, removedBefore: removed, sides: sides)
             added += hunk.lines.filter { $0.kind == .added }.count
             removed += hunk.lines.filter { $0.kind == .removed }.count
             let first = hunk.lines.first { $0.kind == .added || $0.kind == .removed } ?? hunk.lines.first

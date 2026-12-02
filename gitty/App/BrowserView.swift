@@ -8,17 +8,13 @@ import UIKit
 /// project (added if it's new); any other address is refused, with Open in Browser.
 struct BrowserView: View {
     @AppStorage("currentURL") private var currentURLString = ""
-    /// The project chosen in the sidebar, shown in Project mode; "" for none yet.
+    /// The project chosen in the sidebar (its section there); "" for none yet.
     @AppStorage("openProjectID") private var openProjectID = ""
-    /// The album chosen in the sidebar, whose symbols the levels show ("" for none).
-    @AppStorage("openAlbumID") private var openAlbumIDString = ""
-    @SceneStorage("viewMode") private var mode: ViewMode = .code
-    /// The file just opened (from Project, the bar or a link), which starts at its own entry in
-    /// the Code level. The file shown at launch comes back where it was left instead.
+    /// The file just opened (from the search, the bar or a link), which starts at its own entry
+    /// in the Code level. The file shown at launch comes back where it was left instead.
     @State private var openedURL: URL?
-    /// When the open file isn't in the project chosen in the sidebar: that project's file to open
-    /// on moving from Project to Files or Code, which list the open file's project.
-    @State private var projectStartURL: URL?
+    /// The open project, for the bar while no file is open.
+    @State private var openProject: ProjectInfo?
     @State private var isEditingAddress = false
     /// A shared or pasted address that isn't a URL we can open: shown in the editor with the reason.
     @State private var rejectedAddress: String?
@@ -32,8 +28,8 @@ struct BrowserView: View {
     @State private var review = ReviewDraft()
     /// The identifier highlighted on pages, kept across files until it's removed.
     @State private var highlights = HighlightState()
-    /// Naming a new album, from any menu.
-    @State private var albumNaming = AlbumNaming()
+    /// Diffs asked for anywhere (History, a comparison chosen): the Code level shows them.
+    @State private var diffRequests = DiffRequests()
     /// The code font and size, chosen in the sidebar.
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
@@ -42,18 +38,18 @@ struct BrowserView: View {
     /// The cards and search results stacked over the open file's Code level.
     @State private var cardPath: [CardRoute] = []
 
+    private var codeTextStyle: CodeTextStyle {
+        CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme)
+    }
+
     private var currentURL: URL? {
         currentURLString.isEmpty ? nil : URL(string: currentURLString)
     }
 
-    private var openAlbumID: UUID? {
-        UUID(uuidString: openAlbumIDString)
-    }
-
     // In parts: as one chain of modifiers it was too much for the compiler to type-check.
     var body: some View {
-        albumEvents(on: screen)
-            .environment(\.codeTextStyle, CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme))
+        followsSwitches(on: screen)
+            .environment(\.codeTextStyle, codeTextStyle)
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
             .onOpenURL(perform: openShared)
             // The file left open last time, held to the rule any opened file is: one of no
@@ -71,27 +67,27 @@ struct BrowserView: View {
             // Swiping from the right edge pages cards (and scrolls results), so it doesn't open the
             // sidebar while anything is stacked.
             .onChange(of: cardPath.isEmpty) { sideBar.isEdgeSwipeEnabled = cardPath.isEmpty }
-            .task(id: [openProjectID, currentURLString]) {
+            // Again when a download ends: a project just cloned has its files.
+            .task(id: [openProjectID, currentURLString, "\(GitDownloads.shared.finished[openProjectID] ?? 0)"]) {
                 let current = currentURL
-                projectStartURL = nil  // until it's known: the open file stays
-                let start = await ProjectStartFile.find(projectID: openProjectID, current: current)
-                // No file open: the project's, at the Code level.
-                if current == nil, let start, currentURL == nil {
-                    show(start, at: .code)
-                } else {
-                    projectStartURL = start
-                }
+                openProject = openProjectID.isEmpty ? nil : await ProjectStore.shared.project(id: openProjectID)
+                // No file open: the project's.
+                guard current == nil,
+                      let start = await ProjectStartFile.find(projectID: openProjectID, current: current),
+                      currentURL == nil
+                else { return }
+                show(start)
             }
             .onChange(of: isEditingAddress) { _, isEditing in
                 if !isEditing { rejectedAddress = nil }
             }
-            .alert("gitty Opens GitHub Repositories", isPresented: Binding(get: { refusedURL != nil },
+            .alert("gitty Opens Repositories", isPresented: Binding(get: { refusedURL != nil },
                                                                          set: { if !$0 { refusedURL = nil } }),
                    presenting: refusedURL) { url in
                 Button("Open in Browser") { openURL(url) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("This link isn’t a GitHub repository or one of its files. Folders on this device are added from the sidebar.")
+                Text("This link isn’t a repository on GitHub or Codeberg, or one of its files. Folders on this device are added from the sidebar.")
             }
     }
 
@@ -100,28 +96,41 @@ struct BrowserView: View {
         SideBarContainer(state: sideBar) {
             NavigationStack(path: $cardPath) {
                 if let url = currentURL {
-                    CodeScreen(url: url, mode: modeBinding, projectID: openProjectID,
-                               opensAtFile: url == openedURL, albumID: openAlbumID, cardPath: $cardPath,
+                    CodeScreen(url: url, projectID: openProjectID,
+                               opensAtFile: url == openedURL, cardPath: $cardPath,
                                isEditingAddress: $isEditingAddress, rejectedAddress: rejectedAddress,
-                               onOpen: open, onPasteAndGo: pasteAndGo, onOpenAlbum: { showAlbum($0) },
-                               onShowProject: showWholeProject,
+                               onOpen: open, onPasteAndGo: pasteAndGo,
                                onCloseFile: closeFile)
                         .id(url)  // a new URL gets a fresh screen and model
                 } else {
                     // A project opens at its file (see the task on `currentURLString`): this is only
-                    // for no project yet, or one with no files, with the field to paste a link in.
+                    // for no project yet, or one with no files (not cloned yet: Clone is in its
+                    // section of the sidebar), with its name in the bar (empty: "Enter URL"); tap it
+                    // to paste a link.
                     ZStack(alignment: .bottom) {
-                        ProjectView(projectID: openProjectID, onOpenAlbum: { showAlbum($0) },
-                                    onShowProject: showWholeProject, onOpen: open)
-                        AddressEditor(initialText: rejectedAddress ?? "", showsInitialError: rejectedAddress != nil,
-                                      onOpen: open, onCancel: {})
-                            .id(rejectedAddress)  // a new rejected share restarts the editor with it
+                        NoFileView(hasProject: !openProjectID.isEmpty, onShowProject: { sideBar.open() })
+                        if isEditingAddress {
+                            AddressEditor(initialText: rejectedAddress ?? "", showsInitialError: rejectedAddress != nil,
+                                          onOpen: open, onCancel: { isEditingAddress = false })
+                                .id(rejectedAddress)  // a new rejected share restarts the editor with it
+                        } else {
+                            BottomBarStack(title: openProject?.title ?? "", isCollapsed: false, progressFraction: 0,
+                                           isProgressVisible: false, onExpand: {}, onEdit: { isEditingAddress = true },
+                                           copyText: openProject?.webURL?.absoluteString, onPasteAndGo: pasteAndGo)
+                        }
                     }
                     .toolbar(.hidden, for: .navigationBar)
                 }
             }
             // Like Mail's compose window: swiping it down sets the review aside, docked above the bar.
-            .sheet(isPresented: $review.isComposingOnScreen) { ReviewComposer(draft: review) }
+            .sheet(isPresented: $review.isComposing) { ReviewComposer(draft: review) }
+            // In a view controller of its own (`SideBarContainer`), which starts a new environment:
+            // what its views share goes in again.
+            .environment(sideBar)
+            .environment(review)
+            .environment(highlights)
+            .environment(diffRequests)
+            .environment(\.codeTextStyle, codeTextStyle)
         } sideBar: {
             SideBarView(
                 selectedID: openProjectID,
@@ -136,26 +145,11 @@ struct BrowserView: View {
         .environment(sideBar)
         .environment(review)
         .environment(highlights)
-        .environment(albumNaming)
+        .environment(diffRequests)
     }
 
-    /// Albums made or deleted elsewhere: the one to show, or the open one gone.
-    private func albumEvents<Content: View>(on content: Content) -> some View {
+    private func followsSwitches<Content: View>(on content: Content) -> some View {
         content
-            .modifier(AlbumNamingAlert(naming: albumNaming, onCreated: { showAlbum($0.id) }))
-            // New Album that shows it (the albums page's +, swiping past the last album).
-            .onChange(of: albumNaming.albumToShow?.id) { _, id in
-                guard let id, let album = albumNaming.albumToShow else { return }
-                showMadeAlbum(id, album)
-            }
-            // Make Album, in a diff's list of files: its album at the Code level.
-            .onChange(of: albumNaming.madeDiffAlbum?.id) { _, id in
-                guard let id else { return }
-                showAlbum(id)
-                albumNaming.didShowDiffAlbum()
-            }
-            // The open album was deleted (from the Project tab, or with its project).
-            .onChange(of: AlbumStore.shared.albums) { closeOpenAlbumIfGone() }
             // The open project moved to another branch or tag: the open file too, at its address
             // there (a GitHub project's has the branch in it; a local folder's doesn't change, and
             // its Code level reads the new files itself).
@@ -172,19 +166,6 @@ struct BrowserView: View {
         let moved = change.newPrefix + currentURLString.dropFirst(change.oldPrefix.count)
         if openedURL?.absoluteString == currentURLString { openedURL = URL(string: moved) }
         currentURLString = moved  // a fresh screen, at the new branch
-    }
-
-    /// A new album: empty, Project, to add to it from (one with something in it shows its code).
-    private func showMadeAlbum(_ id: UUID, _ album: Album) {
-        let isEmpty = album.items.isEmpty && album.diff == nil
-        let level: ViewMode = isEmpty ? .project : .code
-        showAlbum(id, at: level)
-        albumNaming.didShowAlbum()
-    }
-
-    private func closeOpenAlbumIfGone() {
-        guard !openAlbumIDString.isEmpty, AlbumStore.shared.album(id: openAlbumID) == nil else { return }
-        openAlbumIDString = ""
     }
 
     private func openShared(_ link: URL) {
@@ -209,27 +190,15 @@ struct BrowserView: View {
         }
     }
 
-    /// The level shown. Leaving Project for a symbol level switches to the chosen project's
-    /// file first, if the open file is in another project (see `projectStartURL`).
-    private var modeBinding: Binding<ViewMode> {
-        Binding(get: { mode }, set: { level in
-            if mode == .project, level.showsSymbols, let url = projectStartURL {
-                openFile(url, at: level)
-            } else {
-                mode = level
-            }
-        })
-    }
-
     /// Opening a file shows its code, from its own entry.
     private func open(_ url: URL) {
-        openFile(url, at: .code)
+        openFile(url)
     }
 
     /// Only a project's file opens. A GitHub file of no project of yours: its repository is
     /// added, and the file opens once its files are listed (if it's on the project's branch).
     /// Anything else is refused.
-    private func openFile(_ url: URL, at level: ViewMode) {
+    private func openFile(_ url: URL) {
         isEditingAddress = false
         if let repository = RepoLink(url) {
             openProject(repository)
@@ -237,14 +206,14 @@ struct BrowserView: View {
         }
         Task {
             if ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) != nil {
-                show(url, at: level)
+                show(url)
             } else if let repository = RepoLink(rawFile: url) {
                 let project = await ProjectStore.shared.add(repository)
                 ProjectListVersion.shared.bump()
                 showProject(project.id)
                 if let listed = try? await ProjectStore.shared.tree(for: project.id).0,
                    ProjectSymbolIndex.project(containing: url, in: [listed]) != nil {
-                    show(url, at: level)
+                    show(url)
                 }
             } else {
                 refusedURL = url
@@ -263,12 +232,9 @@ struct BrowserView: View {
         }
     }
 
-    private func show(_ url: URL, at level: ViewMode) {
+    private func show(_ url: URL) {
         Task { await OpenHistory.shared.recordOpen(url) }  // for the file a project opens at
-        leaveAlbumIfOutside(url)
         openedURL = url
-        projectStartURL = nil
-        mode = level
         currentURLString = url.absoluteString  // the same URL keeps its screen: no reload
     }
 
@@ -284,28 +250,12 @@ struct BrowserView: View {
     /// Makes a project the open one, at the Code level: its file it opens at (the last one
     /// opened, see `ProjectStartFile`), unless the open file is already in it.
     private func showProject(_ id: String) {
-        openAlbumIDString = ""
         showCode(of: id)
     }
 }
 
 extension BrowserView {
-    /// Shows an album: its project becomes the open one, and the Code level shows what's
-    /// in it (from one of the project's files, if the open file is in another project).
-    /// - Parameter level: where to go: an album just made empty goes to Project, where its
-    ///   project's files are to add.
-    private func showAlbum(_ id: UUID, at level: ViewMode = .code) {
-        guard let album = AlbumStore.shared.album(id: id) else { return }
-        openAlbumIDString = id.uuidString
-        showCode(of: album.projectID, at: level)
-    }
-
-    /// The Project tab's project row: out of the album, the whole project at the Code level.
-    private func showWholeProject() {
-        showProject(openProjectID)
-    }
-
-    private func showCode(of projectID: String, at level: ViewMode = .code) {
+    private func showCode(of projectID: String) {
         openProjectID = projectID
         isEditingAddress = false
         sideBar.close()
@@ -315,24 +265,46 @@ extension BrowserView {
             // Another project chosen, or a file opened, meanwhile: that wins.
             guard openProjectID == projectID, currentURL == current else { return }
             if let start {
-                openFile(start, at: level)
-            } else if current != nil {
-                mode = level
+                openFile(start)
+            } else if let current, ProjectSymbolIndex.project(containing: current,
+                                                              in: await ProjectStore.shared.projects())?.id == projectID {
+                return  // the open file is in it
             } else {
-                mode = .project  // nothing of the project to open yet
+                // Nothing of it to open yet (not cloned): no other project's file, and its section
+                // in the sidebar, with Clone.
+                currentURLString = ""
+                sideBar.open()
             }
         }
     }
+}
 
-    /// Opening a file of another project leaves the album.
-    private func leaveAlbumIfOutside(_ url: URL) {
-        guard let album = AlbumStore.shared.album(id: openAlbumID) else { return }
-        Task {
-            let projects = await ProjectStore.shared.projects()
-            if ProjectSymbolIndex.project(containing: url, in: projects)?.id != album.projectID,
-               openAlbumID == album.id {
-                openAlbumIDString = ""
+/// No file open: before any project, how to get one; a project with nothing to read yet (not
+/// cloned), where Clone is.
+private struct NoFileView: View {
+    let hasProject: Bool
+    let onShowProject: @MainActor () -> Void
+
+    var body: some View {
+        Group {
+            if hasProject {
+                ContentUnavailableView {
+                    Label("Nothing to Read Yet", systemImage: "arrow.down.circle")
+                } description: {
+                    Text("Clone the project from its section in the sidebar to read its files.")
+                } actions: {
+                    Button("Show Project", action: onShowProject)
+                        .buttonStyle(.borderedProminent)
+                }
+            } else {
+                ContentUnavailableView(
+                    "Start with a Repository",
+                    systemImage: "folder.badge.plus",
+                    description: Text("Paste a link to a repository on GitHub or Codeberg into the bar below to open it as a project, like https://github.com/apple/swift. Folders on this device are added from the sidebar.")
+                )
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground))
     }
 }

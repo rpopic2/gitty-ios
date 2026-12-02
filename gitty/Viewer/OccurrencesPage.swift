@@ -7,12 +7,12 @@ nonisolated struct OccurrenceFile: Sendable {
     let fileURL: URL?
     let entry: CodeSymbol
     let symbols: [CodeSymbol]
-    /// Only these parts of it (an album's symbols and lines in it); `nil`: all of it.
+    /// Only these parts of it; `nil`: all of it.
     var within: [NSRange]? = nil
 }
 
 /// Occurrences (a card's text menu): where a word is used in the project's downloaded files
-/// that pass its filter (or in what the album shown has), as a whole word with its exact case. Each occurrence is its line (and
+/// that pass its filter, as a whole word with its exact case. Each occurrence is its line (and
 /// the two after it) under its file; tap one for its card at that line, paging through the
 /// others. Files that aren't downloaded are left out (`skippedFiles`).
 @MainActor @Observable
@@ -45,7 +45,7 @@ final class OccurrenceSearch: ResultsPageSearch {
     let skippedFiles: Int
     @ObservationIgnored let collapsed = CollapsedCodeStore.temporary()
     @ObservationIgnored private let files: [OccurrenceFile]
-    /// A diff album's cards, looked through instead of files: its hunks' own lines (both
+    /// A diff's cards, looked through instead of files: its hunks' own lines (both
     /// sides), not the checkout's files.
     @ObservationIgnored private let diffCards: [CodeSymbol]
     /// A diff hunk found (by its id, kept in `entries`): its first line with it (0-based, in
@@ -87,7 +87,7 @@ final class OccurrenceSearch: ResultsPageSearch {
         restart()
     }
 
-    /// In a diff album: its cards' lines (each file's entry, then its hunks that have it).
+    /// In a diff: its cards' lines (each file's entry, then its hunks that have it).
     init(query: OccurrenceTerm, source: AnyHashable, diffCards: [CodeSymbol]) {
         lookup = query
         self.source = source
@@ -149,7 +149,7 @@ final class OccurrenceSearch: ResultsPageSearch {
             let text = diff.lines.map(\.text).joined(separator: "\n")
             let ranges = Occurrences.ranges(of: query, in: text, fileExtension: (diff.path as NSString).pathExtension)
             guard let first = ranges.first else { continue }
-            let starts = AlbumContents.lineStarts(of: text as NSString)
+            let starts = LineEntries.lineStarts(of: text as NSString)
             if !isFileListed, let file {
                 entries.append(file)
                 isFileListed = true
@@ -249,7 +249,7 @@ final class OccurrenceSearch: ResultsPageSearch {
         }
         guard !ranges.isEmpty else { return [] }
         let text = string as NSString
-        let starts = AlbumContents.lineStarts(of: text)
+        let starts = LineEntries.lineStarts(of: text)
         let symbols = file.symbols.filter { $0.kind != .file }
         var found: [Found] = []
         var lastLine = -1
@@ -257,14 +257,14 @@ final class OccurrenceSearch: ResultsPageSearch {
             let line = Occurrences.line(of: range.location, lineStarts: starts)  // 0-based
             guard line != lastLine else { continue }  // one entry per line
             lastLine = line
-            guard let entry = AlbumContents.entry(for: AlbumLines(file: file.url, start: line + 1, end: line + 3),
+            guard let entry = LineEntries.entry(for: LineRange(file: file.url, start: line + 1, end: line + 3),
                                                   in: text, lineStarts: starts, id: 0, fileURL: file.fileURL)
             else { continue }
             let inside = symbols
                 .filter { NSLocationInRange(range.location, $0.range) && NSMaxRange($0.range) <= text.length }
                 .min { $0.range.length < $1.range.length }
-            let page = inside ?? AlbumContents.entry(
-                for: AlbumLines(file: file.url, start: max(1, line + 1 - 10), end: line + 1 + 10),
+            let page = inside ?? LineEntries.entry(
+                for: LineRange(file: file.url, start: max(1, line + 1 - 10), end: line + 1 + 10),
                 in: text, lineStarts: starts, id: 0, fileURL: file.fileURL) ?? entry
             let pageStart = Occurrences.line(of: page.range.location, lineStarts: starts)
             found.append(Found(line: entry, page: page, lineInPage: line - pageStart))

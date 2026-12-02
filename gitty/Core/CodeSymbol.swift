@@ -14,9 +14,9 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
         case method, property, field, enumMember
         /// A whole file: its entry in the list comes before its symbols.
         case file
-        /// Some lines of a file, kept in an album (see `AlbumContents`).
+        /// Some lines of a file (see `LineEntries`): around an occurrence, say.
         case lines
-        /// A changed part of a file, in a diff album (`diff` has its lines).
+        /// A changed part of a file, in a diff (`diff` has its lines).
         case hunk
 
         var title: String {
@@ -59,7 +59,7 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
     }
 
     /// In the Code level's list: from its file and its place in the file (`stableID`), so the
-    /// list getting more of the project's files doesn't change it. Other lists (an album, an
+    /// list getting more of the project's files doesn't change it. Other lists (an
     /// occurrences page) number theirs. Not kept across launches.
     let id: Int
     let name: String
@@ -80,7 +80,7 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
     /// A file's entry whose symbols aren't known yet (being read in the background, or when it
     /// shows): just its title for now.
     var isIndexed = true
-    /// A diff album's card: its file's change, and for a hunk its lines.
+    /// A diff's card: its file's change, and for a hunk its lines.
     var diff: DiffPart? = nil
 
     /// "Line 12", "Lines 12–30", or "File" for a file's own entry.

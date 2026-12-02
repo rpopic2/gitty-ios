@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 @Observable
 final class SideBarState {
     /// How much of the sidebar shows, 0 (closed) to `width` (open). It changes on every frame
-    /// of a swipe: only the content's offset reads it (`SideBarSlide`), so nothing else redraws;
-    /// the sidebar's UIKit view is moved directly (`placeSideBar`).
+    /// of a swipe: only the dimming reads it (`SideBarDim`), so nothing else redraws; the
+    /// content's and the sidebar's UIKit views are moved directly (`placeSideBar`).
     var reveal: CGFloat = 0 {
         didSet {
             if !isAnimatingSideBar {
@@ -30,12 +30,19 @@ final class SideBarState {
     var width: CGFloat = 320 {
         didSet { placeSideBar() }
     }
-    /// The sidebar's own UIKit view (`SideBarHost`): moved by its transform, so a swipe's frames
+    /// The sidebar's own UIKit view (`SlidingHost`): moved by its transform, so a swipe's frames
     /// cost SwiftUI nothing for it, however many rows it has.
     @ObservationIgnored weak var sideBarView: UIView?
+    /// The content's, moved the same way: SwiftUI moving it (an offset) laid it out on every
+    /// frame, and UIKit's views in it took a new safe area each time (in landscape it squeezed
+    /// before it moved).
+    @ObservationIgnored weak var contentView: UIView?
     @ObservationIgnored private var isAnimatingSideBar = false
     /// The swipe from the right edge opens it. Off while a screen needs that swipe.
     var isEdgeSwipeEnabled = true
+
+    /// Pull down on the sidebar: the open project's latest (its section sets it, `ProjectSection`).
+    @ObservationIgnored var refreshProject: (@MainActor () async -> Void)?
 
     /// Any of it shows. Stored, not worked out from `reveal`, so reading it only redraws when
     /// it flips, not on every frame of a swipe.
@@ -59,15 +66,17 @@ final class SideBarState {
         }
     }
 
-    /// Puts the sidebar where `reveal` says: off to the right by what doesn't show. Closed, it's
-    /// past the window's right edge, not just the content's: in landscape the content stops at
-    /// the safe area, and the sidebar's edge showed in the strip beside it.
+    /// Puts the sidebar where `reveal` says, as a pushed screen comes in: it follows the finger,
+    /// off to the right by what doesn't show, and the content goes left a third as fast. Both are
+    /// as wide as the window (`width`), so closed, the sidebar is just past its right edge.
     func placeSideBar() {
-        guard let view = sideBarView else { return }
-        let away = width + (view.window?.safeAreaInsets.right ?? 0)
         let shown = width > 0 ? min(max(reveal / width, 0), 1) : 0
-        view.transform = CGAffineTransform(translationX: away * (1 - shown), y: 0)
+        sideBarView?.transform = CGAffineTransform(translationX: width * (1 - shown), y: 0)
+        contentView?.transform = CGAffineTransform(translationX: -width * shown * Self.parallax, y: 0)
     }
+
+    /// How far the content goes, for the sidebar's whole way: as a screen under a pushed one.
+    private static let parallax: CGFloat = 0.3
 
     /// Ends a drag: open or close, whichever the finger was heading for.
     /// - Parameter velocity: points per second, positive toward opening (leftward).
@@ -105,22 +114,17 @@ struct SideBarContainer<Content: View, SideBar: View>: View {
     // Small modifiers read it instead (`SideBarSlide`, `SideBarDim`), and SwiftUI redraws
     // just them.
     var body: some View {
-        content()
+        // In a UIKit view controller of its own, as wide as the window (it keeps its safe area
+        // inside), moved by its transform.
+        SlidingHost(state: state, isSideBar: false, content: content())
+            .ignoresSafeArea()
             .overlay { SideBarDim(state: state) }
             .modifier(SideBarSlide(state: state, isSideBar: false))
             .accessibilityAction(named: "Show Projects") { state.open() }
-            // The screen's width, from the content (which the sidebar mustn't size: as wide as
-            // the screen was, it kept everything at the landscape width after turning back).
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { width in
-                state.width = width
-                if state.isOpen { state.reveal = width }
-            }
             // Over the content, so its width never sizes the screen. Built ahead of time, off
             // screen, so the first frame of a swipe doesn't have to build its list.
             .overlay(alignment: .topTrailing) {
-                SideBarHost(state: state, content: sideBar())
+                SlidingHost(state: state, isSideBar: true, content: sideBar())
                     .modifier(SideBarSlide(state: state, isSideBar: true))
             }
             .background(ScreenEdgePan(state: state))
@@ -136,31 +140,50 @@ private struct SideBarSlide: ViewModifier {
     let isSideBar: Bool
 
     func body(content: Content) -> some View {
+        // Both moved by their UIKit views' transforms (`SideBarState.placeSideBar`), not here.
         if isSideBar {
-            // Moved by its UIKit view's transform (`SideBarState.placeSideBar`), not here.
+            // As wide as the window, as a pushed screen: its background goes under the notch,
+            // its list stays in the safe area (`placeSideBar` moves it by its own width).
             content
-                .frame(width: state.width)
-                .ignoresSafeArea(edges: .vertical)
+                .ignoresSafeArea()
                 .allowsHitTesting(state.isOpen)
                 .accessibilityHidden(!state.isOpen)
         } else {
             content
-                .offset(x: -state.reveal)
                 .accessibilityHidden(state.isOpen)
         }
     }
 }
 
-/// The sidebar in a UIKit view of its own (in a hosting controller), which `SideBarState` moves
-/// by its transform: SwiftUI moving it (an offset, every frame of a swipe) went through the
-/// list's layout each time, more the more rows it had.
-private struct SideBarHost<Content: View>: UIViewControllerRepresentable {
+/// The sidebar, or the content, in a UIKit view of its own (in a hosting controller), which
+/// `SideBarState` moves by its transform. SwiftUI moving them (an offset, every frame of a
+/// swipe) went through their layout each time (more the more rows the sidebar had), and the
+/// content's UIKit views took a new safe area each time.
+private struct SlidingHost<Content: View>: UIViewControllerRepresentable {
     let state: SideBarState
+    let isSideBar: Bool
     let content: Content
 
     func makeUIViewController(context: Context) -> SideBarHostController {
         let controller = SideBarHostController(rootView: root)
-        state.sideBarView = controller.host.view
+        if isSideBar {
+            state.sideBarView = controller.host.view
+            // Its edge over the content, as a pushed screen's.
+            controller.host.view.layer.shadowColor = UIColor.black.cgColor
+            controller.host.view.layer.shadowOpacity = 0.2
+            controller.host.view.layer.shadowRadius = 8
+            controller.host.view.layer.shadowOffset = .zero
+        } else {
+            state.contentView = controller.host.view
+            // The window's width, side safe areas too, from the content's own view (SwiftUI's
+            // was the safe area's). The sidebar mustn't size it: as wide as the screen was, it
+            // kept everything at the landscape width after turning back.
+            controller.onWidthChange = { [weak state] width in
+                guard let state else { return }
+                state.width = width
+                if state.isOpen { state.reveal = width }
+            }
+        }
         state.placeSideBar()
         let state = state
         controller.onSafeAreaChange = { [weak state] in state?.placeSideBar() }
@@ -171,9 +194,12 @@ private struct SideBarHost<Content: View>: UIViewControllerRepresentable {
         controller.host.rootView = root
     }
 
-    /// The hosting controller starts a new environment: the sidebar's state goes in again.
+    /// The hosting controller starts a new environment: the sidebar's state goes in again (the
+    /// content's other shared things come with it, from `BrowserView`). VoiceOver's escape on
+    /// the sidebar closes it.
     private var root: AnyView {
         let state = state
+        guard isSideBar else { return AnyView(content.environment(state)) }
         return AnyView(content
             .environment(state)
             .accessibilityAction(.escape) { state.close() })
@@ -209,6 +235,12 @@ final class SideBarHostController: UIViewController {
         // Bounds and center, not the frame: its transform moves it.
         host.view.bounds = view.bounds
         host.view.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        // A shadow (the sidebar's) along its outline, not worked out from what's drawn each frame.
+        if host.view.layer.shadowOpacity > 0 { host.view.layer.shadowPath = UIBezierPath(rect: view.bounds).cgPath }
+        if view.bounds.width != reportedWidth {
+            reportedWidth = view.bounds.width
+            onWidthChange?(view.bounds.width)
+        }
     }
 
     /// Turned (the safe area beside it changed) or first in a window: placed again, so it's
@@ -219,6 +251,9 @@ final class SideBarHostController: UIViewController {
     }
 
     var onSafeAreaChange: (() -> Void)?
+    /// Its width, each time it changes (the content's: the window's).
+    var onWidthChange: ((CGFloat) -> Void)?
+    private var reportedWidth: CGFloat = 0
 
     /// Touches where the sidebar isn't (it's off screen, or still sliding in) go to the content
     /// under it.
@@ -283,7 +318,12 @@ private struct ScreenEdgePan: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var state: SideBarState?
-        let openRecognizer = UIScreenEdgePanGestureRecognizer()
+        /// A drag in from the right edge: a plain pan that only takes touches starting there, as
+        /// the line-number peek's does from the left (UIKit's screen-edge recognizer never
+        /// started in landscape).
+        let openRecognizer = UIPanGestureRecognizer()
+        /// How near the window's right edge the drag has to start.
+        private static let edgeWidth: CGFloat = 28
         let closeRecognizer = UIPanGestureRecognizer()
         /// On a Mac (or an iPad with a trackpad), where there's no screen edge to swipe from:
         /// a two-finger swipe to the left, with the pointer near the window's right side.
@@ -291,7 +331,6 @@ private struct ScreenEdgePan: UIViewRepresentable {
 
         override init() {
             super.init()
-            openRecognizer.edges = .right
             openRecognizer.addTarget(self, action: #selector(openPan(_:)))
             openRecognizer.delegate = self
             closeRecognizer.addTarget(self, action: #selector(closePan(_:)))
@@ -323,7 +362,7 @@ private struct ScreenEdgePan: UIViewRepresentable {
             max(120, window.bounds.width * 0.25)
         }
 
-        @objc private func openPan(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+        @objc private func openPan(_ recognizer: UIPanGestureRecognizer) {
             guard let state, let view = recognizer.view else { return }
             switch recognizer.state {
             case .changed:
@@ -361,15 +400,33 @@ private struct ScreenEdgePan: UIViewRepresentable {
                 return location.x > window.bounds.width - Self.trackpadEdgeWidth(of: window)
                     && velocity.x < 0 && -velocity.x > abs(velocity.y)  // mostly leftward
             }
-            guard gestureRecognizer === closeRecognizer else {
-                return state.isEdgeSwipeEnabled && !state.isOpen
+            if gestureRecognizer === openRecognizer {
+                guard state.isEdgeSwipeEnabled, !state.isOpen, let window = openRecognizer.view else { return false }
+                let velocity = openRecognizer.velocity(in: window)
+                return velocity.x < 0 && -velocity.x > abs(velocity.y)  // mostly leftward
             }
-            // Only for the sidebar itself: not for a sheet over it (Settings).
+            // Only for the sidebar itself: not for a sheet over it (Settings), nor while a row's
+            // swipe actions (Delete) are out: swiping right puts those away, as in any list.
             guard state.isOpen, let window = closeRecognizer.view as? UIWindow,
-                  window.rootViewController?.presentedViewController == nil
+                  window.rootViewController?.presentedViewController == nil,
+                  !Self.showsSwipeActions(state.sideBarView)
             else { return false }
             let velocity = closeRecognizer.velocity(in: window)
             return velocity.x > 0 && velocity.x > abs(velocity.y)  // mostly rightward
+        }
+
+        /// A list row's swipe actions are out somewhere in `view`. UIKit has no public way to
+        /// ask, so it looks for the view that holds them while it shows.
+        private static func showsSwipeActions(_ view: UIView?) -> Bool {
+            guard let view, !view.isHidden, view.alpha > 0 else { return false }
+            if view.bounds.width > 1, NSStringFromClass(type(of: view)).contains("SwipeAction") { return true }
+            return view.subviews.contains { showsSwipeActions($0) }
+        }
+
+        /// The edge drag only takes a touch that starts at the window's right edge.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard gestureRecognizer === openRecognizer, let window = openRecognizer.view else { return true }
+            return touch.location(in: window).x >= window.bounds.width - Self.edgeWidth
         }
 
         /// Alongside the screen's own drags: the Code level's peek follows any drag (it acts only
@@ -395,7 +452,7 @@ private struct ScreenEdgePan: UIViewRepresentable {
 }
 
 /// The sidebar: your projects, the code font, the review's format, and Settings at the bottom.
-/// Choosing a project shows it in the Project tab (with its albums).
+/// Choosing a project opens it, with its section (filter, Git, review) on top.
 struct SideBarView: View {
     /// The open project's id, or "" for none.
     let selectedID: String
@@ -409,6 +466,8 @@ struct SideBarView: View {
     @State private var newProjectAddress = ""
     /// Add Local Folder's picker, and why a folder couldn't be added.
     @State private var isPickingFolder = false
+    /// Delete Clone swiped on a project: asks first.
+    @State private var cloneToDelete: ProjectInfo?
     @State private var folderError: String?
     /// The code font and its size, for pages and the symbol levels.
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
@@ -434,6 +493,11 @@ struct SideBarView: View {
 
     var body: some View {
         List {
+            // The open project: its filter, Git and review.
+            if !selectedID.isEmpty {
+                ProjectSection(projectID: selectedID)
+                    .id(selectedID)  // another project starts fresh
+            }
             Section {
                 ForEach(projects) { project in
                     item(isSelected: isSelected(project.id)) { onSelect(project.id) } label: {
@@ -442,6 +506,14 @@ struct SideBarView: View {
                     .swipeActions {
                         Button(role: .destructive) { delete(project) } label: {
                             Label("Delete", systemImage: "trash")
+                        }
+                        // A clone downloaded here (your own folder isn't the app's to delete):
+                        // its files go, the project stays.
+                        if let record = CloneIndex.shared.record(forProject: project.id), !record.isLocal {
+                            Button { cloneToDelete = project } label: {
+                                Label("Delete Clone", systemImage: "externaldrive.badge.minus")
+                            }
+                            .tint(.orange)
                         }
                     }
                     .accessibilityAction(named: "Move Up") { move(project, by: -1) }
@@ -452,35 +524,25 @@ struct SideBarView: View {
                     projects.move(fromOffsets: from, toOffset: to)
                     saveOrder()
                 }
-                Button {
-                    newProjectAddress = ""
-                    isAddingProject = true
-                } label: {
-                    Label {
-                        // As tall as a project's row (name, then owner · branch), centered.
-                        ZStack(alignment: .leading) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: " ")
-                                Text(verbatim: " ").font(.caption)
-                            }
-                            .hidden()
-                            Text("Add Project")
-                        }
-                    } icon: {
-                        Image(systemName: "plus")
+                // A repository's link (GitHub, Codeberg), or a folder on this device (in Files, or in Finder on a Mac): read
+                // where it is.
+                Menu {
+                    Button("Paste Link", systemImage: "link") {
+                        newProjectAddress = ""
+                        isAddingProject = true
                     }
-                }
-                // A folder on this device (in Files, or in Finder on a Mac): read where it is.
-                Button { isPickingFolder = true } label: {
-                    Label("Add Local Folder", systemImage: "folder.badge.plus")
+                    Button("Add Local Folder", systemImage: "folder.badge.plus") { isPickingFolder = true }
+                } label: {
+                    Label("Add Project", systemImage: "plus")
                 }
             } header: {
                 Text("Projects")
             } footer: {
                 if projects.isEmpty {
-                    Text("A project is a GitHub repository, a folder of one, or a folder on this device.")
+                    Text("A project is a repository on GitHub or Codeberg, a folder of one on GitHub, or a folder on this device.")
                 }
             }
+            .environment(\.defaultMinListRowHeight, 34)  // one line each, as dense as the options
             // Options: denser rows than the lists above.
             Section("Code") {
                 HStack(spacing: 8) {
@@ -509,6 +571,7 @@ struct SideBarView: View {
                 CodePreviewLine(font: codeFont, size: codeFontSize, theme: syntaxTheme)
                     .optionRow()
             }
+            .environment(\.defaultMinListRowHeight, 34)  // lets the option rows be shorter
             Section {
                 Picker("Comments", selection: $reviewFormat) {
                     Text("Compact").tag(ReviewFormat.compact)
@@ -523,15 +586,23 @@ struct SideBarView: View {
                 Text(optionsFooter)
                     .font(.caption2)
             }
+            .environment(\.defaultMinListRowHeight, 34)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
-        .environment(\.defaultMinListRowHeight, 34)  // lets the option rows be shorter
+        .refreshable { await state?.refreshProject?() }
         .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url): addLocalFolder(url)
             case .failure(let error): folderError = error.localizedDescription
             }
+        }
+        .confirmationDialog("Delete the clone?",
+                            isPresented: Binding(get: { cloneToDelete != nil }, set: { if !$0 { cloneToDelete = nil } }),
+                            titleVisibility: .visible, presenting: cloneToDelete) { project in
+            Button("Delete Clone", role: .destructive) { deleteClone(of: project) }
+        } message: { _ in
+            Text("Its files are removed from this device. They download one by one again when you open them.")
         }
         .alert("Couldn’t Add Folder", isPresented: Binding(get: { folderError != nil },
                                                            set: { if !$0 { folderError = nil } })) {
@@ -548,7 +619,7 @@ struct SideBarView: View {
             Button("Add") { addProject() }
                 .disabled(RepoLink.typed(newProjectAddress) == nil)
         } message: {
-            Text("Enter a GitHub repository, like apple/swift, or a link to one (or to a folder of one).")
+            Text("Enter a GitHub repository, like apple/swift, or a link to one (or to a folder of one), or to a repository on Codeberg.")
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { settingsButton }
         .background(Color(uiColor: .systemGroupedBackground))
@@ -648,13 +719,22 @@ struct SideBarView: View {
         .overlay(alignment: .top) { Divider() }
     }
 
-    /// Removes the project from the list, with its clone and albums. Files downloaded one by
+    /// Deletes the project's clone: it stays, its files downloading one by one again.
+    private func deleteClone(of project: ProjectInfo) {
+        GitDownloads.shared.cancel(projectID: project.id)  // a pull going on
+        Task {
+            await CloneStore.shared.delete(projectID: project.id)
+            CloneChanges.shared.didDeleteClone(project.id)
+        }
+    }
+
+    /// Removes the project from the list, with its clone. Files downloaded one by
     /// one stay on the device.
     private func delete(_ project: ProjectInfo) {
         projects.removeAll { $0.id == project.id }
         GitDownloads.shared.cancel(projectID: project.id)  // a clone going on
         ProjectFilterStore.standard.remove(for: project.id)
-        AlbumStore.shared.deleteAlbums(inProject: project.id)
+        ProjectSizes.shared.forget(project.id)
         onDelete(project.id)
         Task {
             await CloneStore.shared.delete(projectID: project.id)
@@ -664,33 +744,56 @@ struct SideBarView: View {
     }
 }
 
-/// A project: its name, then owner · branch (and folder).
+/// A project, on one line: its name, then owner · branch (and folder), and the space it takes
+/// on this device.
 private struct SideBarProjectRow: View {
     let project: ProjectInfo
     /// Cloning or pulling, perhaps while another project shows. Read here, so only the row
     /// redraws when it changes, not the whole sidebar.
     private var isDownloading: Bool { GitDownloads.shared.active.contains(project.id) }
+    /// The space it takes (`ProjectSizes`, saved): measured again only once it's changed, while
+    /// the sidebar shows.
+    private var storedBytes: Int64? { ProjectSizes.shared.bytes[project.id] }
+    @Environment(SideBarState.self) private var sideBar: SideBarState?
+
+    private var measureKey: String {
+        "\(sideBar?.isOpen ?? true) \(ProjectSizes.shared.needsMeasuring(project.id))"
+    }
 
     var body: some View {
         Label {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(project.title)
-                        .lineLimit(1)
-                    Text([project.subtitle, project.ref].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption)
+            // One line: the name, then owner · branch (and folder), smaller.
+            HStack(spacing: 6) {
+                Text(project.title)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Text([project.subtitle, project.ref].compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                if isDownloading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Downloading")
+                } else if let storedBytes, storedBytes > 0 {
+                    Text(storedBytes, format: .byteCount(style: .file))
+                        .font(.footnote)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                }
-                if isDownloading {
-                    Spacer(minLength: 0)
-                    ProgressView()
-                        .accessibilityLabel("Downloading")
+                        .layoutPriority(1)
+                        .accessibilityLabel("\(storedBytes.formatted(.byteCount(style: .file))) on this device")
                 }
             }
         } icon: {
             Image(systemName: project.symbolImage)
                 .foregroundStyle(.tint)
+        }
+        .task(id: measureKey) {
+            guard sideBar?.isOpen != false else { return }
+            await ProjectSizes.shared.measure(project)
         }
     }
 }
