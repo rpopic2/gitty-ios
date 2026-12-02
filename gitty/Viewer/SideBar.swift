@@ -734,12 +734,22 @@ struct SideBarView: View {
     }
 }
 
-/// A project, on one line: its name, then owner · branch (and folder).
+/// A project, on one line: its name, then owner · branch (and folder), and the space it takes
+/// on this device.
 private struct SideBarProjectRow: View {
     let project: ProjectInfo
     /// Cloning or pulling, perhaps while another project shows. Read here, so only the row
     /// redraws when it changes, not the whole sidebar.
     private var isDownloading: Bool { GitDownloads.shared.active.contains(project.id) }
+    /// Its clone or the files downloaded one by one, and its saved symbols (`nil`: not known yet).
+    @State private var storedBytes: Int64?
+    /// Measured as the sidebar opens (files may have downloaded meanwhile), not while it's away.
+    @Environment(SideBarState.self) private var sideBar: SideBarState?
+
+    /// When to measure again: the sidebar opening, a download ending, the clone deleted.
+    private var measureKey: String {
+        "\(sideBar?.isOpen ?? true) \(GitDownloads.shared.finished[project.id] ?? 0) \(CloneChanges.shared.deletedClones[project.id] ?? 0)"
+    }
 
     var body: some View {
         Label {
@@ -753,17 +763,43 @@ private struct SideBarProjectRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                Spacer(minLength: 4)
                 if isDownloading {
-                    Spacer(minLength: 0)
                     ProgressView()
                         .controlSize(.small)
                         .accessibilityLabel("Downloading")
+                } else if let storedBytes, storedBytes > 0 {
+                    Text(storedBytes, format: .byteCount(style: .file))
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                        .accessibilityLabel("\(storedBytes.formatted(.byteCount(style: .file))) on this device")
                 }
             }
         } icon: {
             Image(systemName: project.symbolImage)
                 .foregroundStyle(.tint)
         }
+        .task(id: measureKey) {
+            guard sideBar?.isOpen != false else { return }
+            storedBytes = await Self.storedBytes(of: project)
+        }
+    }
+
+    /// The space a project takes on this device: its clone (or the files downloaded one by one)
+    /// and its saved symbol index.
+    private static func storedBytes(of project: ProjectInfo) async -> Int64 {
+        let projectID = project.id
+        let record = await CloneStore.shared.record(forProject: projectID)
+        var bytes = await Task.detached(priority: .utility) {
+            (record.map { CloneIndex.shared.bytes(of: $0) } ?? 0) + ProjectSymbolIndex.savedBytes(projectID: projectID)
+        }.value
+        if record == nil, let prefix = project.rawURL(for: "")?.absoluteString {
+            bytes += await DocumentStore.shared.downloadedBytes(under: prefix)
+        }
+        return bytes
     }
 }
 

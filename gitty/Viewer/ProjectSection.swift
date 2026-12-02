@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The open project, at the top of the sidebar: where it's from and the space it takes on this
-/// device, the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
+/// The open project, at the top of the sidebar (the space it takes is on its row in the list):
+/// the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
 /// at the Code level, Git (the branch or tag, Clone, Pull, Fetch, History) and its review. Pull
 /// the sidebar down, or tap Fetch, for the project's latest (a clone fetches).
 ///
@@ -27,8 +27,6 @@ struct ProjectSection: View {
     private var download: GitDownloads.Download? { GitDownloads.shared.download(for: projectID) }
     /// Asks before a big download on a mobile network.
     @State private var downloads = DownloadGuard()
-    /// The space the project takes on this device: its clone, or the files downloaded one by one.
-    @State private var storedBytes: Int64?
     @State private var cloneError: (any Error)?
     /// What the error alert is about (cloning, or a local folder's checkout or refresh).
     @State private var errorTitle = String(localized: "Couldn’t Clone")
@@ -91,6 +89,12 @@ struct ProjectSection: View {
             }
         } header: {
             Text(verbatim: loadedProject?.title ?? "")
+        }
+        if case .loaded(let project, _) = state {
+            Section("Review") {
+                reviewRows(project: project)
+            }
+            .environment(\.defaultMinListRowHeight, 34)  // one line each, as the project list's
         }
     }
 
@@ -174,16 +178,12 @@ struct ProjectSection: View {
                 Task {
                     clone = nil
                     await loadRefs()
-                    await refreshStorage()
                 }
             }
-            // Opened again: files may have downloaded meanwhile.
+            // Closed while typing: it stays alive off screen, so the field wouldn't end editing
+            // by itself.
             .onChange(of: sideBar?.isOpen) { _, isOpen in
-                if isOpen == true {
-                    Task { await refreshStorage() }
-                } else {
-                    // Closed while typing: it stays alive off screen, so the field wouldn't end
-                    // editing by itself.
+                if isOpen != true {
                     isEditingFilter = false
                     applyFilter()
                 }
@@ -205,7 +205,7 @@ struct ProjectSection: View {
 
     // MARK: Content
 
-    /// Where it's from and the space it takes; while loading, a spinner; failing, why.
+    /// The filter; while loading, a spinner; failing, why.
     @ViewBuilder
     private var firstRow: some View {
         switch state {
@@ -228,22 +228,20 @@ struct ProjectSection: View {
                 .buttonStyle(.borderless)  // each button, not the whole row
             }
             .padding(.vertical, 4)
-        case .loaded(let project, _):
-            header(project: project)
+        case .loaded:
+            filterRow
         }
     }
 
-    /// The Filter, Git and Review rows.
+    /// Git's rows (the filter is the first row).
     @ViewBuilder
     private func rows(project: ProjectInfo) -> some View {
-        filterRow
         // The same rows for every project, each where it applies: Git's with a repository (a
         // clone, your folder, or a Web project that can be cloned), Refresh alone without.
         if hasGit(project) { branchRow(project: project) }
         pullRow(project: project)
         fetchRow
         if hasGit(project) { historyRow }
-        reviewRows(project: project)
     }
 
     /// Fetch: what Pull would bring, without checking it out (a clone); a Web project's files
@@ -267,29 +265,6 @@ struct ProjectSection: View {
     /// repository that's only read from a clone (Codeberg's) has just Clone until it's cloned.
     private func hasGit(_ project: ProjectInfo) -> Bool {
         clone.map { CloneIndex.shared.isRepository($0) } ?? (project.webLink != nil)
-    }
-
-    /// Where the project is from (its owner, or its folder) and the space it takes on this
-    /// device (the section's header has its name).
-    private func header(project: ProjectInfo) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: project.symbolImage)
-                .frame(width: 24)
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-            Text(project.subtitle)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 8)
-            if let storedBytes, storedBytes > 0 {
-                Text(storedBytes, format: .byteCount(style: .file))
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("\(storedBytes.formatted(.byteCount(style: .file))) on this device")
-            }
-        }
     }
 
     /// Tap to edit; saved as you type, and the Code level follows it when it shows.
@@ -348,7 +323,7 @@ struct ProjectSection: View {
             Group {
                 if !state.hasDraft, state.shared == nil {
                     reviewRow(title: String(localized: "No Review Yet"), systemImage: "text.bubble",
-                              detail: String(localized: "Hold code, a file or a folder, or select text, and choose Comment."))
+                              detail: String(localized: "Hold code and choose Comment"))
                         .accessibilityElement(children: .combine)
                 } else {
                     if state.hasDraft {
@@ -383,14 +358,18 @@ struct ProjectSection: View {
         count == 1 ? String(localized: "1 comment") : String(localized: "\(count) comments")
     }
 
+    /// One line, as a project's in the list: the title, then the detail, smaller.
     private func reviewRow(title: String, systemImage: String, detail: String) -> some View {
         Label {
-            VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
                 Text(title)
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
                 Text(detail)
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         } icon: {
             Image(systemName: systemImage)
@@ -437,7 +416,6 @@ struct ProjectSection: View {
                 hasLoadedFilter = true
             }
             state = .loaded(project, tree)
-            await refreshStorage()
         } catch {
             if case .loaded = state, refresh { return }  // keep the list; the pull just ends
             isSignedIn = await GitHubAuth.shared.isSignedIn
@@ -552,20 +530,6 @@ struct ProjectSection: View {
             errorTitle = String(localized: "Couldn’t Clone")
             cloneError = error
         }
-    }
-
-    /// The space the project takes on this device, for its row.
-    /// The clone or the files downloaded one by one, and the saved symbol index.
-    private func refreshStorage() async {
-        let projectID = projectID
-        let record = await CloneStore.shared.record(forProject: projectID)
-        var bytes = await Task.detached(priority: .utility) {
-            (record.map { CloneIndex.shared.bytes(of: $0) } ?? 0) + ProjectSymbolIndex.savedBytes(projectID: projectID)
-        }.value
-        if record == nil, case .loaded(let project, _) = state, let prefix = project.rawURL(for: "")?.absoluteString {
-            bytes += await DocumentStore.shared.downloadedBytes(under: prefix)
-        }
-        storedBytes = bytes
     }
 
     /// Clone, asking first on a mobile network when it's big.
