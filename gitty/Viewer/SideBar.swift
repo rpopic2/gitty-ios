@@ -461,10 +461,11 @@ struct SideBarView: View {
     let onSettings: @MainActor () -> Void
 
     @State private var projects: [ProjectInfo] = []
-    /// The projects' sheet (the title at the top of the sidebar).
+    /// The projects' sheet (the project's row at the top of the sidebar).
     @State private var isChoosingProject = false
     /// Whether it shows: it's built ahead of time, and loads the projects each time it opens.
     @Environment(SideBarState.self) private var state: SideBarState?
+
     // An explicit init (not the memberwise one) so passing in an existing `@MainActor` closure
     // doesn't warn about converting it to `@Sendable`.
     init(selectedID: String, onSelect: @escaping @MainActor (String) -> Void,
