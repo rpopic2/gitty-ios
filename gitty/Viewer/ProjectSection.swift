@@ -75,8 +75,6 @@ struct ProjectSection: View {
     var body: some View {
         Section {
             ProjectHeaderRow(project: loadedProject ?? project, action: onChooseProject)
-        }
-        Section {
             presentations(on: firstRow)
             if case .loaded(let project, _) = state {
                 rows(project: project)

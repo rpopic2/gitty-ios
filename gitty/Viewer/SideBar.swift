@@ -601,15 +601,15 @@ struct ProjectHeaderRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Image(systemName: project?.symbolImage ?? "folder")
-                    .font(.title2)
+                    .font(.title3)
                     .foregroundStyle(.tint)
-                    .frame(width: 32)
+                    .frame(width: 28)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: project?.title ?? String(localized: "Choose Project"))
-                        .font(.headline)
+                        .font(.body.weight(.semibold))
                         .lineLimit(1)
                     if let subtitle = project?.subtitle, !subtitle.isEmpty {
                         Text(verbatim: subtitle)
@@ -633,7 +633,7 @@ struct ProjectHeaderRow: View {
                     .accessibilityHidden(true)
             }
             .foregroundStyle(.primary)
-            .padding(.vertical, 6)
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .accessibilityHint("Chooses another project")
