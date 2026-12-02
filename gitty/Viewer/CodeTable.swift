@@ -47,9 +47,9 @@ struct CodeTableScroll {
 
 /// The Code level's list in UIKit: a table whose section headers stick to the top, each title
 /// and row still a SwiftUI view (`UIHostingConfiguration`). Only the rows on screen are ever
-/// made, and a cell scrolled off is used again for the next one, so a new list (another album,
-/// the project after an album) is quick to show: SwiftUI's lazy stack set up and measured every
-/// row on screen at once, half a second for a new album. Everything around the list (the peek
+/// made, and a cell scrolled off is used again for the next one, so a new list is quick to show:
+/// SwiftUI's lazy stack set up and measured every row on screen at once, half a second for a
+/// new list. Everything around the list (the peek
 /// and the bar) stays SwiftUI.
 struct CodeTable: UIViewRepresentable {
     let sections: [CodeTableSection]

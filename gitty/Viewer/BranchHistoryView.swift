@@ -8,7 +8,7 @@ struct BranchHistoryView: View {
     @State private var downloads = DownloadGuard()
     @Environment(\.dismiss) private var dismiss
     /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
-    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     init(projectID: String) {
         _model = State(initialValue: BranchHistoryModel(projectID: projectID))
@@ -48,14 +48,14 @@ struct BranchHistoryView: View {
                 }
             }
             ForEach(model.commits) { commit in
-                Button { albumNaming?.showCommit(commit) } label: {
+                Button { diffRequests?.showCommit(commit) } label: {
                     CommitRow(commit: commit)
                 }
                 .foregroundStyle(.primary)
                 // Touch and hold: what's changed since this commit (change either side there).
                 .contextMenu {
                     Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
-                        albumNaming?.showComparison(GitComparison(base: .commit(commit.id), head: .checkedOut))
+                        diffRequests?.showComparison(GitComparison(base: .commit(commit.id), head: .checkedOut))
                     }
                 }
             }

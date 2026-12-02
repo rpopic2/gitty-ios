@@ -14,7 +14,7 @@ struct ProjectSection: View {
     /// space taken again (files may have downloaded meanwhile).
     @Environment(SideBarState.self) private var sideBar: SideBarState?
     /// Show Diff in History or Compare: the diff's page shows, so these close.
-    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     /// The project's review, in progress and last shared.
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
     @State private var shownSharedReview: SharedReview?
@@ -53,17 +53,6 @@ struct ProjectSection: View {
     }
     /// A branch or tag chosen that the clone hasn't downloaded: asks to pull it.
     @State private var refToPull: GitRef?
-    /// Just switched: diff albums comparing with the checkout whose split isn't downloaded. Asks
-    /// to load the history back to it.
-    @State private var historyNeeded: HistoryNeeded?
-
-    private struct HistoryNeeded: Identifiable {
-        /// What they compare the checkout with ("main"), for the question.
-        let others: [String]
-        /// The comparisons, to tell when the split is in.
-        let comparisons: [GitComparison]
-        var id: String { others.joined(separator: ",") }
-    }
 
     @State private var isSignedIn = false
     @State private var isSigningIn = false
@@ -117,7 +106,7 @@ struct ProjectSection: View {
             }
             // Show Diff in History or Compare: its page shows on the Code level, so these close,
             // and the sidebar too.
-            .onChange(of: albumNaming?.madeDiffAlbumCount) {
+            .onChange(of: diffRequests?.requestCount) {
                 isShowingHistory = false
                 sideBar?.close()
             }
@@ -150,17 +139,6 @@ struct ProjectSection: View {
                 Button("Pull \(ref.name)") { pullRef(ref) }
             } message: { ref in
                 Text("Pull downloads its latest commit into the clone and shows its files. Until then the project stays on \(clone?.ref.name ?? "its branch").")
-            }
-            // Just switched: an album comparing with the checkout needs older history.
-            .confirmationDialog(
-                historyNeeded.map { String(localized: "Comparing with \($0.others.joined(separator: ", ")) needs older history") } ?? "",
-                isPresented: Binding(get: { historyNeeded != nil }, set: { if !$0 { historyNeeded = nil } }),
-                titleVisibility: .visible, presenting: historyNeeded
-            ) { needed in
-                Button("Load History") { loadHistory(to: needed) }
-                Button("Not Now", role: .cancel) {}
-            } message: { _ in
-                Text("Where they split isn’t downloaded yet, so its album can’t show the changes. Loading fetches older commits until it’s found.")
             }
             .downloadConfirmation(downloads)
             // A download ended, perhaps started by this project's view before it was left: show
@@ -564,7 +542,7 @@ struct ProjectSection: View {
                     await loadRefs()
                     throw error
                 }
-                CloneChanges.shared.didFetch(projectID)  // a comparison's album follows its branches
+                CloneChanges.shared.didFetch(projectID)  // a comparison's diff follows its branches
                 clone = await CloneStore.shared.record(forProject: projectID)
                 await loadRefs()
             }
@@ -672,7 +650,7 @@ struct ProjectSection: View {
     private func showPendingComparison() {
         guard let pending = pendingComparison else { return }
         pendingComparison = nil
-        albumNaming?.showComparison(GitComparison(base: .checkedOut, head: pending.head))
+        diffRequests?.showComparison(GitComparison(base: .checkedOut, head: pending.head))
     }
 
     /// Compare Against…: the same picker, but what's chosen is compared with the checkout (a
@@ -794,42 +772,6 @@ struct ProjectSection: View {
         let (shown, shownTree) = try await ProjectStore.shared.setRef(shownName, for: projectID, tree: tree)
         show(shown, shownTree)
         announceSwitch(from: project, to: shown)
-        Task { await checkComparisons() }
-    }
-
-    /// The diff albums that compare with the checkout (since they split): those whose split
-    /// isn't in the clone now ask to load it.
-    private func checkComparisons() async {
-        var others: [String] = [], comparisons: [GitComparison] = []
-        for album in AlbumStore.shared.albums(inProject: projectID) {
-            guard case .comparison(let base, let head, let mode) = album.diff?.source, mode == .sinceSplit,
-                  base == .checkedOut || head == .checkedOut
-            else { continue }
-            let comparison = GitComparison(base: base, head: head, mode: mode)
-            do {
-                _ = try await CloneStore.shared.compare(comparison, projectID: projectID)
-            } catch CloneError.historyTooShort {
-                for side in [base, head] where side != .checkedOut && !others.contains(side.label) {
-                    others.append(side.label)
-                }
-                comparisons.append(comparison)
-            } catch {
-                continue  // a side not downloaded: its album offers to pull it
-            }
-        }
-        guard !comparisons.isEmpty else { return }
-        historyNeeded = HistoryNeeded(others: others, comparisons: comparisons)
-    }
-
-    /// Fetches older commits, a step at a time, until every comparison's split is in (or the
-    /// whole history is). Shown in the Pull row, with Cancel.
-    private func loadHistory(to needed: HistoryNeeded) {
-        startDownload(String(localized: "Loading history…")) { _ in
-            for comparison in needed.comparisons {
-                try await CloneStore.shared.download(for: comparison, projectID: projectID)
-            }
-            CloneChanges.shared.didFetch(projectID)  // the albums show their changes
-        }
     }
 
     /// The open file follows the project to its new branch or tag (`BrowserView`).

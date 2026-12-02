@@ -8,7 +8,7 @@ struct FileInfoView: View {
     @State private var model: FileInfoModel
     @Environment(\.dismiss) private var dismiss
     /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
-    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     @Environment(\.openURL) private var openURL
 
     /// Open, in place of Done: from the Project tab, where a tap on a file shows this first.
@@ -161,7 +161,7 @@ struct FileInfoView: View {
     private func commitLink(_ commit: GitCommit, location: ProjectFileLocation) -> some View {
         Button {
             dismiss()
-            albumNaming?.showCommit(commit, path: location.path)
+            diffRequests?.showCommit(commit, path: location.path)
         } label: {
             HStack {
                 CommitRow(commit: commit)

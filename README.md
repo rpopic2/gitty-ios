@@ -7,8 +7,8 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 - **Projects** from a GitHub or Codeberg link, or a **local folder** (Files, or Finder on a Mac), read where it is, uncommitted edits included.
 - **Code level:** every symbol of the project under its folders and files, with its code. Tap a title to fold it (hold it for Collapse All or Expand All), tap the code for its full-screen card.
 - **Cards:** swipe between symbols, search, find occurrences, and double tap a selection to grow it by syntax. Set a stack of cards aside and come back to it from the chip over the bar.
-- **Albums:** the symbols, files and lines you want together. Swipe the bar to switch between them, or swipe it up for all of them.
-- **Git** (libgit2): clone, branches, history, blame, and diffs between branches as albums. A Web project (GitHub's, not cloned) reads its history, commits and comparisons from GitHub's API; a cloned one only from its clone. Codeberg projects are read only from a clone (Clone in the Project tab); `Forge` is where another forge's addresses go.
+- **Stacks:** cards and search results stack over the Code level; set a stack aside and bring it back from the capsule's hold fan.
+- **Git** (libgit2): clone, branches, history, blame, and diffs of commits and between branches, as pages of the stack. A Web project (GitHub's, not cloned) reads its history, commits and comparisons from GitHub's API; a cloned one only from its clone. Codeberg projects are read only from a clone (Clone in the project's section of the sidebar); `Forge` is where another forge's addresses go.
 - **Review:** select code and choose Comment. Comments name the file, lines and commit, in compact or Markdown form, then Share.
 - **Syntax** for C, C#, Swift, Rust, Python, Zig, JavaScript, TypeScript, HTML, CSS and Protocol Buffers (tree-sitter), with GitHub, Xcode, Subtle or Solarized colors.
 
@@ -32,8 +32,8 @@ When two patterns of a symbols query capture the same node, the later one gives 
 | Folder | What's in it |
 |---|---|
 | `gitty/App` | The app, and the root view |
-| `gitty/Core` | Projects, local folders, Git (`Git.swift`, `CloneStore.swift`), documents, symbols, albums, reviews |
-| `gitty/Viewer` | The screens: Code level (`SymbolsView`, `CodeTable`), cards (`SymbolPager`), bar, sidebar, albums |
+| `gitty/Core` | Projects, local folders, Git (`Git.swift`, `CloneStore.swift`), documents, symbols, diffs, reviews |
+| `gitty/Viewer` | The screens: Code level (`SymbolsView`, `CodeTable`), cards (`SymbolPager`), bar, sidebar, diffs |
 | `gitty/Languages` | Tree-sitter queries for symbols and highlighting |
 | `gittyShare` | Share extension: opens a link shared from Safari in gitty |
 | `Packages` | Grammars vendored as local Swift packages (Zig) |

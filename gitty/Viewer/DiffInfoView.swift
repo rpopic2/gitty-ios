@@ -26,14 +26,14 @@ struct DiffInfoView: View {
     @State private var downloadError: String?
     @Environment(\.dismiss) private var dismiss
     /// A commit in between, or Compare with Checked Out: its diff, on top (this closes).
-    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     private enum Which: String, Identifiable {
         case base, head
         var id: String { rawValue }
     }
 
-    private var source: AlbumDiff.Source? { search.diff?.source }
+    private var source: DiffSpec.Source? { search.diff?.source }
 
     private var comparison: GitComparison? {
         guard case .comparison(let base, let head, let mode)? = source else { return nil }
@@ -119,7 +119,7 @@ struct DiffInfoView: View {
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
             Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
-                albumNaming?.showComparison(GitComparison(base: .commit(id), head: .checkedOut))
+                diffRequests?.showComparison(GitComparison(base: .commit(id), head: .checkedOut))
             }
         }
     }
@@ -203,7 +203,7 @@ struct DiffInfoView: View {
             Section {
                 DisclosureGroup {
                     ForEach(resolved.commits) { commit in
-                        Button { albumNaming?.showCommit(commit) } label: {
+                        Button { diffRequests?.showCommit(commit) } label: {
                             CommitRow(commit: commit)
                         }
                         .foregroundStyle(.primary)

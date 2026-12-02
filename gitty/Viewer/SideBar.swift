@@ -728,13 +728,12 @@ struct SideBarView: View {
         }
     }
 
-    /// Removes the project from the list, with its clone and albums. Files downloaded one by
+    /// Removes the project from the list, with its clone. Files downloaded one by
     /// one stay on the device.
     private func delete(_ project: ProjectInfo) {
         projects.removeAll { $0.id == project.id }
         GitDownloads.shared.cancel(projectID: project.id)  // a clone going on
         ProjectFilterStore.standard.remove(for: project.id)
-        AlbumStore.shared.deleteAlbums(inProject: project.id)
         ProjectSizes.shared.forget(project.id)
         onDelete(project.id)
         Task {

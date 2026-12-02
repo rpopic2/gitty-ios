@@ -57,7 +57,7 @@ extension ResultsPageSearch {
 }
 
 /// A search, for a results page: the files whose name contains it (each with all its symbols),
-/// then the symbols it matches (in the album, if one is shown). The Code list itself is never
+/// then the symbols it matches. The Code list itself is never
 /// filtered. Or a diff (`diff`): its changed files and their hunks, named by `query`.
 @MainActor @Observable
 final class StackSearch: ResultsPageSearch {
@@ -83,7 +83,7 @@ final class StackSearch: ResultsPageSearch {
     @ObservationIgnored let startsEditing: Bool
     /// A diff's page: its changes are the results (`query` is its name). A comparison's changes
     /// in place (`compare`), from its info.
-    private(set) var diff: AlbumDiff?
+    private(set) var diff: DiffSpec?
     /// Why the diff couldn't be shown (a side not downloaded, say).
     private(set) var diffError: String?
     /// The same, as it was thrown (its info offers Download for what's missing).
@@ -102,7 +102,7 @@ final class StackSearch: ResultsPageSearch {
     @ObservationIgnored private var task: Task<Void, Never>?
 
     init(id: UUID = UUID(), query: String, source: AnyHashable, startsEditing: Bool = false,
-         diff: AlbumDiff? = nil, model: CodeDocumentModel) {
+         diff: DiffSpec? = nil, model: CodeDocumentModel) {
         self.id = id
         self.startsEditing = startsEditing
         self.diff = diff
@@ -145,12 +145,12 @@ final class StackSearch: ResultsPageSearch {
               let path = diffCards[index].diff?.path, let change = source.changes[path]
         else { return }
         hunkLoads[file] = Task { [weak self] in
-            let patch = try? await DiffAlbumContents.patch(of: path, sides: source.sides, projectID: source.project.id)
+            let patch = try? await DiffContents.patch(of: path, sides: source.sides, projectID: source.project.id)
             guard let self else { return }
             hunkLoads[file] = nil
             guard let index = diffCards.firstIndex(where: { $0.kind == .file && $0.fileURL == file }) else { return }
             diffCards.replaceSubrange(index...index,
-                                      with: DiffAlbumContents.cards(for: change, patch: patch ?? "",
+                                      with: DiffContents.cards(for: change, patch: patch ?? "",
                                                                     project: source.project, sides: source.sides))
             results = model.filtered(diffCards: diffCards)
             version += 1
@@ -197,9 +197,9 @@ final class StackSearch: ResultsPageSearch {
     /// Another comparison on the same page (a side changed in its info, swapped, or the other
     /// way of comparing): its files follow, and its name.
     func compare(_ comparison: GitComparison) {
-        let source = AlbumDiff.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
-        diff = AlbumDiff(source: source)
-        let name = AlbumDiff.name(for: source)
+        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
+        diff = DiffSpec(source: source)
+        let name = DiffSpec.name(for: source)
         if name == query { start() } else { query = name }  // a new name starts it itself
     }
 
@@ -215,7 +215,7 @@ final class StackSearch: ResultsPageSearch {
         var added = 0, removed = 0
         for path in diffFiles.compactMap(\.diff?.path) {
             guard !Task.isCancelled else { return nil }
-            guard let patch = try? await DiffAlbumContents.patch(of: path, sides: source.sides,
+            guard let patch = try? await DiffContents.patch(of: path, sides: source.sides,
                                                                  projectID: source.project.id) else { continue }
             for line in UnifiedDiff(patch).lines {
                 if line.kind == .added { added += 1 } else if line.kind == .removed { removed += 1 }
@@ -280,8 +280,8 @@ final class StackSearch: ResultsPageSearch {
                 var source: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
                 if let projectID = model.symbolsProjectID, let project = await ProjectStore.shared.project(id: projectID) {
                     do {
-                        let (sides, changes) = try await DiffAlbumContents.changes(diff, project: project)
-                        cards = changes.map { DiffAlbumContents.entry(for: $0, project: project, sides: sides) }
+                        let (sides, changes) = try await DiffContents.changes(diff, project: project)
+                        cards = changes.map { DiffContents.entry(for: $0, project: project, sides: sides) }
                         source = (project, sides, Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
                     } catch {
                         failure = error
@@ -326,7 +326,6 @@ final class StackSearch: ResultsPageSearch {
                 return
             }
             let all = model.listSymbols
-            let album: Set<Int>? = model.activeAlbum == nil ? nil : Set(model.albumSymbols.map(\.id))
             let files = await Task.detached(priority: .userInitiated) {
                 FileNameSearch.symbols(inFilesNamed: query, in: all, maxRank: 5)
             }.value
@@ -334,10 +333,9 @@ final class StackSearch: ResultsPageSearch {
             var listedIDs: Set<Int> = []
             for await matches in stream {
                 guard !Task.isCancelled, let self else { return }
-                let shown = album.map { ids in matches.filter { ids.contains($0.id) } } ?? matches
                 // Rows already showing keep their places; matches found since go after them, best
                 // first (each batch is ranked again, so a better one would push the others down).
-                for symbol in files + shown where listedIDs.insert(symbol.id).inserted {
+                for symbol in files + matches where listedIDs.insert(symbol.id).inserted {
                     listed.append(symbol)
                 }
                 self.results = listed
@@ -704,8 +702,7 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
     }
 }
 
-/// The symbol on screen in each card of the stack (paging changes it), for the stack's list and
-/// its album. Only the stack icons read it, so a page turn redraws just them.
+/// The symbol on screen in each card of the stack (paging changes it), for the stack's list. Only the stack icons read it, so a page turn redraws just them.
 @MainActor @Observable
 final class CardPlaces {
     var current: [UUID: Int] = [:]
@@ -715,13 +712,8 @@ final class CardPlaces {
 
 /// What a stack page's capsule offers (`StackCaption`), and its stack's sheet.
 struct StackActions {
-    /// Show Stack: the stack's symbols, in a sheet (where they can go into an album).
+    /// Show Stack: the stack's symbols, in a sheet.
     let show: @MainActor () -> Void
-    /// The stack's symbols, as album items (read when the menu shows).
-    let albumItems: @MainActor () -> [AlbumItem]
-    let albumContext: AlbumMenuContext?
-    /// The stack went into an album (added, or a new one): it becomes that album.
-    var onAddedToAlbum: (@MainActor (UUID) -> Void)? = nil
     /// Sets the stack aside (the chip over the bar brings it back): Set Aside in the caption's
     /// menu.
     var setAside: (@MainActor () -> Void)? = nil
@@ -737,7 +729,7 @@ struct StackActions {
 /// A stack page's capsule at the bottom, a card's or a results page's: "▣ 3 | icon title detail".
 /// Tap or hold it for its actions, fanned out as the set-aside stacks' chip does (`HoldFan`), from
 /// the capsule up: Close Stack, the page's own (a card's Show Info, a results page's Edit
-/// Search…), Show Stack (the stack's symbols, where they can go into an album), Set Aside.
+/// Search…), Show Stack (the stack's symbols), Set Aside.
 struct StackCaption<Detail: View>: View {
     /// The page's place in the stack (0: none, the icon alone).
     let depth: Int
@@ -834,13 +826,11 @@ struct StackCaption<Detail: View>: View {
 }
 
 /// The stack's symbols (each card's, as it is now, the bottom card's first), in a sheet: the
-/// same code blocks as the Code level. Tap one to go back to its card. The button at the top
-/// adds them all to an album.
+/// same code blocks as the Code level. Tap one to go back to its card.
 struct StackSheet<List: View>: View {
     let actions: StackActions
     @ViewBuilder let list: () -> List
     @Environment(\.dismiss) private var dismiss
-    @Environment(AlbumNaming.self) private var naming: AlbumNaming?
 
     var body: some View {
         NavigationStack {
@@ -848,39 +838,10 @@ struct StackSheet<List: View>: View {
                 .navigationTitle("Stack")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    if let context = actions.albumContext {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Menu {
-                                AlbumMenuItems(items: actions.albumItems(), context: context,
-                                       onAdd: actions.onAddedToAlbum)
-                            } label: {
-                                Label("Add to Album", systemImage: "rectangle.stack.badge.plus")
-                            }
-                        }
-                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { dismiss() }
                     }
                 }
-        }
-        // Rename asks for the name over this sheet, not the app: its alert can't show while
-        // the sheet is up, and trying closed the sheet.
-        .modifier(OptionalAlbumNamingAlert(naming: naming))
-        .onAppear { naming?.host = Self.namingHost }
-        .onDisappear { if naming?.host == Self.namingHost { naming?.host = nil } }
-    }
-
-    static var namingHost: String { "stackSheet" }
-}
-
-private struct OptionalAlbumNamingAlert: ViewModifier {
-    let naming: AlbumNaming?
-
-    func body(content: Content) -> some View {
-        if let naming {
-            content.modifier(AlbumNamingAlert(naming: naming, host: "stackSheet", onCreated: { _ in }))
-        } else {
-            content
         }
     }
 }

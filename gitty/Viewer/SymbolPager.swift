@@ -43,12 +43,10 @@ struct SymbolPager: View {
     let onComment: @MainActor (CodeSymbol, NSRange) -> Void
     /// The line of its file a page's text starts at, for the line-number peek.
     let firstLine: @MainActor (CodeSymbol) -> Int
-    /// Add to Album in a page's text menu, for the selected lines (range in the symbol's text).
-    let albumMenu: (@MainActor (CodeSymbol, NSRange) -> UIMenu?)?
     /// Where this pager is in the stack (1 at the bottom, results pages counting too): the
     /// caption shows it once there's anything under this one.
     let stackDepth: Int
-    /// The stack icon's: the stack's symbols, and adding them to an album.
+    /// The stack's actions, in the caption's fan.
     let stackActions: StackActions?
 
     @State private var scrolledID: Int?
@@ -82,7 +80,6 @@ struct SymbolPager: View {
          onLeave: (@MainActor (Int, PageAnchor) -> Void)? = nil,
          onComment: @escaping @MainActor (CodeSymbol, NSRange) -> Void,
          firstLine: @escaping @MainActor (CodeSymbol) -> Int,
-         albumMenu: (@MainActor (CodeSymbol, NSRange) -> UIMenu?)? = nil,
          stackDepth: Int = 1, stackActions: StackActions? = nil) {
         self.symbols = Self.pages(of: symbols, around: initialID)
         self.initialID = initialID
@@ -101,7 +98,6 @@ struct SymbolPager: View {
         self.onLeave = onLeave
         self.onComment = onComment
         self.firstLine = firstLine
-        self.albumMenu = albumMenu
         self.stackDepth = stackDepth
         self.stackActions = stackActions
     }
@@ -111,7 +107,7 @@ struct SymbolPager: View {
     /// The pages: the symbols of the tapped symbol's file, not the whole list. Given a whole
     /// project (tens of thousands of symbols), the pager made a page for each of them, each
     /// watching the texts being loaded, and a text coming in froze the app for seconds (iOS 18).
-    /// A diff album's pages are its changed files, one each: all of them.
+    /// A diff's pages are its changed files, one each: all of them.
     private static func pages(of symbols: [CodeSymbol], around id: Int) -> [CodeSymbol] {
         guard let tapped = symbols.first(where: { $0.id == id }), tapped.diff == nil else { return symbols }
         return symbols.filter { $0.fileURL == tapped.fileURL && $0.diff == nil }
@@ -145,7 +141,7 @@ struct SymbolPager: View {
                                 // once it's there (a different id makes the view take the text).
                                 let pageText = text(symbol)
                                 let isFilePage = symbol.kind == .file
-                                // A diff album's page: its file's whole diff, numbered from it.
+                                // A diff's page: its file's whole diff, numbered from it.
                                 let isDiffPage = symbol.diff != nil
                                 let pageComment = commentAction(for: symbol)
                                 ReadOnlyTextView(
@@ -157,7 +153,6 @@ struct SymbolPager: View {
                                     onSearchSymbols: onSearchSymbols,
                                     onFindOccurrences: onFindOccurrences,
                                     onComment: pageComment,
-                                    albumMenu: pageAlbumMenu(for: symbol),
                                     fileExtension: (symbol.fileURL ?? openFile).pathExtension,
                                     growsSelectionBySyntax: !isDiffPage,
                                     highlight: highlight,
@@ -273,11 +268,6 @@ struct SymbolPager: View {
     private func commentAction(for symbol: CodeSymbol) -> (@MainActor (NSRange) -> Void)? {
         let onComment = onComment
         return { onComment(symbol, $0) }
-    }
-
-    private func pageAlbumMenu(for symbol: CodeSymbol) -> (@MainActor (NSRange) -> UIMenu?)? {
-        guard let albumMenu, symbol.diff == nil else { return nil }
-        return { albumMenu(symbol, $0) }
     }
 
     /// Pull to refresh, on a file's page only.
@@ -470,8 +460,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
     var onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)? = nil
     /// Comment in the text menu: adds a comment on the selected range to the review.
     var onComment: (@MainActor (NSRange) -> Void)? = nil
-    /// Add to Album in the text menu, for the selected lines (`nil` hides it).
-    var albumMenu: (@MainActor (NSRange) -> UIMenu?)? = nil
     /// Highlight in the text menu: the file's extension, for its tree-sitter grammar…
     var fileExtension = ""
     /// Double tapping a selection grows it by the code's syntax (not a diff's page: its text
@@ -568,7 +556,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
         coordinator.onSearchSymbols = onSearchSymbols
         coordinator.onFindOccurrences = onFindOccurrences
         coordinator.onComment = onComment
-        coordinator.albumMenu = albumMenu
         coordinator.fileExtension = fileExtension
         coordinator.growsSelectionBySyntax = growsSelectionBySyntax
         coordinator.highlight = highlight
@@ -640,7 +627,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
         var onSearchSymbols: (@MainActor (String) -> Void)?
         var onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)?
         var onComment: (@MainActor (NSRange) -> Void)?
-        var albumMenu: (@MainActor (NSRange) -> UIMenu?)?
         var fileExtension = ""
         var growsSelectionBySyntax = true
         /// The highlight wanted on this page.
@@ -663,16 +649,14 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
                       suggestedActions: [UIMenuElement]) -> UIMenu? {
-            let album: [UIMenuElement] = range.length > 0 ? (albumMenu?(range).map { [$0] } ?? []) : []
             let extra = RawTextStyle.commentItems(for: range, onComment: onComment)
                 + RawTextStyle.searchItems(for: range, in: textView,
                                            searchTerm: symbolSearchTerm,
                                            onSearch: onSearchSymbols)
                 + RawTextStyle.occurrencesItems(for: range, in: textView,
                                                 onFind: occurrencesAction(in: textView))
-            // Highlight is holding an identifier, not a menu item. Add to Album comes
-            // last, after Copy and Share: on the menu's second page.
-            return RawTextStyle.editMenu(from: suggestedActions, adding: extra, trailing: album)
+            // Highlight is holding an identifier, not a menu item.
+            return RawTextStyle.editMenu(from: suggestedActions, adding: extra)
         }
 
         // MARK: Highlight

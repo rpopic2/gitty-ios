@@ -10,8 +10,6 @@ struct BrowserView: View {
     @AppStorage("currentURL") private var currentURLString = ""
     /// The project chosen in the sidebar (its section there); "" for none yet.
     @AppStorage("openProjectID") private var openProjectID = ""
-    /// The album chosen in the sidebar, whose symbols the levels show ("" for none).
-    @AppStorage("openAlbumID") private var openAlbumIDString = ""
     /// The file just opened (from the search, the bar or a link), which starts at its own entry
     /// in the Code level. The file shown at launch comes back where it was left instead.
     @State private var openedURL: URL?
@@ -30,8 +28,8 @@ struct BrowserView: View {
     @State private var review = ReviewDraft()
     /// The identifier highlighted on pages, kept across files until it's removed.
     @State private var highlights = HighlightState()
-    /// Naming a new album, from any menu.
-    @State private var albumNaming = AlbumNaming()
+    /// Diffs asked for anywhere (History, a comparison chosen): the Code level shows them.
+    @State private var diffRequests = DiffRequests()
     /// The code font and size, chosen in the sidebar.
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
@@ -48,15 +46,9 @@ struct BrowserView: View {
         currentURLString.isEmpty ? nil : URL(string: currentURLString)
     }
 
-    /// None while albums are off (diffs are pages of the stack, and there are no tabs to leave
-    /// one by): the one shown before stays saved, unused.
-    private var openAlbumID: UUID? {
-        nil
-    }
-
     // In parts: as one chain of modifiers it was too much for the compiler to type-check.
     var body: some View {
-        albumEvents(on: screen)
+        followsSwitches(on: screen)
             .environment(\.codeTextStyle, codeTextStyle)
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
             .onOpenURL(perform: openShared)
@@ -105,10 +97,9 @@ struct BrowserView: View {
             NavigationStack(path: $cardPath) {
                 if let url = currentURL {
                     CodeScreen(url: url, projectID: openProjectID,
-                               opensAtFile: url == openedURL, albumID: openAlbumID, cardPath: $cardPath,
+                               opensAtFile: url == openedURL, cardPath: $cardPath,
                                isEditingAddress: $isEditingAddress, rejectedAddress: rejectedAddress,
-                               onOpen: open, onPasteAndGo: pasteAndGo, onOpenAlbum: { showAlbum($0) },
-                               onShowProject: showWholeProject,
+                               onOpen: open, onPasteAndGo: pasteAndGo,
                                onCloseFile: closeFile)
                         .id(url)  // a new URL gets a fresh screen and model
                 } else {
@@ -138,7 +129,7 @@ struct BrowserView: View {
             .environment(sideBar)
             .environment(review)
             .environment(highlights)
-            .environment(albumNaming)
+            .environment(diffRequests)
             .environment(\.codeTextStyle, codeTextStyle)
         } sideBar: {
             SideBarView(
@@ -154,20 +145,11 @@ struct BrowserView: View {
         .environment(sideBar)
         .environment(review)
         .environment(highlights)
-        .environment(albumNaming)
+        .environment(diffRequests)
     }
 
-    /// Albums made or deleted elsewhere: the one to show, or the open one gone.
-    private func albumEvents<Content: View>(on content: Content) -> some View {
+    private func followsSwitches<Content: View>(on content: Content) -> some View {
         content
-            .modifier(AlbumNamingAlert(naming: albumNaming, onCreated: { showAlbum($0.id) }))
-            // New Album that shows it (the albums page's +, swiping past the last album).
-            .onChange(of: albumNaming.albumToShow?.id) { _, id in
-                guard let id, let album = albumNaming.albumToShow else { return }
-                showMadeAlbum(id, album)
-            }
-            // The open album was deleted (from the Project tab, or with its project).
-            .onChange(of: AlbumStore.shared.albums) { closeOpenAlbumIfGone() }
             // The open project moved to another branch or tag: the open file too, at its address
             // there (a GitHub project's has the branch in it; a local folder's doesn't change, and
             // its Code level reads the new files itself).
@@ -184,17 +166,6 @@ struct BrowserView: View {
         let moved = change.newPrefix + currentURLString.dropFirst(change.oldPrefix.count)
         if openedURL?.absoluteString == currentURLString { openedURL = URL(string: moved) }
         currentURLString = moved  // a fresh screen, at the new branch
-    }
-
-    /// A new album: its code shows.
-    private func showMadeAlbum(_ id: UUID, _ album: Album) {
-        showAlbum(id)
-        albumNaming.didShowAlbum()
-    }
-
-    private func closeOpenAlbumIfGone() {
-        guard !openAlbumIDString.isEmpty, AlbumStore.shared.album(id: openAlbumID) == nil else { return }
-        openAlbumIDString = ""
     }
 
     private func openShared(_ link: URL) {
@@ -263,7 +234,6 @@ struct BrowserView: View {
 
     private func show(_ url: URL) {
         Task { await OpenHistory.shared.recordOpen(url) }  // for the file a project opens at
-        leaveAlbumIfOutside(url)
         openedURL = url
         currentURLString = url.absoluteString  // the same URL keeps its screen: no reload
     }
@@ -280,25 +250,11 @@ struct BrowserView: View {
     /// Makes a project the open one, at the Code level: its file it opens at (the last one
     /// opened, see `ProjectStartFile`), unless the open file is already in it.
     private func showProject(_ id: String) {
-        openAlbumIDString = ""
         showCode(of: id)
     }
 }
 
 extension BrowserView {
-    /// Shows an album: its project becomes the open one, and the Code level shows what's
-    /// in it (from one of the project's files, if the open file is in another project).
-    private func showAlbum(_ id: UUID) {
-        guard let album = AlbumStore.shared.album(id: id) else { return }
-        openAlbumIDString = id.uuidString
-        showCode(of: album.projectID)
-    }
-
-    /// The Project tab's project row: out of the album, the whole project at the Code level.
-    private func showWholeProject() {
-        showProject(openProjectID)
-    }
-
     private func showCode(of projectID: String) {
         openProjectID = projectID
         isEditingAddress = false
@@ -318,18 +274,6 @@ extension BrowserView {
                 // in the sidebar, with Clone.
                 currentURLString = ""
                 sideBar.open()
-            }
-        }
-    }
-
-    /// Opening a file of another project leaves the album.
-    private func leaveAlbumIfOutside(_ url: URL) {
-        guard let album = AlbumStore.shared.album(id: openAlbumID) else { return }
-        Task {
-            let projects = await ProjectStore.shared.projects()
-            if ProjectSymbolIndex.project(containing: url, in: projects)?.id != album.projectID,
-               openAlbumID == album.id {
-                openAlbumIDString = ""
             }
         }
     }

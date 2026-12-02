@@ -53,7 +53,7 @@ nonisolated struct CodeText: Equatable, Sendable {
     let runs: [SyntaxHighlighter.Run]
     /// Its first line, counted from the block's first (0).
     let firstLine: Int
-    /// A diff album's hunk: each line's kind (its background) and number, in order.
+    /// A diff's hunk: each line's kind (its background) and number, in order.
     var diffLines: [DiffLineMark]? = nil
 }
 

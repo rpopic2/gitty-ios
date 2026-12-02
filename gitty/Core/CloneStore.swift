@@ -806,7 +806,7 @@ actor CloneStore {
 }
 
 /// Pulls and fetches made in Project, for the Code level showing the project to follow: a pull
-/// changes the checked-out files, and a fetch moves the branches a comparison's diff album
+/// changes the checked-out files, and a fetch moves the branches a comparison's diff
 /// follows. Counted per project.
 @MainActor @Observable
 final class CloneChanges {

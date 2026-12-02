@@ -36,7 +36,7 @@ nonisolated enum Forge: String, Codable, Sendable, CaseIterable {
         URL(string: "https://\(host)/\(owner)/\(repo).git")
     }
 
-    /// A file's raw address at a ref: its address in gitty (saved files, albums, positions), and
+    /// A file's raw address at a ref: its address in gitty (saved files, positions), and
     /// for a Web project where it downloads from.
     func rawURL(owner: String, repo: String, ref: String, path: String) -> URL? {
         var components = URLComponents()

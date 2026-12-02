@@ -10,16 +10,16 @@ nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
 
     var kind: Kind
     /// A card's: the symbol it was on.
-    var item: AlbumItem?
+    var item: CodeItem?
     /// A search's or Occurrences' text (a diff's name).
     var query: String?
     /// A diff's page: what it compares.
-    var diff: AlbumDiff? = nil
+    var diff: DiffSpec? = nil
     /// A card's: where its page was left.
     var anchor: PageAnchor? = nil
 }
 
-/// A card stack set aside (swiped up from a card's caption, or left for another album), to come
+/// A card stack set aside (swiped up from a card's caption), to come
 /// back to from the chip over the bar.
 nonisolated struct SetAsideStack: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
@@ -31,7 +31,7 @@ nonisolated struct SetAsideStack: Codable, Identifiable, Hashable, Sendable {
     var cardCount: Int
 }
 
-/// The stacks set aside, for each place (an album, or a project as a whole), oldest first, kept
+/// The stacks set aside, for each place (a project), oldest first, kept
 /// on this device.
 @MainActor @Observable
 final class SetAsideStore {
