@@ -15,6 +15,8 @@ struct FileInfoView: View {
     private let onOpen: (@MainActor () -> Void)?
     /// Open Whole File: the file's card, stacked, at the symbol this was opened from.
     private let onOpenWholeFile: (@MainActor () -> Void)?
+    /// Show in Code Level: the page's symbol, at the Code level.
+    private let onShowInCodeLevel: (@MainActor () -> Void)?
     /// A diff's file: what happened to it (the diff itself has its own info, on its page).
     private let diff: DiffPart?
 
@@ -22,13 +24,16 @@ struct FileInfoView: View {
     ///   - knownSize: its size from the project's file list, for a file that isn't downloaded.
     ///   - onOpen: shows an Open button that opens the file's code.
     ///   - onOpenWholeFile: shows Open Whole File (from a symbol: its file, stacked).
+    ///   - onShowInCodeLevel: shows Show in Code Level (a card's symbol, where it is there).
     ///   - diff: a diff's file (its card): what happened to it, first.
     init(url: URL, knownSize: Int? = nil, diff: DiffPart? = nil,
-         onOpen: (@MainActor () -> Void)? = nil, onOpenWholeFile: (@MainActor () -> Void)? = nil) {
+         onOpen: (@MainActor () -> Void)? = nil, onOpenWholeFile: (@MainActor () -> Void)? = nil,
+         onShowInCodeLevel: (@MainActor () -> Void)? = nil) {
         _model = State(initialValue: FileInfoModel(url: url, knownSize: knownSize))
         self.diff = diff
         self.onOpen = onOpen
         self.onOpenWholeFile = onOpenWholeFile
+        self.onShowInCodeLevel = onShowInCodeLevel
     }
 
     var body: some View {
@@ -105,6 +110,14 @@ struct FileInfoView: View {
                     onOpenWholeFile()
                 } label: {
                     Label("Open Whole File", systemImage: "doc.text")
+                }
+            }
+            if let onShowInCodeLevel {
+                Button {
+                    dismiss()
+                    onShowInCodeLevel()
+                } label: {
+                    Label("Show in Code Level", systemImage: "list.bullet.indent")
                 }
             }
             // Not for a diff's file: the link is to the file on its branch, not to this change.

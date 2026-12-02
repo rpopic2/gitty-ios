@@ -28,8 +28,8 @@ struct HoldFan<Base: View>: View {
     /// Nearest the capsule first.
     let items: [FanItem]
     @Binding var isOpen: Bool
-    /// A tap on the capsule (`nil`: the chips come out).
-    var onTap: (@MainActor () -> Void)? = nil
+    /// A tap on the capsule, where it landed on screen (`nil`: the chips come out).
+    var onTap: (@MainActor (CGPoint) -> Void)? = nil
     @ViewBuilder let base: () -> Base
 
     @State private var highlighted: String?
@@ -179,7 +179,7 @@ struct HoldFan<Base: View>: View {
                 } else if ended.wasOpen || !baseFrame.insetBy(dx: -8, dy: -8).contains(value.location) {
                     isOpen = false  // let go off them, or a tap on the capsule while they're out
                 } else if isTap {
-                    if let onTap { onTap() } else { isOpen = true }
+                    if let onTap { onTap(value.location) } else { isOpen = true }
                 }
                 // Otherwise, let go back on the capsule after bringing them out: they stay out.
             }

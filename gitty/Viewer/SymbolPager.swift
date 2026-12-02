@@ -223,9 +223,11 @@ struct SymbolPager: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $infoFile) { file in
-            FileInfoView(url: file.url, diff: file.diff, onOpenWholeFile: file.symbol.flatMap { symbol in
-                onOpenWholeFile.map { open in { open(symbol) } }
-            })
+            FileInfoView(url: file.url, diff: file.diff,
+                         onOpenWholeFile: file.symbol.flatMap { symbol in
+                             onOpenWholeFile.map { open in { open(symbol) } }
+                         },
+                         onShowInCodeLevel: stackActions?.showInCodeLevel.map { show in { show(file.page) } })
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -245,7 +247,7 @@ struct SymbolPager: View {
         let url = symbol.fileURL ?? openFile
         let from = symbol.kind == .file ? nil : symbol
         let diff = symbol.diff
-        return { infoFile = InfoFile(url: url, symbol: from, diff: diff) }
+        return { infoFile = InfoFile(url: url, page: symbol, symbol: from, diff: diff) }
     }
 
     /// A diff's file among the diff's changed files ("3 of 7"); `nil` for anything else.
@@ -347,6 +349,8 @@ final class PageTextView: UIView {
 /// A file whose info panel is open.
 private struct InfoFile: Identifiable {
     let url: URL
+    /// The page's symbol (Show in Code Level).
+    let page: CodeSymbol
     /// The symbol it was opened from (`nil`: a file's own page), for Open Whole File.
     let symbol: CodeSymbol?
     /// A diff's file: its change, and the commits it's between.
@@ -377,8 +381,8 @@ private struct WillDisappearObserver: UIViewControllerRepresentable {
 }
 
 /// "name · file" in a small capsule at the bottom, in place of the bar and selector
-/// (`StackCaption`): tap or hold it for Show Info (the file's info and history), Show in Code
-/// Level and the stack's actions.
+/// (`StackCaption`): hold it for Show Info (the file's info and history, Show in Code Level)
+/// and the stack's actions.
 private struct SymbolCaption: View {
     let symbol: CodeSymbol
     /// The symbol's file's name, after its name.
@@ -395,16 +399,9 @@ private struct SymbolCaption: View {
     /// Space kept free under the text so its end isn't hidden behind the caption.
     static var reservedHeight: CGFloat { height + 16 }
 
-    /// Show Info (the file's info and history), and Show in Code Level.
+    /// Show Info (the file's info and history; Show in Code Level is there).
     private var ownItems: [FanItem] {
-        var items = [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle",
-                             action: onInfo)]
-        if let show = stackActions?.showInCodeLevel {
-            let symbol = symbol
-            items.append(FanItem(id: "show", title: String(localized: "Show in Code Level"),
-                                 symbolImage: "list.bullet.indent", action: { show(symbol) }))
-        }
-        return items
+        [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle", action: onInfo)]
     }
 
     init(symbol: CodeSymbol, fileName: String, diffPlace: String?, stackDepth: Int, stackActions: StackActions?,

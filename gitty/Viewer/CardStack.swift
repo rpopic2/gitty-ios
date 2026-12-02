@@ -769,9 +769,9 @@ struct StackActions {
 }
 
 /// A stack page's capsule at the bottom, a card's or a results page's: "▣ 3 | icon title detail".
-/// Tap or hold it for its actions, fanned out as the set-aside stacks' chip does (`HoldFan`), from
-/// the capsule up: Close Stack, the page's own (a card's Show Info, a results page's Edit
-/// Search…), Show Stack (the stack's symbols), Set Aside.
+/// Hold it for its actions, fanned out as the set-aside stacks' chip does (`HoldFan`), from the
+/// capsule up: Set Aside, the page's own (Show Info), Review (a review in progress), Close Stack.
+/// Tap its stack count for the stack's symbols (Show Stack), anywhere else to search.
 struct StackCaption<Detail: View>: View {
     /// The page's place in the stack (0: none, the icon alone).
     let depth: Int
@@ -784,6 +784,8 @@ struct StackCaption<Detail: View>: View {
     var ownItems: [FanItem] = []
     /// Its actions are fanned out (the page blurs behind them).
     @Binding var isMenuOpen: Bool
+    /// The stack count on screen: a tap there shows the stack.
+    @State private var depthFrame: CGRect = .zero
     /// A tap (`nil`: the stack's search, `StackActions.search`).
     var onTap: (@MainActor () -> Void)? = nil
     /// After the title (a card's file, a results page's count).
@@ -809,10 +811,6 @@ struct StackCaption<Detail: View>: View {
                                  action: { review.open(projectID: review.projectID) },
                                  onClose: { review.putAway() }))
         }
-        if let actions {
-            items.append(FanItem(id: "stack", title: String(localized: "Show Stack"), symbolImage: "square.stack",
-                                 action: actions.show))
-        }
         if let close = actions?.close {
             items.append(FanItem(id: "close", title: String(localized: "Close Stack"), symbolImage: "xmark",
                                  isDestructive: true, action: close))
@@ -822,11 +820,27 @@ struct StackCaption<Detail: View>: View {
 
     var body: some View {
         // Tap: search. Hold: its actions.
-        HoldFan(items: items, isOpen: $isMenuOpen, onTap: onTap ?? actions?.search) {
+        HoldFan(items: items, isOpen: $isMenuOpen, onTap: { point in tap(at: point) }) {
             capsule
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(Text("Searches. Touch and hold for its actions."))
+                .accessibilityActions {
+                    if let actions, showsDepth, depth > 0 {
+                        Button("Show Stack", action: actions.show)
+                    }
+                }
+        }
+    }
+
+    /// On the stack count: the stack's symbols. Elsewhere: the capsule's own tap (search).
+    private func tap(at point: CGPoint) {
+        if let actions, showsDepth, depth > 0, depthFrame.insetBy(dx: -8, dy: -12).contains(point) {
+            actions.show()
+        } else if let action = onTap ?? actions?.search {
+            action()
+        } else {
+            isMenuOpen = true
         }
     }
 
@@ -843,6 +857,7 @@ struct StackCaption<Detail: View>: View {
                     }
                 }
                 .foregroundStyle(.secondary)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { depthFrame = $0 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
                 Divider().frame(height: 14)
