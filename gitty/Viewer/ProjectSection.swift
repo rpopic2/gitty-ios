@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The open project, at the top of the sidebar (the space it takes is on its row in the list):
-/// the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
+/// The open project, at the top of the sidebar under its name (tap it for the projects' sheet,
+/// where the space each takes shows): the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
 /// at the Code level, Git (the branch or tag, Clone, Pull, Fetch, History) and its review. Pull
 /// the sidebar down, or tap Fetch, for the project's latest (a clone fetches).
 ///
@@ -10,6 +10,9 @@ import UIKit
 /// there), not on the section: modifiers on a section can go to each of its rows.
 struct ProjectSection: View {
     let projectID: String
+    /// Its name, in large type on top: tap it for the projects' sheet (`onChooseProject`).
+    let title: String
+    let onChooseProject: @MainActor () -> Void
     /// Whether the sidebar shows: closing it ends editing the filter, opening it measures the
     /// space taken again (files may have downloaded meanwhile).
     @Environment(SideBarState.self) private var sideBar: SideBarState?
@@ -76,8 +79,9 @@ struct ProjectSection: View {
                 rows(project: project)
             }
         } header: {
-            Text(verbatim: loadedProject?.title ?? "")
+            ProjectTitleButton(title: loadedProject?.title ?? title, action: onChooseProject)
         }
+        .environment(\.defaultMinListRowHeight, 53)  // a fifth taller than a list's usual rows
         if case .loaded(let project, _) = state {
             Section("Review") {
                 reviewRows(project: project)
@@ -298,9 +302,7 @@ struct ProjectSection: View {
             let state = review.review(for: project.id)
             Group {
                 if !state.hasDraft, state.shared == nil {
-                    reviewRow(title: String(localized: "No Review Yet"), systemImage: "text.bubble",
-                              detail: String(localized: "Hold code and choose Comment"))
-                        .accessibilityElement(children: .combine)
+                    reviewRow(title: String(localized: "No Review Yet"), systemImage: "text.bubble", detail: nil)
                 } else {
                     if state.hasDraft {
                         Button { review.open(projectID: project.id) } label: {
@@ -335,17 +337,19 @@ struct ProjectSection: View {
     }
 
     /// One line, as a project's in the list: the title, then the detail, smaller.
-    private func reviewRow(title: String, systemImage: String, detail: String) -> some View {
+    private func reviewRow(title: String, systemImage: String, detail: String?) -> some View {
         Label {
             HStack(spacing: 6) {
                 Text(title)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .layoutPriority(1)
-                Text(detail)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if let detail {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         } icon: {
             Image(systemName: systemImage)

@@ -451,8 +451,8 @@ private struct ScreenEdgePan: UIViewRepresentable {
     }
 }
 
-/// The sidebar: your projects, the code font, the review's format, and Settings at the bottom.
-/// Choosing a project opens it, with its section (filter, Git, review) on top.
+/// The sidebar: the open project (filter, Git, review) under its name, which opens your projects'
+/// sheet; the code font, the review's format, and Settings at the bottom.
 struct SideBarView: View {
     /// The open project's id, or "" for none.
     let selectedID: String
@@ -461,14 +461,8 @@ struct SideBarView: View {
     let onSettings: @MainActor () -> Void
 
     @State private var projects: [ProjectInfo] = []
-    /// Add Project's alert, and what's typed in it.
-    @State private var isAddingProject = false
-    @State private var newProjectAddress = ""
-    /// Add Local Folder's picker, and why a folder couldn't be added.
-    @State private var isPickingFolder = false
-    /// Delete Clone swiped on a project: asks first.
-    @State private var cloneToDelete: ProjectInfo?
-    @State private var folderError: String?
+    /// The projects' sheet (the title at the top of the sidebar).
+    @State private var isChoosingProject = false
     /// The code font and its size, for pages and the symbol levels.
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
@@ -493,56 +487,16 @@ struct SideBarView: View {
 
     var body: some View {
         List {
-            // The open project: its filter, Git and review.
+            // The open project (its title opens the projects' sheet): its filter, Git and review.
             if !selectedID.isEmpty {
-                ProjectSection(projectID: selectedID)
+                ProjectSection(projectID: selectedID, title: selectedTitle) { isChoosingProject = true }
                     .id(selectedID)  // another project starts fresh
-            }
-            Section {
-                ForEach(projects) { project in
-                    item(isSelected: isSelected(project.id)) { onSelect(project.id) } label: {
-                        SideBarProjectRow(project: project)
-                    }
-                    .swipeActions {
-                        Button(role: .destructive) { delete(project) } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                        // A clone downloaded here (your own folder isn't the app's to delete):
-                        // its files go, the project stays.
-                        if let record = CloneIndex.shared.record(forProject: project.id), !record.isLocal {
-                            Button { cloneToDelete = project } label: {
-                                Label("Delete Clone", systemImage: "externaldrive.badge.minus")
-                            }
-                            .tint(.orange)
-                        }
-                    }
-                    .accessibilityAction(named: "Move Up") { move(project, by: -1) }
-                    .accessibilityAction(named: "Move Down") { move(project, by: 1) }
-                }
-                // Hold a project and drag it.
-                .onMove { from, to in
-                    projects.move(fromOffsets: from, toOffset: to)
-                    saveOrder()
-                }
-                // A repository's link (GitHub, Codeberg), or a folder on this device (in Files, or in Finder on a Mac): read
-                // where it is.
-                Menu {
-                    Button("Paste Link", systemImage: "link") {
-                        newProjectAddress = ""
-                        isAddingProject = true
-                    }
-                    Button("Add Local Folder", systemImage: "folder.badge.plus") { isPickingFolder = true }
-                } label: {
-                    Label("Add Project", systemImage: "plus")
-                }
-            } header: {
-                Text("Projects")
-            } footer: {
-                if projects.isEmpty {
-                    Text("A project is a repository on GitHub or Codeberg, a folder of one on GitHub, or a folder on this device.")
+            } else {
+                Section {
+                } header: {
+                    ProjectTitleButton(title: String(localized: "Choose Project")) { isChoosingProject = true }
                 }
             }
-            .environment(\.defaultMinListRowHeight, 34)  // one line each, as dense as the options
             // Options: denser rows than the lists above.
             Section("Code") {
                 HStack(spacing: 8) {
@@ -591,6 +545,157 @@ struct SideBarView: View {
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
         .refreshable { await state?.refreshProject?() }
+        .sheet(isPresented: $isChoosingProject) {
+            ProjectsSheet(projects: $projects, selectedID: selectedID,
+                          onSelect: { id in
+                              isChoosingProject = false
+                              onSelect(id)
+                          },
+                          onDelete: onDelete)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { settingsButton }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .modifier(SideBarScrollLock(state: state))
+        // Read once, and again only when the list is saved (not each time it opens: that was
+        // work during the swipe's first frames).
+        .task(id: ProjectListVersion.shared.value) {
+            projects = await ProjectStore.shared.projects()
+        }
+    }
+
+    /// What the options do, briefly.
+    private var optionsFooter: String {
+        let comments = reviewFormat == .compact
+            ? String(localized: "Comments start with the file and lines, like main.c:12-14.")
+            : String(localized: "Comments start with a heading for the file and lines, and the code.")
+        let kind = occurrencesSameKind
+            ? String(localized: "Occurrences finds only names of the same kind (a field, a type…), not in comments or strings; slower on big projects.")
+            : String(localized: "Occurrences finds the word anywhere.")
+        return comments + " " + kind
+    }
+
+    /// The open project's name, for the title (empty until the list is read).
+    private var selectedTitle: String {
+        projects.first { $0.id == selectedID }?.title ?? ""
+    }
+
+    private var settingsButton: some View {
+        Button { onSettings() } label: {
+            Label("Settings", systemImage: "gearshape")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+}
+
+/// The title at the top of the sidebar, the open project's (or Choose Project): tap it for the
+/// projects' sheet.
+struct ProjectTitleButton: View {
+    let title: String
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(verbatim: title)
+                    .font(.title2.bold())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .textCase(nil)
+        .padding(.bottom, 4)
+        .accessibilityHint("Chooses another project")
+    }
+}
+
+/// Your projects, from the sidebar's title: tap one to open it; swipe to delete it (or its
+/// clone), hold and drag to reorder; Add Project.
+private struct ProjectsSheet: View {
+    @Binding var projects: [ProjectInfo]
+    let selectedID: String
+    let onSelect: @MainActor (String) -> Void
+    let onDelete: @MainActor (String) -> Void
+
+    /// Add Project's alert, and what's typed in it.
+    @State private var isAddingProject = false
+    @State private var newProjectAddress = ""
+    /// Add Local Folder's picker, and why a folder couldn't be added.
+    @State private var isPickingFolder = false
+    /// Delete Clone swiped on a project: asks first.
+    @State private var cloneToDelete: ProjectInfo?
+    @State private var folderError: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(projects) { project in
+                        item(isSelected: isSelected(project.id)) { onSelect(project.id) } label: {
+                            SideBarProjectRow(project: project)
+                        }
+                        .swipeActions {
+                            Button(role: .destructive) { delete(project) } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                            // A clone downloaded here (your own folder isn't the app's to delete):
+                            // its files go, the project stays.
+                            if let record = CloneIndex.shared.record(forProject: project.id), !record.isLocal {
+                                Button { cloneToDelete = project } label: {
+                                    Label("Delete Clone", systemImage: "externaldrive.badge.minus")
+                                }
+                                .tint(.orange)
+                            }
+                        }
+                        .accessibilityAction(named: "Move Up") { move(project, by: -1) }
+                        .accessibilityAction(named: "Move Down") { move(project, by: 1) }
+                    }
+                    // Hold a project and drag it.
+                    .onMove { from, to in
+                        projects.move(fromOffsets: from, toOffset: to)
+                        saveOrder()
+                    }
+                    // A repository's link (GitHub, Codeberg), or a folder on this device (in Files, or in Finder on a Mac): read
+                    // where it is.
+                    Menu {
+                        Button("Paste Link", systemImage: "link") {
+                            newProjectAddress = ""
+                            isAddingProject = true
+                        }
+                        Button("Add Local Folder", systemImage: "folder.badge.plus") { isPickingFolder = true }
+                    } label: {
+                        Label("Add Project", systemImage: "plus")
+                    }
+                } footer: {
+                    if projects.isEmpty {
+                        Text("A project is a repository on GitHub or Codeberg, a folder of one on GitHub, or a folder on this device.")
+                    }
+                }
+                .environment(\.defaultMinListRowHeight, 34)  // one line each
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Projects")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
         .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url): addLocalFolder(url)
@@ -620,14 +725,6 @@ struct SideBarView: View {
                 .disabled(RepoLink.typed(newProjectAddress) == nil)
         } message: {
             Text("Enter a GitHub repository, like apple/swift, or a link to one (or to a folder of one), or to a repository on Codeberg.")
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) { settingsButton }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .modifier(SideBarScrollLock(state: state))
-        // Read once, and again only when the list is saved (not each time it opens: that was
-        // work during the swipe's first frames).
-        .task(id: ProjectListVersion.shared.value) {
-            projects = await ProjectStore.shared.projects()
         }
     }
 
@@ -675,17 +772,6 @@ struct SideBarView: View {
         }
     }
 
-    /// What the options do, briefly.
-    private var optionsFooter: String {
-        let comments = reviewFormat == .compact
-            ? String(localized: "Comments start with the file and lines, like main.c:12-14.")
-            : String(localized: "Comments start with a heading for the file and lines, and the code.")
-        let kind = occurrencesSameKind
-            ? String(localized: "Occurrences finds only names of the same kind (a field, a type…), not in comments or strings; slower on big projects.")
-            : String(localized: "Occurrences finds the word anywhere.")
-        return comments + " " + kind
-    }
-
     /// A project looks selected while it's open.
     private func isSelected(_ id: String) -> Bool {
         id == selectedID
@@ -704,19 +790,6 @@ struct SideBarView: View {
             ? Color(uiColor: .systemGray4)
             : Color(uiColor: .secondarySystemGroupedBackground))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private var settingsButton: some View {
-        Button { onSettings() } label: {
-            Label("Settings", systemImage: "gearshape")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
     }
 
     /// Deletes the project's clone: it stays, its files downloading one by one again.
