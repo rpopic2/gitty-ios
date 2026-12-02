@@ -540,17 +540,17 @@ struct ProjectHeaderRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: project?.symbolImage ?? "folder")
-                    .font(.title3)
+                    .font(.body)
                     .foregroundStyle(.tint)
-                    .frame(width: 28)
+                    .frame(width: 24)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: project?.title ?? String(localized: "Choose Project"))
-                        .font(.body.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     if let subtitle = project?.subtitle, !subtitle.isEmpty {
                         Text(verbatim: subtitle)
-                            .font(.caption)
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -570,7 +570,6 @@ struct ProjectHeaderRow: View {
                     .accessibilityHidden(true)
             }
             .foregroundStyle(.primary)
-            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .accessibilityHint("Chooses another project")
