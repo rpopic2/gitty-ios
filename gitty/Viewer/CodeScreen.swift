@@ -526,7 +526,7 @@ struct CodeScreen: View {
             stackJump = cards[symbol.id]
             isShowingStack = false
         }
-        return StackSheet(actions: stackActions) {
+        return StackSheet {
             SymbolsView(
                 symbols: entries.map(\.symbol),
                 query: "",

@@ -828,7 +828,6 @@ struct StackCaption<Detail: View>: View {
 /// The stack's symbols (each card's, as it is now, the bottom card's first), in a sheet: the
 /// same code blocks as the Code level. Tap one to go back to its card.
 struct StackSheet<List: View>: View {
-    let actions: StackActions
     @ViewBuilder let list: () -> List
     @Environment(\.dismiss) private var dismiss
 
