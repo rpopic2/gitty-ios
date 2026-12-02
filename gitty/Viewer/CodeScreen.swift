@@ -384,8 +384,15 @@ struct CodeScreen: View {
         return StackResultsView(search: search, stackDepth: stackNumber(of: route),
                                 stackActions: stackActions,
                                 exactMatch: { await exactMatch($0) },
-                                onOpenMatch: { open($0) },
+                                onOpenMatch: { match in
+                                    noteSearched(search)
+                                    open(match)
+                                },
                                 onInfo: search.diff == nil ? nil : { diffInfo = DiffInfoItem(search: search) },
+                                recentQueries: {
+                                    search.diff == nil ? RecentNamesStore.searches.names(for: recentSearchesKey) : []
+                                },
+                                onSearched: { noteSearched(search) },
                                 shownCount: { results in
                                     results.filter { !search.collapsed.isHidden($0, openFile: openFile, scope: scope) }.count
                                 }) { symbols, query, bar in
@@ -394,6 +401,17 @@ struct CodeScreen: View {
         // Its cards zoom out of it; it zooms out of (and back into) its card.
         .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
         .navigationTransition(.zoom(sourceID: search.source, in: pagerNamespace))
+    }
+
+    /// Recent searches are kept by project (a lone file's by its path).
+    private var recentSearchesKey: String { model.symbolsProjectID ?? model.url.path }
+
+    /// A search's result opened, or Return pressed on it: its query is a recent search (a diff's
+    /// name isn't).
+    private func noteSearched(_ search: StackSearch) {
+        let query = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard search.diff == nil, !query.isEmpty else { return }
+        RecentNamesStore.searches.add(query, for: recentSearchesKey)
     }
 
     /// Every search page is gone (a new stack starts).
@@ -980,6 +998,7 @@ struct CodeScreen: View {
     /// A result's card, on top of the results, paging through them. With a diff in the stack
     /// that changes its file: the file's whole diff, at the symbol.
     private func openStackedCard(at symbol: CodeSymbol, anchor: PageAnchor?, from search: StackSearch) {
+        noteSearched(search)
         pruneStack()
         let id = UUID()
         // A diff's hunk (or file): its file's whole diff, at the hunk (at the line tapped,

@@ -656,7 +656,7 @@ struct ProjectSection: View {
     /// Compare Against…: the same picker, but what's chosen is compared with the checkout (a
     /// branch, a tag, or a commit by its hash).
     private func comparisonPicker(current: String?) -> some View {
-        BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentRefsStore.standard.names(for: projectID),
+        BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentNamesStore.refs.names(for: projectID),
                      downloaded: fetchedRefs,
                      onChooseSide: { side in pendingComparison = Comparing(head: side) },
                      offersCheckedOut: false, title: "Compare Against",
@@ -672,13 +672,13 @@ struct ProjectSection: View {
         if clone != nil {
             onCompare = { ref in pendingComparison = Comparing(head: GitSide(ref)) }
         }
-        return BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentRefsStore.standard.names(for: projectID),
+        return BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentNamesStore.refs.names(for: projectID),
                             downloaded: downloaded,
                             onChoose: { switchRef(to: $0) },
                             onCompare: onCompare,
                             // Not downloaded: asked in the picker itself, then pulled.
                             onPull: { ref in
-                                RecentRefsStore.standard.add(ref.name, for: projectID)
+                                RecentNamesStore.refs.add(ref.name, for: projectID)
                                 pullRef(ref)
                             },
                             onFetch: { await fetchRefs() })
@@ -721,7 +721,7 @@ struct ProjectSection: View {
     /// isn't cloned lists its files from GitHub.
     private func switchRef(to ref: GitRef) {
         guard case .loaded(let project, _) = state, ref.name != project.ref else { return }
-        RecentRefsStore.standard.add(ref.name, for: projectID)
+        RecentNamesStore.refs.add(ref.name, for: projectID)
         if clone != nil, !fetchedRefs.contains(ref.name) {
             refToPull = ref
             return

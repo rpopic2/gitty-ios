@@ -1,26 +1,27 @@
 import SwiftUI
 
-/// The branches and tags you switched a project to lately, newest first, on this device.
-nonisolated struct RecentRefsStore: @unchecked Sendable {
-    static let standard = RecentRefsStore(defaults: .standard)
+/// Names used lately, newest first, on this device, by project: the branches and tags you
+/// switched it to (`refs`), and what you searched it for (`searches`, shown before you type).
+nonisolated struct RecentNamesStore: @unchecked Sendable {
+    static let refs = RecentNamesStore(prefix: "recentRefs:")
+    static let searches = RecentNamesStore(prefix: "recentSearches:")
     static let limit = 5
 
-    private let defaults: UserDefaults
+    private let defaults = UserDefaults.standard
+    private let prefix: String
 
-    init(defaults: UserDefaults) {
-        self.defaults = defaults
+    init(prefix: String) {
+        self.prefix = prefix
     }
 
     func names(for projectID: String) -> [String] {
-        defaults.stringArray(forKey: key(projectID)) ?? []
+        defaults.stringArray(forKey: prefix + projectID) ?? []
     }
 
     func add(_ name: String, for projectID: String) {
         let names = [name] + self.names(for: projectID).filter { $0 != name }
-        defaults.set(Array(names.prefix(Self.limit)), forKey: key(projectID))
+        defaults.set(Array(names.prefix(Self.limit)), forKey: prefix + projectID)
     }
-
-    private func key(_ projectID: String) -> String { "recentRefs:" + projectID }
 }
 
 /// When each of a project's branches and tags was first listed on this device, so the newest

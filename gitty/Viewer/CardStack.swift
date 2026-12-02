@@ -375,6 +375,11 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     var onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil
     /// Show Info in its capsule's fan (a diff's page: the diff's own info). `nil`: none.
     var onInfo: (@MainActor () -> Void)? = nil
+    /// What was searched lately, newest first: listed while nothing's typed (tap one to search
+    /// it again). Read each time the field's emptied, so one just searched is there.
+    var recentQueries: @MainActor () -> [String] = { [] }
+    /// Return pressed on what's typed: it counts as searched (`recentQueries`).
+    var onSearched: (@MainActor () -> Void)? = nil
     @State private var match: ExactMatch?
 
     @State private var isEditing: Bool
@@ -388,6 +393,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
          exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil,
          onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil,
          onInfo: (@MainActor () -> Void)? = nil,
+         recentQueries: @escaping @MainActor () -> [String] = { [] },
+         onSearched: (@MainActor () -> Void)? = nil,
          shownCount: @escaping @MainActor ([CodeSymbol]) -> Int,
          @ViewBuilder list: @escaping (_ symbols: [CodeSymbol], _ query: String,
                                        _ bar: ResultsBar) -> Results) {
@@ -397,6 +404,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         self.exactMatch = exactMatch
         self.onOpenMatch = onOpenMatch
         self.onInfo = onInfo
+        self.recentQueries = recentQueries
+        self.onSearched = onSearched
         self.shownCount = shownCount
         self.list = list
         _isEditing = State(initialValue: search.startsEditing)
@@ -432,7 +441,12 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                                        placeholder: search.placeholder,
                                        onClose: { isEditing = false },
                                        onSubmit: {
-                                           if let match, let onOpenMatch { onOpenMatch(match) } else { isEditing = false }
+                                           if let match, let onOpenMatch {
+                                               onOpenMatch(match)
+                                           } else {
+                                               if !isQueryEmpty { onSearched?() }
+                                               isEditing = false
+                                           }
                                        },
                                        // A search begun in the bar goes on being typed here.
                                        selectsAll: !search.startsEditing)
@@ -465,7 +479,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     @ViewBuilder
     private var content: some View {
         if isQueryEmpty {
-            Color(uiColor: .systemGroupedBackground)  // waiting for the first letters
+            // Waiting for the first letters: what was searched lately, to search again.
+            RecentQueriesList(queries: recentQueries()) { search.query = $0 }
         } else {
             VStack(spacing: 0) {
                 if let match, let onOpenMatch {
@@ -580,6 +595,33 @@ enum ExactMatch: Equatable {
     case commit(GitCommit)
     /// An https:// address: a repository, or one of its files.
     case url(URL)
+}
+
+/// What was searched lately, on an empty search's page: tap one to search it again.
+private struct RecentQueriesList: View {
+    let queries: [String]
+    let onChoose: @MainActor (String) -> Void
+
+    var body: some View {
+        List {
+            if !queries.isEmpty {
+                Section("Recent") {
+                    ForEach(queries, id: \.self) { query in
+                        Button { onChoose(query) } label: {
+                            Label {
+                                Text(verbatim: query).lineLimit(1)
+                            } icon: {
+                                Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollDismissesKeyboard(.never)
+    }
 }
 
 /// A branch, commit or address found exactly as typed, on top of a search's results: tap it (or
