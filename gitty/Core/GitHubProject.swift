@@ -51,16 +51,6 @@ nonisolated enum Forge: String, Codable, Sendable, CaseIterable {
         }
         return components.url
     }
-
-    /// A file's page at a ref.
-    func fileURL(owner: String, repo: String, ref: String, path: String) -> URL? {
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = host
-        let kind = self == .github ? "blob" : "src"
-        components.path = "/" + [owner, repo, kind, ref, path].joined(separator: "/")
-        return components.url
-    }
 }
 
 /// A repository link that opens as a project: `github.com/owner/repo` (or `codeberg.org/…`),
