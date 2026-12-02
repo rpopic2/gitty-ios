@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// A file's info, like a photo's in Photos: tap a page's caption (or a file in Project) to see it.
 /// Its path, size and lines, its last change and its history (from the project's clone, or
@@ -71,6 +72,22 @@ struct FileInfoView: View {
 
     // MARK: Sections
 
+    private var path: String { model.location?.path ?? model.url.absoluteString }
+
+    /// The file's path, and its size and lines.
+    private var fileName: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(path)
+                .font(.callout.monospaced())
+            if let summary = model.sizeSummary {
+                Text(summary)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
     /// A diff's file: what happened to it (and its old name).
     private func changeSection(_ diff: DiffPart) -> some View {
         Section("Change") {
@@ -93,24 +110,29 @@ struct FileInfoView: View {
 
     private var fileSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.location?.path ?? model.url.absoluteString)
-                    .font(.callout.monospaced())
-                    .textSelection(.enabled)
-                if let summary = model.sizeSummary {
-                    Text(summary)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 2)
+            // From a symbol: tap the file's name for the whole file, stacked (hold it to copy).
             if let onOpenWholeFile {
                 Button {
                     dismiss()
                     onOpenWholeFile()
                 } label: {
-                    Label("Open Whole File", systemImage: "doc.text")
+                    HStack(spacing: 8) {
+                        fileName
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .foregroundStyle(.primary)
+                .contextMenu {
+                    Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
+                }
+                .accessibilityHint("Opens the whole file")
+            } else {
+                fileName
+                    .textSelection(.enabled)
             }
             if let onShowInCodeLevel {
                 Button {
