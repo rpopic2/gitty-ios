@@ -432,6 +432,10 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                     list(symbols, query, ResultsBar(isHidden: { isBarHidden }, setHidden: { isBarHidden = $0 }))
                 }
             }
+            // The whole screen, the row at the top, whatever's under it: with nothing found but a
+            // branch or commit, the page was only as tall as its row, and the capsule (at the
+            // bottom of the page) came up over it in the middle of the screen.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Color(uiColor: .systemGroupedBackground))
         }
     }
@@ -640,7 +644,11 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
     }
 
     private func placeholder<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
+        // In a stack, so an empty one (nothing to say) still takes the space below the row.
+        ZStack {
+            Color.clear
+            content()
+        }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemGroupedBackground))
     }
