@@ -452,7 +452,7 @@ private struct ScreenEdgePan: UIViewRepresentable {
 }
 
 /// The sidebar: the open project's row, which opens your projects' sheet, then its filter, Git
-/// and review; the code font, the review's format, and Settings at the bottom.
+/// and review; Settings at the bottom (the code font and options are there).
 struct SideBarView: View {
     /// The open project's id, or "" for none.
     let selectedID: String
@@ -463,17 +463,8 @@ struct SideBarView: View {
     @State private var projects: [ProjectInfo] = []
     /// The projects' sheet (the title at the top of the sidebar).
     @State private var isChoosingProject = false
-    /// The code font and its size, for pages and the symbol levels.
-    @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
-    @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
-    @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
     /// Whether it shows: it's built ahead of time, and loads the projects each time it opens.
     @Environment(SideBarState.self) private var state: SideBarState?
-    /// How comments are written in the review.
-    @AppStorage("reviewFormat") private var reviewFormat: ReviewFormat = .compact
-    /// Occurrences matches only identifiers of the selection's kind (tree-sitter).
-    @AppStorage(OccurrenceTerm.sameKindKey) private var occurrencesSameKind = false
-
     // An explicit init (not the memberwise one) so passing in an existing `@MainActor` closure
     // doesn't warn about converting it to `@Sendable`.
     init(selectedID: String, onSelect: @escaping @MainActor (String) -> Void,
@@ -487,7 +478,7 @@ struct SideBarView: View {
 
     var body: some View {
         List {
-            // The open project (its title opens the projects' sheet): its filter, Git and review.
+            // The open project (its row opens the projects' sheet): its filter, Git and review.
             if !selectedID.isEmpty {
                 ProjectSection(projectID: selectedID, project: selectedProject) { isChoosingProject = true }
                     .id(selectedID)  // another project starts fresh
@@ -496,50 +487,6 @@ struct SideBarView: View {
                     ProjectHeaderRow(project: nil) { isChoosingProject = true }
                 }
             }
-            // Options: denser rows than the lists above.
-            Section("Code") {
-                HStack(spacing: 8) {
-                    Picker("Font", selection: $codeFont) {
-                        ForEach(CodeFont.allCases, id: \.self) { font in
-                            Text(font.title).tag(font)
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    Spacer(minLength: 4)
-                    Text("\(Int(codeFontSize)) pt")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Stepper("Size", value: $codeFontSize, in: CodeTextStyle.sizes, step: 1)
-                        .labelsHidden()
-                }
-                .optionRow()
-                Picker("Colors", selection: $syntaxTheme) {
-                    ForEach(SyntaxTheme.allCases, id: \.self) { theme in
-                        Text(theme.title).tag(theme)
-                    }
-                }
-                .optionRow()
-                // How code looks in the chosen font, size and colors.
-                CodePreviewLine(font: codeFont, size: codeFontSize, theme: syntaxTheme)
-                    .optionRow()
-            }
-            .environment(\.defaultMinListRowHeight, 34)  // lets the option rows be shorter
-            Section {
-                Picker("Comments", selection: $reviewFormat) {
-                    Text("Compact").tag(ReviewFormat.compact)
-                    Text("Markdown").tag(ReviewFormat.markdown)
-                }
-                .optionRow()
-                Toggle("Same Kind Occurrences", isOn: $occurrencesSameKind)
-                    .optionRow()
-            } header: {
-                Text("Options")
-            } footer: {
-                Text(optionsFooter)
-                    .font(.caption2)
-            }
-            .environment(\.defaultMinListRowHeight, 34)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
@@ -560,17 +507,6 @@ struct SideBarView: View {
         .task(id: ProjectListVersion.shared.value) {
             projects = await ProjectStore.shared.projects()
         }
-    }
-
-    /// What the options do, briefly.
-    private var optionsFooter: String {
-        let comments = reviewFormat == .compact
-            ? String(localized: "Comments start with the file and lines, like main.c:12-14.")
-            : String(localized: "Comments start with a heading for the file and lines, and the code.")
-        let kind = occurrencesSameKind
-            ? String(localized: "Occurrences finds only names of the same kind (a field, a type…), not in comments or strings; slower on big projects.")
-            : String(localized: "Occurrences finds the word anywhere.")
-        return comments + " " + kind
     }
 
     /// The open project, for its row on top (`nil` until the list is read).
@@ -886,31 +822,6 @@ private struct SideBarProjectRow: View {
             guard sideBar?.isOpen != false else { return }
             await ProjectSizes.shared.measure(project)
         }
-    }
-}
-
-private extension View {
-    /// The sidebar's option rows: smaller text and less padding than the lists'.
-    func optionRow() -> some View {
-        font(.subheadline)
-            .controlSize(.small)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 12))
-    }
-}
-
-/// How code looks in the chosen font, size and colors. Its own view, with only those as inputs:
-/// it's colored (parsed) only when one of them changes, not each time the sidebar redraws.
-private struct CodePreviewLine: View {
-    let font: CodeFont
-    let size: Double
-    let theme: SyntaxTheme
-
-    var body: some View {
-        Text(SyntaxColoring.shared.attributed("int main(void) { return 0; } // hi", fileExtension: "c", theme: theme))
-            .font(CodeTextStyle(font: font, size: CGFloat(size)).swiftUIFont)
-            .lineLimit(1)
-            .minimumScaleFactor(0.5)
-            .accessibilityHidden(true)
     }
 }
 

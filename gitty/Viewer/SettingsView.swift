@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Settings, from the bottom of the sidebar: the GitHub account, the space saved files and
-/// clones take, and About.
+/// Settings, from the bottom of the sidebar: how code looks, the options, the GitHub account,
+/// the space saved files and clones take, and About.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -14,6 +14,14 @@ struct SettingsView: View {
     @State private var isSigningIn = false
     @State private var isConfirmingSignOut = false
     @State private var isConfirmingDeleteAll = false
+    /// The code font and its size, for pages and the symbol levels.
+    @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
+    @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
+    @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
+    /// How comments are written in the review.
+    @AppStorage("reviewFormat") private var reviewFormat: ReviewFormat = .compact
+    /// Occurrences matches only identifiers of the selection's kind (tree-sitter).
+    @AppStorage(OccurrenceTerm.sameKindKey) private var occurrencesSameKind = false
 
     private enum Account {
         case loading
@@ -25,6 +33,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                codeSection
+                optionsSection
                 gitHubSection
                 storageSection
                 aboutSection
@@ -44,6 +54,55 @@ struct SettingsView: View {
                 Task { await reload() }
             }
         }
+    }
+
+    // MARK: Code and options
+
+    /// The code font, its size and colors, with a line of code in them.
+    private var codeSection: some View {
+        Section("Code") {
+            Picker("Font", selection: $codeFont) {
+                ForEach(CodeFont.allCases, id: \.self) { font in
+                    Text(font.title).tag(font)
+                }
+            }
+            Stepper(value: $codeFontSize, in: CodeTextStyle.sizes, step: 1) {
+                LabeledContent("Size") {
+                    Text("\(Int(codeFontSize)) pt").monospacedDigit()
+                }
+            }
+            Picker("Colors", selection: $syntaxTheme) {
+                ForEach(SyntaxTheme.allCases, id: \.self) { theme in
+                    Text(theme.title).tag(theme)
+                }
+            }
+            CodePreviewLine(font: codeFont, size: codeFontSize, theme: syntaxTheme)
+        }
+    }
+
+    private var optionsSection: some View {
+        Section {
+            Picker("Comments", selection: $reviewFormat) {
+                Text("Compact").tag(ReviewFormat.compact)
+                Text("Markdown").tag(ReviewFormat.markdown)
+            }
+            Toggle("Same Kind Occurrences", isOn: $occurrencesSameKind)
+        } header: {
+            Text("Options")
+        } footer: {
+            Text(optionsFooter)
+        }
+    }
+
+    /// What the options do, briefly.
+    private var optionsFooter: String {
+        let comments = reviewFormat == .compact
+            ? String(localized: "Comments start with the file and lines, like main.c:12-14.")
+            : String(localized: "Comments start with a heading for the file and lines, and the code.")
+        let kind = occurrencesSameKind
+            ? String(localized: "Occurrences finds only names of the same kind (a field, a type…), not in comments or strings; slower on big projects.")
+            : String(localized: "Occurrences finds the word anywhere.")
+        return comments + " " + kind
     }
 
     // MARK: GitHub
@@ -211,5 +270,21 @@ private struct LicensesView: View {
         }
         .navigationTitle("Open-Source Licenses")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// How code looks in the chosen font, size and colors. Its own view, with only those as inputs:
+/// it's colored (parsed) only when one of them changes, not each time Settings redraws.
+private struct CodePreviewLine: View {
+    let font: CodeFont
+    let size: Double
+    let theme: SyntaxTheme
+
+    var body: some View {
+        Text(SyntaxColoring.shared.attributed("int main(void) { return 0; } // hi", fileExtension: "c", theme: theme))
+            .font(CodeTextStyle(font: font, size: CGFloat(size)).swiftUIFont)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .accessibilityHidden(true)
     }
 }
