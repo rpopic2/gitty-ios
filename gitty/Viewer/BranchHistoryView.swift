@@ -4,8 +4,6 @@ import SwiftUI
 /// project's from GitHub). Tap a commit for its diff, a page of the stack (this closes).
 struct BranchHistoryView: View {
     @State private var model: BranchHistoryModel
-    /// A commit held: compared with the checkout.
-    @State private var comparedCommit: GitCommit?
     /// Asks before a big download on a mobile network.
     @State private var downloads = DownloadGuard()
     @Environment(\.dismiss) private var dismiss
@@ -28,9 +26,6 @@ struct BranchHistoryView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
-            }
-            .navigationDestination(item: $comparedCommit) { commit in
-                CompareView(projectID: model.projectID, base: .commit(commit.id), head: .checkedOut)
             }
             .refreshable {
                 guard let ref = model.clone?.ref else { return await model.pull() }  // a Web project: GitHub again
@@ -60,7 +55,7 @@ struct BranchHistoryView: View {
                 // Touch and hold: what's changed since this commit (change either side there).
                 .contextMenu {
                     Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
-                        comparedCommit = commit
+                        albumNaming?.showComparison(GitComparison(base: .commit(commit.id), head: .checkedOut))
                     }
                 }
             }
@@ -160,45 +155,5 @@ final class BranchHistoryModel {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-}
-
-/// A changed file: what happened to it, its name and folder.
-struct ChangeRow: View {
-    let change: GitChange
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: change.kind.systemImage)
-                .foregroundStyle(change.kind.tint)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text((change.path as NSString).lastPathComponent)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                let folder = (change.path as NSString).deletingLastPathComponent
-                if let oldPath = change.oldPath {
-                    Text("from \(oldPath)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                } else if !folder.isEmpty {
-                    Text(folder)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
-            }
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(Text(change.kind.title))
     }
 }

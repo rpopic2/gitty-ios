@@ -1,9 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// A diff page's info (Show Info in its capsule's fan): the commit (its message, author, date and
-/// hash), or the two sides compared; how many files and lines it changes; and its files. Tap a
-/// file for its card, on top of the diff's page. A file's own info (its card's) is just the file.
+/// A diff page's info (Show Info in its capsule's fan; up at once over a comparison just chosen).
+/// A commit's: its message, author, date and hash, and Compare with Checked Out. A comparison's:
+/// its two sides (tap one to change it, or swap them) and how they're compared, what's missing
+/// to show it (Download), and the commits in between. Then how many files and lines it changes,
+/// and its files: tap one for its card, on top of the diff's page. Changing the comparison
+/// changes the page under it. (A file's own info, its card's, is just the file.)
 struct DiffInfoView: View {
     let search: StackSearch
     /// A file tapped: its card opens (this closes).
@@ -11,20 +14,41 @@ struct DiffInfoView: View {
 
     @State private var commit: GitCommit?
     @State private var totals: (added: Int, removed: Int)?
-    /// Compare with Checked Out (a commit's).
-    @State private var isComparing = false
+    /// A comparison's commits in between (`head`'s that `base` doesn't have).
+    @State private var resolved: ResolvedComparison?
+    /// A comparison's side being chosen.
+    @State private var choosing: Which?
+    /// For the side picker: the branches and tags, and which the clone has (`nil`: not cloned,
+    /// all of them on GitHub).
+    @State private var refs: ProjectRefs?
+    @State private var fetched: Set<String>?
+    @State private var isDownloading = false
+    @State private var downloadError: String?
     @Environment(\.dismiss) private var dismiss
+    /// A commit in between, or Compare with Checked Out: its diff, on top (this closes).
+    @Environment(AlbumNaming.self) private var albumNaming: AlbumNaming?
+
+    private enum Which: String, Identifiable {
+        case base, head
+        var id: String { rawValue }
+    }
 
     private var source: AlbumDiff.Source? { search.diff?.source }
+
+    private var comparison: GitComparison? {
+        guard case .comparison(let base, let head, let mode)? = source else { return nil }
+        return GitComparison(base: base, head: head, mode: mode)
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                switch source {
-                case .commit(let id)?: commitSection(id: id)
-                case .comparison(let base, let head, let mode)?:
-                    comparisonSection(GitComparison(base: base, head: head, mode: mode))
-                case nil: EmptyView()
+                if case .commit(let id)? = source {
+                    commitSection(id: id)
+                } else if let comparison {
+                    sidesSection(comparison)
+                    problemSection
+                    commitsSection
                 }
                 totalsSection
                 filesSection
@@ -37,25 +61,46 @@ struct DiffInfoView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .navigationDestination(isPresented: $isComparing) {
-                if case .commit(let id)? = source, let projectID = search.diffProjectID {
-                    CompareView(projectID: projectID, base: .commit(id), head: .checkedOut)
-                }
+        }
+        .sheet(item: $choosing) { which in
+            if let comparison, let projectID = search.projectID {
+                BranchPicker(projectID: projectID, refs: refs, current: nil,
+                             recent: RecentRefsStore.standard.names(for: projectID), downloaded: fetched,
+                             onChooseSide: { side in
+                                 var changed = comparison
+                                 if which == .base { changed.base = side } else { changed.head = side }
+                                 search.compare(changed)
+                             })
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
         }
-        // Once its files are listed: the commit, then the totals (each file's patch read).
-        .task(id: search.diffProjectID) {
+        // Each time the diff's read (again, for another comparison): the commit, the commits in
+        // between, then the totals (each file's patch read).
+        .task(id: search.version) {
             await search.diffLoaded()
-            if case .commit(let id)? = source, let projectID = search.diffProjectID {
+            guard let projectID = search.projectID else { return }
+            totals = nil
+            if case .commit(let id)? = source {
                 commit = try? await CloneStore.shared.commit(projectID: projectID, id: id)
+            } else if let comparison {
+                resolved = try? await CloneStore.shared.compare(comparison, projectID: projectID)
             }
             totals = await search.lineTotals()
         }
+        .task { await loadRefs() }
+        .alert("Couldn’t Download", isPresented: Binding(get: { downloadError != nil }, set: { if !$0 { downloadError = nil } }),
+               presenting: downloadError) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
     }
 
-    // MARK: Sections
+    // MARK: A commit
 
-    /// The commit's whole message, who and when, its hash; Copy Hash and Compare with Checked Out.
+    /// The commit's whole message, who and when, its hash (hold it to copy); Compare with
+    /// Checked Out.
     private func commitSection(id: String) -> some View {
         Section("Commit") {
             if let commit {
@@ -73,38 +118,107 @@ struct DiffInfoView: View {
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
-            Button("Copy Hash", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = commit?.id ?? id
+            Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
+                albumNaming?.showComparison(GitComparison(base: .commit(id), head: .checkedOut))
             }
-            Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") { isComparing = true }
-                .disabled(search.diffProjectID == nil)
         }
     }
 
-    /// The two sides, and how they're compared; Copy Names ("main...feature").
-    private func comparisonSection(_ comparison: GitComparison) -> some View {
+    // MARK: A comparison
+
+    /// The two sides (tap one to change it), Swap, and how they're compared.
+    private func sidesSection(_ comparison: GitComparison) -> some View {
         Section {
             HStack(spacing: 8) {
-                Label(comparison.base.label, systemImage: comparison.base.systemImage)
+                sideButton(comparison.base, .base)
                 Image(systemName: "arrow.left")
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("compared with")
-                Label(comparison.head.label, systemImage: comparison.head.systemImage)
+                sideButton(comparison.head, .head)
+                Spacer(minLength: 4)
+                Button("Swap", systemImage: "arrow.left.arrow.right") {
+                    search.compare(GitComparison(base: comparison.head, head: comparison.base, mode: comparison.mode))
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
             }
-            .font(.body.monospaced())
-            .lineLimit(1)
-            .truncationMode(.middle)
-            Button("Copy Names", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = comparison.title
+            Picker("Compare", selection: Binding(get: { comparison.mode }, set: { mode in
+                var changed = comparison
+                changed.mode = mode
+                search.compare(changed)
+            })) {
+                Text("Since They Split").tag(GitComparison.Mode.sinceSplit)
+                Text("Direct").tag(GitComparison.Mode.direct)
             }
-        } header: {
-            Text("Compared")
+            .pickerStyle(.segmented)
         } footer: {
             Text(comparison.mode == .sinceSplit
                  ? "What \(comparison.head.label) changed since it split off \(comparison.base.label), like a pull request."
                  : "Everything that differs between them, \(comparison.base.label)’s own changes since they split included.")
         }
     }
+
+    private func sideButton(_ side: GitSide, _ which: Which) -> some View {
+        Button { choosing = which } label: {
+            Label(side.label, systemImage: side.systemImage)
+                .font(.body.monospaced())
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .accessibilityHint(which == .base ? Text("Changes the base") : Text("Changes what’s compared"))
+    }
+
+    /// A side the clone hasn't downloaded, or history too short to find where they split:
+    /// Download fetches what's missing, then the page shows the diff.
+    @ViewBuilder
+    private var problemSection: some View {
+        if let comparison, let error = search.diffFailure as? CloneError {
+            switch error {
+            case .notFetched, .historyTooShort:
+                Section {
+                    Text(error.localizedDescription)
+                    if isDownloading {
+                        HStack {
+                            ProgressView()
+                            Text("Downloading…").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Button("Download", systemImage: "arrow.down.circle") { download(comparison) }
+                    }
+                } footer: {
+                    Text("Downloads what’s missing: the branches’ latest commits, and older history until where they split is found.")
+                }
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    /// The commits in between, folded: tap one for its own diff.
+    @ViewBuilder
+    private var commitsSection: some View {
+        if let resolved, !resolved.commits.isEmpty {
+            Section {
+                DisclosureGroup {
+                    ForEach(resolved.commits) { commit in
+                        Button { albumNaming?.showCommit(commit) } label: {
+                            CommitRow(commit: commit)
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                } label: {
+                    Text(resolved.hasMoreCommits
+                         ? String(localized: "More than \(resolved.commits.count) commits")
+                         : resolved.commits.count == 1 ? String(localized: "1 commit")
+                         : String(localized: "\(resolved.commits.count) commits"))
+                }
+            }
+        }
+    }
+
+    // MARK: Any diff
 
     /// How many files, and lines added and removed across them.
     private var totalsSection: some View {
@@ -116,7 +230,7 @@ struct DiffInfoView: View {
                 if let totals {
                     Text(verbatim: "+\(totals.added)").foregroundStyle(.green)
                     Text(verbatim: "−\(totals.removed)").foregroundStyle(.red)
-                } else {
+                } else if search.diffFailure == nil {
                     ProgressView()
                 }
             }
@@ -143,13 +257,21 @@ struct DiffInfoView: View {
                             Text(verbatim: (path as NSString).lastPathComponent)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-                            let folder = (path as NSString).deletingLastPathComponent
-                            if !folder.isEmpty {
-                                Text(verbatim: folder)
+                            if let oldPath = file.diff?.oldPath {
+                                Text("from \(oldPath)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.head)
+                            } else {
+                                let folder = (path as NSString).deletingLastPathComponent
+                                if !folder.isEmpty {
+                                    Text(verbatim: folder)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.head)
+                                }
                             }
                         }
                     }
@@ -157,6 +279,37 @@ struct DiffInfoView: View {
                 }
                 .foregroundStyle(.primary)
             }
+        }
+    }
+
+    // MARK: Loading
+
+    private func loadRefs() async {
+        guard let projectID = search.projectID else { return }
+        // A clone's from the clone only; a Web project's from GitHub.
+        if let clone = await CloneStore.shared.record(forProject: projectID) {
+            refs = clone.remoteRefs
+            fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
+        } else {
+            refs = try? await ProjectStore.shared.refs(for: projectID)
+            fetched = nil
+        }
+    }
+
+    /// Download: a side that isn't downloaded is fetched (not checked out), and older history
+    /// until where they split; then the page reads the diff again.
+    private func download(_ comparison: GitComparison) {
+        guard let projectID = search.projectID else { return }
+        isDownloading = true
+        Task {
+            do {
+                try await CloneStore.shared.download(for: comparison, projectID: projectID)
+            } catch {
+                downloadError = error.localizedDescription
+            }
+            isDownloading = false
+            await loadRefs()
+            search.reload()
         }
     }
 }

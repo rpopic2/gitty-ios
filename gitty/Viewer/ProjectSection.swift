@@ -46,7 +46,6 @@ struct ProjectSection: View {
     /// Compare Against… (the branch row's long-press menu): the picker, to choose what to
     /// compare the checkout with.
     @State private var isPickingComparison = false
-    @State private var comparing: Comparing?
 
     private struct Comparing: Identifiable {
         let head: GitSide
@@ -120,7 +119,6 @@ struct ProjectSection: View {
             // and the sidebar too.
             .onChange(of: albumNaming?.madeDiffAlbumCount) {
                 isShowingHistory = false
-                comparing = nil
                 sideBar?.close()
             }
             .sheet(isPresented: $isShowingHistory, onDismiss: {
@@ -661,28 +659,20 @@ struct ProjectSection: View {
                 }
             }
         }
-        .sheet(isPresented: $isPickingRef, onDismiss: {
-            comparing = pendingComparison
-            pendingComparison = nil
-        }) {
+        .sheet(isPresented: $isPickingRef, onDismiss: showPendingComparison) {
             branchPicker(current: project.ref)
         }
-        .sheet(isPresented: $isPickingComparison, onDismiss: {
-            comparing = pendingComparison
-            pendingComparison = nil
-        }) {
+        .sheet(isPresented: $isPickingComparison, onDismiss: showPendingComparison) {
             comparisonPicker(current: project.ref)
         }
-        .sheet(item: $comparing) { item in
-            NavigationStack {
-                CompareView(projectID: projectID, base: .checkedOut, head: item.head)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { comparing = nil }
-                        }
-                    }
-            }
-        }
+    }
+
+    /// A side chosen in a picker, once it's gone: the checkout compared with it, as a diff page
+    /// with its info up (where the sides can be changed).
+    private func showPendingComparison() {
+        guard let pending = pendingComparison else { return }
+        pendingComparison = nil
+        albumNaming?.showComparison(GitComparison(base: .checkedOut, head: pending.head))
     }
 
     /// Compare Against…: the same picker, but what's chosen is compared with the checkout (a

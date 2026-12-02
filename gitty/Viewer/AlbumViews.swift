@@ -34,11 +34,21 @@ final class AlbumNaming {
         var path: String? = nil
         /// Where in that file (1-based, in the diff's newer version): its change on screen.
         var line: Int? = nil
+        /// Its info comes up over it (a comparison just chosen: its sides and way of comparing
+        /// can be changed there).
+        var showsInfo = false
     }
 
-    func showDiff(named name: String, diff: AlbumDiff, path: String? = nil, line: Int? = nil) {
-        diffToShow = DiffToShow(name: name, diff: diff, path: path, line: line)
+    func showDiff(named name: String, diff: AlbumDiff, path: String? = nil, line: Int? = nil,
+                  showsInfo: Bool = false) {
+        diffToShow = DiffToShow(name: name, diff: diff, path: path, line: line, showsInfo: showsInfo)
         madeDiffAlbumCount += 1
+    }
+
+    /// A comparison's diff, as a page of the stack, its info up (where it can be changed).
+    func showComparison(_ comparison: GitComparison) {
+        let source = AlbumDiff.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
+        showDiff(named: AlbumDiff.name(for: source), diff: AlbumDiff(source: source), showsInfo: true)
     }
 
     /// A commit's changes, as a page of the stack (a file's card on top, at a line, if given).

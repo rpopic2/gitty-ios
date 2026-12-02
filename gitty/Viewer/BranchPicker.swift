@@ -64,7 +64,7 @@ struct BranchPicker: View {
     let downloaded: Set<String>?
     /// A branch or tag other than the current one chosen.
     var onChoose: @MainActor (GitRef) -> Void = { _ in }
-    /// Choosing a comparison's side instead (`CompareView`): the checkout and commits (typed
+    /// Choosing a comparison's side instead (a diff's info, `DiffInfoView`): the checkout and commits (typed
     /// as hashes) can be chosen too.
     var onChooseSide: (@MainActor (GitSide) -> Void)? = nil
     /// Choosing a side: the checkout is offered too (not when it's what's compared against).

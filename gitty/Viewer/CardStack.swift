@@ -81,10 +81,13 @@ final class StackSearch: ResultsPageSearch {
     /// Its page opens with the search field focused (a search from the bar, which starts empty
     /// and shows results as you type).
     @ObservationIgnored let startsEditing: Bool
-    /// A diff's page: its changes are the results (`query` is its name).
-    @ObservationIgnored let diff: AlbumDiff?
+    /// A diff's page: its changes are the results (`query` is its name). A comparison's changes
+    /// in place (`compare`), from its info.
+    private(set) var diff: AlbumDiff?
     /// Why the diff couldn't be shown (a side not downloaded, say).
     private(set) var diffError: String?
+    /// The same, as it was thrown (its info offers Download for what's missing).
+    @ObservationIgnored private(set) var diffFailure: (any Error)?
     /// All the diff's cards: `results` are those the project's filter lets through. Each file's
     /// entry first, its hunks after it once they're read (`loadHunks`).
     @ObservationIgnored private var diffCards: [CodeSymbol] = []
@@ -188,8 +191,22 @@ final class StackSearch: ResultsPageSearch {
         results.filter { $0.kind == .file && $0.diff != nil }
     }
 
-    /// The project the diff is in (`nil` until its files are listed).
-    var diffProjectID: String? { diffSource?.project.id }
+    /// The project it searches.
+    var projectID: String? { model.symbolsProjectID }
+
+    /// Another comparison on the same page (a side changed in its info, swapped, or the other
+    /// way of comparing): its files follow, and its name.
+    func compare(_ comparison: GitComparison) {
+        let source = AlbumDiff.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
+        diff = AlbumDiff(source: source)
+        let name = AlbumDiff.name(for: source)
+        if name == query { start() } else { query = name }  // a new name starts it itself
+    }
+
+    /// The same diff read again (what was missing, downloaded).
+    func reload() {
+        start()
+    }
 
     /// The lines the diff adds and removes in the files shown, from each one's patch (`nil`:
     /// its files aren't listed yet).
@@ -259,7 +276,7 @@ final class StackSearch: ResultsPageSearch {
             // one's hunks when its title shows (`loadHunks`).
             task = Task { [weak self] in
                 var cards: [CodeSymbol] = []
-                var failure: String?
+                var failure: (any Error)?
                 var source: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
                 if let projectID = model.symbolsProjectID, let project = await ProjectStore.shared.project(id: projectID) {
                     do {
@@ -267,14 +284,15 @@ final class StackSearch: ResultsPageSearch {
                         cards = changes.map { DiffAlbumContents.entry(for: $0, project: project, sides: sides) }
                         source = (project, sides, Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
                     } catch {
-                        failure = error.localizedDescription
+                        failure = error
                     }
                 }
                 guard !Task.isCancelled, let self else { return }
                 self.diffSource = source
                 self.diffCards = cards
                 self.results = model.filtered(diffCards: cards)
-                self.diffError = failure
+                self.diffError = failure?.localizedDescription
+                self.diffFailure = failure
                 self.resultsQuery = query
                 self.version += 1
                 self.isSearching = false

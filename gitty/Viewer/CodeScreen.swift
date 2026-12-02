@@ -56,23 +56,6 @@ struct CodeScreen: View {
         var id: UUID { search.id }
     }
 
-    /// A branch's comparison with the checkout (its name typed in a search, then Return).
-    @State private var branchComparison: BranchComparison?
-    /// A comparison's diff album's commits (the bar's Show Commits).
-    @State private var albumCommits: AlbumCommits?
-
-    private struct AlbumCommits: Identifiable {
-        let projectID: String
-        let comparison: GitComparison
-        var id: String { comparison.title }
-    }
-
-    private struct BranchComparison: Identifiable {
-        let projectID: String
-        let branch: String
-        var id: String { branch }
-    }
-
     /// What's folded in that sheet: its own, not the Code level's.
     @State private var stackSheetFolds = CollapsedCodeStore.temporary()
     /// Brings a symbol into view in the Code list (the open file's entry, chosen in Project).
@@ -248,34 +231,6 @@ struct CodeScreen: View {
             })
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $albumCommits) { item in
-            NavigationStack {
-                ComparisonCommitsView(projectID: item.projectID, comparison: item.comparison)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { albumCommits = nil }
-                        }
-                    }
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $branchComparison) { item in
-            NavigationStack {
-                CompareView(projectID: item.projectID, base: .checkedOut, head: .branch(item.branch))
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { branchComparison = nil }
-                        }
-                    }
-            }
-        }
-        .sheet(item: $historyFile) { file in
-            // All the way up, for the history: it can be pulled down to half.
-            FileInfoView(url: file.url, onOpenWholeFile: file.symbol.map { symbol in { openWholeFile(from: symbol) } })
-                .presentationDetents([.medium, .large], selection: $historyDetent)
-                .presentationDragIndicator(.visible)
         }
         // Delete Album in the bar's menu: asked first, like Photos.
         .confirmationDialog(albumToDeleteTitle, isPresented: isAskingToDeleteAlbum,
@@ -783,7 +738,7 @@ struct CodeScreen: View {
         if case .url(let url) = match { return onOpen(url) }
         guard let projectID = model.symbolsProjectID else { return }
         switch match {
-        case .branch(let name): branchComparison = BranchComparison(projectID: projectID, branch: name)
+        case .branch(let name): showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
         case .commit(let commit): showCommit(commit)
         case .url: break
         }
@@ -815,11 +770,8 @@ struct CodeScreen: View {
     /// (from the Code level, the first), its hunks folded by file. Searches and cards go on top
     /// of it, as on any page. With a file: its card on top, once the diff's files are listed.
     private func showDiff(_ shown: AlbumNaming.DiffToShow) {
-        // The sheet it was chosen in (a branch's comparison, a comparison's commits, a diff's
-        // info) closes.
-        branchComparison = nil
+        // The sheet it was chosen in (a diff's info, a file's history) closes.
         diffInfo = nil
-        albumCommits = nil
         historyFile = nil
         pruneStack()
         let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
@@ -829,6 +781,20 @@ struct CodeScreen: View {
         if let path = shown.path {
             Task { await openDiffCard(path: path, line: shown.line, in: search) }
         }
+        if shown.showsInfo {
+            // Once the page has come in: a sheet presented while it's pushed didn't show.
+            Task {
+                try? await Task.sleep(for: .milliseconds(450))
+                if cardPath.last == .results(search.id) { diffInfo = DiffInfoItem(search: search) }
+            }
+        }
+    }
+
+    /// A comparison's diff, its info up (to change the sides there).
+    private func showComparison(_ comparison: GitComparison) {
+        let source = AlbumDiff.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
+        showDiff(AlbumNaming.DiffToShow(name: AlbumDiff.name(for: source), diff: AlbumDiff(source: source),
+                                        showsInfo: true))
     }
 
     /// A file's whole diff, on top of its diff's page (`showDiff`), at a line of its newer version.
