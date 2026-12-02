@@ -71,6 +71,10 @@ final class ReviewDraft {
 
     var hasDraft: Bool { reviews[projectID]?.hasDraft ?? false }
 
+    /// A draft that isn't hidden (its composer's X, or slid off in the fan): Review shows in the
+    /// fan. A new comment, or opening it from the sidebar, shows it again.
+    var isShown: Bool { hasDraft && !(reviews[projectID]?.isPutAway ?? false) }
+
     /// A project's review, for its view.
     func review(for projectID: String) -> ProjectReview {
         reviews[projectID] ?? ProjectReview()

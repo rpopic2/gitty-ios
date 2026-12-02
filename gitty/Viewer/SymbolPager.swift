@@ -228,7 +228,14 @@ struct SymbolPager: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $infoFile) { file in
-            FileInfoView(url: file.url, diff: file.diff, onOpenWholeFile: file.symbol.flatMap { symbol in
+            FileInfoView(url: file.url, diff: file.diff,
+                         diffFiles: file.diff == nil ? [] : symbols.filter { $0.kind == .file && $0.diff != nil },
+                         currentID: visibleID,
+                         onSelectDiffFile: { id in
+                             infoFile = nil
+                             scrolledID = id  // the pager moves to it
+                         },
+                         onOpenWholeFile: file.symbol.flatMap { symbol in
                 onOpenWholeFile.map { open in { open(symbol) } }
             })
                 .presentationDetents([.medium, .large])
