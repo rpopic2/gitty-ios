@@ -12,6 +12,9 @@ struct FanItem: Identifiable {
     var isFlicked = false
     /// Chosen.
     let action: @MainActor () -> Void
+    /// Closes it (a stack set aside): slide off its chip to the left, then let go (`nil`: it
+    /// can't be).
+    var onClose: (@MainActor () -> Void)? = nil
 }
 
 /// A capsule (`base`) whose chips fan out upwards, like a menu in iOS: hold it (or slide up) and
@@ -30,6 +33,8 @@ struct HoldFan<Base: View>: View {
     @ViewBuilder let base: () -> Base
 
     @State private var highlighted: String?
+    /// Slid off to the left of a closable chip: letting go closes it (the fan stays out).
+    @State private var closing: String?
     /// The finger on it now (`nil`: none).
     @State private var touch: Touch?
     @State private var holdTask: Task<Void, Never>?
@@ -59,6 +64,11 @@ struct HoldFan<Base: View>: View {
     /// From one chip to the next.
     private static var step: CGFloat { FanChip.height + 8 }
 
+    /// How far past a chip's left edge the finger goes for it to close.
+    private static var closeDistance: CGFloat { 30 }
+    /// How far a chip about to close moves aside (it snaps there; it doesn't follow the finger).
+    private static var closeShift: CGFloat { 48 }
+
     var body: some View {
         base()
             // Fanned out, it's lifted, as a held item is under a menu.
@@ -82,6 +92,7 @@ struct HoldFan<Base: View>: View {
             .offset(lean)
             .animation(.smooth(duration: 0.25), value: isOpen)
             .sensoryFeedback(.selection, trigger: highlighted) { _, new in new != nil }
+            .sensoryFeedback(.impact(weight: .medium), trigger: closing) { _, new in new != nil }
             // Coming out, as a menu does under a hold: a heavy impact (one below a rigid one).
             .sensoryFeedback(.impact(weight: .heavy, intensity: 1), trigger: isOpen) { old, new in new && !old }
             .onChange(of: items.isEmpty) { _, empty in if empty { isOpen = false } }
@@ -99,12 +110,16 @@ struct HoldFan<Base: View>: View {
     /// Item `place`'s chip: that many steps over the capsule when out (behind it, folded).
     private func chip(_ item: FanItem, place: Int) -> some View {
         let y: CGFloat = isOpen ? -(baseFrame.height + 8 + CGFloat(place) * Self.step) : 0
+        let isClosing = item.id == closing
         return FanChip(title: item.title, symbolImage: item.symbolImage, count: item.count,
-                       isDestructive: item.isDestructive, isHighlighted: item.id == highlighted)
+                       isDestructive: item.isDestructive || isClosing, isHighlighted: item.id == highlighted)
             // Its own width, before the frame (which spans the fan).
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths[item.id] = $0 }
             .frame(maxWidth: 260)
-            .offset(y: y)
+            .offset(x: isClosing ? -Self.closeShift : 0, y: y)
+            .opacity(isClosing ? 0.6 : 1)
+            .animation(.smooth(duration: 0.2), value: isClosing)
+            .transition(.move(edge: .leading).combined(with: .opacity))
             .opacity(isOpen ? 1 : 0)
     }
 
@@ -132,6 +147,8 @@ struct HoldFan<Base: View>: View {
                 lean = CGSize(width: t.width * Self.leaning, height: t.height * Self.leaning)
                 let found = item(at: value.location)
                 if found?.id != highlighted { highlighted = found?.id }
+                let closable = closableItem(at: value.location)?.id
+                if closable != closing { closing = closable }
             }
             .onEnded { value in
                 holdTask?.cancel()
@@ -139,7 +156,13 @@ struct HoldFan<Base: View>: View {
                 touch = nil
                 defer {
                     highlighted = nil
+                    closing = nil
                     withAnimation(.spring(duration: 0.3)) { lean = .zero }
+                }
+                // Let go off a stack's chip to the left: it closes, and the others stay out.
+                if let id = closing, let item = items.first(where: { $0.id == id }), let close = item.onClose {
+                    withAnimation(.smooth(duration: 0.25)) { close() }
+                    return
                 }
                 let isTap = !ended.hasMoved && !ended.isHeld
                 let isFlick = !ended.wasOpen && !ended.isHeld && value.velocity.height < -Self.flickSpeed
@@ -168,6 +191,19 @@ struct HoldFan<Base: View>: View {
         let item = items[place]
         let halfWidth = (chipWidths[item.id] ?? 260) / 2 + 4
         return abs(point.x - baseFrame.midX) <= halfWidth ? item : nil
+    }
+
+    /// A closable chip the finger is past the left edge of, on its row (a little further than
+    /// its edge: `closeDistance`).
+    private func closableItem(at point: CGPoint) -> FanItem? {
+        guard isOpen else { return nil }
+        let aboveBase = baseFrame.maxY - point.y - baseFrame.height - 4
+        guard aboveBase >= 0 else { return nil }
+        let place = Int((aboveBase / Self.step).rounded(.down))
+        guard items.indices.contains(place), items[place].onClose != nil else { return nil }
+        let item = items[place]
+        let left = baseFrame.midX - (chipWidths[item.id] ?? 260) / 2
+        return point.x < left - Self.closeDistance ? item : nil
     }
 
     private func choose(_ item: FanItem) {

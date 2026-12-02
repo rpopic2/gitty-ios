@@ -983,7 +983,7 @@ struct CodeScreen: View {
         cardPath = live.path
     }
 
-    /// A stack set aside, thrown away (swiped off its chip).
+    /// A stack set aside, thrown away (its chip slid off to the left in the fan).
     private func drop(_ stack: SetAsideStack) {
         if let live = liveStacks.removeValue(forKey: stack.id) {
             for search in live.searches.values where !cardPath.contains(.results(search.id)) { search.cancel() }
@@ -1341,7 +1341,8 @@ struct CodeScreen: View {
         let latest = stacks.last?.id
         return stacks.reversed().map { stack in
             FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
-                    count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) })
+                    count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) },
+                    onClose: { drop(stack) })
         } + changesItem
     }
 
