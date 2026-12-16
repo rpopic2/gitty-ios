@@ -392,7 +392,10 @@ struct CodeScreen: View {
                                 recentQueries: {
                                     search.diff == nil ? RecentNamesStore.searches.names(for: recentSearchesKey) : []
                                 },
-                                onSearched: { noteSearched(search) },
+                                onSearched: {
+                                    noteSearched(search)
+                                    lookUpBranch(search.query)
+                                },
                                 shownCount: { results in
                                     results.filter { !search.collapsed.isHidden($0, openFile: openFile, scope: scope) }.count
                                 }) { symbols, query, bar in
@@ -412,6 +415,23 @@ struct CodeScreen: View {
         let query = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard search.diff == nil, !query.isEmpty else { return }
         RecentNamesStore.searches.add(query, for: recentSearchesKey)
+    }
+
+    /// Return with nothing found: a branch made since the last fetch is asked of the remote (its
+    /// branch list, nothing downloaded). Found, its diff with the checkout opens, offering to
+    /// download it.
+    private func lookUpBranch(_ query: String) {
+        let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let projectID = model.symbolsProjectID, !name.isEmpty,
+              !name.contains(where: \.isWhitespace),
+              CloneIndex.shared.record(forProject: projectID) != nil
+        else { return }
+        Task {
+            guard let refs = try? await CloneStore.shared.refreshRefs(projectID: projectID),
+                  refs.branches.contains(name)
+            else { return }
+            open(.branch(name))
+        }
     }
 
     /// Every search page is gone (a new stack starts).
