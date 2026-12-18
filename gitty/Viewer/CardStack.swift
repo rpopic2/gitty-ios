@@ -12,6 +12,8 @@ enum CardRoute: Hashable {
     case results(UUID)
     /// Occurrences of a word (a card's text menu).
     case occurrences(UUID)
+    /// The branch's or a file's commits (`HistoryPage`).
+    case history(UUID)
 }
 
 

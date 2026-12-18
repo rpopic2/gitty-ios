@@ -6,7 +6,7 @@ import UIKit
 /// A page of a stack set aside, as it's kept across launches: enough to make it again. (While
 /// the app runs, the pages themselves are kept, as they were; see `CodeScreen`.)
 nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
-    enum Kind: String, Codable, Sendable { case card, search, occurrences }
+    enum Kind: String, Codable, Sendable { case card, search, occurrences, history }
 
     var kind: Kind
     /// A card's: the symbol it was on.
@@ -17,6 +17,8 @@ nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
     var diff: DiffSpec? = nil
     /// A card's: where its page was left.
     var anchor: PageAnchor? = nil
+    /// A History page's file (`nil`: the branch's).
+    var file: URL? = nil
 }
 
 /// A card stack set aside (swiped up from a card's caption), to come

@@ -1,18 +1,17 @@
 import Foundation
 import Observation
 
-/// Diffs asked for from anywhere (a commit in History, a comparison chosen, a commit in a
-/// diff's info): the Code level opens each as a page of its stack, then sets it back to `nil`.
+/// Diffs and histories asked for from anywhere (a commit in History, a comparison chosen, a
+/// commit in a diff's info, History in the sidebar or a file's info): the Code level opens each
+/// as a page of its stack, then sets it back to `nil`.
 @MainActor @Observable
 final class DiffRequests {
     /// The diff to show next.
     private(set) var diffToShow: DiffToShow?
+    /// The history to show next.
+    private(set) var historyToShow: HistoryToShow?
     /// Goes up with each one shown: the sheets it was chosen in (and the sidebar) close.
     private(set) var requestCount = 0
-    /// Goes up when History should open again (a commit opened from it, gone back from).
-    private(set) var historyRequestCount = 0
-    /// The commit last opened from History: History opens again scrolled to it.
-    private(set) var historyCommit: String?
 
     struct DiffToShow: Identifiable {
         let id = UUID()
@@ -25,14 +24,16 @@ final class DiffRequests {
         /// Its info comes up over it (a comparison just chosen: its sides and way of comparing
         /// can be changed there).
         var showsInfo = false
-        /// Chosen in History: going back from its page opens History again.
-        var isFromHistory = false
+    }
+
+    struct HistoryToShow: Identifiable {
+        let id = UUID()
+        let scope: HistoryScope
     }
 
     func showDiff(named name: String, diff: DiffSpec, path: String? = nil, line: Int? = nil,
-                  showsInfo: Bool = false, isFromHistory: Bool = false) {
-        diffToShow = DiffToShow(name: name, diff: diff, path: path, line: line, showsInfo: showsInfo,
-                                isFromHistory: isFromHistory)
+                  showsInfo: Bool = false) {
+        diffToShow = DiffToShow(name: name, diff: diff, path: path, line: line, showsInfo: showsInfo)
         requestCount += 1
     }
 
@@ -43,19 +44,23 @@ final class DiffRequests {
     }
 
     /// A commit's changes, as a page of the stack (a file's card on top, at a line, if given).
-    func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil, isFromHistory: Bool = false) {
+    func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil) {
         let source = DiffSpec.Source.commit(commit.id)
-        if isFromHistory { historyCommit = commit.id }
         showDiff(named: DiffSpec.name(for: source, commitSummary: commit.summary),
-                 diff: DiffSpec(source: source), path: path, line: line, isFromHistory: isFromHistory)
+                 diff: DiffSpec(source: source), path: path, line: line)
     }
 
-    /// History opens again, in the sidebar.
-    func showHistory() {
-        historyRequestCount += 1
+    /// The branch's or a file's commits, as a page of the stack.
+    func showHistory(_ scope: HistoryScope) {
+        historyToShow = HistoryToShow(scope: scope)
+        requestCount += 1
     }
 
     func didShowDiff() {
         diffToShow = nil
+    }
+
+    func didShowHistory() {
+        historyToShow = nil
     }
 }

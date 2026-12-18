@@ -53,9 +53,8 @@ struct CodeScreen: View {
     @State private var stackSheetFolds = CollapsedCodeStore.temporary()
     /// Brings a symbol into view in the Code list (the open file's entry, chosen in Project).
     @State private var listScrollRequest: SymbolScrollRequest?
-    /// The file whose info and history are showing (Show History in the Code level's menu).
-    @State private var historyFile: HistoryFile?
-    @State private var historyDetent: PresentationDetent = .large
+    /// The History pages in `cardPath` (each keeps its list, so going back finds it as it was).
+    @State private var stackedHistories: [UUID: HistoryModel] = [:]
     /// The stacks set aside while the app runs, as they were (`SetAsideStore` keeps what makes
     /// them again, for after a relaunch).
     @State private var liveStacks: [UUID: LiveStack] = [:]
@@ -70,13 +69,7 @@ struct CodeScreen: View {
         var cards: [UUID: StackedCard] = [:]
         var searches: [UUID: StackSearch] = [:]
         var occurrences: [UUID: OccurrenceSearch] = [:]
-    }
-
-    private struct HistoryFile: Identifiable {
-        let url: URL
-        /// The symbol it was asked from (`nil`: a file's title), for Open Whole File.
-        var symbol: CodeSymbol? = nil
-        var id: URL { url }
+        var histories: [UUID: HistoryModel] = [:]
     }
     /// The list hasn't started yet: when `opensAtFile`, it starts at the file's own entry.
     @State private var startsAtFile: Bool
@@ -86,9 +79,6 @@ struct CodeScreen: View {
     /// The code font: when it changes, the pages' text is styled again.
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
-    /// A commit's page opened from History: going back from it opens History again (closing
-    /// or setting aside the stack doesn't).
-    @State private var historyPage: CardRoute?
 
     init(url: URL, projectID: String, opensAtFile: Bool = false,
          cardPath: Binding<[CardRoute]>, isEditingAddress: Binding<Bool>, rejectedAddress: String? = nil,
@@ -160,17 +150,17 @@ struct CodeScreen: View {
             }
         }
         .onChange(of: codeTextStyle) { Task { await model.restyle() } }
-        // Gone back from a commit chosen in History: History again.
-        .onChange(of: cardPath) {
-            guard let page = historyPage, !cardPath.contains(page) else { return }
-            historyPage = nil
-            diffRequests?.showHistory()
-        }
         // Show Diff, in a commit's or a comparison's files (perhaps in a sheet over the sidebar).
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
             showDiff(shown)
             diffRequests?.didShowDiff()
+        }
+        // History, in the sidebar or a file's info.
+        .onChange(of: diffRequests?.historyToShow?.id) {
+            guard let shown = diffRequests?.historyToShow else { return }
+            showHistory(shown.scope)
+            diffRequests?.didShowHistory()
         }
         .navigationDestination(for: CardRoute.self) { route in
             switch route {
@@ -180,6 +170,8 @@ struct CodeScreen: View {
                 if let search = stackedSearches[id] { resultsView(search, route: route) }
             case .occurrences(let id):
                 if let search = stackedOccurrences[id] { occurrencesView(search, route: route) }
+            case .history(let id):
+                if let history = stackedHistories[id] { historyView(history, route: route) }
             }
         }
     }
@@ -292,10 +284,7 @@ struct CodeScreen: View {
                 onOpenAt: { openPager(at: $0, anchor: $1) },
                 onBarCollapsedChange: { model.setBarCollapsed($0) },
                 isInProject: model.symbolsProjectID != nil,
-                onShowHistory: { url, symbol in
-                    historyDetent = .large
-                    historyFile = HistoryFile(url: url, symbol: symbol)
-                },
+                onShowHistory: { showHistory(.file($0)) },
                 onDownloadFile: { model.download(file: $0) },
                 downloadingFiles: model.downloadingFiles,
                 folders: model.folderGroups,
@@ -475,10 +464,7 @@ struct CodeScreen: View {
             onOpenAt: { openStackedCard(at: $0, anchor: $1, from: search) },
             onBarCollapsedChange: bar.setHidden,
             isInProject: model.symbolsProjectID != nil,
-            onShowHistory: { url, symbol in
-                historyDetent = .large
-                historyFile = HistoryFile(url: url, symbol: symbol)
-            },
+            onShowHistory: { showHistory(.file($0)) },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
             // A diff's file title: its hunks (a search's: the file's symbols).
@@ -521,6 +507,8 @@ struct CodeScreen: View {
                 for symbol in stackedSearches[id]?.results ?? [] { add(symbol, route) }
             case .occurrences(let id):
                 for symbol in stackedOccurrences[id]?.results ?? [] { add(symbol, route) }
+            case .history:
+                break  // commits, not symbols
             }
         }
         return result
@@ -545,10 +533,7 @@ struct CodeScreen: View {
             },
             setAside: { setAsideStack() },
             // Every page closes, back to the Code level (nothing kept).
-            close: {
-                historyPage = nil
-                cardPath = []
-            },
+            close: { cardPath = [] },
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
             showInCodeLevel: { showInCodeLevel($0) }
         )
@@ -659,15 +644,13 @@ struct CodeScreen: View {
     /// (from the Code level, the first), its hunks folded by file. Searches and cards go on top
     /// of it, as on any page. With a file: its card on top, once the diff's files are listed.
     private func showDiff(_ shown: DiffRequests.DiffToShow) {
-        // The sheet it was chosen in (a diff's info, a file's history) closes.
+        // The sheet it was chosen in (a diff's info) closes.
         diffInfo = nil
-        historyFile = nil
         pruneStack()
         let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
         let search = StackSearch(query: shown.name, source: source, diff: shown.diff, model: model)
         stackedSearches[search.id] = search
         cardPath.append(.results(search.id))
-        if shown.isFromHistory { historyPage = .results(search.id) }
         if let path = shown.path {
             Task { await openDiffCard(path: path, line: shown.line, in: search) }
         }
@@ -685,6 +668,22 @@ struct CodeScreen: View {
         let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
         showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source), diff: DiffSpec(source: source),
                                         showsInfo: true))
+    }
+
+    /// The branch's or a file's commits: a page of the stack, on top of what's stacked (from the
+    /// Code level, the first). A commit tapped there opens on top of it.
+    private func showHistory(_ scope: HistoryScope) {
+        pruneStack()
+        let history = HistoryModel(scope: scope, source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)
+        stackedHistories[history.id] = history
+        cardPath.append(.history(history.id))
+    }
+
+    private func historyView(_ history: HistoryModel, route: CardRoute) -> some View {
+        HistoryPage(model: history, stackDepth: stackNumber(of: route), stackActions: stackActions)
+            // The diffs opened from it zoom out of it; it zooms out of (and back into) its card.
+            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
+            .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
     }
 
     /// A file's whole diff, on top of its diff's page (`showDiff`), at a line of its newer version.
@@ -747,6 +746,9 @@ struct CodeScreen: View {
             if !isSetAside(.occurrences(id)) { search.cancel() }
             stackedOccurrences[id] = nil
         }
+        for id in stackedHistories.keys where !cardPath.contains(.history(id)) {
+            stackedHistories[id] = nil
+        }
     }
 
     // MARK: Stacks set aside
@@ -760,7 +762,6 @@ struct CodeScreen: View {
     /// brings it back, each card on the symbol it was on.
     private func setAsideStack() {
         guard keepStack() != nil else { return }
-        historyPage = nil
         cardPath = []
         // The chip shows with the bar: brought back if it was scrolled away, so you see where
         // the stack went.
@@ -826,6 +827,13 @@ struct CodeScreen: View {
                 live.occurrences[id] = search
                 pages.append(SetAsidePage(kind: .occurrences, query: search.query))
                 top = (search.query, search.symbolName)
+            case .history(let id):
+                guard let history = stackedHistories[id] else { continue }
+                live.histories[id] = history
+                var page = SetAsidePage(kind: .history)
+                if case .file(let url) = history.scope { page.file = url }
+                pages.append(page)
+                top = (history.title, HistoryPage.symbolName)
             }
         }
         guard let top else { return nil }
@@ -854,7 +862,7 @@ struct CodeScreen: View {
         stackedOccurrences.merge(live.occurrences) { $1 }
         cardPlaces.current = [:]
         cardPlaces.anchors = [:]
-        historyPage = nil
+        stackedHistories.merge(live.histories) { $1 }
         cardPath = live.path
     }
 
@@ -896,6 +904,18 @@ struct CodeScreen: View {
                 let search = occurrenceSearch(for: OccurrenceTerm(text: query, identifier: nil), source: source)
                 live.occurrences[search.id] = search
                 route = .occurrences(search.id)
+            case .history:
+                let scope: HistoryScope
+                if let file = page.file {
+                    scope = .file(file)
+                } else if let projectID = model.symbolsProjectID {
+                    scope = .branch(projectID: projectID)
+                } else {
+                    continue
+                }
+                let history = HistoryModel(scope: scope, source: source)
+                live.histories[history.id] = history
+                route = .history(history.id)
             }
             live.path.append(route)
             source = AnyHashable(route)
@@ -976,10 +996,7 @@ struct CodeScreen: View {
                 onOpenAt: { openOccurrence($0, anchor: $1, in: search, route: route) },
                 onBarCollapsedChange: bar.setHidden,
                 isInProject: model.symbolsProjectID != nil,
-                onShowHistory: { url, symbol in
-                    historyDetent = .large
-                    historyFile = HistoryFile(url: url, symbol: symbol)
-                },
+                onShowHistory: { showHistory(.file($0)) },
                 downloadingFiles: model.downloadingFiles,
                 onNeedsSymbols: { model.needsSymbols(of: $0) },
                 collapsed: search.collapsed,

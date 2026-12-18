@@ -2,13 +2,13 @@ import SwiftUI
 import UIKit
 
 /// A file's info, like a photo's in Photos: tap a page's caption (or a file in Project) to see it.
-/// Its path, size and lines, its last change and its history (from the project's clone, or
-/// GitHub's for a Web project). Tap a commit for its diff, a page
-/// of the stack with this file's card on top (this closes).
+/// Its path, size and lines, and its last change (from the project's clone, or GitHub's for a
+/// Web project): tap it for its diff, a page of the stack with this file's card on top, or
+/// History for all the file's commits, a page of the stack (this closes).
 struct FileInfoView: View {
     @State private var model: FileInfoModel
     @Environment(\.dismiss) private var dismiss
-    /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
+    /// A commit or History tapped: its page shows (`CodeScreen`).
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     /// Open, in place of Done: from the Project tab, where a tap on a file shows this first.
@@ -42,7 +42,6 @@ struct FileInfoView: View {
                 if let diff { changeSection(diff) }
                 fileSection
                 if let location = model.location {
-                    lastChangeSection(location)
                     historySection(location)
                 } else if model.hasLoaded {
                     Section {
@@ -144,42 +143,37 @@ struct FileInfoView: View {
         }
     }
 
-    @ViewBuilder
-    private func lastChangeSection(_ location: ProjectFileLocation) -> some View {
-        if let last = model.history.first {
-            Section("Last Change") {
-                commitLink(last, location: location)
-            }
-        }
-    }
-
+    /// Its last change (tap it for its diff), then History: all its commits, on a page.
     private func historySection(_ location: ProjectFileLocation) -> some View {
         Section {
-            if model.isLoading && model.history.isEmpty {
+            if let last = model.lastChange {
+                commitLink(last, location: location)
+            } else if model.isLoading {
                 HStack {
                     ProgressView()
                     Text("Loading history…").foregroundStyle(.secondary)
                 }
             }
-            ForEach(model.history.dropFirst()) { commit in
-                commitLink(commit, location: location)
-            }
-            if model.hasMoreHere {
-                // In the clone already: no download.
-                Button("Show More") { Task { await model.showMore() } }
-                    .disabled(model.isLoading)
-            } else if model.canFetchOlder {
-                OlderCommitsRow(fetch: model.olderFetch) { model.fetchOlder() }
-            }
-        } header: {
-            Text("History")
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                if model.history.last?.isBoundary == true {
-                    Text("The oldest commit here is where the downloaded history starts: the file may have changed in it or before. Fetch Older downloads \(CloneStore.historyStep) older commits from GitHub.")
+            Button {
+                dismiss()
+                diffRequests?.showHistory(.file(model.url))
+            } label: {
+                HStack {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
-                if let error = model.errorMessage ?? model.olderFetch.errorMessage { Text(error).foregroundStyle(.red) }
+                .contentShape(Rectangle())
             }
+            .foregroundStyle(.primary)
+            .accessibilityHint("Shows the file’s commits")
+        } header: {
+            Text("Last Change")
+        } footer: {
+            if let error = model.errorMessage { Text(error).foregroundStyle(.red) }
         }
     }
 
@@ -233,16 +227,10 @@ final class FileInfoModel {
     private(set) var location: ProjectFileLocation?
     private(set) var hasLoaded = false
     private(set) var sizeSummary: String?
-    private(set) var history: [GitCommit] = []
-    /// More of the clone's commits to look through.
-    private(set) var hasMoreHere = false
-    /// The walk reached where the clone's history starts: older commits are on GitHub.
-    private(set) var canFetchOlder = false
-    let olderFetch = OlderCommitsFetch()
+    /// The latest commit that changed it.
+    private(set) var lastChange: GitCommit?
     private(set) var isLoading = false
     private(set) var errorMessage: String?
-    /// How many commits the history walk looks at; Show More raises it.
-    private var limit = 300
 
     /// From the project's file list, until the file is downloaded.
     private let knownSize: Int?
@@ -270,36 +258,15 @@ final class FileInfoModel {
         await loadHistory()
     }
 
-    /// Looks further back through the commits already in the clone (no download).
-    func showMore() async {
-        limit += 300
-        await loadHistory()
-    }
-
-    /// Fetch Older: older commits from GitHub, then looked through.
-    func fetchOlder() {
-        guard let projectID = location?.project.id else { return }
-        errorMessage = nil
-        olderFetch.start(projectID: projectID) { [weak self] in
-            guard let self else { return }
-            limit += CloneStore.historyStep
-            await loadHistory()
-        }
-    }
-
-    /// The file's commits in the clone, offline: nothing is fetched here (Fetch Older does that,
-    /// when asked; a fresh shallow clone only knows the file is there). A Web project's, from
-    /// GitHub.
+    /// The file's latest commit in the clone, offline (among its last 300 commits). A Web
+    /// project's, from GitHub.
     private func loadHistory() async {
         guard let location else { return }
-        let projectID = location.project.id
         isLoading = true
         defer { isLoading = false }
         do {
-            let result = try await CloneStore.shared.history(projectID: projectID, path: location.path, limit: limit)
-            history = result.commits
-            hasMoreHere = result.hasMoreHere
-            canFetchOlder = result.reachedDownloadedStart
+            lastChange = try await CloneStore.shared.history(projectID: location.project.id,
+                                                             path: location.path, limit: 300).commits.first
         } catch {
             errorMessage = error.localizedDescription
         }

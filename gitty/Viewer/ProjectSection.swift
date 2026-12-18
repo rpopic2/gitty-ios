@@ -38,10 +38,6 @@ struct ProjectSection: View {
     /// Branches and tags, for the branch row.
     @State private var refs: ProjectRefs?
     @State private var isSwitchingRef = false
-    /// The branch's history (the branch row's History button).
-    @State private var isShowingHistory = false
-    /// The commit History opens scrolled to (`nil`: the newest, at the top).
-    @State private var historyScrollTarget: String?
     /// A cloned project's branches and tags the clone has downloaded (the others need a pull).
     @State private var fetchedRefs: Set<String> = []
     /// The branch picker is up.
@@ -109,23 +105,13 @@ struct ProjectSection: View {
                     Task { await load(refresh: true) }
                 }
             }
-            // Show Diff in History or Compare: its page shows on the Code level, so these close,
-            // and the sidebar too.
+            // History or Compare: its page shows on the Code level, so the sidebar closes.
             .onChange(of: diffRequests?.requestCount) {
-                isShowingHistory = false
                 sideBar?.close()
             }
-            // Back from a commit chosen in History: the sidebar comes out with History open.
-            .onChange(of: diffRequests?.historyRequestCount) {
-                sideBar?.open()
-                historyScrollTarget = diffRequests?.historyCommit
-                isShowingHistory = true
-            }
-            .sheet(isPresented: $isShowingHistory, onDismiss: {
-                // It may have cloned the project.
+            // Pulled elsewhere (a History page's pull to refresh): the branch row follows.
+            .onChange(of: CloneChanges.shared.pulls[projectID]) {
                 Task { clone = await CloneStore.shared.record(forProject: projectID) }
-            }) {
-                BranchHistoryView(projectID: projectID, scrollTarget: historyScrollTarget)
             }
             .sheet(item: $shownSharedReview) { shared in
                 SharedReviewView(review: shared)
@@ -476,8 +462,7 @@ struct ProjectSection: View {
     /// The branch's commits (cloning, if it isn't).
     private var historyRow: some View {
         Button {
-            historyScrollTarget = nil
-            isShowingHistory = true
+            diffRequests?.showHistory(.branch(projectID: projectID))
         } label: {
             gitLabel("History", systemImage: "clock.arrow.circlepath", detail: nil)
         }

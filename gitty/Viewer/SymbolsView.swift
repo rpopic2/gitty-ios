@@ -48,9 +48,8 @@ struct SymbolsView: View, Equatable {
     let onCloseSearch: (@MainActor () -> Void)?
     /// The file is in a project: its long-press menus have Show History.
     let isInProject: Bool
-    /// The long-press menu's Show History: a file's info and history.
-    /// Show History: a file's, and the symbol it was asked from (`nil` for a file's title).
-    let onShowHistory: (@MainActor (URL, CodeSymbol?) -> Void)?
+    /// The long-press menu's Show History: the file's commits, a page of the stack.
+    let onShowHistory: (@MainActor (URL) -> Void)?
     /// A not-downloaded file's title was tapped: download it (its symbols then show).
     let onDownloadFile: (@MainActor (URL) -> Void)?
     /// Files downloading now (their titles show it).
@@ -100,6 +99,8 @@ struct SymbolsView: View, Equatable {
     @Environment(\.codeMark) private var codeMark
     @Environment(HighlightState.self) private var highlights: HighlightState?
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
+    /// Clone for Blame opens it: Clone is there.
+    @Environment(SideBarState.self) private var sideBar: SideBarState?
     /// Scrolls the table: the pager closing on another symbol.
     @State private var tableScroll: CodeTableScrollRequest?
 
@@ -118,7 +119,7 @@ struct SymbolsView: View, Equatable {
          onBarCollapsedChange: @escaping @MainActor (Bool) -> Void,
          onCloseSearch: (@MainActor () -> Void)? = nil,
          isInProject: Bool = false,
-         onShowHistory: (@MainActor (URL, CodeSymbol?) -> Void)? = nil,
+         onShowHistory: (@MainActor (URL) -> Void)? = nil,
          onDownloadFile: (@MainActor (URL) -> Void)? = nil,
          downloadingFiles: Set<URL> = [],
          folders: [FolderGroup]? = nil,
@@ -602,11 +603,10 @@ struct SymbolsView: View, Equatable {
             }
     }
 
-    /// Clone for Blame: the open file's info, where Clone is.
+    /// Clone for Blame: the sidebar, where Clone is.
     private var cloneForBlame: (@MainActor () -> Void)? {
-        guard let onShowHistory else { return nil }
-        let file = openFile
-        return { onShowHistory(file, nil) }
+        guard isInProject, let sideBar else { return nil }
+        return { sideBar.open() }
     }
 
     /// A tap in the blame (left of the code, while it stays open): that line's commit.
@@ -1533,8 +1533,8 @@ private struct CodeMenu {
     let onOpen: @MainActor (CodeSymbol) -> Void
     /// A results page's: the Code level at it (see `SymbolsView.onShowInCodeLevel`).
     let onShowInCodeLevel: (@MainActor (CodeSymbol) -> Void)?
-    /// Show History: a file's, and the symbol it was asked from (`nil` for a file's title).
-    let onShowHistory: (@MainActor (URL, CodeSymbol?) -> Void)?
+    /// Show History: the file's commits.
+    let onShowHistory: (@MainActor (URL) -> Void)?
     let textActions: CodeTextActions?
     /// The open file's text (its symbols have no `fileURL`).
     let ownText: NSString?
@@ -1552,7 +1552,7 @@ private struct CodeMenu {
         }
         if isInProject, let onShowHistory {
             first.append(action("Show History", "clock.arrow.circlepath") {
-                onShowHistory(file, symbol.kind == .file ? nil : symbol)
+                onShowHistory(file)
             })
         }
         if part == .title, let levelAction {
@@ -1891,7 +1891,7 @@ private struct BlameStrip: View {
     let peek: CodePeek
     let blames: BlameStore
     let onTap: @MainActor (CGPoint) -> Void
-    /// Clone for Blame: the file's info, where Clone is.
+    /// Clone for Blame: the sidebar, where Clone is.
     let onClone: (@MainActor () -> Void)?
 
     var body: some View {
