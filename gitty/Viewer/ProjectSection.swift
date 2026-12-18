@@ -40,6 +40,8 @@ struct ProjectSection: View {
     @State private var isSwitchingRef = false
     /// The branch's history (the branch row's History button).
     @State private var isShowingHistory = false
+    /// The commit History opens scrolled to (`nil`: the newest, at the top).
+    @State private var historyScrollTarget: String?
     /// A cloned project's branches and tags the clone has downloaded (the others need a pull).
     @State private var fetchedRefs: Set<String> = []
     /// The branch picker is up.
@@ -116,13 +118,14 @@ struct ProjectSection: View {
             // Back from a commit chosen in History: the sidebar comes out with History open.
             .onChange(of: diffRequests?.historyRequestCount) {
                 sideBar?.open()
+                historyScrollTarget = diffRequests?.historyCommit
                 isShowingHistory = true
             }
             .sheet(isPresented: $isShowingHistory, onDismiss: {
                 // It may have cloned the project.
                 Task { clone = await CloneStore.shared.record(forProject: projectID) }
             }) {
-                BranchHistoryView(projectID: projectID)
+                BranchHistoryView(projectID: projectID, scrollTarget: historyScrollTarget)
             }
             .sheet(item: $shownSharedReview) { shared in
                 SharedReviewView(review: shared)
@@ -472,7 +475,10 @@ struct ProjectSection: View {
 
     /// The branch's commits (cloning, if it isn't).
     private var historyRow: some View {
-        Button { isShowingHistory = true } label: {
+        Button {
+            historyScrollTarget = nil
+            isShowingHistory = true
+        } label: {
             gitLabel("History", systemImage: "clock.arrow.circlepath", detail: nil)
         }
         .disabled(download != nil)

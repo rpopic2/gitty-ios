@@ -10,14 +10,26 @@ struct BranchHistoryView: View {
     /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(projectID: String) {
+    /// The commit to show in the middle once listed (the one just gone back from).
+    private let scrollTarget: String?
+
+    init(projectID: String, scrollTarget: String? = nil) {
         _model = State(initialValue: BranchHistoryModel(projectID: projectID))
+        self.scrollTarget = scrollTarget
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                historySection
+            ScrollViewReader { proxy in
+                List {
+                    historySection
+                }
+                .task {
+                    await model.load(including: scrollTarget)
+                    guard let scrollTarget else { return }
+                    try? await Task.sleep(for: .milliseconds(100))  // once its rows are in the list
+                    proxy.scrollTo(scrollTarget, anchor: .center)
+                }
             }
             .listStyle(.insetGrouped)
             .navigationTitle(model.title)
@@ -36,7 +48,6 @@ struct BranchHistoryView: View {
             }
         }
         .downloadConfirmation(downloads)
-        .task { await model.load() }
     }
 
     private var historySection: some View {
@@ -105,10 +116,15 @@ final class BranchHistoryModel {
         clone?.ref.name ?? project?.ref ?? String(localized: "History")
     }
 
-    func load() async {
+    /// - Parameter commit: listed too, if it's in the clone (Show More, as often as it takes).
+    func load(including commit: String? = nil) async {
         project = await ProjectStore.shared.project(id: projectID)
         clone = await CloneStore.shared.record(forProject: projectID)
         await loadLog()
+        guard let commit else { return }
+        while hasMoreHere, errorMessage == nil, !commits.contains(where: { $0.id == commit }) {
+            await showMore()
+        }
     }
 
     /// Pull to refresh: the branch's latest commit (a Web project's, listed again).

@@ -11,6 +11,8 @@ final class DiffRequests {
     private(set) var requestCount = 0
     /// Goes up when History should open again (a commit opened from it, gone back from).
     private(set) var historyRequestCount = 0
+    /// The commit last opened from History: History opens again scrolled to it.
+    private(set) var historyCommit: String?
 
     struct DiffToShow: Identifiable {
         let id = UUID()
@@ -43,6 +45,7 @@ final class DiffRequests {
     /// A commit's changes, as a page of the stack (a file's card on top, at a line, if given).
     func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil, isFromHistory: Bool = false) {
         let source = DiffSpec.Source.commit(commit.id)
+        if isFromHistory { historyCommit = commit.id }
         showDiff(named: DiffSpec.name(for: source, commitSummary: commit.summary),
                  diff: DiffSpec(source: source), path: path, line: line, isFromHistory: isFromHistory)
     }
