@@ -1518,9 +1518,10 @@ struct CodeTextActions {
 }
 
 /// The long-press menu of a symbol's title and code: a small preview (tap it to open the
-/// card), then Show in Code Level (on a results page) and Show History; then the items selecting text on its page has (Comment, Definition,
-/// Occurrences, Copy, Share), for what was held: a title's text (its declaration, or a file's
-/// name), or for the code, the title and its code together (all a block shows). UIKit's menu, made only when it opens (the table asks for it): as SwiftUI's on every
+/// card), then Show in Code Level (on a results page) and Show History; then the items selecting text on its page has, for what was held:
+/// a title (Comment, Occurrences of its name, Copy and Share its declaration or a file's name),
+/// or the code, the title and its code together, all a block shows (Comment, Definition, Copy,
+/// Share). UIKit's menu, made only when it opens (the table asks for it): as SwiftUI's on every
 /// row, every row on screen made all of it each time it was drawn.
 private struct CodeMenu {
     enum Part { case title, code }
@@ -1599,10 +1600,8 @@ private struct CodeMenu {
                     }
                 })
             }
-            if let onSearch = textActions?.onSearch, let query = SymbolSearch.query(fromSelection: text) {
-                items.append(action("Definition", "magnifyingglass") { onSearch(query) })
-            }
-            if let onFind = textActions?.onFindOccurrences, let term = Occurrences.term(fromSelection: text) {
+            // No Definition: the title is the definition. Occurrences looks for its name.
+            if let onFind = textActions?.onFindOccurrences, let term = Occurrences.term(fromSelection: symbol.name) {
                 items.append(action("Occurrences", "text.magnifyingglass") {
                     onFind(OccurrenceTerm(text: term, identifier: nil))
                 })
