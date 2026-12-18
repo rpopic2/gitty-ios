@@ -123,8 +123,6 @@ struct ProjectSection: View {
                 Task { clone = await CloneStore.shared.record(forProject: projectID) }
             }) {
                 BranchHistoryView(projectID: projectID)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
             }
             .sheet(item: $shownSharedReview) { shared in
                 SharedReviewView(review: shared)
