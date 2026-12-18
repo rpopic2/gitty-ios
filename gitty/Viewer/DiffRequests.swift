@@ -43,11 +43,12 @@ final class DiffRequests {
         showDiff(named: DiffSpec.name(for: source), diff: DiffSpec(source: source), showsInfo: true)
     }
 
-    /// A commit's changes, as a page of the stack (a file's card on top, at a line, if given).
-    func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil) {
+    /// A commit's changes, as a page of the stack (a file's card on top, at a line, if given;
+    /// or its info up).
+    func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil, showsInfo: Bool = false) {
         let source = DiffSpec.Source.commit(commit.id)
         showDiff(named: DiffSpec.name(for: source, commitSummary: commit.summary),
-                 diff: DiffSpec(source: source), path: path, line: line)
+                 diff: DiffSpec(source: source), path: path, line: line, showsInfo: showsInfo)
     }
 
     /// The branch's or a file's commits, as a page of the stack.

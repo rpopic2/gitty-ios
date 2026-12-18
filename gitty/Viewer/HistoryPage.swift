@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// What a History page lists: the branch (or tag) the project is on, or one file's commits.
 enum HistoryScope: Hashable {
@@ -81,8 +82,15 @@ struct HistoryPage: View {
                     CommitRow(commit: commit)
                 }
                 .foregroundStyle(.primary)
-                // Touch and hold: what's changed since this commit (change either side there).
+                // Touch and hold: its hash, its info (over its diff), or what's changed since it
+                // (change either side there).
                 .contextMenu {
+                    Button("Copy Commit Hash", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = commit.id
+                    }
+                    Button("Show Info", systemImage: "info.circle") {
+                        diffRequests?.showCommit(commit, showsInfo: true)
+                    }
                     Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
                         diffRequests?.showComparison(GitComparison(base: .commit(commit.id), head: .checkedOut))
                     }
