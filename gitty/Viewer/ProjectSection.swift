@@ -113,6 +113,11 @@ struct ProjectSection: View {
                 isShowingHistory = false
                 sideBar?.close()
             }
+            // Back from a commit chosen in History: the sidebar comes out with History open.
+            .onChange(of: diffRequests?.historyRequestCount) {
+                sideBar?.open()
+                isShowingHistory = true
+            }
             .sheet(isPresented: $isShowingHistory, onDismiss: {
                 // It may have cloned the project.
                 Task { clone = await CloneStore.shared.record(forProject: projectID) }

@@ -48,7 +48,7 @@ struct BranchHistoryView: View {
                 }
             }
             ForEach(model.commits) { commit in
-                Button { diffRequests?.showCommit(commit) } label: {
+                Button { diffRequests?.showCommit(commit, isFromHistory: true) } label: {
                     CommitRow(commit: commit)
                 }
                 .foregroundStyle(.primary)

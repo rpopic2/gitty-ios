@@ -9,6 +9,8 @@ final class DiffRequests {
     private(set) var diffToShow: DiffToShow?
     /// Goes up with each one shown: the sheets it was chosen in (and the sidebar) close.
     private(set) var requestCount = 0
+    /// Goes up when History should open again (a commit opened from it, gone back from).
+    private(set) var historyRequestCount = 0
 
     struct DiffToShow: Identifiable {
         let id = UUID()
@@ -21,11 +23,14 @@ final class DiffRequests {
         /// Its info comes up over it (a comparison just chosen: its sides and way of comparing
         /// can be changed there).
         var showsInfo = false
+        /// Chosen in History: going back from its page opens History again.
+        var isFromHistory = false
     }
 
     func showDiff(named name: String, diff: DiffSpec, path: String? = nil, line: Int? = nil,
-                  showsInfo: Bool = false) {
-        diffToShow = DiffToShow(name: name, diff: diff, path: path, line: line, showsInfo: showsInfo)
+                  showsInfo: Bool = false, isFromHistory: Bool = false) {
+        diffToShow = DiffToShow(name: name, diff: diff, path: path, line: line, showsInfo: showsInfo,
+                                isFromHistory: isFromHistory)
         requestCount += 1
     }
 
@@ -36,10 +41,15 @@ final class DiffRequests {
     }
 
     /// A commit's changes, as a page of the stack (a file's card on top, at a line, if given).
-    func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil) {
+    func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil, isFromHistory: Bool = false) {
         let source = DiffSpec.Source.commit(commit.id)
         showDiff(named: DiffSpec.name(for: source, commitSummary: commit.summary),
-                 diff: DiffSpec(source: source), path: path, line: line)
+                 diff: DiffSpec(source: source), path: path, line: line, isFromHistory: isFromHistory)
+    }
+
+    /// History opens again, in the sidebar.
+    func showHistory() {
+        historyRequestCount += 1
     }
 
     func didShowDiff() {

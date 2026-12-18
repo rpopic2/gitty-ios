@@ -86,6 +86,9 @@ struct CodeScreen: View {
     /// The code font: when it changes, the pages' text is styled again.
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
+    /// A commit's page opened from History: going back from it opens History again (closing
+    /// or setting aside the stack doesn't).
+    @State private var historyPage: CardRoute?
 
     init(url: URL, projectID: String, opensAtFile: Bool = false,
          cardPath: Binding<[CardRoute]>, isEditingAddress: Binding<Bool>, rejectedAddress: String? = nil,
@@ -157,6 +160,12 @@ struct CodeScreen: View {
             }
         }
         .onChange(of: codeTextStyle) { Task { await model.restyle() } }
+        // Gone back from a commit chosen in History: History again.
+        .onChange(of: cardPath) {
+            guard let page = historyPage, !cardPath.contains(page) else { return }
+            historyPage = nil
+            diffRequests?.showHistory()
+        }
         // Show Diff, in a commit's or a comparison's files (perhaps in a sheet over the sidebar).
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
@@ -536,7 +545,10 @@ struct CodeScreen: View {
             },
             setAside: { setAsideStack() },
             // Every page closes, back to the Code level (nothing kept).
-            close: { cardPath = [] },
+            close: {
+                historyPage = nil
+                cardPath = []
+            },
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
             showInCodeLevel: { showInCodeLevel($0) }
         )
@@ -655,6 +667,7 @@ struct CodeScreen: View {
         let search = StackSearch(query: shown.name, source: source, diff: shown.diff, model: model)
         stackedSearches[search.id] = search
         cardPath.append(.results(search.id))
+        if shown.isFromHistory { historyPage = .results(search.id) }
         if let path = shown.path {
             Task { await openDiffCard(path: path, line: shown.line, in: search) }
         }
@@ -747,6 +760,7 @@ struct CodeScreen: View {
     /// brings it back, each card on the symbol it was on.
     private func setAsideStack() {
         guard keepStack() != nil else { return }
+        historyPage = nil
         cardPath = []
         // The chip shows with the bar: brought back if it was scrolled away, so you see where
         // the stack went.
@@ -840,6 +854,7 @@ struct CodeScreen: View {
         stackedOccurrences.merge(live.occurrences) { $1 }
         cardPlaces.current = [:]
         cardPlaces.anchors = [:]
+        historyPage = nil
         cardPath = live.path
     }
 
