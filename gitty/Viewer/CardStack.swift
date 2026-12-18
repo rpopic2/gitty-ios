@@ -48,12 +48,15 @@ protocol ResultsPageSearch: AnyObject, Observable {
     var placeholder: String { get }
     /// A line above the capsule (files left out, say).
     var note: String? { get }
+    /// Said when nothing's found, in place of No Results for its text.
+    var emptyMessage: (title: String, detail: String)? { get }
     /// Its text can be changed (a tap on its capsule): not a diff's.
     var isEditable: Bool { get }
 }
 
 extension ResultsPageSearch {
     var isEditable: Bool { true }
+    var emptyMessage: (title: String, detail: String)? { nil }
 }
 
 /// A search, for a results page: the files whose name contains it (each with all its symbols),
@@ -88,6 +91,9 @@ final class StackSearch: ResultsPageSearch {
     private(set) var diffError: String?
     /// The same, as it was thrown (its info offers Download for what's missing).
     @ObservationIgnored private(set) var diffFailure: (any Error)?
+    /// How many files the diff changes in the whole repository, the project's folder and
+    /// filter aside.
+    @ObservationIgnored private var diffChangeCount = 0
     /// All the diff's cards: `results` are those the project's filter lets through. Each file's
     /// entry first, its hunks after it once they're read (`loadHunks`).
     @ObservationIgnored private var diffCards: [CodeSymbol] = []
@@ -123,6 +129,21 @@ final class StackSearch: ResultsPageSearch {
     var placeholder: String { String(localized: "Symbol · Branch · Commit · URL") }
     /// `SomeFile.c:980`: the files it names, and the line their title opens at.
     var lineQuery: FileLineQuery? { diff == nil ? FileLineQuery(query) : nil }
+
+    /// A diff with no files shown: none changed, or none in the project's folder and filter.
+    var emptyMessage: (title: String, detail: String)? {
+        guard diff != nil else { return nil }
+        if diffFailure != nil {
+            return (String(localized: "Couldn’t Show the Diff"), diffError ?? "")
+        }
+        if diffChangeCount == 0 {
+            return (String(localized: "No Changes"), String(localized: "No files differ."))
+        }
+        let detail = diffChangeCount == 1
+            ? String(localized: "The file it changes is outside the project’s folder or filter.")
+            : String(localized: "The \(diffChangeCount.formatted()) files it changes are outside the project’s folder or filter.")
+        return (String(localized: "No Files Shown"), detail)
+    }
 
     /// While the project's symbols are still being read, the search finds only those read.
     var note: String? {
@@ -276,11 +297,13 @@ final class StackSearch: ResultsPageSearch {
             // one's hunks when its title shows (`loadHunks`).
             task = Task { [weak self] in
                 var cards: [CodeSymbol] = []
+                var total = 0
                 var failure: (any Error)?
                 var source: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
                 if let projectID = model.symbolsProjectID, let project = await ProjectStore.shared.project(id: projectID) {
                     do {
-                        let (sides, changes) = try await DiffContents.changes(diff, project: project)
+                        let (sides, changes, all) = try await DiffContents.changes(diff, project: project)
+                        total = all
                         cards = changes.map { DiffContents.entry(for: $0, project: project, sides: sides) }
                         source = (project, sides, Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
                     } catch {
@@ -290,6 +313,7 @@ final class StackSearch: ResultsPageSearch {
                 guard !Task.isCancelled, let self else { return }
                 self.diffSource = source
                 self.diffCards = cards
+                self.diffChangeCount = total
                 self.results = model.filtered(diffCards: cards)
                 self.diffError = failure?.localizedDescription
                 self.diffFailure = failure
@@ -723,7 +747,12 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
             placeholder { ProgressView() }
         } else if search.results.isEmpty {
             placeholder {
-                if showsNoResults { ContentUnavailableView.search(text: search.query) }
+                if let message = search.emptyMessage {
+                    ContentUnavailableView(message.title, systemImage: search.symbolName,
+                                           description: Text(message.detail))
+                } else if showsNoResults {
+                    ContentUnavailableView.search(text: search.query)
+                }
             }
         } else {
             // A fresh list for each query, not for each batch of matches: rebuilt, every row's

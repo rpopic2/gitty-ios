@@ -101,7 +101,9 @@ nonisolated struct DiffSides: Hashable, Sendable {
 nonisolated enum DiffContents {
     /// The commits it's between, and the files it changes (a project of a folder: that
     /// folder's), without their patches: one request to Git (or GitHub).
-    static func changes(_ diff: DiffSpec, project: ProjectInfo) async throws -> (DiffSides, [GitChange]) {
+    /// Its sides, and the files it changes in the project's folder (`total`: in the whole
+    /// repository).
+    static func changes(_ diff: DiffSpec, project: ProjectInfo) async throws -> (sides: DiffSides, changes: [GitChange], total: Int) {
         let store = CloneStore.shared
         let projectID = project.id
         let sides: DiffSides
@@ -116,7 +118,7 @@ nonisolated enum DiffContents {
             changes = try await store.changes(projectID: projectID, from: resolved.before, to: resolved.after)
         }
         let folder = project.folder.map { $0.isEmpty ? "" : $0 + "/" } ?? ""
-        return (sides, changes.filter { folder.isEmpty || $0.path.hasPrefix(folder) })
+        return (sides, changes.filter { folder.isEmpty || $0.path.hasPrefix(folder) }, changes.count)
     }
 
     /// A changed file's entry, before its hunks are read: its title shows they're coming
