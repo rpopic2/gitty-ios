@@ -88,6 +88,9 @@ struct HistoryPage: View {
                     Button("Copy Commit Hash", systemImage: "doc.on.doc") {
                         UIPasteboard.general.string = commit.id
                     }
+                    Button("Copy Short Hash", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = commit.shortID
+                    }
                     Button("Show Info", systemImage: "info.circle") {
                         diffRequests?.showCommit(commit, showsInfo: true)
                     }
