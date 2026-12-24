@@ -52,6 +52,7 @@ struct CodeScreen: View {
 
     private struct DiffInfoItem: Identifiable {
         let search: StackSearch
+        var downloadsAtOnce = false
         var id: UUID { search.id }
     }
 
@@ -201,7 +202,7 @@ struct CodeScreen: View {
             stackSheet
         }
         .sheet(item: $diffInfo) { item in
-            DiffInfoView(search: item.search, onOpenFile: { file in
+            DiffInfoView(search: item.search, downloadsAtOnce: item.downloadsAtOnce, onOpenFile: { file in
                 diffInfo = nil
                 openStackedCard(at: file, anchor: nil, from: item.search)
             })
@@ -685,7 +686,9 @@ struct CodeScreen: View {
             default: false
             }
             if shown.showsInfo || needsDownload {
-                if cardPath.last == .results(search.id) { diffInfo = DiffInfoItem(search: search) }
+                if cardPath.last == .results(search.id) {
+                    diffInfo = DiffInfoItem(search: search, downloadsAtOnce: !shown.showsInfo && !DownloadPrompt.asks)
+                }
             }
         }
     }

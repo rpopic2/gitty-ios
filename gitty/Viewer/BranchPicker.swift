@@ -288,8 +288,13 @@ struct BranchPicker: View {
         let isTag = if case .tag = ref { true } else { false }
         let isDownloaded = downloaded?.contains(name) ?? true
         return Button {
-            if onChooseSide == nil, !isDownloaded, name != current, onPull != nil {
-                toPull = ref
+            if onChooseSide == nil, !isDownloaded, name != current, let onPull {
+                if DownloadPrompt.asks {
+                    toPull = ref
+                } else {
+                    close(choosing: ref)
+                    onPull(ref)
+                }
                 return
             }
             close(choosing: ref)

@@ -25,6 +25,7 @@ struct SettingsView: View {
 
     /// Projects open on their Diffs page (`BrowserView`).
     @AppStorage("opensOnDiffs") private var opensOnDiffs = false
+    @AppStorage(DownloadPrompt.key) private var downloadPrompt: DownloadPrompt = .onMobile
     @AppStorage(AutoUpdate.refreshKey) private var autoRefresh: AutoUpdate = .off
     @AppStorage(AutoUpdate.downloadKey) private var autoDownload: AutoUpdate = .off
 
@@ -105,10 +106,13 @@ struct SettingsView: View {
             Toggle("Open Projects on Diffs", isOn: $opensOnDiffs)
             autoUpdatePicker("Refresh Automatically", selection: $autoRefresh)
             autoUpdatePicker("Download Diffs", selection: $autoDownload)
+            Picker("Ask Before Downloading", selection: $downloadPrompt) {
+                ForEach(DownloadPrompt.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
         } header: {
-            Text("Branches")
+            Text("Branches and Downloads")
         } footer: {
-            Text("Open Projects on Diffs shows a project’s Diffs first, with its code underneath. The others, as you open the app or come back to it: lists the open project’s branches, and downloads the first 5 unread in Diffs so they open at once (cloned projects). Wi-Fi Only leaves out hotspots and Low Data Mode.")
+            Text("Open Projects on Diffs shows a project’s Diffs first, with its code underneath. The others, as you open the app or come back to it: lists the open project’s branches, and downloads the first 5 unread in Diffs so they open at once (cloned projects). Wi-Fi Only leaves out hotspots and Low Data Mode. Ask Before Downloading is for cloning, and for opening a branch or a diff that isn’t downloaded.")
         }
     }
 

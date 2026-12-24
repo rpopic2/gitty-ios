@@ -20,7 +20,7 @@ struct DiffsPage: View {
     @State private var isMenuOpen = false
     @State private var projectTitle: String?
     @State private var errorMessage: String?
-    /// Tapped, but the clone hasn't downloaded it: asks to.
+    /// Tapped, but the clone hasn't downloaded it: asks to, when Settings says so.
     @State private var toDownload: String?
     /// Being downloaded to open: not once the page is left.
     @State private var opening: String?
@@ -133,7 +133,8 @@ struct DiffsPage: View {
         let isUnread = branches.unread.contains(name)
         return Button {
             if branches.missing(for: name) != nil {
-                if branches.downloading != name { toDownload = name }
+                guard branches.downloading != name else { return }
+                if DownloadPrompt.asks { toDownload = name } else { download(name) }
             } else {
                 show(name)
             }
@@ -144,15 +145,21 @@ struct DiffsPage: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 4)
+                if branches.downloading == name {
+                    ProgressView().controlSize(.small)
+                } else if branches.clone != nil, !branches.fetched.contains(name) {
+                    Image(systemName: "icloud.and.arrow.down")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Not downloaded")
+                }
                 if branches.merged.contains(name) {
                     Image(systemName: "arrow.triangle.merge")
                         .font(.footnote)
                         .foregroundStyle(.purple)
                         .accessibilityLabel("Merged")
                 }
-                if branches.downloading == name {
-                    ProgressView()
-                } else if let date = branches.dates[name] {
+                if let date = branches.dates[name] {
                     Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                         .font(.footnote)
                         .foregroundStyle(.secondary)

@@ -9,6 +9,9 @@ import UIKit
 /// changes the page under it. (A file's own info, its card's, is just the file.)
 struct DiffInfoView: View {
     let search: StackSearch
+    /// It came up to download what's missing without asking (Settings): it starts at once, and
+    /// this closes when it's done.
+    var downloadsAtOnce = false
     /// A file tapped: its card opens (this closes).
     let onOpenFile: @MainActor (CodeSymbol) -> Void
 
@@ -88,7 +91,10 @@ struct DiffInfoView: View {
             }
             totals = await search.lineTotals()
         }
-        .task { await loadRefs() }
+        .task {
+            if downloadsAtOnce, let comparison { download(comparison) }
+            await loadRefs()
+        }
         .alert("Couldn’t Download", isPresented: Binding(get: { downloadError != nil }, set: { if !$0 { downloadError = nil } }),
                presenting: downloadError) { _ in
             Button("OK", role: .cancel) {}
@@ -304,6 +310,7 @@ struct DiffInfoView: View {
         Task {
             do {
                 try await CloneStore.shared.download(for: comparison, projectID: projectID)
+                if downloadsAtOnce { dismiss() }
             } catch {
                 downloadError = error.localizedDescription
             }

@@ -1,8 +1,8 @@
 import Foundation
 import Network
 
-/// Whether the network costs: cellular, a personal hotspot, or Low Data Mode. A big clone asks
-/// first then (`DownloadGuard`).
+/// Whether the network costs: cellular, a personal hotspot, or Low Data Mode. Downloads
+/// ask first then, unless Settings says otherwise (`DownloadPrompt`).
 nonisolated final class NetworkCost: @unchecked Sendable {
     static let shared = NetworkCost()
 
@@ -30,6 +30,31 @@ nonisolated final class NetworkCost: @unchecked Sendable {
     /// Known a moment after the app starts (`false` until then).
     var isExpensive: Bool {
         lock.withLock { path.map { $0.isExpensive || $0.isConstrained } ?? false }
+    }
+}
+
+/// When something that isn't downloaded asks before it is (Settings): a clone, a branch, a diff.
+/// (Pull, Fetch Older and Download are buttons for just that: they never ask.)
+nonisolated enum DownloadPrompt: String, CaseIterable, Sendable {
+    case onMobile, always, never
+
+    static let key = "downloadPrompt"
+
+    var title: String {
+        switch self {
+        case .onMobile: String(localized: "On Mobile")
+        case .always: String(localized: "Always")
+        case .never: String(localized: "Never")
+        }
+    }
+
+    /// It asks, on this network.
+    static var asks: Bool {
+        switch UserDefaults.standard.string(forKey: key).flatMap({ DownloadPrompt(rawValue: $0) }) ?? .onMobile {
+        case .onMobile: NetworkCost.shared.isExpensive
+        case .always: true
+        case .never: false
+        }
     }
 }
 

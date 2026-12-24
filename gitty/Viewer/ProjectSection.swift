@@ -33,7 +33,7 @@ struct ProjectSection: View {
     /// Kept for the whole app: it goes on while another project shows.
     private var download: GitDownloads.Download? { GitDownloads.shared.download(for: projectID) }
     private var isBusy: Bool { download != nil }
-    /// Asks before a big clone on a mobile network.
+    /// Asks before cloning, when Settings says so.
     @State private var downloads = DownloadGuard()
     @State private var cloneError: (any Error)?
     /// What the error alert is about (cloning, or a local folder's checkout or refresh).
@@ -542,7 +542,7 @@ struct ProjectSection: View {
         }
     }
 
-    /// Clone, asking first on a mobile network when it's big.
+    /// Clone, asking first when Settings says so.
     private func cloneTapped(_ project: ProjectInfo) {
         downloads.run(estimate: repositoryBytes > 0 ? repositoryBytes : nil) { estimate in
             startClone(project, estimate: estimate)
@@ -671,13 +671,14 @@ struct ProjectSection: View {
 
     /// Shows another branch or tag. A cloned project checks out one it has downloaded (offline,
     /// as it was fetched then: pull down for newer) and lists its files from the clone, with no
-    /// network at all; one it hasn't downloaded asks to pull it (`refToPull`). A project that
+    /// network at all; one it hasn't downloaded is pulled, asking first when
+    /// Settings says so (`refToPull`). A project that
     /// isn't cloned lists its files from GitHub.
     private func switchRef(to ref: GitRef) {
         guard case .loaded(let project, _) = state, ref.name != project.ref else { return }
         RecentNamesStore.refs.add(ref.name, for: projectID)
         if clone != nil, !branches.fetched.contains(ref.name) {
-            refToPull = ref
+            if DownloadPrompt.asks { refToPull = ref } else { pullRef(ref) }
             return
         }
         isSwitchingRef = true

@@ -1,12 +1,9 @@
 import SwiftUI
 
-/// Clone asks first on a network that costs (cellular, a hotspot, Low Data Mode): over `limit`,
-/// or when the size can't be told. Git can't say beforehand how much it downloads, so the size is
+/// Clone asks first, when Settings says so (`DownloadPrompt`), with its size. Git can't say beforehand how much it downloads, so the size is
 /// an estimate: the files', before compression.
 @MainActor @Observable
 final class DownloadGuard {
-    static let limit: Int64 = 50_000_000
-
     struct Pending: Identifiable {
         let id = UUID()
         /// `nil`: couldn't be told.
@@ -18,10 +15,10 @@ final class DownloadGuard {
 
     /// Runs `action` now, or asks first (see the type), passing it the estimate.
     func run(estimate: Int64?, action: @escaping @MainActor (_ estimate: Int64?) -> Void) {
-        if !NetworkCost.shared.isExpensive || estimate.map({ $0 <= Self.limit }) == true {
-            action(estimate)
-        } else {
+        if DownloadPrompt.asks {
             pending = Pending(bytes: estimate, action: action)
+        } else {
+            action(estimate)
         }
     }
 
@@ -54,7 +51,7 @@ private struct DownloadConfirmation: ViewModifier {
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
-            "Download on a mobile network?",
+            NetworkCost.shared.isExpensive ? "Download on a mobile network?" : "Download the project?",
             isPresented: Binding(get: { downloads.pending != nil }, set: { if !$0 { downloads.pending = nil } }),
             titleVisibility: .visible, presenting: downloads.pending
         ) { pending in
