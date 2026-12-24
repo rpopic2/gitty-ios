@@ -785,7 +785,7 @@ final class CardPlaces {
 
 /// What a stack page's capsule offers (`StackCaption`), and its stack's sheet.
 struct StackActions {
-    /// Show Stack: the stack's symbols, in a sheet.
+    /// Show Stack: the stack's pages, in a sheet.
     let show: @MainActor () -> Void
     /// Sets the stack aside (the chip over the bar brings it back): Set Aside in the caption's
     /// menu.
@@ -802,7 +802,7 @@ struct StackActions {
 /// A stack page's capsule at the bottom, a card's or a results page's: "▣ 3 | icon title detail".
 /// Hold it for its actions, fanned out as the set-aside stacks' chip does (`HoldFan`), from the
 /// capsule up: Set Aside, the page's own (Show Info), Review (a review in progress), Close Stack.
-/// Tap its stack count for the stack's symbols (Show Stack), anywhere else to search.
+/// Tap its stack count for the stack's pages (Show Stack), anywhere else to search.
 struct StackCaption<Detail: View>: View {
     /// The page's place in the stack (0: none, the icon alone).
     let depth: Int
@@ -913,22 +913,93 @@ struct StackCaption<Detail: View>: View {
     }
 }
 
-/// The stack's symbols (each card's, as it is now, the bottom card's first), in a sheet: the
-/// same code blocks as the Code level. Tap one to go back to its card.
-struct StackSheet<List: View>: View {
-    @ViewBuilder let list: () -> List
+/// A page of the stack, in its sheet: one row, whatever the page shows.
+struct StackItem: Identifiable {
+    let id: CardRoute
+    let title: String
+    let symbolImage: String
+    /// Under the title: a card's file, or how much a page found.
+    var detail: String? = nil
+    /// A card's: its symbol, for its first lines of code under the chevron.
+    var symbol: CodeSymbol? = nil
+    /// A search's or Occurrences' results, or a diff's files, under the chevron.
+    var results: [CodeSymbol] = []
+}
+
+/// The stack's pages in a sheet, the bottom one first, a row each. Tap one to go back to it. Its
+/// chevron unfolds what's in it: a card's first lines of code, or what a page found (tap a
+/// result for its card).
+struct StackSheet: View {
+    let items: [StackItem]
+    let openFile: URL
+    /// A row tapped, or a result in it.
+    let onChoose: @MainActor (CardRoute, CodeSymbol?) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            list()
-                .navigationTitle("Stack")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
+            List(items) { item in
+                if !item.results.isEmpty {
+                    DisclosureGroup {
+                        ForEach(item.results) { result in
+                            row(result.name, image: result.kind.systemImage, detail: place(of: result)) {
+                                onChoose(item.id, result)
+                            }
+                        }
+                    } label: {
+                        row(for: item)
+                    }
+                } else if let symbol = item.symbol, !symbol.preview.isEmpty {
+                    DisclosureGroup {
+                        CodePreviewText(symbol: symbol, fileExtension: (symbol.fileURL ?? openFile).pathExtension)
+                    } label: {
+                        row(for: item)
+                    }
+                } else {
+                    row(for: item)
+                }
+            }
+            .navigationTitle("Stack")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func row(for item: StackItem) -> some View {
+        row(item.title, image: item.symbolImage, detail: item.detail) { onChoose(item.id, nil) }
+    }
+
+    /// Plain-styled, so in a chevron's row a tap on it isn't the chevron's.
+    private func row(_ title: String, image: String, detail: String?,
+                     action: @escaping @MainActor () -> Void) -> some View {
+        Button(action: action) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: title)
+                        .lineLimit(1)
+                    if let detail {
+                        Text(verbatim: detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
+            } icon: {
+                Image(systemName: image)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+    }
+
+    /// "main.c · Line 12"; a file's own row has its name already.
+    private func place(of symbol: CodeSymbol) -> String? {
+        guard symbol.kind != .file else { return nil }
+        return (symbol.fileURL ?? openFile).displayFileName + " · " + symbol.lineLabel
     }
 }

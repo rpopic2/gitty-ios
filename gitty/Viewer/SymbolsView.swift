@@ -1690,25 +1690,34 @@ private struct CodeMenu {
 
 /// The long-press preview of a symbol's code: its title and first lines.
 private struct CodeMenuPreview: View {
-
     let symbol: CodeSymbol
     let fileExtension: String
-    @Environment(\.codeTextStyle) private var codeTextStyle
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(symbol.name, systemImage: symbol.kind.systemImage)
                 .font(.headline)
                 .lineLimit(1)
-            Text(SyntaxColoring.shared.attributed(TabExpansion.expand(symbol.preview), fileExtension: fileExtension,
-                                                  theme: codeTextStyle.theme))
-                .font(codeTextStyle.previewFont)
-                .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
-                .lineLimit(SymbolIndexer.previewLineCount)
+            CodePreviewText(symbol: symbol, fileExtension: fileExtension)
         }
         .padding(16)
         .frame(width: 320, alignment: .leading)
         .background(Color(uiColor: RawTextStyle.backgroundColor))
+    }
+}
+
+/// A symbol's first lines of code, colored.
+struct CodePreviewText: View {
+    let symbol: CodeSymbol
+    let fileExtension: String
+    @Environment(\.codeTextStyle) private var codeTextStyle
+
+    var body: some View {
+        Text(SyntaxColoring.shared.attributed(TabExpansion.expand(symbol.preview), fileExtension: fileExtension,
+                                              theme: codeTextStyle.theme))
+            .font(codeTextStyle.previewFont)
+            .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
+            .lineLimit(SymbolIndexer.previewLineCount)
     }
 }
 

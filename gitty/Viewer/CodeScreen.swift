@@ -36,10 +36,16 @@ struct CodeScreen: View {
     @State private var stackedSearches: [UUID: StackSearch] = [:]
     /// The symbol on screen in each card.
     @State private var cardPlaces = CardPlaces()
-    /// The stack's symbols, in a sheet (tap a page's stack icon).
+    /// The stack's pages, in a sheet (tap a page's stack icon).
     @State private var isShowingStack = false
-    /// The card to go back to once that sheet has gone (a symbol tapped in it).
-    @State private var stackJump: CardRoute?
+    /// The page to go back to once that sheet has gone (tapped in it).
+    @State private var stackJump: StackJump?
+
+    private struct StackJump {
+        let page: CardRoute
+        /// A result tapped under the page's chevron: its card opens on the page.
+        let result: CodeSymbol?
+    }
 
     /// A diff page's Show Info: the diff's commit (or comparison), totals and files.
     @State private var diffInfo: DiffInfoItem?
@@ -49,8 +55,6 @@ struct CodeScreen: View {
         var id: UUID { search.id }
     }
 
-    /// What's folded in that sheet: its own, not the Code level's.
-    @State private var stackSheetFolds = CollapsedCodeStore.temporary()
     /// Brings a symbol into view in the Code list (the open file's entry, chosen in Project).
     @State private var listScrollRequest: SymbolScrollRequest?
     /// The History pages in `cardPath` (each keeps its list, so going back finds it as it was).
@@ -182,7 +186,7 @@ struct CodeScreen: View {
         .sheet(isPresented: $isShowingStack, onDismiss: {
             if let jump = stackJump {
                 stackJump = nil
-                goBack(to: jump)
+                follow(jump)
             }
         }) {
             stackSheet
@@ -480,38 +484,41 @@ struct CodeScreen: View {
         .equatable()
     }
 
-    // MARK: The stack's symbols
+    // MARK: The stack's sheet
 
-    /// Each card's symbol as it is now, and each search or Occurrences page's results, bottom
-    /// page first, with the page to go back to (the topmost one showing it, when two show the
-    /// same symbol).
-    private func stackedSymbols() -> [(symbol: CodeSymbol, card: CardRoute)] {
-        var result: [(symbol: CodeSymbol, card: CardRoute)] = []
-        var places: [Int: Int] = [:]
-        func add(_ symbol: CodeSymbol, _ route: CardRoute) {
-            if let place = places[symbol.id] {
-                result[place].card = route
-            } else {
-                places[symbol.id] = result.count
-                result.append((symbol, route))
-            }
-        }
-        for route in cardPath {
+    /// The stack's pages for its sheet, the bottom one first: each card's symbol as it is now,
+    /// each search, Occurrences or diff with what it found, each history.
+    private var stackItems: [StackItem] {
+        cardPath.compactMap { route in
             switch route {
             case .card(let id):
-                guard let card = stackedCards[id] else { continue }
+                guard let card = stackedCards[id] else { return nil }
                 let current = cardPlaces.current[id] ?? card.initialID
-                if let symbol = card.symbols.first(where: { $0.id == current }) { add(symbol, route) }
-            // A search or Occurrences page: what it found (tap one to go back to the page).
+                guard let symbol = card.symbols.first(where: { $0.id == current }) else { return nil }
+                return StackItem(id: route, title: symbol.name, symbolImage: symbol.kind.systemImage,
+                                 detail: symbol.kind == .file ? nil : (symbol.fileURL ?? model.url).displayFileName,
+                                 symbol: symbol)
             case .results(let id):
-                for symbol in stackedSearches[id]?.results ?? [] { add(symbol, route) }
+                guard let search = stackedSearches[id] else { return nil }
+                if search.diff != nil {
+                    let files = search.results.filter { $0.kind == .file }
+                    return StackItem(id: route, title: search.query, symbolImage: search.symbolName,
+                                     detail: String(localized: "Diff · \(files.count)"), results: files)
+                }
+                return StackItem(id: route, title: search.query, symbolImage: search.symbolName,
+                                 detail: String(localized: "Search · \(search.results.count)"), results: search.results)
             case .occurrences(let id):
-                for symbol in stackedOccurrences[id]?.results ?? [] { add(symbol, route) }
-            case .history:
-                break  // commits, not symbols
+                guard let search = stackedOccurrences[id] else { return nil }
+                // Each line names its file: no rows for the files themselves.
+                return StackItem(id: route, title: search.query, symbolImage: search.symbolName,
+                                 detail: String(localized: "Occurrences · \(search.count)"),
+                                 results: search.results.filter { $0.kind != .file })
+            case .history(let id):
+                guard let history = stackedHistories[id] else { return nil }
+                return StackItem(id: route, title: history.title, symbolImage: HistoryPage.symbolName,
+                                 detail: String(localized: "History"))
             }
         }
-        return result
     }
 
     /// A page's number in the stack: the cards up to it (searches and Occurrences pages don't
@@ -521,16 +528,10 @@ struct CodeScreen: View {
         return cardPath.prefix(index + 1).filter { if case .card = $0 { true } else { false } }.count
     }
 
-    /// A page's capsule's stack actions: the stack's symbols, Set Aside, Close Stack, search.
+    /// A page's capsule's stack actions: the stack's sheet, Set Aside, Close Stack, search.
     private var stackActions: StackActions {
         StackActions(
-            show: {
-                // Its symbols start collapsed to their titles, a list to choose from.
-                let folds = CollapsedCodeStore.temporary()
-                folds.setAllCollapsed(true, scope: model.collapseScope)
-                stackSheetFolds = folds
-                isShowingStack = true
-            },
+            show: { isShowingStack = true },
             setAside: { setAsideStack() },
             // Every page closes, back to the Code level (nothing kept).
             close: { cardPath = [] },
@@ -553,37 +554,35 @@ struct CodeScreen: View {
                         onCommentOnDiff: { comment(onDiff: model.diffSelection(forHunk: $0)) })
     }
 
-    /// The stack's symbols, as code blocks: tap one to go back to its card.
     private var stackSheet: some View {
-        let entries = stackedSymbols()
-        let cards = Dictionary(entries.map { ($0.symbol.id, $0.card) }, uniquingKeysWith: { $1 })
-        let jump: @MainActor (CodeSymbol) -> Void = { symbol in
-            stackJump = cards[symbol.id]
+        StackSheet(items: stackItems, openFile: model.url) { page, result in
+            stackJump = StackJump(page: page, result: result)
             isShowingStack = false
-        }
-        return StackSheet {
-            SymbolsView(
-                symbols: entries.map(\.symbol),
-                query: "",
-                isActive: true,
-                ownText: ownText,
-                scrollRequest: nil,
-                onCenteredSymbolChange: { _ in },
-                isBarCollapsed: { false },
-                barTapCount: 0,
-                openFile: model.url,
-                collapseScope: model.collapseScope,
-                rootFolderName: model.symbolsProjectTitle ?? model.fileName,
-                onOpen: jump,
-                onOpenAt: { symbol, _ in jump(symbol) },
-                onBarCollapsedChange: { _ in },
-                downloadingFiles: model.downloadingFiles,
-                onNeedsSymbols: { model.needsSymbols(of: $0) },
-                collapsed: stackSheetFolds
-            )
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    /// Chosen in the stack's sheet: back to the page, then the result's card on top of it.
+    private func follow(_ jump: StackJump) {
+        let isOnTop = cardPath.last == jump.page
+        goBack(to: jump.page)
+        guard let result = jump.result else { return }
+        Task {
+            // Once the pages above have gone: a card pushed as they close wouldn't zoom out of it.
+            if !isOnTop { try? await Task.sleep(for: .milliseconds(450)) }
+            guard cardPath.last == jump.page else { return }
+            switch jump.page {
+            case .results(let id):
+                if let search = stackedSearches[id] { openStackedCard(at: result, anchor: nil, from: search) }
+            case .occurrences(let id):
+                if let search = stackedOccurrences[id] {
+                    openOccurrence(result, anchor: nil, in: search, route: jump.page)
+                }
+            case .card, .history:
+                break  // no results
+            }
+        }
     }
 
     /// What's typed (pasted, like a pull request's branch or a commit from a log) is exactly:

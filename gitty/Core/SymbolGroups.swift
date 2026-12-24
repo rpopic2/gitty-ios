@@ -187,7 +187,7 @@ nonisolated struct FolderTree: Sendable {
 /// - symbols, whose code is hidden under their titles (tap a title);
 /// - files, whose symbols are all hidden under the file's title (tap a file's title).
 ///
-/// A list's symbols can be collapsed by default (Collapse All, as the stack's sheet starts),
+/// A list's symbols can be collapsed by default (`collapsedScopes`),
 /// and a project's files and folders folded by default (as a new project starts, `startFolded`).
 /// Each list has a scope (where its files are: a project's raw
 /// address prefix, or the open file's address outside projects) and its defaults, so a symbol
@@ -411,17 +411,6 @@ final class CollapsedCodeStore {
 
     func isGroupLevelOpen(_ path: String, folders paths: [String], scope: String) -> Bool {
         isGroupOpen(path, scope: scope) && paths.contains { !isFolderFolded($0, scope: scope) }
-    }
-
-    /// Collapse All (or Expand All) in a scope: every symbol's code, and no file folded.
-    func setAllCollapsed(_ isCollapsed: Bool, scope: String) {
-        if isCollapsed { collapsedScopes.insert(scope) } else { collapsedScopes.remove(scope) }
-        foldedScopes.remove(scope)
-        foldedFolderScopes.remove(scope)
-        folders = folders.filter { !$0.hasPrefix("folder#" + scope) }
-        flipped = flipped.filter { !$0.hasPrefix(scope) }
-        files = files.filter { !$0.hasPrefix("file#" + scope) }
-        save()
     }
 
     /// Shows a symbol and its code (Show in Code Level): the groups of folders it's in opened,
