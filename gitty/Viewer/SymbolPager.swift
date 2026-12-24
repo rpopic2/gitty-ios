@@ -41,8 +41,6 @@ struct SymbolPager: View {
     let onLeave: (@MainActor (Int, PageAnchor) -> Void)?
     /// Comment in a page's text menu, with the range in the symbol's text.
     let onComment: @MainActor (CodeSymbol, NSRange) -> Void
-    /// The line of its file a page's text starts at, for the line-number peek.
-    let firstLine: @MainActor (CodeSymbol) -> Int
     /// Where this pager is in the stack (1 at the bottom, results pages counting too): the
     /// caption shows it once there's anything under this one.
     let stackDepth: Int
@@ -79,7 +77,6 @@ struct SymbolPager: View {
          pageAnchors: [Int: PageAnchor] = [:],
          onLeave: (@MainActor (Int, PageAnchor) -> Void)? = nil,
          onComment: @escaping @MainActor (CodeSymbol, NSRange) -> Void,
-         firstLine: @escaping @MainActor (CodeSymbol) -> Int,
          stackDepth: Int = 1, stackActions: StackActions? = nil) {
         self.symbols = Self.pages(of: symbols, around: initialID)
         self.initialID = initialID
@@ -97,7 +94,6 @@ struct SymbolPager: View {
         self.pageAnchors = pageAnchors
         self.onLeave = onLeave
         self.onComment = onComment
-        self.firstLine = firstLine
         self.stackDepth = stackDepth
         self.stackActions = stackActions
     }
@@ -159,7 +155,6 @@ struct SymbolPager: View {
                                     onHighlight: { highlights?.current = $0 },
                                     positionURL: isFilePage && !isDiffPage ? symbol.fileURL ?? openFile : nil,
                                     onRefresh: refreshAction(for: symbol),
-                                    lineNumbering: lineNumbering(for: symbol),
                                     onScrollDown: { isCaptionHidden = $0 },
                                     onPlace: onLeave.map { leave in
                                         { (place: PageAnchor) in
@@ -258,14 +253,6 @@ struct SymbolPager: View {
         return String(localized: "\(index + 1) of \(symbols.count)")
     }
 
-    /// A page's numbers: counted from its symbol's line in its file; a diff page's from each
-    /// line's own (the diff's, before and after).
-    private func lineNumbering(for symbol: CodeSymbol) -> LineNumbering {
-        if symbol.diff != nil { return .marked }
-        let firstLine = firstLine
-        return .counted(firstLine: { firstLine(symbol) })
-    }
-
     /// Comment on a selection (on a diff page, on the diff's lines: see `CodeScreen`).
     private func commentAction(for symbol: CodeSymbol) -> (@MainActor (NSRange) -> Void)? {
         let onComment = onComment
@@ -292,14 +279,9 @@ struct SymbolPager: View {
     }
 }
 
-/// A page's text view, with the line numbers beside it (hidden until you peek at them).
+/// A page's text view, clipped to the page (see `shift`).
 final class PageTextView: UIView {
     let textView: UITextView
-    let gutter = LineNumberGutter()
-    /// The line-number peek: a drag in from the left edge.
-    weak var peek: UIGestureRecognizer?
-    /// The same, with two fingers on a trackpad.
-    weak var trackpadPeek: UIGestureRecognizer?
     /// How far left the text sits (`CodeDocumentModel.aligned`): the text view is that much
     /// wider, out past the page's left edge (which clips it).
     var shift: CGFloat = 0 {
@@ -312,37 +294,13 @@ final class PageTextView: UIView {
         clipsToBounds = true
         backgroundColor = RawTextStyle.backgroundColor
         addSubview(textView)
-        gutter.isHidden = true
-        addSubview(gutter)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// On screen: the scroll views around the page (the pager's paging) wait for the peek, so a
-    /// drag in from the left edge doesn't page. Going back (the card's zoom transition, or the
-    /// stack's back swipe) runs alongside it, as on a results page: the card slides away with
-    /// its line numbers out (see the coordinator's delegate methods).
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        guard window != nil, let peek else { return }
-        var view = superview
-        while let current = view {
-            if current is UIScrollView {
-                for other in current.gestureRecognizers ?? [] where other is UIPanGestureRecognizer && other !== peek {
-                    other.require(toFail: peek)
-                    if let trackpadPeek { other.require(toFail: trackpadPeek) }
-                }
-            }
-            view = current.superview
-        }
-    }
-
     override func layoutSubviews() {
         super.layoutSubviews()
-        // Not while sliding: a frame is only meaningful without a transform.
-        if textView.transform == .identity {
-            textView.frame = CGRect(x: -shift, y: 0, width: bounds.width + shift, height: bounds.height)
-        }
+        textView.frame = CGRect(x: -shift, y: 0, width: bounds.width + shift, height: bounds.height)
     }
 }
 
@@ -421,7 +379,7 @@ private struct SymbolCaption: View {
                      symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
                      title: symbol.name, actions: stackActions, ownItems: ownItems,
                      isMenuOpen: $isMenuOpen) {
-            // Its file's name (peek for the line numbers). A file's own page needs nothing more
+            // Its file's name. A file's own page needs nothing more
             // than its name; a diff's file, its place among the diff's.
             if let diffPlace {
                 Text(verbatim: "· " + diffPlace)
@@ -471,8 +429,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
     var positionURL: URL? = nil
     /// A file's page: pull to refresh.
     var onRefresh: (@MainActor () async -> Void)? = nil
-    /// Swiping in from the left edge and holding shows the line numbers, numbered this way.
-    var lineNumbering: LineNumbering? = nil
     /// The reader scrolled down (`true`: hide what covers the text) or back up.
     var onScrollDown: (@MainActor (Bool) -> Void)? = nil
     /// Where the page is, each time its scrolling stops: its top line and where it is on screen.
@@ -507,22 +463,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
             textView.refreshControl = refreshControl
         }
         let page = PageTextView(textView: textView)
-        // Peeking at the line numbers: a drag from the left edge (a plain pan that only takes
-        // touches starting there; the screen-edge recognizer lost to the pager and going back).
-        let peek = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePeek(_:)))
-        peek.delegate = context.coordinator
-        page.addGestureRecognizer(peek)
-        page.peek = peek
-        context.coordinator.peek = peek
-        // On a Mac: two fingers to the right, near the window's left side (no edge to swipe from).
-        let trackpadPeek = UIPanGestureRecognizer(target: context.coordinator,
-                                                  action: #selector(Coordinator.handlePeek(_:)))
-        trackpadPeek.allowedScrollTypesMask = .continuous
-        trackpadPeek.allowedTouchTypes = []
-        trackpadPeek.delegate = context.coordinator
-        page.addGestureRecognizer(trackpadPeek)
-        page.trackpadPeek = trackpadPeek
-        context.coordinator.trackpadPeek = trackpadPeek
         // Hold an identifier to highlight it (or remove its highlight). Holding never selects:
         // a double tap does.
         let highlightPress = UILongPressGestureRecognizer(target: context.coordinator,
@@ -558,7 +498,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
         coordinator.highlight = highlight
         coordinator.onHighlight = onHighlight
         coordinator.onRefresh = onRefresh
-        coordinator.lineNumbering = lineNumbering
         coordinator.onScrollDown = onScrollDown
         coordinator.positionURL = positionURL
         coordinator.onPlace = onPlace
@@ -630,9 +569,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
         var highlight: IdentifierHighlight?
         var onHighlight: (@MainActor (IdentifierHighlight?) -> Void)?
         var onRefresh: (@MainActor () async -> Void)?
-        var lineNumbering: LineNumbering?
-        /// Showing while a peek is held.
-        private var gutter: LineNumberGutter?
         var positionURL: URL?
         var positionStore: ReadingPositionStore = .standard
         var onPlace: (@MainActor (PageAnchor) -> Void)?
@@ -714,128 +650,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
             Task { @MainActor in
                 await onRefresh?()
                 control.endRefreshing()
-            }
-        }
-
-        // MARK: Line numbers (swipe in from the left edge and hold)
-
-        /// Touches starting this close to the screen's left edge can peek.
-        static let peekEdgeWidth: CGFloat = 28
-
-        weak var peek: UIPanGestureRecognizer?
-        /// The same on a trackpad: two fingers to the right, near the window's left side.
-        weak var trackpadPeek: UIPanGestureRecognizer?
-
-        @objc func handlePeek(_ gesture: UIPanGestureRecognizer) {
-            guard let page = gesture.view as? PageTextView, let lineNumbering else { return }
-            let textView = page.textView
-            let gutter = page.gutter
-            switch gesture.state {
-            case .began:
-                prepareNumbers(in: page, numbering: lineNumbering)
-                fallthrough
-            case .changed:
-                // The page and the numbers slide right together, following the finger until the
-                // numbers are all out, then stay while held.
-                let shown = min(max(gesture.translation(in: page).x, 0), gutter.bounds.width)
-                let slide = CGAffineTransform(translationX: shown, y: 0)
-                textView.transform = slide
-                gutter.transform = slide
-            case .cancelled:
-                // Going back may have taken the drag: the watch keeps the numbers out while it
-                // does, and puts them away otherwise.
-                watchGoingBack(page)
-            default:
-                Self.hideNumbers(in: page, animated: true)
-            }
-        }
-
-        private func prepareNumbers(in page: PageTextView, numbering: LineNumbering) {
-            let textView = page.textView
-            let gutter = page.gutter
-            gutter.textView = textView
-            gutter.numbering = numbering
-            gutter.prepare()
-            let width = gutter.preferredWidth(font: LineNumberGutter.font(for: textView))
-            gutter.transform = .identity  // a frame is only meaningful without one
-            gutter.frame = CGRect(x: -width, y: 0, width: width, height: page.bounds.height)
-            gutter.isHidden = false
-            gutter.setNeedsDisplay()
-        }
-
-        /// Watching the card while an edge drag may be closing it (see `watchGoingBack`).
-        private var isWatchingGoingBack = false
-
-        /// Going back takes the drag from the peek (cancelling it, or winning before it starts),
-        /// and nothing says so but the card itself, which shrinks under the finger. So the card
-        /// is watched: while it's smaller than the screen the numbers are all the way out, as on
-        /// a results page; back to full size (going back was let go), they slide away; gone,
-        /// they're put back unseen. A drag that wasn't going back ends the watch.
-        private func watchGoingBack(_ page: PageTextView) {
-            guard !isWatchingGoingBack, lineNumbering != nil else { return }
-            isWatchingGoingBack = true
-            Task { @MainActor [weak self, weak page] in
-                var isShowing = false
-                var fullSizeFrames = 0
-                var quietFrames = 0
-                defer { self?.isWatchingGoingBack = false }
-                for _ in 0..<900 {  // 15 s at most
-                    try? await Task.sleep(for: .milliseconds(16))
-                    guard let self, let page else { return }
-                    guard let window = page.window else {
-                        Self.hideNumbers(in: page, animated: false)  // the card has gone
-                        return
-                    }
-                    let isShrunk = page.convert(page.bounds, to: nil).width < window.bounds.width * 0.97
-                    let isPeeking = self.peek.map { $0.state == .began || $0.state == .changed } ?? false
-                    if isShrunk {
-                        fullSizeFrames = 0
-                        if !isShowing {
-                            isShowing = true
-                            self.showAllNumbers(in: page)
-                        }
-                    } else if isShowing {
-                        fullSizeFrames += 1
-                        if fullSizeFrames > 8 {  // settled back at full size
-                            Self.hideNumbers(in: page, animated: true)
-                            return
-                        }
-                    } else if !isPeeking {
-                        quietFrames += 1
-                        if quietFrames > 20 {  // not going back after all
-                            if !page.gutter.isHidden { Self.hideNumbers(in: page, animated: true) }
-                            return
-                        }
-                    }
-                }
-            }
-        }
-
-        /// The numbers all the way out, at once.
-        private func showAllNumbers(in page: PageTextView) {
-            guard let lineNumbering else { return }
-            if page.gutter.isHidden { prepareNumbers(in: page, numbering: lineNumbering) }
-            let slide = CGAffineTransform(translationX: page.gutter.bounds.width, y: 0)
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) {
-                page.textView.transform = slide
-                page.gutter.transform = slide
-            }
-        }
-
-        private static func hideNumbers(in page: PageTextView, animated: Bool) {
-            let textView = page.textView
-            let gutter = page.gutter
-            guard animated else {
-                textView.transform = .identity
-                gutter.transform = .identity
-                gutter.isHidden = true
-                return
-            }
-            UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
-                textView.transform = .identity
-                gutter.transform = .identity
-            } completion: { _ in
-                if textView.transform == .identity { gutter.isHidden = true }
             }
         }
 
@@ -1054,14 +868,9 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            if gestureRecognizer === peek || gestureRecognizer === trackpadPeek {
-                // Going back, alongside: not the page's or the pager's scrolling.
-                return !(otherGestureRecognizer.view is UIScrollView)
-            }
-            return gestureRecognizer === tokenTap || gestureRecognizer === highlightPress
+            gestureRecognizer === tokenTap || gestureRecognizer === highlightPress
         }
 
-        /// The peek only takes touches that start at the screen's left edge.
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             if gestureRecognizer === tokenTap, let textView = gestureRecognizer.view as? UITextView {
                 // The first tap's touch (not the second's, after the first cleared it): the
@@ -1073,22 +882,10 @@ struct ReadOnlyTextView: UIViewRepresentable {
                 lastTokenTouch = touch.timestamp
                 return true
             }
-            guard gestureRecognizer === peek else { return true }
-            guard lineNumbering != nil, touch.location(in: nil).x <= Self.peekEdgeWidth else { return false }
-            // If going back wins the drag before the peek starts, the numbers still come out.
-            if let page = gestureRecognizer.view as? PageTextView { watchGoingBack(page) }
             return true
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            if gestureRecognizer === peek, let pan = gestureRecognizer as? UIPanGestureRecognizer {
-                let velocity = pan.velocity(in: pan.view)
-                return velocity.x > abs(velocity.y)  // rightwards
-            }
-            if gestureRecognizer === trackpadPeek, let pan = trackpadPeek, let view = pan.view {
-                return lineNumbering != nil && TrackpadPan.isRightward(pan.velocity(in: view))
-                    && TrackpadPan.isNearLeftSide(pan.location(in: view), of: view)
-            }
             if gestureRecognizer === highlightPress {
                 // Pages that highlight take every hold, so holding never selects there.
                 return onHighlight != nil
@@ -1096,24 +893,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
             return true
         }
 
-        /// The peek goes before the pages and the scrolling (it only takes touches at the left
-        /// edge), and alongside going back. Nothing waits for holding to highlight: it starts while the finger is
-        /// still down, and stops the text view's own hold itself (`handleHighlightPress`).
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            // Scrolling (the page's, the pager's paging) waits for the peek; going back doesn't.
-            if gestureRecognizer === peek || gestureRecognizer === trackpadPeek {
-                return otherGestureRecognizer.view is UIScrollView
-            }
-            return false
-        }
-
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             reportScrollDirection(scrollView)
-            // The numbers follow the text while it scrolls under them.
-            if let page = scrollView.superview as? PageTextView, !page.gutter.isHidden {
-                page.gutter.setNeedsDisplay()
-            }
         }
 
         // MARK: Scrolling down hides the caption

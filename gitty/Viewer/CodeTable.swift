@@ -87,18 +87,18 @@ struct CodeTable: UIViewRepresentable {
     /// screen take their new heights, animated (a collapsed row has none, so it isn't drawn to
     /// tell the table itself).
     let observeHeights: @MainActor () -> Void
-    /// A two-finger swipe on a trackpad (the line-number peek, on a Mac): `nil`, none.
-    var trackpadPeek: TrackpadPeek? = nil
+    /// A drag sideways: the line-number peek.
+    let peek: Peek
     /// How many sections the table is given at a time, more as it scrolls near its end (`nil`:
     /// all at once). UIKit works out a section's place by adding up those before it, and on
     /// each resize goes through every section: with thousands of results (each with its code,
     /// resizing as it's laid out) a search page hung for over a second.
     var pageSize: Int? = nil
 
-    /// What a trackpad's two-finger swipe does on the list (see `TrackpadPan`).
-    struct TrackpadPeek {
-        let shouldBegin: @MainActor (_ location: CGPoint, _ velocity: CGPoint, _ view: UIView) -> Bool
-        let onChange: @MainActor (CGSize) -> Void
+    /// What a drag sideways does on the list (see `PeekPan`).
+    struct Peek {
+        let shouldBegin: @MainActor (_ startX: CGFloat, _ velocity: CGPoint) -> Bool
+        let onChange: @MainActor (CGFloat) -> Void
         let onEnd: @MainActor () -> Void
     }
 
@@ -132,14 +132,12 @@ struct CodeTable: UIViewRepresentable {
         context.coordinator.table = table
         context.coordinator.trackHeights()
         // The current handlers, through the coordinator's parent (updated with each update).
-        let trackpad = context.coordinator.trackpad
+        let pan = context.coordinator.peekPan
         let coordinator = context.coordinator
-        trackpad.shouldBegin = { [weak coordinator] location, velocity, view in
-            coordinator?.parent.trackpadPeek?.shouldBegin(location, velocity, view) ?? false
-        }
-        trackpad.onChange = { [weak coordinator] in coordinator?.parent.trackpadPeek?.onChange($0) }
-        trackpad.onEnd = { [weak coordinator] in coordinator?.parent.trackpadPeek?.onEnd() }
-        table.addGestureRecognizer(trackpad.recognizer)
+        pan.shouldBegin = { [weak coordinator] in coordinator?.parent.peek.shouldBegin($0, $1) ?? false }
+        pan.onChange = { [weak coordinator] in coordinator?.parent.peek.onChange($0) }
+        pan.onEnd = { [weak coordinator] in coordinator?.parent.peek.onEnd() }
+        table.addGestureRecognizer(pan.recognizer)
         return table
     }
 
@@ -167,7 +165,7 @@ struct CodeTable: UIViewRepresentable {
 
         var parent: CodeTable
         weak var table: CodeTableView?
-        let trackpad = TrackpadPan()
+        let peekPan = PeekPan()
         private var sections: [CodeTableSection] = []
         private var indexByID: [Int: Int] = [:]
         /// How many of `sections` the table has (see `pageSize`).

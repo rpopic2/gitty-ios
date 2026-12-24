@@ -1,10 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// The Code level's line-number peek: swipe in from the left edge and hold, and the whole list
-/// slides right with the line numbers beside the code, as on a page (`CodePieceLayout` draws
-/// them). The slide is one offset on the list (`PeekShift`), and the blocks on screen only
-/// show or hide their numbers when the peek starts and ends.
+/// The Code level's line-number peek: swipe right and hold, and the whole list slides right
+/// with the line numbers beside the code (`CodePieceLayout` draws them). The slide is one offset
+/// on the list (`PeekShift`), and the blocks on screen only show or hide their numbers when the
+/// peek starts and ends.
 @MainActor @Observable
 final class CodePeek {
     /// How far the code has slid right (0 to `fullWidth`).
@@ -29,20 +29,15 @@ final class CodePeek {
     /// Pulled this far, the blame shows (with a tap of feedback).
     static let blameThreshold: CGFloat = width + 40
 
-    /// Touches starting this close to the screen's left edge can peek.
+    /// On a page of the stack, a drag starting this close to its left edge goes back instead.
     static let edgeWidth: CGFloat = 28
 
-    /// A drag's first move decides whether it slides the code (sideways) or scrolls.
-    private var isSliding: Bool?
-
-    /// Follows a drag: from the left edge, or anywhere while the blame stays open.
-    func follow(_ translation: CGSize) {
-        if isSliding == nil { isSliding = abs(translation.width) > abs(translation.height) }
-        guard isSliding == true else { return }
+    /// Follows a drag (`PeekPan`): this far right (left, below 0).
+    func follow(_ translation: CGFloat) {
         isActive = true
         let start = isLocked ? Self.fullWidth : 0
         // No blame: no further than the numbers.
-        offset = min(max(start + translation.width, 0), isBlameAvailable ? Self.fullWidth : Self.width)
+        offset = min(max(start + translation, 0), isBlameAvailable ? Self.fullWidth : Self.width)
         let shows = isBlameAvailable && offset >= Self.blameThreshold
         guard shows != isBlameShown else { return }
         isBlameShown = shows
@@ -52,8 +47,6 @@ final class CodePeek {
     /// Let go: with the blame showing, it opens all the way and stays; otherwise the code slides
     /// back, and the numbers go once it's there (unless a new peek has started meanwhile).
     func end() {
-        defer { isSliding = nil }
-        guard isSliding == true else { return }
         if isBlameShown {
             isLocked = true
             withAnimation(.smooth(duration: 0.2)) { offset = Self.fullWidth }

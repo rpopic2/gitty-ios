@@ -318,9 +318,8 @@ private struct ScreenEdgePan: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var state: SideBarState?
-        /// A drag in from the right edge: a plain pan that only takes touches starting there, as
-        /// the line-number peek's does from the left (UIKit's screen-edge recognizer never
-        /// started in landscape).
+        /// A drag in from the right edge: a plain pan that only takes touches starting there
+        /// (UIKit's screen-edge recognizer never started in landscape).
         let openRecognizer = UIPanGestureRecognizer()
         /// How near the window's right edge the drag has to start.
         private static let edgeWidth: CGFloat = 28
@@ -431,8 +430,7 @@ private struct ScreenEdgePan: UIViewRepresentable {
             return touch.location(in: window).x >= window.bounds.width - Self.edgeWidth
         }
 
-        /// Alongside the screen's own drags: the Code level's peek follows any drag (it acts only
-        /// on one from the left edge), and starting first, it kept the edge swipe from starting
+        /// Alongside the screen's own drags: one starting first kept the edge swipe from starting
         /// (on iPad, every time). Scroll views wait for these instead (below).
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {

@@ -355,7 +355,6 @@ struct CodeScreen: View {
                 comment(on: NSRange(location: symbol.range.location + range.location, length: range.length),
                         inFile: symbol.fileURL)
             },
-            firstLine: { model.firstLine(of: $0) },
             stackDepth: stackNumber(of: route),
             stackActions: stackActions
         )

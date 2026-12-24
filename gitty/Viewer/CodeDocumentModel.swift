@@ -694,23 +694,6 @@ final class CodeDocumentModel {
         return aligned
     }
 
-    /// The line of its file a symbol's page starts at (its leading comment's, if it has one).
-    /// Counted in the file's text when the page needs it, for the line-number peek.
-    func firstLine(of symbol: CodeSymbol) -> Int {
-        guard symbol.kind != .file, let full = fullText(of: symbol.fileURL) else { return 1 }
-        let text = full.string as NSString
-        let end = min(symbol.range.location, text.length)
-        var lines = 1
-        var index = 0
-        while index < end {
-            let found = text.range(of: "\n", options: .literal, range: NSRange(location: index, length: end - index))
-            guard found.location != NSNotFound else { break }
-            lines += 1
-            index = NSMaxRange(found)
-        }
-        return lines
-    }
-
     /// The whole text of the open file (`nil` or its URL) or of another project file. Another
     /// file's text is loaded on first use: this returns `nil` until it's ready.
     func fullText(of file: URL?) -> NSAttributedString? {

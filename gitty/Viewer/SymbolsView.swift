@@ -359,13 +359,12 @@ struct SymbolsView: View, Equatable {
                 _ = collapsed.collapsedScopes
                 _ = collapsed.files
             },
-            // On a Mac, two fingers to the right near the window's left side peek, as a drag
-            // from the left edge does; to the left, the blame that stays open closes.
-            trackpadPeek: CodeTable.TrackpadPeek(
-                shouldBegin: { [peek] location, velocity, view in
-                    guard isActive else { return false }
-                    if peek.isLocked { return abs(velocity.x) > abs(velocity.y) }
-                    return TrackpadPan.isRightward(velocity) && TrackpadPan.isNearLeftSide(location, of: view)
+            // A drag to the right peeks (either way, while the blame stays open: left closes it).
+            // From a page's left edge it's going back.
+            peek: CodeTable.Peek(
+                shouldBegin: { [peek] startX, velocity in
+                    isActive && abs(velocity.x) > abs(velocity.y) && (velocity.x > 0 || peek.isLocked)
+                        && (query.isEmpty || startX > CodePeek.edgeWidth)
                 },
                 onChange: { [peek] in peek.follow($0) },
                 onEnd: { [peek] in peek.end() }
@@ -587,19 +586,6 @@ struct SymbolsView: View, Equatable {
 
     // MARK: Gestures
 
-    /// A drag from the left edge peeks at the line numbers.
-    private var peekGesture: some Gesture {
-        DragGesture(minimumDistance: 6, coordinateSpace: .global)
-            .onChanged { value in
-                // From the left edge; or anywhere while the blame stays open (a swipe left closes it).
-                guard peek.isLocked || value.startLocation.x <= CodePeek.edgeWidth else { return }
-                peek.follow(value.translation)
-            }
-            .onEnded { value in
-                if peek.isLocked || value.startLocation.x <= CodePeek.edgeWidth { peek.end() }
-            }
-    }
-
     /// Clone for Blame: the sidebar, where Clone is.
     private var cloneForBlame: (@MainActor () -> Void)? {
         guard isInProject, let sideBar else { return nil }
@@ -622,7 +608,7 @@ struct SymbolsView: View, Equatable {
         isActive && onCloseSearch != nil
     }
 
-    /// Around the table: the swipe that closes the search, the peek, the list's width (which
+    /// Around the table: the swipe that closes the search, the list's width (which
     /// the code wraps in), and the code's background where a peek uncovers it.
     private func container<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
@@ -634,7 +620,6 @@ struct SymbolsView: View, Equatable {
                 },
                 including: closesSearchOnSwipe ? .all : .subviews
             )
-            .simultaneousGesture(peekGesture, including: isActive ? .all : .subviews)
             // In the safe area: the rows' content is, though the list goes out to the edges.
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.width - $0.safeAreaInsets.leading - $0.safeAreaInsets.trailing
@@ -1910,6 +1895,10 @@ private struct BlameStrip: View {
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture(coordinateSpace: .global) { onTap($0) }
+                        // A swipe left closes it here too (the list, with its own, is beside it).
+                        .gesture(DragGesture(coordinateSpace: .global)
+                            .onChanged { peek.follow($0.translation.width) }
+                            .onEnded { _ in peek.end() })
                 }
                 if blames.needsClone, let onClone {
                     Button(action: onClone) {

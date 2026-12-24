@@ -62,9 +62,6 @@ nonisolated enum DiffText {
                 code += line.text
             }
             let decorated = NSRange(location: location, length: length + (index < diff.lines.count - 1 ? 1 : 0))
-            if let number = line.newNumber ?? line.oldNumber, line.kind != .hunk {
-                text.addAttribute(.lineNumber, value: number, range: decorated)
-            }
             if let background = background(for: line.kind) {
                 text.addAttribute(.lineBackground, value: background, range: decorated)
             }
