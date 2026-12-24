@@ -931,8 +931,8 @@ struct StackItem: Identifiable {
     var results: [CodeSymbol] = []
 }
 
-/// The stack's pages in a sheet, the bottom one first, a row each, the ones gone back from dimmed
-/// after the open ones. Tap one to go back (or forward) to it. Its
+/// The stack's pages in a sheet, a row each, growing up as a stack does: the first at the bottom,
+/// the ones gone back from dimmed above the open ones. Tap one to go back (or forward) to it. Its
 /// chevron unfolds what's in it: a card's first lines of code, or what a page found (tap a
 /// result for its card).
 struct StackSheet: View {
@@ -946,7 +946,7 @@ struct StackSheet: View {
 
     var body: some View {
         NavigationStack {
-            List(Array(items.enumerated()), id: \.element.id) { index, item in
+            List(items.enumerated().reversed(), id: \.element.id) { index, item in
                 let isOpen = index < openCount
                 if !item.results.isEmpty {
                     DisclosureGroup {
