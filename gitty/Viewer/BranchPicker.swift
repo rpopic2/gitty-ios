@@ -51,6 +51,14 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
         return dates
     }
 
+    /// Whether a list just read has any the picker hasn't shown: a dot on the branch row. The
+    /// project's first list is what later ones are compared with.
+    func hasNew(_ names: [String], for projectID: String) -> Bool {
+        let known = dates(for: projectID)
+        if known.isEmpty { _ = note(names, for: projectID) }
+        return !known.isEmpty && names.contains { known[$0] == nil }
+    }
+
     /// The ones the last list to have any new brought, not opened yet: a blue dot.
     func newNames(for projectID: String) -> Set<String> {
         Set(defaults.stringArray(forKey: newKey(projectID)) ?? [])
@@ -63,6 +71,21 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
 
     private func key(_ projectID: String) -> String { "refDates:" + projectID }
     private func newKey(_ projectID: String) -> String { "newRefs:" + projectID }
+}
+
+extension View {
+    /// A blue dot in a row's margin, like Mail's unread one.
+    func newDot(_ isNew: Bool) -> some View {
+        overlay(alignment: .leading) {
+            if isNew {
+                Image(systemName: "circle.fill")
+                    .font(.system(size: 8))
+                    .foregroundStyle(.blue)
+                    .offset(x: -12)
+                    .accessibilityLabel("New")
+            }
+        }
+    }
 }
 
 /// Choosing a branch or tag: searched as symbols are (`SymbolSearch.matchingNames`, the part
@@ -279,16 +302,7 @@ struct BranchPicker: View {
                 }
             }
             .opacity(isDownloaded ? 1 : 0.6)
-            // In the row's margin, like Mail's unread dot.
-            .overlay(alignment: .leading) {
-                if newNames.contains(name) {
-                    Image(systemName: "circle.fill")
-                        .font(.system(size: 8))
-                        .foregroundStyle(.blue)
-                        .offset(x: -12)
-                        .accessibilityLabel("New")
-                }
-            }
+            .newDot(newNames.contains(name))
             .contentShape(Rectangle())
         }
         .contextMenu {

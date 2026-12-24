@@ -47,6 +47,8 @@ struct ProjectSection: View {
     @State private var repositoryBytes: Int64 = 0
     /// Branches and tags, for the branch row.
     @State private var refs: ProjectRefs?
+    /// It has some the picker hasn't shown yet: a blue dot on the branch row.
+    @State private var hasNewRefs = false
     @State private var isSwitchingRef = false
     /// A cloned project's branches and tags the clone has downloaded (the others need a pull).
     @State private var fetchedRefs: Set<String> = []
@@ -657,11 +659,15 @@ struct ProjectSection: View {
                         .accessibilityHidden(true)
                 }
             }
+            .newDot(hasNewRefs)
             .contentShape(Rectangle())
         }
         .disabled(isSwitchingRef || isBusy)
+        .onChange(of: refs, initial: true) {
+            if let refs { hasNewRefs = RefDatesStore.standard.hasNew(refs.branches + refs.tags, for: projectID) }
+        }
         .accessibilityLabel("Branch")
-        .accessibilityValue(Text(verbatim: project.ref ?? ""))
+        .accessibilityValue(hasNewRefs ? Text("\(project.ref ?? ""), new branches") : Text(verbatim: project.ref ?? ""))
         // Touch and hold: copy its name, or compare the checkout with another branch, tag or
         // commit (the clone has what's compared).
         .contextMenu {
@@ -675,17 +681,18 @@ struct ProjectSection: View {
                 }
             }
         }
-        .sheet(isPresented: $isPickingRef, onDismiss: showPendingComparison) {
+        .sheet(isPresented: $isPickingRef, onDismiss: pickerClosed) {
             branchPicker(current: project.ref)
         }
-        .sheet(isPresented: $isPickingComparison, onDismiss: showPendingComparison) {
+        .sheet(isPresented: $isPickingComparison, onDismiss: pickerClosed) {
             comparisonPicker(current: project.ref)
         }
     }
 
-    /// A side chosen in a picker, once it's gone: the checkout compared with it, as a diff page
+    /// The picker has shown what's new. A side chosen in it, once it's gone: the checkout compared with it, as a diff page
     /// with its info up (where the sides can be changed).
-    private func showPendingComparison() {
+    private func pickerClosed() {
+        hasNewRefs = false
         guard let pending = pendingComparison else { return }
         pendingComparison = nil
         diffRequests?.showComparison(GitComparison(base: .checkedOut, head: pending.head))
