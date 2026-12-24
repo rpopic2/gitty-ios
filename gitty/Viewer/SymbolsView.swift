@@ -269,7 +269,7 @@ struct SymbolsView: View, Equatable {
             sections: sections, header: header, row: row, rowBackground: rowBackground, isRowEmpty: isRowEmpty, menu: menu,
             estimatedRowHeight: estimatedRow, estimatedHeaderHeight: estimatedHeader,
             initialID: start, scrollRequest: tableScroll,
-            bottomInset: FileBarMetrics.expandedHeight,
+            bottomInset: StackCaption<EmptyView>.height + 24,
             onTopSectionChange: { id in
                 guard id != scroll.centeredID else { return }
                 scroll.centeredID = id

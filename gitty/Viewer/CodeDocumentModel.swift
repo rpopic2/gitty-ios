@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// State for one file on screen: its text, the Safari-style progress line and the bottom bar.
+/// State for one file on screen: its text, whether it's downloading and the bottom bar.
 @MainActor @Observable
 final class CodeDocumentModel {
     enum Phase {
@@ -44,17 +44,13 @@ final class CodeDocumentModel {
     private var otherTexts: [URL: NSAttributedString] = [:]
     private(set) var isBarCollapsed = false
 
-    /// 0...1. Drawn with `scaleEffect`, so animating it never re-lays out the bar.
-    private(set) var progressFraction: Double = 0
-    private(set) var isProgressVisible = false
+    /// The file is being downloaded.
+    private(set) var isFetching = false
 
     /// Set when a pull-to-refresh fails while text is on screen.
     var refreshError: String?
 
     private let store: DocumentStore
-    @ObservationIgnored private var isFetching = false
-    @ObservationIgnored private var progressToken = 0
-    @ObservationIgnored private var trickleTask: Task<Void, Never>?
     @ObservationIgnored private var ownSymbols: SymbolIndexer.Outcome?
     /// The open file's own entry in the list, before its symbols.
     @ObservationIgnored private var ownFileEntry: CodeSymbol?
@@ -193,12 +189,8 @@ final class CodeDocumentModel {
         isFetching = true
         defer { isFetching = false }
 
-        let token = beginProgress()
         do {
-            let result = try await store.fetch(url) { [weak self] fraction in
-                Task { @MainActor [weak self] in self?.reportProgress(fraction, token: token) }
-            }
-            finishProgress(token)
+            let result = try await store.fetch(url)
             switch result {
             case .updated(let document):
                 ProjectSizes.shared.invalidate(symbolsProjectID)  // downloaded, or a newer copy
@@ -208,7 +200,6 @@ final class CodeDocumentModel {
                 if case .loaded = phase {} else { await show(document) }
             }
         } catch {
-            finishProgress(token)
             if isRefresh, case .loaded = phase {
                 refreshError = error.localizedDescription  // keep the text on screen
             } else {
@@ -730,49 +721,5 @@ final class CodeDocumentModel {
     func setBarCollapsed(_ collapsed: Bool) {
         guard collapsed != isBarCollapsed else { return }
         isBarCollapsed = collapsed
-    }
-
-    // MARK: - Progress line (Safari-style)
-
-    private func beginProgress() -> Int {
-        progressToken += 1
-        let token = progressToken
-        trickleTask?.cancel()
-
-        var reset = Transaction()
-        reset.disablesAnimations = true
-        withTransaction(reset) { progressFraction = 0.1 }
-        withAnimation(.easeOut(duration: 0.15)) { isProgressVisible = true }
-
-        // While the size is unknown, creep toward 90% the way Safari does. Runs only while loading.
-        trickleTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard let self, !Task.isCancelled, self.progressToken == token else { return }
-                withAnimation(.linear(duration: 0.25)) {
-                    self.progressFraction += (0.9 - self.progressFraction) * 0.08
-                }
-            }
-        }
-        return token
-    }
-
-    private func reportProgress(_ fraction: Double?, token: Int) {
-        guard token == progressToken, let fraction else { return }
-        let target = 0.1 + 0.8 * min(max(fraction, 0), 1)
-        guard target > progressFraction else { return }  // never moves backward
-        withAnimation(.easeOut(duration: 0.2)) { progressFraction = target }
-    }
-
-    private func finishProgress(_ token: Int) {
-        guard token == progressToken else { return }
-        trickleTask?.cancel()
-        trickleTask = nil
-        withAnimation(.easeOut(duration: 0.2)) { progressFraction = 1 }
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard let self, self.progressToken == token else { return }
-            withAnimation(.easeOut(duration: 0.3)) { self.isProgressVisible = false }
-        }
     }
 }

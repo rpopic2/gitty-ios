@@ -150,9 +150,7 @@ actor DocumentStore {
 
     /// Downloads `url`. If a copy exists, asks the server whether it changed first.
     /// On any failure the saved copy is left untouched.
-    ///
-    /// - Parameter progress: called with the download fraction, or `nil` while the size is unknown.
-    func fetch(_ url: URL, progress: (@Sendable (Double?) -> Void)? = nil) async throws -> FetchResult {
+    func fetch(_ url: URL) async throws -> FetchResult {
         // A cloned file is current as of the clone's checkout. One under a clone's (or a folder's)
         // address that isn't there is gone from the project: nothing to download it from.
         if let cloned = clones?.document(for: url) { return .notModified(cloned) }
@@ -170,11 +168,11 @@ actor DocumentStore {
         }
 
         let authorization = await authorizer?.authorization(for: url)
-        var (data, response) = try await send(request, authorization: authorization, progress: progress)
+        var (data, response) = try await send(request, authorization: authorization)
         if authorization != nil, (response as? HTTPURLResponse)?.statusCode == 401 {
             // The token was revoked or expired: forget it and try once without it.
             await authorizer?.tokenRejected()
-            (data, response) = try await send(request, authorization: nil, progress: progress)
+            (data, response) = try await send(request, authorization: nil)
         }
         guard let http = response as? HTTPURLResponse else { throw DocumentStoreError.notHTTP }
 
@@ -197,12 +195,10 @@ actor DocumentStore {
         }
     }
 
-    private func send(_ request: URLRequest, authorization: String?,
-                      progress: (@Sendable (Double?) -> Void)?) async throws -> (Data, URLResponse) {
+    private func send(_ request: URLRequest, authorization: String?) async throws -> (Data, URLResponse) {
         var request = request
         if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
-        let delegate = progress.map(ProgressTaskDelegate.init(onProgress:))
-        return try await session.data(for: request, delegate: delegate)
+        return try await session.data(for: request)
     }
 
     // MARK: - Disk
@@ -232,41 +228,5 @@ actor DocumentStore {
         let name = digest.map { String(format: "%02x", $0) }.joined()
         return (directory.appending(path: name + ".data"),
                 directory.appending(path: name + ".json"))
-    }
-}
-
-/// Reports a task's download progress through KVO on `URLSessionTask.progress`.
-nonisolated private final class ProgressTaskDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let onProgress: @Sendable (Double?) -> Void
-    private let lock = NSLock()
-    private var observation: NSKeyValueObservation?
-    private var lastReported: Double?
-
-    init(onProgress: @escaping @Sendable (Double?) -> Void) {
-        self.onProgress = onProgress
-    }
-
-    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-        let observation = task.progress.observe(\.fractionCompleted, options: [.initial, .new]) { [weak self] progress, _ in
-            let fraction = progress.totalUnitCount > 0 ? progress.fractionCompleted : nil
-            self?.report(fraction)
-        }
-        lock.withLock { self.observation = observation }
-    }
-
-    /// Drops updates smaller than 2% so the main thread hears about only a handful per download.
-    private func report(_ fraction: Double?) {
-        let shouldReport: Bool = lock.withLock {
-            switch (lastReported, fraction) {
-            case (nil, nil):
-                return false
-            case (let last?, let new?) where new < 1 && abs(new - last) < 0.02:
-                return false
-            default:
-                lastReported = fraction
-                return true
-            }
-        }
-        if shouldReport { onProgress(fraction) }
     }
 }

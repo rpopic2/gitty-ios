@@ -49,7 +49,7 @@ struct AddressEditor: View {
                 Button("Cancel") { onCancel() }
             }
         }
-        .padding(.horizontal, FileBarMetrics.fieldHorizontalMargin)
+        .padding(.horizontal, FieldMetrics.margin)
         .padding(.vertical, 8)
         .modifier(EditorBarBackground())
         .modifier(OnSwipeDown())  // hides the keyboard; the address stays open for editing
@@ -58,7 +58,7 @@ struct AddressEditor: View {
     private var field: some View {
         BarTextField(style: .url, text: $text, onSubmit: submit, onPasteAndGo: pasteAndGo)
             .padding(.horizontal, 14)
-            .frame(height: FileBarMetrics.fieldHeight)
+            .frame(height: FieldMetrics.height)
             .modifier(FieldBackground())
     }
 
@@ -254,7 +254,7 @@ struct SymbolSearchEditor: View {
                 Button("Cancel") { onCancel() }
             }
         }
-        .padding(.horizontal, FileBarMetrics.fieldHorizontalMargin)
+        .padding(.horizontal, FieldMetrics.margin)
         .padding(.vertical, 8)
         .modifier(EditorBarBackground())
         // Swiping down on the search bar closes the search (the filter stays).
@@ -276,7 +276,7 @@ struct SymbolSearchEditor: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: FileBarMetrics.fieldHeight)
+        .frame(height: FieldMetrics.height)
         .modifier(FieldBackground())
     }
 }
@@ -304,7 +304,13 @@ private struct OnSwipeDown: ViewModifier {
     }
 }
 
-/// The field's shape, matching the bar: a glass capsule on iOS 26+, a rounded field on iOS 18.
+enum FieldMetrics {
+    static let height: CGFloat = 44
+    static let cornerRadius: CGFloat = 12
+    static let margin: CGFloat = 12
+}
+
+/// The field's shape: a glass capsule on iOS 26+, a rounded field on iOS 18.
 struct FieldBackground: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -312,7 +318,7 @@ struct FieldBackground: ViewModifier {
         } else {
             content.background(
                 Color(uiColor: .tertiarySystemFill),
-                in: RoundedRectangle(cornerRadius: FileBarMetrics.fieldCornerRadius, style: .continuous)
+                in: RoundedRectangle(cornerRadius: FieldMetrics.cornerRadius, style: .continuous)
             )
         }
     }

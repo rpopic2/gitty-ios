@@ -13,7 +13,7 @@ struct BrowserView: View {
     /// The file just opened (from the search, the bar or a link), which starts at its own entry
     /// in the Code level. The file shown at launch comes back where it was left instead.
     @State private var openedURL: URL?
-    /// The open project, for the bar while no file is open.
+    /// The open project, for the capsule while no file is open.
     @State private var openProject: ProjectInfo?
     @State private var isEditingAddress = false
     /// A shared or pasted address that isn't a URL we can open: shown in the editor with the reason.
@@ -136,13 +136,13 @@ struct BrowserView: View {
     private func codeScreen(_ screen: Screen?, _ code: CodeScreenState) -> CodeScreen {
         CodeScreen(screen: screen, state: code, pagerNamespace: pagerNamespace, isCodeShown: $isCodeShown,
                    isEditingAddress: $isEditingAddress, rejectedAddress: rejectedAddress,
-                   onOpen: open, onPasteAndGo: pasteAndGo, onCloseFile: closeFile,
+                   onOpen: open, onCloseFile: closeFile,
                    projectID: openProjectID, cardPath: $cardPath)
     }
 
     /// No file open. A project opens at its file (see the task on `currentURLString`): this is only
     /// for no project yet, or one with no files (not cloned yet: Clone is in its section of the
-    /// sidebar), with its name in the bar (empty: "Enter URL"); tap it to paste a link.
+    /// sidebar), with its name in a capsule ("Enter URL" with none); tap it to paste a link.
     private func startPage(of project: ProjectInfo?) -> some View {
         ZStack(alignment: .bottom) {
             NoFileView(hasProject: !openProjectID.isEmpty, onShowProject: showSideBar)
@@ -151,9 +151,18 @@ struct BrowserView: View {
                               onOpen: open, onCancel: { isEditingAddress = false })
                     .id(rejectedAddress)  // a new rejected share restarts the editor with it
             } else {
-                BottomBarStack(title: project?.title ?? "", isCollapsed: false, progressFraction: 0,
-                               isProgressVisible: false, onExpand: {}, onEdit: { isEditingAddress = true },
-                               copyText: project?.webURL?.absoluteString, onPasteAndGo: pasteAndGo)
+                Button { isEditingAddress = true } label: {
+                    Text(project?.title ?? String(localized: "Enter URL"))
+                        .lineLimit(1)
+                        .foregroundStyle(project == nil ? .secondary : .primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: FieldMetrics.height)
+                        .contentShape(Rectangle())
+                        .modifier(FieldBackground())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
             }
         }
         .codeLevelBack { showSideBar() }
@@ -188,12 +197,6 @@ struct BrowserView: View {
 
     private func openShared(_ link: URL) {
         guard let address = AddressParser.sharedAddress(in: link) else { return }
-        openAddress(address)
-    }
-
-    /// Long-press on the bar ▸ Paste and Go.
-    private func pasteAndGo() {
-        guard let address = Clipboard.address() else { return }
         openAddress(address)
     }
 

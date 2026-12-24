@@ -78,7 +78,6 @@ struct CodeScreen: View {
     /// A shared link that couldn't be opened: the editor starts with it and says why.
     let rejectedAddress: String?
     let onOpen: @MainActor (URL) -> Void
-    let onPasteAndGo: @MainActor () -> Void
     /// A file that couldn't be read, closed (see `BrowserView.closeFile`).
     let onCloseFile: @MainActor () -> Void
     /// The project chosen in the sidebar ("" for none).
@@ -228,7 +227,7 @@ struct CodeScreen: View {
     private var document: some View {
         switch model.phase {
         case .loading:
-            // A blank page while the progress line runs, as in Safari.
+            // A blank page while the capsule spins.
             Color(uiColor: RawTextStyle.backgroundColor)
                 .ignoresSafeArea()
         case .loaded:
@@ -1076,7 +1075,7 @@ struct CodeScreen: View {
                          actions: nil, ownItems: newItems, stacks: setAsideItems,
                          isMenuOpen: $state.areStacksFanned,
                          onTap: { searchInStack(for: "", from: nil, startsEditing: true) }) {
-                if model.isProgressVisible { ProgressView().controlSize(.small) }  // downloading
+                if model.isFetching { ProgressView().controlSize(.small) }  // downloading
                 if newItems.contains(where: \.isNew) { NewDot() }
             }
             .padding(.horizontal, 24)
