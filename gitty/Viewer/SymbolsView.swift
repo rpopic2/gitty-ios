@@ -157,7 +157,7 @@ struct SymbolsView: View, Equatable {
         let scope = collapseScope
         codeBlocks.isShown = {
             !collapsed.isHidden($0, openFile: openFile, scope: scope)
-                && !collapsed.isCollapsed($0, openFile: openFile, scope: scope)
+                && !collapsed.isCollapsed($0, openFile: openFile)
         }
         codeBlocks.layoutKey = codeWidth > 0
             ? CodeLayoutKey(width: codeWidth - 2 * RawTextStyle.insets.left, style: codeTextStyle,
@@ -281,9 +281,8 @@ struct SymbolsView: View, Equatable {
             onScrollingChange: onScrollingChange,
             observeHeights: { [collapsed, blocks] in
                 _ = blocks.emptied.count
-                _ = collapsed.flipped
-                _ = collapsed.collapsedScopes
-                _ = collapsed.files
+                _ = collapsed.changed
+                _ = collapsed.collapsed
             },
             // A drag to the right peeks (either way, while the blame stays open: left closes it).
             // From the left edge it's going back.
@@ -319,7 +318,7 @@ struct SymbolsView: View, Equatable {
         if symbol.kind == .file {
             return isWholeFile(symbol) && !collapsed.isFileCollapsed(symbol.fileURL ?? openFile, scope: collapseScope)
         }
-        return !collapsed.isCollapsed(symbol, openFile: openFile, scope: collapseScope)
+        return !collapsed.isCollapsed(symbol, openFile: openFile)
     }
 
     /// A title or row for a table cell: with this list's environment (the cells don't get the
@@ -568,7 +567,7 @@ private struct CodeHeader: View {
             if !collapsed.isHidden(symbol, openFile: openFile, scope: scope) {
                 let isCollapsed = symbol.kind == .file
                     ? collapsed.isFileCollapsed(symbol.fileURL ?? openFile, scope: scope)
-                    : collapsed.isCollapsed(symbol, openFile: openFile, scope: scope)
+                    : collapsed.isCollapsed(symbol, openFile: openFile)
                 Button {
                     toggle(isCollapsed)
                 } label: {
@@ -602,7 +601,7 @@ private struct CodeHeader: View {
             return
         }
         guard symbol.kind == .file || canCollapse(isCollapsed) else { return }
-        collapsed.toggle(symbol, openFile: openFile, scope: scope)
+        collapsed.toggle(symbol, openFile: openFile)
     }
 
     /// Whether there's code under the title (not just its declaration, a one-line symbol), so
@@ -1363,7 +1362,7 @@ private struct SymbolCode: View {
                 && !collapsed.isFileCollapsed(symbol.fileURL ?? openFile, scope: scope)
         }
         return symbol.kind != .file && !collapsed.isHidden(symbol, openFile: openFile, scope: scope)
-            && !collapsed.isCollapsed(symbol, openFile: openFile, scope: scope)
+            && !collapsed.isCollapsed(symbol, openFile: openFile)
     }
 }
 

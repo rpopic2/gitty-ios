@@ -277,7 +277,6 @@ final class CodeDocumentModel {
             }
             if let project {
                 // Every file at once, its symbols if they're known: the rest are read after.
-                CollapsedCodeStore.shared.startFolded(scope: collapseScope)
                 let listing = await ProjectSymbolIndex.shared.listing(in: project, excluding: url, matching: filter)
                 // A clone has every file: none to add from the file list (and its order stays Git's).
                 let isCloned = CloneIndex.shared.record(forProject: project.id) != nil
