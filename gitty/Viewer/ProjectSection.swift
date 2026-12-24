@@ -38,15 +38,15 @@ struct ProjectSection: View {
     @State private var repositoryBytes: Int64 = 0
     /// Branches and tags, for the branch row.
     @State private var refs: ProjectRefs?
-    /// Diffs' rows: the new branches and those read since they were last listed, without the one
+    /// Diffs' rows: the unread branches and those read since they were last listed, without the one
     /// checked out.
     @State private var diffBranches: [String] = []
     /// The rows read since the branches were last listed: gone at the next listing.
     @State private var readDiffs: Set<String> = []
     /// Viewed's rows: the last diffs opened that aren't among those, newest first.
     @State private var viewedBranches: [String] = []
-    /// Branches and tags with something new, not opened yet: a blue dot.
-    @State private var newBranches: Set<String> = []
+    /// Branches not read since they last changed: a blue dot.
+    @State private var unreadBranches: Set<String> = []
     /// When the downloaded branches' latest commits were made.
     @State private var branchDates: [String: Date] = [:]
     /// The branch being downloaded by itself (`updateAutomatically`).
@@ -565,7 +565,6 @@ struct ProjectSection: View {
             try await CloneStore.shared.pull(projectID: projectID, progress: progress)
             CloneChanges.shared.didPull(projectID)  // the Code level shows the new files
             clone = await CloneStore.shared.record(forProject: projectID)
-            markPulled()
             if let tree = try? await CloneStore.shared.tree(projectID: projectID) {
                 let (moved, tree) = try await ProjectStore.shared.setRef(ref.name, for: project.id, tree: tree)
                 show(moved, tree)
@@ -707,14 +706,14 @@ struct ProjectSection: View {
 
     // MARK: Diffs
 
-    /// Branches with something new, like an inbox: tap one for its diff with the checkout, as a
+    /// The branches not read yet, or changed since, like an inbox: tap one for its diff with the checkout, as a
     /// pull request shows it. Unread ones have a blue dot; one that's been read stays, without it,
     /// until the branches are listed again; then it's under Viewed. Swipe left to remove one, right
     /// to mark it unread.
     @ViewBuilder
     private var diffRows: some View {
         if diffBranches.isEmpty {
-            Text("No New Diffs")
+            Text("No Unread Diffs")
                 .foregroundStyle(.secondary)
         }
         ForEach(diffBranches, id: \.self) { diffRow($0) }
@@ -728,7 +727,7 @@ struct ProjectSection: View {
     }
 
     private func diffRow(_ name: String) -> some View {
-        let isUnread = newBranches.contains(name)
+        let isUnread = unreadBranches.contains(name)
         // One going from a list to the other is another row there.
         let swipeID = (viewedBranches.contains(name) ? "viewed:" : "new:") + name
         return Button { showDiff(of: name) } label: {
@@ -765,7 +764,7 @@ struct ProjectSection: View {
         .onDisappear { sideBar?.swipeRows[swipeID] = nil }
         .swipeActions(edge: .trailing) {
             Button("Remove", systemImage: "xmark", role: .destructive) {
-                RefDatesStore.standard.markOpened(name, for: projectID)
+                RefDatesStore.standard.markRead([name], for: projectID)
                 RecentNamesStore.viewedDiffs.remove(name, for: projectID)
                 readDiffs.remove(name)
                 updateBranches()
@@ -773,7 +772,7 @@ struct ProjectSection: View {
         }
         .swipeActions(edge: .leading) {
             Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") {
-                if isUnread { markRead(name) } else { markUnread(name) }
+                if isUnread { markRead([name]) } else { markUnread(name) }
             }
             .tint(.blue)
         }
@@ -781,27 +780,27 @@ struct ProjectSection: View {
             Button("Switch to Branch", systemImage: "arrow.triangle.branch") { switchRef(to: .branch(name)) }
                 .disabled(isSwitchingRef || isBusy)
             Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = name }
-            if !newBranches.isDisjoint(with: diffBranches) {
+            if !unreadBranches.isDisjoint(with: diffBranches) {
                 Button("Mark All as Read", systemImage: "envelope.open") {
-                    for name in diffBranches { markRead(name) }
+                    markRead(diffBranches)
                 }
             }
         }
     }
 
     private func showDiff(of name: String) {
-        if diffBranches.contains(name) { markRead(name) }  // Viewed's stays there
+        if diffBranches.contains(name) { markRead([name]) }  // Viewed's stays there
         diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
     }
 
-    private func markRead(_ name: String) {
-        RefDatesStore.standard.markOpened(name, for: projectID)
-        readDiffs.insert(name)
+    private func markRead(_ names: [String]) {
+        RefDatesStore.standard.markRead(names, for: projectID)
+        readDiffs.formUnion(names)
         updateBranches()
     }
 
     private func markUnread(_ name: String) {
-        RefDatesStore.standard.markNew(name, for: projectID)
+        RefDatesStore.standard.markUnread(name, for: projectID)
         updateBranches()
     }
 
@@ -810,8 +809,8 @@ struct ProjectSection: View {
         guard let refs, case .loaded(let project, _) = state else { return }
         let store = RefDatesStore.standard
         store.note(refs, current: project.ref, for: projectID)
-        newBranches = store.newNames(for: projectID)
-        let shown = newBranches.union(readDiffs).subtracting([project.ref ?? ""])
+        unreadBranches = store.unread(in: refs, for: projectID)
+        let shown = unreadBranches.union(readDiffs).subtracting([project.ref ?? ""])
         diffBranches = store.newestFirst(refs.branches.filter(shown.contains), commitDates: branchDates, for: projectID)
         let others = Set(refs.branches).subtracting(shown).subtracting([project.ref ?? ""])
         viewedBranches = RecentNamesStore.viewedDiffs.names(for: projectID).filter(others.contains)
@@ -890,14 +889,7 @@ struct ProjectSection: View {
         guard !isBusy, case .loaded(let project, _) = state else { return }
         startDownload(String(localized: "Pulling \(ref.name)…")) { progress in
             try await switchClone(to: ref, from: project, pulling: true, progress: progress)
-            markPulled()
         }
-    }
-
-    /// The branch just pulled has nothing new.
-    private func markPulled() {
-        guard let clone else { return }
-        RefDatesStore.standard.markPulled(clone.ref.name, to: clone.commit, for: projectID)
     }
 
     private func switchClone(to ref: GitRef, from project: ProjectInfo, pulling: Bool,

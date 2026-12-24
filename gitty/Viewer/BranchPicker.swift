@@ -31,8 +31,9 @@ nonisolated struct RecentNamesStore: @unchecked Sendable {
     }
 }
 
-/// What each of a project's branches and tags was when last listed, so the ones with something new
-/// since (just made, or a branch with new commits) come first, with a blue dot until opened.
+/// When each of a project's branches and tags was last found changed, for the most recent ones
+/// first, and the commit each branch was read at: one that's elsewhere now is unread (a blue dot,
+/// and in the sidebar's Diffs).
 nonisolated struct RefDatesStore: @unchecked Sendable {
     static let standard = RefDatesStore(defaults: .standard)
 
@@ -42,7 +43,7 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
         self.defaults = defaults
     }
 
-    /// Names, the most recent first (equally recent ones as listed): when each was found new, or
+    /// Names, the most recent first (equally recent ones as listed): when each was found changed, or
     /// when its latest commit was made (`commitDates`, the downloaded ones'), the later.
     func newestFirst(_ names: [String], commitDates: [String: Date], for projectID: String) -> [String] {
         let found = foundDates(for: projectID)
@@ -52,7 +53,7 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
             .map { names[$0] }
     }
 
-    /// When each was last found new (0: in the project's first list).
+    /// When each was last found changed (0: not since the project's first list).
     private func foundDates(for projectID: String) -> [String: Double] {
         defaults.dictionary(forKey: key(projectID)) as? [String: Double] ?? [:]
     }
@@ -62,60 +63,52 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
         defaults.dictionary(forKey: commitsKey(projectID)) as? [String: String] ?? [:]
     }
 
-    /// `refs` was listed. New: the ones that weren't before, or have moved to another commit (not
-    /// the branch checked out: Pull's row tells its new commits). None in a project's first list.
+    /// `refs` was listed: the ones that weren't before, or have moved to another commit, are dated
+    /// now. The branch checked out counts as read (Pull's row tells its new commits).
     func note(_ refs: ProjectRefs, current: String?, for projectID: String) {
         let known = foundDates(for: projectID)
         let oldCommits = commits(for: projectID)
-        let names = refs.branches + refs.tags
-        let found: Set<String> = known.isEmpty ? [] : Set(names.filter { name in
-            if known[name] == nil { return true }
-            guard name != current, let old = oldCommits[name], let new = refs.commits?[name] else { return false }
-            return old != new
-        })
+        let listed = refs.commits ?? [:]
         let now = Date.now.timeIntervalSince1970
-        let dates = Dictionary(names.map { ($0, found.contains($0) ? now : known[$0] ?? 0) },
-                               uniquingKeysWith: { first, _ in first })
+        let dates = Dictionary((refs.branches + refs.tags).map { name -> (String, Double) in
+            guard !known.isEmpty else { return (name, 0) }
+            let isMoved = oldCommits[name] != nil && listed[name] != nil && oldCommits[name] != listed[name]
+            return (name, isMoved ? now : known[name] ?? now)
+        }, uniquingKeysWith: { first, _ in first })
         if dates != known { defaults.set(dates, forKey: key(projectID)) }
-        if let commits = refs.commits, commits != oldCommits {
-            defaults.set(commits, forKey: commitsKey(projectID))
-        }
-        let new = newNames(for: projectID)
-        setNew(new.intersection(names).union(found), was: new, for: projectID)
+        if listed != oldCommits { defaults.set(listed, forKey: commitsKey(projectID)) }
+        if let current { markRead([current], for: projectID) }
     }
 
-    /// The ones with something new, not opened yet: a blue dot.
-    func newNames(for projectID: String) -> Set<String> {
-        Set(defaults.stringArray(forKey: newKey(projectID)) ?? [])
+    /// The branches not read since they last changed, as last listed.
+    func unread(in refs: ProjectRefs, for projectID: String) -> Set<String> {
+        let read = readCommits(for: projectID)
+        return Set(refs.branches.filter { read[$0] != refs.commits?[$0] ?? "" })
     }
 
-    /// Its diff opened, or chosen, pulled or compared: not new any more.
-    func markOpened(_ name: String, for projectID: String) {
-        let new = newNames(for: projectID)
-        setNew(new.subtracting([name]), was: new, for: projectID)
+    /// Their diffs opened, or they were chosen, compared or removed from Diffs.
+    func markRead(_ names: [String], for projectID: String) {
+        let listed = commits(for: projectID)
+        let old = readCommits(for: projectID)
+        var read = old
+        for name in names { read[name] = listed[name] ?? "" }
+        if read != old { defaults.set(read, forKey: readKey(projectID)) }
     }
 
-    /// Marked unread.
-    func markNew(_ name: String, for projectID: String) {
-        let new = newNames(for: projectID)
-        setNew(new.union([name]), was: new, for: projectID)
+    func markUnread(_ name: String, for projectID: String) {
+        var read = readCommits(for: projectID)
+        read[name] = nil
+        defaults.set(read, forKey: readKey(projectID))
     }
 
-    /// Pulled, perhaps past the commit last listed: the next list isn't new for being there.
-    func markPulled(_ name: String, to commit: String, for projectID: String) {
-        var commits = commits(for: projectID)
-        commits[name] = commit
-        defaults.set(commits, forKey: commitsKey(projectID))
-        markOpened(name, for: projectID)
-    }
-
-    private func setNew(_ names: Set<String>, was old: Set<String>, for projectID: String) {
-        if names != old { defaults.set(names.sorted(), forKey: newKey(projectID)) }
+    /// The commit each branch was at when it was read ("" when the list had none).
+    private func readCommits(for projectID: String) -> [String: String] {
+        defaults.dictionary(forKey: readKey(projectID)) as? [String: String] ?? [:]
     }
 
     private func key(_ projectID: String) -> String { "refDates:" + projectID }
     private func commitsKey(_ projectID: String) -> String { "refCommits:" + projectID }
-    private func newKey(_ projectID: String) -> String { "newRefs:" + projectID }
+    private func readKey(_ projectID: String) -> String { "readRefs:" + projectID }
 }
 
 extension View {
@@ -167,7 +160,7 @@ struct BranchPicker: View {
     /// When the downloaded branches' latest commits were made.
     @State private var commitDates: [String: Date] = [:]
     /// The ones with a blue dot, noted then too.
-    @State private var newNames: Set<String> = []
+    @State private var unread: Set<String> = []
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -203,7 +196,8 @@ struct BranchPicker: View {
                 guard let refs else { return }
                 let current = current ?? CloneIndex.shared.record(forProject: projectID)?.ref.name
                 RefDatesStore.standard.note(refs, current: current, for: projectID)
-                newNames = RefDatesStore.standard.newNames(for: projectID)
+                unread = RefDatesStore.standard.unread(in: refs, for: projectID)
+                    .subtracting([current ?? ""])
                 commitDates = await CloneStore.shared.branchDates(projectID: projectID)
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
@@ -293,7 +287,7 @@ struct BranchPicker: View {
 
     /// One was chosen: the picker goes, and so does its dot.
     private func close(choosing ref: GitRef) {
-        RefDatesStore.standard.markOpened(ref.name, for: projectID)
+        RefDatesStore.standard.markRead([ref.name], for: projectID)
         dismiss()
     }
 
@@ -338,7 +332,7 @@ struct BranchPicker: View {
                 }
             }
             .opacity(isDownloaded ? 1 : 0.6)
-            .newDot(newNames.contains(name))
+            .newDot(unread.contains(name))
             .contentShape(Rectangle())
         }
         .contextMenu {
