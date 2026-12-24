@@ -474,6 +474,15 @@ actor ProjectStore {
         let saved = savedTree(for: id)
         if let saved, !refresh, project.ref != nil { return (project, saved) }
 
+        // A clone's, from the clone: GitHub's could have files it hasn't pulled yet.
+        if let clone = await CloneStore.shared.record(forProject: id) {
+            let tree = try await CloneStore.shared.tree(projectID: id)
+            project.ref = clone.ref.name
+            update(project)
+            saveTree(tree, for: id)
+            return (project, tree)
+        }
+
         if let ref = project.ref {
             // `nil` means unchanged (304), which only happens when there's a saved tree.
             guard let tree = try await fetchTree(link, ref: ref, etag: saved?.etag) ?? saved else {
