@@ -37,7 +37,7 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
     }
 
     /// Names, the most recent first (equally recent ones as listed): when each was found changed, or
-    /// when its latest commit was made (`commitDates`, the downloaded ones'), the later.
+    /// when its latest commit was made (`commitDates`, the known ones'), the later.
     func newestFirst(_ names: [String], commitDates: [String: Date], for projectID: String) -> [String] {
         let found = foundDates(for: projectID)
         let dates = names.map { max(found[$0] ?? 0, commitDates[$0]?.timeIntervalSince1970 ?? 0) }
@@ -150,8 +150,6 @@ struct BranchPicker: View {
     @State private var toPull: GitRef?
     @State private var isRefreshing = false
     @State private var refreshError: String?
-    /// When the downloaded branches' latest commits were made.
-    @State private var commitDates: [String: Date] = [:]
     /// The ones with a blue dot, noted then too.
     @State private var unread: Set<String> = []
     @Environment(\.dismiss) private var dismiss
@@ -191,7 +189,6 @@ struct BranchPicker: View {
                 RefDatesStore.standard.note(refs, current: current, for: projectID)
                 unread = RefDatesStore.standard.unread(in: refs, for: projectID)
                     .subtracting([current ?? ""])
-                commitDates = await CloneStore.shared.branchDates(projectID: projectID)
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: onChooseSide == nil ? Text("Search Branches and Tags")
@@ -264,7 +261,7 @@ struct BranchPicker: View {
 
     /// The most recent first. Searching ranks them, these first among equal matches.
     private func newestFirst(_ names: [String]) -> [String] {
-        RefDatesStore.standard.newestFirst(names, commitDates: commitDates, for: projectID)
+        RefDatesStore.standard.newestFirst(names, commitDates: ProjectBranches.of(projectID).dates, for: projectID)
     }
 
     private func sideRow(_ side: GitSide, _ choose: @escaping @MainActor (GitSide) -> Void) -> some View {

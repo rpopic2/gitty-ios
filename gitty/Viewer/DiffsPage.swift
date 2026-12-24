@@ -19,6 +19,11 @@ struct DiffsPage: View {
     /// The capsule's actions are fanned out (the page blurs behind them).
     @State private var isMenuOpen = false
     @State private var errorMessage: String?
+    /// Tapped, but the clone hasn't downloaded it: asks to.
+    @State private var toDownload: String?
+    /// Being downloaded to open: not once the page is left.
+    @State private var opening: String?
+    @State private var downloadError: String?
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     var body: some View {
@@ -65,6 +70,20 @@ struct DiffsPage: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .toolbar(.hidden, for: .navigationBar)
         .task { if branches.refs == nil { await refresh() } }
+        .onDisappear { opening = nil }
+        .confirmationDialog(toDownload.map { String(localized: "“\($0)”’s latest commit isn’t downloaded") } ?? "",
+                            isPresented: Binding(get: { toDownload != nil }, set: { if !$0 { toDownload = nil } }),
+                            titleVisibility: .visible, presenting: toDownload) { name in
+            Button("Download \(name)") { download(name) }
+        } message: { _ in
+            Text("Downloads it into the clone and shows its diff. The project stays on the branch checked out.")
+        }
+        .alert("Couldn’t Download", isPresented: Binding(get: { downloadError != nil }, set: { if !$0 { downloadError = nil } }),
+               presenting: downloadError) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
     }
 
     /// "Diffs", with Mail's filter button: only the unread ones, or all.
@@ -94,8 +113,11 @@ struct DiffsPage: View {
     private func row(_ name: String) -> some View {
         let isUnread = branches.unread.contains(name)
         return Button {
-            // Its page marks it read (`CodeScreen.showDiff`).
-            diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
+            if branches.clone != nil, !branches.fetched.contains(name) {
+                if branches.downloading != name { toDownload = name }
+            } else {
+                show(name)
+            }
         } label: {
             HStack(spacing: 10) {
                 Text(verbatim: name)
@@ -105,10 +127,6 @@ struct DiffsPage: View {
                 Spacer(minLength: 8)
                 if branches.downloading == name {
                     ProgressView()
-                } else if branches.clone != nil, !branches.fetched.contains(name) {
-                    Image(systemName: "icloud.and.arrow.down")
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Not downloaded")
                 } else if let date = branches.dates[name] {
                     Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                         .font(.footnote)
@@ -137,6 +155,23 @@ struct DiffsPage: View {
                 Button("Mark All as Read", systemImage: "envelope.open") {
                     branches.markRead(Array(branches.unread))
                 }
+            }
+        }
+    }
+
+    private func show(_ name: String) {
+        // Its page marks it read (`CodeScreen.showDiff`).
+        diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
+    }
+
+    private func download(_ name: String) {
+        opening = name
+        Task {
+            do {
+                try await branches.download(name)
+                if opening == name { show(name) }
+            } catch {
+                downloadError = error.localizedDescription
             }
         }
     }

@@ -136,6 +136,16 @@ nonisolated final class GitRepository {
         return created
     }
 
+    /// Puts a pack's objects in the repository.
+    func add(pack: Data) throws {
+        var indexer: OpaquePointer?
+        try Git.check(git_indexer_new(&indexer, String(cString: git_repository_path(pointer)) + "objects/pack", 0, nil, nil))
+        defer { git_indexer_free(indexer) }
+        var progress = git_indexer_progress()
+        try pack.withUnsafeBytes { try Git.check(git_indexer_append(indexer, $0.baseAddress, $0.count, &progress)) }
+        try Git.check(git_indexer_commit(indexer, &progress))
+    }
+
     var isShallow: Bool {
         git_repository_is_shallow(pointer) == 1
     }

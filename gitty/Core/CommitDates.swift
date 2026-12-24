@@ -1,0 +1,52 @@
+import Foundation
+
+/// When commits that aren't downloaded were made. Git's branch list has no dates, so it asks for
+/// those commits alone (`git fetch --depth 1 --filter=tree:0`, a few hundred bytes each), over
+/// Git's own protocol: no forge's API. libgit2 can't leave the files out of a fetch, hence the
+/// request made here; it does read the pack that comes back, in a repository made for it and
+/// thrown away (in the clone, the commits would look downloaded).
+nonisolated enum CommitDates {
+    /// - Parameter token: a GitHub token: sent to github.com only.
+    static func fetch(_ ids: [String], from remote: URL, token: String?) async throws -> [String: Date] {
+        var request = URLRequest(url: remote.appending(path: "git-upload-pack"), timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("application/x-git-upload-pack-request", forHTTPHeaderField: "Content-Type")
+        request.setValue("version=2", forHTTPHeaderField: "Git-Protocol")
+        if let token, remote.host() == "github.com" {
+            let login = Data("x-access-token:\(token)".utf8).base64EncodedString()
+            request.setValue("Basic \(login)", forHTTPHeaderField: "Authorization")
+        }
+        let wants = ids.map { packet("want \($0)\n") }.joined()
+        request.httpBody = Data((packet("command=fetch\n") + "0001" + packet("no-progress\n") + packet("deepen 1\n")
+            + packet("filter tree:0\n") + wants + packet("done\n") + "0000").utf8)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let repository = try GitRepository.create(at: folder, remote: remote)
+        try repository.add(pack: pack(in: data))
+        return ids.reduce(into: [:]) { dates, id in dates[id] = try? repository.commit(id).date }
+    }
+
+    /// A line of Git's protocol: its length in 4 hex digits (these included), then the text.
+    private static func packet(_ text: String) -> String {
+        let length = String(text.utf8.count + 4, radix: 16)
+        return String(repeating: "0", count: 4 - length.count) + length + text
+    }
+
+    /// The pack in the answer: what the lines on band 1 carry.
+    private static func pack(in data: Data) -> Data {
+        let bytes = [UInt8](data)
+        var pack = Data()
+        var index = 0
+        while index + 4 <= bytes.count,
+              let length = Int(String(decoding: bytes[index..<index + 4], as: UTF8.self), radix: 16) {
+            guard length > 4 else { index += 4; continue }  // between sections
+            let end = min(index + length, bytes.count)
+            if bytes[index + 4] == 1 { pack.append(contentsOf: bytes[(index + 5)..<end]) }
+            index = end
+        }
+        return pack
+    }
+}

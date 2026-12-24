@@ -21,7 +21,7 @@ final class ProjectBranches {
     private(set) var refs: ProjectRefs?
     /// A cloned project's branches and tags the clone has downloaded (the others need a pull).
     private(set) var fetched: Set<String> = []
-    /// When the downloaded branches' latest commits were made.
+    /// When the branches' latest commits were made, as far as known.
     private(set) var dates: [String: Date] = [:]
     /// The branch checked out: not among Diffs.
     var current: String? {
@@ -33,7 +33,7 @@ final class ProjectBranches {
     private(set) var unread: Set<String> = []
     /// Those read since the branches were last listed: they stay among the unread until then.
     private var justRead: Set<String> = []
-    /// The branch being downloaded by itself (`updateAutomatically`).
+    /// The branch being downloaded for its diff (tapped, or by itself: `updateAutomatically`).
     private(set) var downloading: String?
     @ObservationIgnored private var autoTask: Task<Void, Never>?
     @ObservationIgnored private var lastAutoRefresh: Date?
@@ -102,9 +102,14 @@ final class ProjectBranches {
         // Whatever the list came from: a clone without the remote's list still knows what it has.
         if clone != nil {
             fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
-            dates = await CloneStore.shared.branchDates(projectID: projectID)
         }
+        let known = clone == nil ? [:] : await CloneStore.shared.branchDates(projectID: projectID)
+        setDates(known)
         update()
+        if await fetchDates(besides: known) {
+            setDates(known)
+            update()
+        }
     }
 
     /// Listed again from the remote (a clone's gone ones deleted), nothing downloaded but the
@@ -123,8 +128,49 @@ final class ProjectBranches {
         } else {
             refs = try await ProjectStore.shared.refs(for: projectID, refresh: true)
             justRead = []
-            update()
+            await load()
         }
+    }
+
+    /// Downloads what a branch's diff with the checkout needs, without switching to it.
+    func download(_ name: String) async throws {
+        stopUpdating()
+        downloading = name
+        defer { if downloading == name { downloading = nil } }
+        try await CloneStore.shared.download(for: GitComparison(base: .checkedOut, head: .branch(name)),
+                                             projectID: projectID)
+        ProjectSizes.shared.invalidate(projectID)
+        fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
+    }
+
+    // MARK: Dates
+
+    /// The dates of commits that aren't downloaded, by hash: they never change, so each is asked
+    /// for once.
+    private var savedDates: [String: Date] {
+        get { UserDefaults.standard.dictionary(forKey: "commitDates:" + projectID) as? [String: Date] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "commitDates:" + projectID) }
+    }
+
+    /// The downloaded branches' dates, and the others' as far as they're saved.
+    private func setDates(_ known: [String: Date]) {
+        let saved = savedDates
+        dates = (refs?.commits ?? [:]).compactMapValues { saved[$0] }.merging(known) { $1 }
+    }
+
+    /// Asks the remote for the dates still missing (`CommitDates`). Failing says nothing: it's
+    /// tried again next time. Returns whether any came.
+    private func fetchDates(besides known: [String: Date]) async -> Bool {
+        let listed = Set((refs?.commits ?? [:]).filter { known[$0.key] == nil }.values)
+        let saved = savedDates.filter { listed.contains($0.key) }
+        let missing = listed.subtracting(saved.keys)
+        guard !missing.isEmpty, clone?.isLocal != true,
+              let link = await ProjectStore.shared.project(id: projectID)?.link,
+              let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo),
+              let fetched = try? await CommitDates.fetch(Array(missing), from: remote, token: GitHubAuth.shared.token())
+        else { return false }
+        savedDates = saved.merging(fetched) { $1 }
+        return true
     }
 
     // MARK: By itself
@@ -163,8 +209,8 @@ final class ProjectBranches {
         for name in missing where !Task.isCancelled {
             downloading = name
             try? await CloneStore.shared.downloadForDiff(branch: name, projectID: projectID)
+            if downloading == name { downloading = nil }
         }
-        downloading = nil
         ProjectSizes.shared.invalidate(projectID)
         await load()
     }
