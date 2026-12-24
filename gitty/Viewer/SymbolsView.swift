@@ -1632,9 +1632,12 @@ private struct CodeMenu {
         return items
     }
 
-    /// Occurrences of the symbol's name.
+    /// Occurrences of the symbol's name, as code has it: `Refresh` for `Foo.Refresh`. (A file's
+    /// name, a CSS selector and an HTML element's aren't made of such parts.)
     private var occurrences: UIAction? {
-        guard let onFind = textActions?.onFindOccurrences, let term = Occurrences.term(fromSelection: symbol.name)
+        let isWhole = [.file, .lines, .rule, .element].contains(symbol.kind)
+        let name = isWhole ? symbol.name : SymbolSearch.definedNames(in: symbol.name).first ?? symbol.name
+        guard let onFind = textActions?.onFindOccurrences, let term = Occurrences.term(fromSelection: name)
         else { return nil }
         return action("Occurrences", "text.magnifyingglass") { onFind(OccurrenceTerm(text: term, identifier: nil)) }
     }
