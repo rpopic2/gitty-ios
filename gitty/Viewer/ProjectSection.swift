@@ -43,6 +43,8 @@ struct ProjectSection: View {
     @State private var diffBranches: [String] = []
     /// The rows read since the branches were last listed: gone at the next listing.
     @State private var readDiffs: Set<String> = []
+    /// Viewed's rows: the last diffs opened that aren't among those, newest first.
+    @State private var viewedBranches: [String] = []
     /// Branches and tags with something new, not opened yet: a blue dot.
     @State private var newBranches: Set<String> = []
     /// When the downloaded branches' latest commits were made.
@@ -705,75 +707,89 @@ struct ProjectSection: View {
 
     /// Branches with something new, like an inbox: tap one for its diff with the checkout, as a
     /// pull request shows it. Unread ones have a blue dot; one that's been read stays, without it,
-    /// until the branches are listed again. Swipe left to remove one, right to mark it unread.
+    /// until the branches are listed again; then it's under Viewed. Swipe left to remove one, right
+    /// to mark it unread.
     @ViewBuilder
     private var diffRows: some View {
         if diffBranches.isEmpty {
             Text("No New Diffs")
                 .foregroundStyle(.secondary)
         }
-        ForEach(diffBranches, id: \.self) { name in
-            let isUnread = newBranches.contains(name)
-            Button { showDiff(of: name) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "plusminus")
-                        .frame(width: 24)
-                        .accessibilityHidden(true)
-                    Text(verbatim: name)
-                        .font(.body.monospaced())
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 8)
-                    if downloadingBranch == name {
-                        ProgressView()
-                    } else if clone != nil, !fetchedRefs.contains(name) {
-                        Image(systemName: "icloud.and.arrow.down")
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Not downloaded")
-                    } else if let date = branchDates[name] {
-                        Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .newDot(isUnread)
-                .contentShape(Rectangle())
+        ForEach(diffBranches, id: \.self) { diffRow($0) }
+        if !viewedBranches.isEmpty {
+            DisclosureGroup {
+                ForEach(viewedBranches, id: \.self) { diffRow($0) }
+            } label: {
+                gitLabel("Viewed", systemImage: "eye", detail: "\(viewedBranches.count)")
             }
-            .accessibilityHint("Shows its diff with the branch checked out")
-            // Its swipe to the right is its own: it doesn't close the sidebar.
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                sideBar?.swipeRows[name] = $0
-            }
-            .onDisappear { sideBar?.swipeRows[name] = nil }
-            .swipeActions(edge: .trailing) {
-                Button("Remove", systemImage: "xmark", role: .destructive) {
-                    RefDatesStore.standard.markOpened(name, for: projectID)
-                    readDiffs.remove(name)
-                    updateBranches()
+        }
+    }
+
+    private func diffRow(_ name: String) -> some View {
+        let isUnread = newBranches.contains(name)
+        // One going from a list to the other is another row there.
+        let swipeID = (viewedBranches.contains(name) ? "viewed:" : "new:") + name
+        return Button { showDiff(of: name) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "plusminus")
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                Text(verbatim: name)
+                    .font(.body.monospaced())
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                if downloadingBranch == name {
+                    ProgressView()
+                } else if clone != nil, !fetchedRefs.contains(name) {
+                    Image(systemName: "icloud.and.arrow.down")
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Not downloaded")
+                } else if let date = branchDates[name] {
+                    Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .swipeActions(edge: .leading) {
-                Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") {
-                    if isUnread { markRead(name) } else { markUnread(name) }
-                }
-                .tint(.blue)
+            .newDot(isUnread)
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint("Shows its diff with the branch checked out")
+        // Its swipe to the right is its own: it doesn't close the sidebar.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            sideBar?.swipeRows[swipeID] = $0
+        }
+        .onDisappear { sideBar?.swipeRows[swipeID] = nil }
+        .swipeActions(edge: .trailing) {
+            Button("Remove", systemImage: "xmark", role: .destructive) {
+                RefDatesStore.standard.markOpened(name, for: projectID)
+                RecentNamesStore.viewedDiffs.remove(name, for: projectID)
+                readDiffs.remove(name)
+                updateBranches()
             }
-            .contextMenu {
-                Button("Switch to Branch", systemImage: "arrow.triangle.branch") { switchRef(to: .branch(name)) }
-                    .disabled(isSwitchingRef || isBusy)
-                Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = name }
-                if !newBranches.isDisjoint(with: diffBranches) {
-                    Button("Mark All as Read", systemImage: "envelope.open") {
-                        for name in diffBranches { markRead(name) }
-                    }
+        }
+        .swipeActions(edge: .leading) {
+            Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") {
+                if isUnread { markRead(name) } else { markUnread(name) }
+            }
+            .tint(.blue)
+        }
+        .contextMenu {
+            Button("Switch to Branch", systemImage: "arrow.triangle.branch") { switchRef(to: .branch(name)) }
+                .disabled(isSwitchingRef || isBusy)
+            Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = name }
+            if !newBranches.isDisjoint(with: diffBranches) {
+                Button("Mark All as Read", systemImage: "envelope.open") {
+                    for name in diffBranches { markRead(name) }
                 }
             }
         }
     }
 
     private func showDiff(of name: String) {
-        markRead(name)
+        RecentNamesStore.viewedDiffs.add(name, for: projectID)
+        if diffBranches.contains(name) { markRead(name) } else { updateBranches() }  // Viewed's stays there
         diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
     }
 
@@ -796,6 +812,8 @@ struct ProjectSection: View {
         newBranches = store.newNames(for: projectID)
         let shown = newBranches.union(readDiffs).subtracting([project.ref ?? ""])
         diffBranches = store.newestFirst(refs.branches.filter(shown.contains), commitDates: branchDates, for: projectID)
+        let others = Set(refs.branches).subtracting(shown).subtracting([project.ref ?? ""])
+        viewedBranches = RecentNamesStore.viewedDiffs.names(for: projectID).filter(others.contains)
     }
 
     // MARK: By itself
