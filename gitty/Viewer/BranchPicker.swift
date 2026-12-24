@@ -1,20 +1,17 @@
 import SwiftUI
 
 /// Names used lately, newest first, on this device, by project: the branches and tags you
-/// switched it to (`refs`), what you searched it for (`searches`, shown before you type), and the
-/// branches whose diffs you opened (`viewedDiffs`).
+/// switched it to (`refs`), and what you searched it for (`searches`, shown before you type).
 nonisolated struct RecentNamesStore: @unchecked Sendable {
     static let refs = RecentNamesStore(prefix: "recentRefs:")
     static let searches = RecentNamesStore(prefix: "recentSearches:")
-    static let viewedDiffs = RecentNamesStore(prefix: "viewedDiffs:", limit: 10)
+    static let limit = 5
 
     private let defaults = UserDefaults.standard
     private let prefix: String
-    private let limit: Int
 
-    init(prefix: String, limit: Int = 5) {
+    init(prefix: String) {
         self.prefix = prefix
-        self.limit = limit
     }
 
     func names(for projectID: String) -> [String] {
@@ -23,11 +20,7 @@ nonisolated struct RecentNamesStore: @unchecked Sendable {
 
     func add(_ name: String, for projectID: String) {
         let names = [name] + self.names(for: projectID).filter { $0 != name }
-        defaults.set(Array(names.prefix(limit)), forKey: prefix + projectID)
-    }
-
-    func remove(_ name: String, for projectID: String) {
-        defaults.set(names(for: projectID).filter { $0 != name }, forKey: prefix + projectID)
+        defaults.set(Array(names.prefix(Self.limit)), forKey: prefix + projectID)
     }
 }
 

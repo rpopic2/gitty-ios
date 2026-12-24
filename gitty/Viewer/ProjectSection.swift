@@ -38,16 +38,16 @@ struct ProjectSection: View {
     @State private var repositoryBytes: Int64 = 0
     /// Branches and tags, for the branch row.
     @State private var refs: ProjectRefs?
-    /// Diffs' rows: the unread branches and those read since they were last listed, without the one
-    /// checked out.
+    /// Diffs' rows, without the branch checked out: all the others or, filtered, the unread ones
+    /// and those read since they were last listed.
     @State private var diffBranches: [String] = []
     /// How many of them show: Show More adds `diffsStep`.
     @State private var shownDiffs = Self.diffsStep
     private static let diffsStep = 5
     /// The rows read since the branches were last listed: gone at the next listing.
     @State private var readDiffs: Set<String> = []
-    /// Viewed's rows: the last diffs opened that aren't among those, newest first.
-    @State private var viewedBranches: [String] = []
+    /// Diffs shows only the unread ones, as Mail's filter does (in every project).
+    @AppStorage("showsUnreadDiffsOnly") private var showsUnreadOnly = true
     /// Branches not read since they last changed: a blue dot.
     @State private var unreadBranches: Set<String> = []
     /// When the downloaded branches' latest commits were made.
@@ -100,7 +100,7 @@ struct ProjectSection: View {
             }
             .environment(\.defaultMinListRowHeight, 34)  // one line each, as the project list's
             if hasGit(project) {
-                Section("Diffs") { diffRows }
+                Section { diffRows } header: { diffsHeader }
                     .environment(\.defaultMinListRowHeight, 44)
             }
         }
@@ -709,14 +709,40 @@ struct ProjectSection: View {
 
     // MARK: Diffs
 
-    /// The branches not read yet, or changed since, like an inbox: tap one for its diff with the checkout, as a
-    /// pull request shows it. Unread ones have a blue dot; one that's been read stays, without it,
-    /// until the branches are listed again; then it's under Viewed. Swipe left to remove one, right
-    /// to mark it unread.
+    /// "Diffs", with Mail's filter button: only the unread ones, or all.
+    private var diffsHeader: some View {
+        HStack {
+            Text("Diffs")
+            Spacer()
+            Button {
+                withAnimation {
+                    showsUnreadOnly.toggle()
+                    readDiffs = []
+                    shownDiffs = Self.diffsStep
+                    updateBranches()
+                }
+            } label: {
+                Image(systemName: showsUnreadOnly ? "line.3.horizontal.decrease.circle.fill"
+                                                  : "line.3.horizontal.decrease.circle")
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .frame(width: 44, height: 32, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show Only Unread")
+            .accessibilityAddTraits(showsUnreadOnly ? .isSelected : [])
+        }
+    }
+
+    /// The other branches, like an inbox: tap one for its diff with the checkout, as a pull request
+    /// shows it. One not read since it last changed has a blue dot. With the filter on, one that's
+    /// been read stays, without its dot, until the branches are listed again, or is swiped left
+    /// out of the list. Swipe right to mark one read or unread.
     @ViewBuilder
     private var diffRows: some View {
         if diffBranches.isEmpty {
-            Text("No Unread Diffs")
+            Text(showsUnreadOnly ? "No Unread Diffs" : "No Other Branches")
                 .foregroundStyle(.secondary)
         }
         ForEach(diffBranches.prefix(shownDiffs), id: \.self) { diffRow($0) }
@@ -725,19 +751,10 @@ struct ProjectSection: View {
                 gitLabel("Show More", systemImage: "chevron.down", detail: "\(diffBranches.count - shownDiffs)")
             }
         }
-        if !viewedBranches.isEmpty {
-            DisclosureGroup {
-                ForEach(viewedBranches, id: \.self) { diffRow($0) }
-            } label: {
-                gitLabel("Viewed", systemImage: "eye", detail: "\(viewedBranches.count)")
-            }
-        }
     }
 
     private func diffRow(_ name: String) -> some View {
         let isUnread = unreadBranches.contains(name)
-        // One going from a list to the other is another row there.
-        let swipeID = (viewedBranches.contains(name) ? "viewed:" : "new:") + name
         return Button { showDiff(of: name) } label: {
             HStack(spacing: 10) {
                 Image(systemName: "plusminus")
@@ -767,15 +784,16 @@ struct ProjectSection: View {
         .accessibilityHint("Shows its diff with the branch checked out")
         // Its swipe to the right is its own: it doesn't close the sidebar.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-            sideBar?.swipeRows[swipeID] = $0
+            sideBar?.swipeRows[name] = $0
         }
-        .onDisappear { sideBar?.swipeRows[swipeID] = nil }
+        .onDisappear { sideBar?.swipeRows[name] = nil }
         .swipeActions(edge: .trailing) {
-            Button("Remove", systemImage: "xmark", role: .destructive) {
-                RefDatesStore.standard.markRead([name], for: projectID)
-                RecentNamesStore.viewedDiffs.remove(name, for: projectID)
-                readDiffs.remove(name)
-                updateBranches()
+            if showsUnreadOnly {  // showing all, it would stay
+                Button("Remove", systemImage: "xmark", role: .destructive) {
+                    RefDatesStore.standard.markRead([name], for: projectID)
+                    readDiffs.remove(name)
+                    updateBranches()
+                }
             }
         }
         .swipeActions(edge: .leading) {
@@ -797,7 +815,7 @@ struct ProjectSection: View {
     }
 
     private func showDiff(of name: String) {
-        if diffBranches.contains(name) { markRead([name]) }  // Viewed's stays there
+        markRead([name])
         diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
     }
 
@@ -818,10 +836,10 @@ struct ProjectSection: View {
         let store = RefDatesStore.standard
         store.note(refs, current: project.ref, for: projectID)
         unreadBranches = store.unread(in: refs, for: projectID)
-        let shown = unreadBranches.union(readDiffs).subtracting([project.ref ?? ""])
-        diffBranches = store.newestFirst(refs.branches.filter(shown.contains), commitDates: branchDates, for: projectID)
-        let others = Set(refs.branches).subtracting(shown).subtracting([project.ref ?? ""])
-        viewedBranches = RecentNamesStore.viewedDiffs.names(for: projectID).filter(others.contains)
+        let shown = refs.branches.filter { name in
+            name != project.ref && (!showsUnreadOnly || unreadBranches.contains(name) || readDiffs.contains(name))
+        }
+        diffBranches = store.newestFirst(shown, commitDates: branchDates, for: projectID)
     }
 
     // MARK: By itself

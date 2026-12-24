@@ -655,9 +655,8 @@ struct CodeScreen: View {
             case .commit(let id):
                 UnseenCommits.shared.markSeen(id, in: projectID)
             case .comparison(base: .checkedOut, head: .branch(let name), mode: _):
-                // Wherever it was opened from: read, and in the sidebar's Viewed.
+                // Wherever it was opened from: read, in the sidebar's Diffs too.
                 RefDatesStore.standard.markRead([name], for: projectID)
-                RecentNamesStore.viewedDiffs.add(name, for: projectID)
             case .comparison:
                 break
             }
