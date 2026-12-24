@@ -1,0 +1,152 @@
+import SwiftUI
+import UIKit
+
+/// The Diffs page of the stack (Diffs in the sidebar): the project's other branches, like an
+/// inbox. Tap one for its diff with the checkout, as a pull request shows it, on top; swipe back
+/// to the list. One not read since it last changed has a blue dot. With the filter on, one that's
+/// been read stays, without its dot, until the branches are listed again (pull down), or is swiped
+/// left out of the list. Swipe right to mark one read or unread.
+struct DiffsPage: View {
+    static let symbolName = "plusminus"
+    static var title: String { String(localized: "Diffs") }
+
+    let branches: ProjectBranches
+    /// How many cards are under it (0: the stack's icon alone).
+    let stackDepth: Int
+    let stackActions: StackActions?
+    /// Only the unread ones, as Mail's filter does (in every project).
+    @AppStorage("showsUnreadDiffsOnly") private var showsUnreadOnly = true
+    /// The capsule's actions are fanned out (the page blurs behind them).
+    @State private var isMenuOpen = false
+    @State private var errorMessage: String?
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
+
+    var body: some View {
+        let names = branches.diffs(unreadOnly: showsUnreadOnly)
+        ZStack(alignment: .bottom) {
+            List {
+                Section {
+                    if branches.refs == nil, errorMessage == nil {
+                        HStack {
+                            ProgressView()
+                            Text("Loading branches…").foregroundStyle(.secondary)
+                        }
+                    } else if branches.refs != nil, names.isEmpty {
+                        Text(showsUnreadOnly ? "No Unread Diffs" : "No Other Branches")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(names, id: \.self) { row($0) }
+                } header: {
+                    header
+                } footer: {
+                    if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
+            .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
+            if isMenuOpen {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .ignoresSafeArea()
+                    .onTapGesture { isMenuOpen = false }
+                    .transition(.opacity)
+            }
+            StackCaption(depth: stackDepth, showsDepth: true, symbolImage: Self.symbolName,
+                         title: Self.title, actions: stackActions, isMenuOpen: $isMenuOpen) {
+                Text(verbatim: "· \(names.count)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+        }
+        .animation(.smooth(duration: 0.25), value: isMenuOpen)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .toolbar(.hidden, for: .navigationBar)
+        .task { if branches.refs == nil { await refresh() } }
+    }
+
+    /// "Diffs", with Mail's filter button: only the unread ones, or all.
+    private var header: some View {
+        HStack {
+            Text("Diffs")
+            Spacer()
+            Button {
+                withAnimation {
+                    branches.forgetJustRead()
+                    showsUnreadOnly.toggle()
+                }
+            } label: {
+                Image(systemName: showsUnreadOnly ? "line.3.horizontal.decrease.circle.fill"
+                                                  : "line.3.horizontal.decrease.circle")
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .frame(width: 44, height: 32, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show Only Unread")
+            .accessibilityAddTraits(showsUnreadOnly ? .isSelected : [])
+        }
+    }
+
+    private func row(_ name: String) -> some View {
+        let isUnread = branches.unread.contains(name)
+        return Button {
+            // Its page marks it read (`CodeScreen.showDiff`).
+            diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
+        } label: {
+            HStack(spacing: 10) {
+                Text(verbatim: name)
+                    .font(.body.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                if branches.downloading == name {
+                    ProgressView()
+                } else if branches.clone != nil, !branches.fetched.contains(name) {
+                    Image(systemName: "icloud.and.arrow.down")
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Not downloaded")
+                } else if let date = branches.dates[name] {
+                    Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .newDot(isUnread)
+            .contentShape(Rectangle())
+        }
+        .foregroundStyle(.primary)
+        .accessibilityHint("Shows its diff with the branch checked out")
+        .swipeActions(edge: .trailing) {
+            if showsUnreadOnly {  // showing all, it would stay
+                Button("Remove", systemImage: "xmark", role: .destructive) { branches.remove(name) }
+            }
+        }
+        .swipeActions(edge: .leading) {
+            Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") {
+                if isUnread { branches.markRead([name]) } else { branches.markUnread(name) }
+            }
+            .tint(.blue)
+        }
+        .contextMenu {
+            Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = name }
+            if !branches.unread.isEmpty {
+                Button("Mark All as Read", systemImage: "envelope.open") {
+                    branches.markRead(Array(branches.unread))
+                }
+            }
+        }
+    }
+
+    private func refresh() async {
+        do {
+            try await branches.refresh()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

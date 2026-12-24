@@ -3,7 +3,7 @@ import UIKit
 
 /// The open project, at the top of the sidebar: its row (where it's from, the space it takes;
 /// tap it for the projects' sheet), the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
-/// at the Code level, Git (the branch or tag, Clone, Pull, History), its recent branches' diffs
+/// at the Code level, Git (the branch or tag, Clone, Pull, History, Diffs)
 /// and its review. Pull the sidebar down to list the branches again.
 ///
 /// The first section of the sidebar's list. Its sheets and alerts hang on its first row (always
@@ -23,8 +23,12 @@ struct ProjectSection: View {
     @State private var shownSharedReview: SharedReview?
 
     @State private var state: LoadState = .loading
-    /// The project's clone, if it's cloned.
-    @State private var clone: CloneRecord?
+    /// Its branches and clone, shared with the Diffs page.
+    private var branches: ProjectBranches { ProjectBranches.of(projectID) }
+    private var clone: CloneRecord? {
+        get { branches.clone }
+        nonmutating set { branches.clone = newValue }
+    }
     /// A Git download going on (Clone, Pull, a branch), in the Pull row with Cancel.
     /// Kept for the whole app: it goes on while another project shows.
     private var download: GitDownloads.Download? { GitDownloads.shared.download(for: projectID) }
@@ -36,29 +40,7 @@ struct ProjectSection: View {
     @State private var errorTitle = String(localized: "Couldn’t Clone")
     /// The whole repository's files' size, roughly what Clone downloads (compressed, less).
     @State private var repositoryBytes: Int64 = 0
-    /// Branches and tags, for the branch row.
-    @State private var refs: ProjectRefs?
-    /// Diffs' rows, without the branch checked out: all the others or, filtered, the unread ones
-    /// and those read since they were last listed.
-    @State private var diffBranches: [String] = []
-    /// How many of them show: Show More adds `diffsStep`.
-    @State private var shownDiffs = Self.diffsStep
-    private static let diffsStep = 5
-    /// The rows read since the branches were last listed: gone at the next listing.
-    @State private var readDiffs: Set<String> = []
-    /// Diffs shows only the unread ones, as Mail's filter does (in every project).
-    @AppStorage("showsUnreadDiffsOnly") private var showsUnreadOnly = true
-    /// Branches not read since they last changed: a blue dot.
-    @State private var unreadBranches: Set<String> = []
-    /// When the downloaded branches' latest commits were made.
-    @State private var branchDates: [String: Date] = [:]
-    /// The branch being downloaded by itself (`updateAutomatically`).
-    @State private var downloadingBranch: String?
-    @State private var autoTask: Task<Void, Never>?
-    @State private var lastAutoRefresh: Date?
     @State private var isSwitchingRef = false
-    /// A cloned project's branches and tags the clone has downloaded (the others need a pull).
-    @State private var fetchedRefs: Set<String> = []
     /// The branch picker is up.
     @State private var isPickingRef = false
     /// A branch or tag held in the picker, compared with the checkout once the picker's gone.
@@ -99,10 +81,6 @@ struct ProjectSection: View {
                 reviewRows(project: project)
             }
             .environment(\.defaultMinListRowHeight, 34)  // one line each, as the project list's
-            if hasGit(project) {
-                Section { diffRows } header: { diffsHeader }
-                    .environment(\.defaultMinListRowHeight, 44)
-            }
         }
     }
 
@@ -118,12 +96,12 @@ struct ProjectSection: View {
                 sideBar?.refreshProject = { await refresh() }
                 if case .loading = state {  // once, not on each appearance
                     await load(refresh: false)
-                    updateAutomatically(refreshing: true)
+                    updateAutomatically()
                 }
             }
             // Not the scene's phase: the sidebar, in a view controller of its own, doesn't get it.
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                updateAutomatically(refreshing: true)
+                updateAutomatically()
             }
             .sheet(isPresented: $isSigningIn) {
                 GitHubSignInView {
@@ -137,13 +115,15 @@ struct ProjectSection: View {
             }
             // Pulled elsewhere (a History page's pull to refresh): the branch row follows.
             .onChange(of: CloneChanges.shared.pulls[projectID]) {
-                Task { await loadRefs() }
+                Task { await branches.load() }
             }
             // Another branch checked out: it leaves Diffs.
-            .onChange(of: loadedProject?.ref) { updateBranches() }
+            .onChange(of: loadedProject?.ref) {
+                if let loadedProject { branches.current = loadedProject.ref }
+            }
             // A diff's Download brought branches in.
             .onChange(of: CloneChanges.shared.fetches[projectID]) {
-                Task { await loadRefs() }
+                Task { await branches.load() }
             }
             .sheet(item: $shownSharedReview) { shared in
                 SharedReviewView(review: shared)
@@ -173,22 +153,20 @@ struct ProjectSection: View {
             .onChange(of: GitDownloads.shared.finished[projectID]) {
                 Task {
                     await load(refresh: false)
-                    await loadRefs()
+                    await branches.load()
                 }
             }
             // Delete Clone, swiping the project in the sidebar: Clone again, GitHub's branches.
             .onChange(of: CloneChanges.shared.deletedClones[projectID]) {
                 Task {
                     clone = nil
-                    await loadRefs()
+                    await branches.load()
                 }
             }
             // Closed while typing: it stays alive off screen, so the field wouldn't end editing
             // by itself.
             .onChange(of: sideBar?.isOpen) { _, isOpen in
-                if isOpen == true {
-                    updateBranches()  // diffs opened meanwhile
-                } else {
+                if isOpen != true {
                     isEditingFilter = false
                     applyFilter()
                 }
@@ -249,7 +227,10 @@ struct ProjectSection: View {
         if hasGit(project) { branchRow(project: project) }
         pullRow(project: project)
         webRefreshRow
-        if hasGit(project) { historyRow }
+        if hasGit(project) {
+            historyRow
+            diffsRow
+        }
     }
 
     /// A Web project's: its files and branches listed again (a clone has Pull; pull the sidebar
@@ -408,12 +389,18 @@ struct ProjectSection: View {
 
     // MARK: Loading
 
+    /// As the app opens or is come back to.
+    private func updateAutomatically() {
+        guard let loadedProject, hasGit(loadedProject) else { return }
+        branches.updateAutomatically(refreshing: true)
+    }
+
     private func load(refresh: Bool) async {
         do {
             let (project, tree) = try await ProjectStore.shared.tree(for: projectID, refresh: refresh)
             clone = await CloneStore.shared.record(forProject: projectID)
             repositoryBytes = Self.bytes(of: tree)
-            if refs == nil || refresh { Task { await loadRefs(refresh: refresh) } }
+            if loadedProject == nil || branches.refs == nil || refresh { Task { await branches.load(refresh: refresh) } }
             if !hasLoadedFilter {  // the saved filter, once
                 filterText = ProjectFilterStore.standard.text(for: projectID)
                 filter = FileFilter(filterText)
@@ -494,7 +481,7 @@ struct ProjectSection: View {
             }
             clone = await CloneStore.shared.record(forProject: projectID)
             await load(refresh: true)
-            await loadRefs()
+            await branches.load()
         } catch {
             errorTitle = String(localized: "Couldn’t Read the Folder")
             cloneError = error
@@ -511,6 +498,17 @@ struct ProjectSection: View {
         }
         .disabled(isBusy)
         .accessibilityHint("Shows the branch’s commits")
+    }
+
+    /// The other branches' diffs, as a page of the stack; how many aren't read.
+    private var diffsRow: some View {
+        Button {
+            diffRequests?.showDiffs(of: projectID)
+        } label: {
+            gitLabel("Diffs", systemImage: DiffsPage.symbolName,
+                     detail: branches.unread.isEmpty ? nil : "\(branches.unread.count)")
+        }
+        .accessibilityHint("Lists the other branches, to see what they change")
     }
 
     /// A Git row: its symbol, its name, and a detail at the end.
@@ -536,7 +534,7 @@ struct ProjectSection: View {
     /// another project shows). Cancelling isn't an error.
     private func startDownload(_ title: String, estimate: Int64? = nil,
                                _ work: @escaping @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void) {
-        autoTask?.cancel()  // Git does one thing at a time: what was asked for goes first
+        branches.stopUpdating()
         GitDownloads.shared.start(projectID: projectID, title: title, estimate: estimate, work: work) { error in
             isSignedIn = await GitHubAuth.shared.isSignedIn
             errorTitle = String(localized: "Couldn’t Clone")
@@ -557,7 +555,7 @@ struct ProjectSection: View {
         startDownload(String(localized: "Cloning…"), estimate: estimate) { progress in
             try await CloneStore.shared.clone(project, progress: progress)
             clone = await CloneStore.shared.record(forProject: projectID)
-            await loadRefs()  // the clone's, from now on
+            await branches.load()  // the clone's, from now on
         }
     }
 
@@ -597,7 +595,7 @@ struct ProjectSection: View {
     private func branchRow(project: ProjectInfo) -> some View {
         Button {
             isPickingRef = true
-            if refs == nil { Task { await loadRefs() } }
+            if branches.refs == nil { Task { await branches.load() } }
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.triangle.branch")
@@ -636,7 +634,7 @@ struct ProjectSection: View {
     /// A picker's gone, perhaps with fewer dots. A side chosen in it: the checkout compared with
     /// it, as a diff page.
     private func pickerClosed() {
-        updateBranches()
+        branches.update()
         guard let pending = pendingComparison else { return }
         pendingComparison = nil
         diffRequests?.showComparison(GitComparison(base: .checkedOut, head: pending.head))
@@ -644,8 +642,8 @@ struct ProjectSection: View {
 
     /// The branch row's picker.
     private func branchPicker(current: String?) -> some View {
-        let downloaded: Set<String>? = clone == nil ? nil : fetchedRefs
-        return BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentNamesStore.refs.names(for: projectID),
+        let downloaded: Set<String>? = clone == nil ? nil : branches.fetched
+        return BranchPicker(projectID: projectID, refs: branches.refs, current: current, recent: RecentNamesStore.refs.names(for: projectID),
                             downloaded: downloaded,
                             onChoose: { switchRef(to: $0) },
                             onCompare: { ref in pendingComparison = Comparing(head: GitSide(ref)) },
@@ -659,224 +657,14 @@ struct ProjectSection: View {
             .presentationDragIndicator(.visible)
     }
 
-    /// The branches and tags listed again from the remote (a clone's gone ones deleted), nothing
-    /// downloaded but the ones in Diffs, if Settings says so. Returns why it failed, or `nil`.
+    /// The branches and tags listed again. Returns why it failed, or `nil`.
     private func refreshRefs() async -> (any Error)? {
         do {
-            try await listRefs()
-            updateAutomatically(refreshing: false)
+            try await branches.refresh()
             return nil
         } catch {
             return error
         }
-    }
-
-    private func listRefs() async throws {
-        if clone != nil {
-            try await CloneStore.shared.refreshRefs(projectID: projectID)
-            readDiffs = []
-            await loadRefs()
-        } else {
-            refs = try await ProjectStore.shared.refs(for: projectID, refresh: true)
-            readDiffs = []
-            updateBranches()
-        }
-    }
-
-    /// The branches and tags: a cloned project's from the clone (listed from the remote when
-    /// cloning and on each pull or refresh; now, if it never was), with which ones it has
-    /// downloaded; a Web project's from GitHub.
-    private func loadRefs(refresh: Bool = false) async {
-        clone = await CloneStore.shared.record(forProject: projectID)
-        if let clone, !clone.isLocal {
-            if let listed = clone.remoteRefs {
-                refs = listed
-            } else if let listed = try? await CloneStore.shared.refreshRefs(projectID: projectID) {
-                refs = listed
-                self.clone = await CloneStore.shared.record(forProject: projectID)
-            }
-        } else if let listed = try? await ProjectStore.shared.refs(for: projectID, refresh: refresh) {
-            refs = listed
-            if refresh { readDiffs = [] }
-        }
-        // Whatever the list came from: a clone without the remote's list still knows what it has.
-        if clone != nil {
-            fetchedRefs = await CloneStore.shared.fetchedRefs(projectID: projectID)
-            branchDates = await CloneStore.shared.branchDates(projectID: projectID)
-        }
-        updateBranches()
-    }
-
-    // MARK: Diffs
-
-    /// "Diffs", with Mail's filter button: only the unread ones, or all.
-    private var diffsHeader: some View {
-        HStack {
-            Text("Diffs")
-            Spacer()
-            Button {
-                withAnimation {
-                    showsUnreadOnly.toggle()
-                    readDiffs = []
-                    shownDiffs = Self.diffsStep
-                    updateBranches()
-                }
-            } label: {
-                Image(systemName: showsUnreadOnly ? "line.3.horizontal.decrease.circle.fill"
-                                                  : "line.3.horizontal.decrease.circle")
-                    .font(.title3)
-                    .foregroundStyle(.tint)
-                    .frame(width: 44, height: 32, alignment: .trailing)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Show Only Unread")
-            .accessibilityAddTraits(showsUnreadOnly ? .isSelected : [])
-        }
-    }
-
-    /// The other branches, like an inbox: tap one for its diff with the checkout, as a pull request
-    /// shows it. One not read since it last changed has a blue dot. With the filter on, one that's
-    /// been read stays, without its dot, until the branches are listed again, or is swiped left
-    /// out of the list. Swipe right to mark one read or unread.
-    @ViewBuilder
-    private var diffRows: some View {
-        if diffBranches.isEmpty {
-            Text(showsUnreadOnly ? "No Unread Diffs" : "No Other Branches")
-                .foregroundStyle(.secondary)
-        }
-        ForEach(diffBranches.prefix(shownDiffs), id: \.self) { diffRow($0) }
-        if diffBranches.count > shownDiffs {
-            Button { withAnimation { shownDiffs += Self.diffsStep } } label: {
-                gitLabel("Show More", systemImage: "chevron.down", detail: "\(diffBranches.count - shownDiffs)")
-            }
-        }
-    }
-
-    private func diffRow(_ name: String) -> some View {
-        let isUnread = unreadBranches.contains(name)
-        return Button { showDiff(of: name) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "plusminus")
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-                Text(verbatim: name)
-                    .font(.body.monospaced())
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 8)
-                if downloadingBranch == name {
-                    ProgressView()
-                } else if clone != nil, !fetchedRefs.contains(name) {
-                    Image(systemName: "icloud.and.arrow.down")
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Not downloaded")
-                } else if let date = branchDates[name] {
-                    Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .newDot(isUnread)
-            .contentShape(Rectangle())
-        }
-        .accessibilityHint("Shows its diff with the branch checked out")
-        // Its swipe to the right is its own: it doesn't close the sidebar.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-            sideBar?.swipeRows[name] = $0
-        }
-        .onDisappear { sideBar?.swipeRows[name] = nil }
-        .swipeActions(edge: .trailing) {
-            if showsUnreadOnly {  // showing all, it would stay
-                Button("Remove", systemImage: "xmark", role: .destructive) {
-                    RefDatesStore.standard.markRead([name], for: projectID)
-                    readDiffs.remove(name)
-                    updateBranches()
-                }
-            }
-        }
-        .swipeActions(edge: .leading) {
-            Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") {
-                if isUnread { markRead([name]) } else { markUnread(name) }
-            }
-            .tint(.blue)
-        }
-        .contextMenu {
-            Button("Switch to Branch", systemImage: "arrow.triangle.branch") { switchRef(to: .branch(name)) }
-                .disabled(isSwitchingRef || isBusy)
-            Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = name }
-            if !unreadBranches.isDisjoint(with: diffBranches) {
-                Button("Mark All as Read", systemImage: "envelope.open") {
-                    markRead(diffBranches)
-                }
-            }
-        }
-    }
-
-    private func showDiff(of name: String) {
-        markRead([name])
-        diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
-    }
-
-    private func markRead(_ names: [String]) {
-        RefDatesStore.standard.markRead(names, for: projectID)
-        readDiffs.formUnion(names)
-        updateBranches()
-    }
-
-    private func markUnread(_ name: String) {
-        RefDatesStore.standard.markUnread(name, for: projectID)
-        updateBranches()
-    }
-
-    /// The rows, from the list as it is now.
-    private func updateBranches() {
-        guard let refs, case .loaded(let project, _) = state else { return }
-        let store = RefDatesStore.standard
-        store.note(refs, current: project.ref, for: projectID)
-        unreadBranches = store.unread(in: refs, for: projectID)
-        let shown = refs.branches.filter { name in
-            name != project.ref && (!showsUnreadOnly || unreadBranches.contains(name) || readDiffs.contains(name))
-        }
-        diffBranches = store.newestFirst(shown, commitDates: branchDates, for: projectID)
-    }
-
-    // MARK: By itself
-
-    /// As the app opens or is come back to (at most once a minute): lists the branches, then
-    /// downloads the first ones in Diffs, each if Settings says so on this network. Not your folder's:
-    /// its repository changes only when you ask. Failing says nothing: it's tried again next time.
-    private func updateAutomatically(refreshing: Bool) {
-        guard autoTask == nil, !isBusy, case .loaded(let project, _) = state, hasGit(project), clone?.isLocal != true
-        else { return }
-        if refreshing {
-            if let lastAutoRefresh, lastAutoRefresh.timeIntervalSinceNow > -60 { return }
-            lastAutoRefresh = .now
-        }
-        autoTask = Task {
-            if refreshing, await AutoUpdate.isAllowed(AutoUpdate.refreshKey) {
-                try? await listRefs()
-            } else if refs == nil {
-                await loadRefs()
-            }
-            await downloadDiffs()
-            autoTask = nil
-        }
-    }
-
-    /// The first 5 in Diffs, so they open at once.
-    private func downloadDiffs() async {
-        guard clone != nil, await AutoUpdate.isAllowed(AutoUpdate.downloadKey) else { return }
-        let missing = diffBranches.prefix(Self.diffsStep).filter { !fetchedRefs.contains($0) }
-        guard !missing.isEmpty else { return }
-        for name in missing where !Task.isCancelled {
-            downloadingBranch = name
-            try? await CloneStore.shared.downloadForDiff(branch: name, projectID: projectID)
-        }
-        downloadingBranch = nil
-        ProjectSizes.shared.invalidate(projectID)
-        await loadRefs()
     }
 
     // MARK: Switching
@@ -888,7 +676,7 @@ struct ProjectSection: View {
     private func switchRef(to ref: GitRef) {
         guard case .loaded(let project, _) = state, ref.name != project.ref else { return }
         RecentNamesStore.refs.add(ref.name, for: projectID)
-        if clone != nil, !fetchedRefs.contains(ref.name) {
+        if clone != nil, !branches.fetched.contains(ref.name) {
             refToPull = ref
             return
         }

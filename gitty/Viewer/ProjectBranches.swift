@@ -1,0 +1,171 @@
+import Foundation
+import Observation
+
+/// A project's branches as last listed, and which are read: what the sidebar (the branch row, the
+/// picker, Diffs' count) and the Diffs page show. One for each project, for the whole app.
+@MainActor @Observable
+final class ProjectBranches {
+    private static var all: [String: ProjectBranches] = [:]
+
+    static func of(_ projectID: String) -> ProjectBranches {
+        if let branches = all[projectID] { return branches }
+        let branches = ProjectBranches(projectID: projectID)
+        all[projectID] = branches
+        return branches
+    }
+
+    let projectID: String
+    /// The project's clone, if it's cloned.
+    var clone: CloneRecord?
+    /// Branches and tags (`nil`: not listed yet).
+    private(set) var refs: ProjectRefs?
+    /// A cloned project's branches and tags the clone has downloaded (the others need a pull).
+    private(set) var fetched: Set<String> = []
+    /// When the downloaded branches' latest commits were made.
+    private(set) var dates: [String: Date] = [:]
+    /// The branch checked out: not among Diffs.
+    var current: String? {
+        didSet { if current != oldValue { update() } }
+    }
+    /// The branches but the one checked out, the latest first.
+    private(set) var others: [String] = []
+    /// Those not read since they last changed: a blue dot.
+    private(set) var unread: Set<String> = []
+    /// Those read since the branches were last listed: they stay among the unread until then.
+    private var justRead: Set<String> = []
+    /// The branch being downloaded by itself (`updateAutomatically`).
+    private(set) var downloading: String?
+    @ObservationIgnored private var autoTask: Task<Void, Never>?
+    @ObservationIgnored private var lastAutoRefresh: Date?
+
+    private init(projectID: String) {
+        self.projectID = projectID
+    }
+
+    /// Diffs' rows: all, or the unread ones and those just read.
+    func diffs(unreadOnly: Bool) -> [String] {
+        unreadOnly ? others.filter { unread.contains($0) || justRead.contains($0) } : others
+    }
+
+    // MARK: Reading
+
+    func markRead(_ names: [String]) {
+        RefDatesStore.standard.markRead(names, for: projectID)
+        justRead.formUnion(names)
+        update()
+    }
+
+    func markUnread(_ name: String) {
+        RefDatesStore.standard.markUnread(name, for: projectID)
+        update()
+    }
+
+    /// Read, and out of the unread ones now.
+    func remove(_ name: String) {
+        RefDatesStore.standard.markRead([name], for: projectID)
+        justRead.remove(name)
+        update()
+    }
+
+    /// Diffs filtered again: the ones just read go.
+    func forgetJustRead() {
+        justRead = []
+    }
+
+    /// From the list and what's been read, as they are now.
+    func update() {
+        guard let refs else { return }
+        let store = RefDatesStore.standard
+        store.note(refs, current: current, for: projectID)
+        others = store.newestFirst(refs.branches.filter { $0 != current }, commitDates: dates, for: projectID)
+        unread = store.unread(in: refs, for: projectID).intersection(others)
+    }
+
+    // MARK: Listing
+
+    /// The branches and tags: a cloned project's from the clone (listed from the remote when
+    /// cloning and on each pull or refresh; now, if it never was), with which ones it has
+    /// downloaded; a Web project's from GitHub.
+    func load(refresh: Bool = false) async {
+        clone = await CloneStore.shared.record(forProject: projectID)
+        if let clone, !clone.isLocal {
+            if let listed = clone.remoteRefs {
+                refs = listed
+            } else if let listed = try? await CloneStore.shared.refreshRefs(projectID: projectID) {
+                refs = listed
+                self.clone = await CloneStore.shared.record(forProject: projectID)
+            }
+        } else if let listed = try? await ProjectStore.shared.refs(for: projectID, refresh: refresh) {
+            refs = listed
+            if refresh { justRead = [] }
+        }
+        // Whatever the list came from: a clone without the remote's list still knows what it has.
+        if clone != nil {
+            fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
+            dates = await CloneStore.shared.branchDates(projectID: projectID)
+        }
+        update()
+    }
+
+    /// Listed again from the remote (a clone's gone ones deleted), nothing downloaded but the
+    /// first unread ones, if Settings says so.
+    func refresh() async throws {
+        try await list()
+        updateAutomatically(refreshing: false)
+    }
+
+    private func list() async throws {
+        clone = await CloneStore.shared.record(forProject: projectID)  // a clone never asks GitHub's API
+        if clone != nil {
+            try await CloneStore.shared.refreshRefs(projectID: projectID)
+            justRead = []
+            await load()
+        } else {
+            refs = try await ProjectStore.shared.refs(for: projectID, refresh: true)
+            justRead = []
+            update()
+        }
+    }
+
+    // MARK: By itself
+
+    /// As the app opens or is come back to (at most once a minute): lists the branches, then
+    /// downloads the first unread ones, each if Settings says so on this network. Not your
+    /// folder's: its repository changes only when you ask. Failing says nothing: it's tried again
+    /// next time.
+    func updateAutomatically(refreshing: Bool) {
+        guard autoTask == nil, !GitDownloads.shared.active.contains(projectID), clone?.isLocal != true else { return }
+        if refreshing {
+            if let lastAutoRefresh, lastAutoRefresh.timeIntervalSinceNow > -60 { return }
+            lastAutoRefresh = .now
+        }
+        autoTask = Task {
+            if refreshing, await AutoUpdate.isAllowed(AutoUpdate.refreshKey) {
+                try? await list()
+            } else if refs == nil {
+                await load()
+            }
+            await downloadDiffs()
+            autoTask = nil
+        }
+    }
+
+    /// Git does one thing at a time: what was asked for goes first.
+    func stopUpdating() {
+        autoTask?.cancel()
+    }
+
+    /// The first 5 unread, so they open at once.
+    private func downloadDiffs() async {
+        guard clone != nil, await AutoUpdate.isAllowed(AutoUpdate.downloadKey) else { return }
+        let missing = others.filter(unread.contains).prefix(5).filter { !fetched.contains($0) }
+        guard !missing.isEmpty else { return }
+        for name in missing where !Task.isCancelled {
+            downloading = name
+            try? await CloneStore.shared.downloadForDiff(branch: name, projectID: projectID)
+        }
+        downloading = nil
+        ProjectSizes.shared.invalidate(projectID)
+        await load()
+    }
+}

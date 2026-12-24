@@ -166,6 +166,12 @@ struct CodeScreen: View {
             showHistory(shown.scope)
             diffRequests?.didShowHistory()
         }
+        // Diffs, in the sidebar.
+        .onChange(of: diffRequests?.diffsToShow) {
+            guard let projectID = diffRequests?.diffsToShow else { return }
+            showDiffs(of: projectID)
+            diffRequests?.didShowDiffs()
+        }
         .navigationDestination(for: CardRoute.self) { route in
             switch route {
             case .card(let id):
@@ -176,6 +182,8 @@ struct CodeScreen: View {
                 if let search = stackedOccurrences[id] { occurrencesView(search, route: route) }
             case .history(let id):
                 if let history = stackedHistories[id] { historyView(history, route: route) }
+            case .diffs(let projectID):
+                diffsView(projectID: projectID, route: route)
             }
         }
     }
@@ -517,6 +525,9 @@ struct CodeScreen: View {
                 guard let history = stackedHistories[id] else { return nil }
                 return StackItem(id: route, title: history.title, symbolImage: HistoryPage.symbolName,
                                  detail: String(localized: "History"))
+            case .diffs:
+                return StackItem(id: route, title: DiffsPage.title, symbolImage: DiffsPage.symbolName,
+                                 detail: String(localized: "Branches"))
             }
         }
     }
@@ -579,7 +590,7 @@ struct CodeScreen: View {
                 if let search = stackedOccurrences[id] {
                     openOccurrence(result, anchor: nil, in: search, route: jump.page)
                 }
-            case .card, .history:
+            case .card, .history, .diffs:
                 break  // no results
             }
         }
@@ -655,8 +666,8 @@ struct CodeScreen: View {
             case .commit(let id):
                 UnseenCommits.shared.markSeen(id, in: projectID)
             case .comparison(base: .checkedOut, head: .branch(let name), mode: _):
-                // Wherever it was opened from: read, in the sidebar's Diffs too.
-                RefDatesStore.standard.markRead([name], for: projectID)
+                // Wherever it was opened from: read, in Diffs too.
+                ProjectBranches.of(projectID).markRead([name])
             case .comparison:
                 break
             }
@@ -693,6 +704,22 @@ struct CodeScreen: View {
         let history = HistoryModel(scope: scope, source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)
         stackedHistories[history.id] = history
         cardPath.append(.history(history.id))
+    }
+
+    /// The project's other branches: a page of the stack (one at most). A diff tapped there opens
+    /// on top of it.
+    private func showDiffs(of projectID: String) {
+        let route = CardRoute.diffs(projectID: projectID)
+        guard !cardPath.contains(route) else { return goBack(to: route) }
+        pruneStack()
+        cardPath.append(route)
+    }
+
+    private func diffsView(projectID: String, route: CardRoute) -> some View {
+        DiffsPage(branches: ProjectBranches.of(projectID), stackDepth: stackNumber(of: route),
+                  stackActions: stackActions)
+            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
+            .navigationTransition(.zoom(sourceID: Self.screenSourceID, in: pagerNamespace))
     }
 
     private func historyView(_ history: HistoryModel, route: CardRoute) -> some View {
@@ -850,6 +877,9 @@ struct CodeScreen: View {
                 if case .file(let url) = history.scope { page.file = url }
                 pages.append(page)
                 top = (history.title, HistoryPage.symbolName)
+            case .diffs:
+                pages.append(SetAsidePage(kind: .diffs))
+                top = (DiffsPage.title, DiffsPage.symbolName)
             }
         }
         guard let top else { return nil }
@@ -932,6 +962,9 @@ struct CodeScreen: View {
                 let history = HistoryModel(scope: scope, source: source)
                 live.histories[history.id] = history
                 route = .history(history.id)
+            case .diffs:
+                guard let projectID = model.symbolsProjectID else { continue }
+                route = .diffs(projectID: projectID)
             }
             live.path.append(route)
             source = AnyHashable(route)

@@ -6,7 +6,7 @@ import UIKit
 /// A page of a stack set aside, as it's kept across launches: enough to make it again. (While
 /// the app runs, the pages themselves are kept, as they were; see `CodeScreen`.)
 nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
-    enum Kind: String, Codable, Sendable { case card, search, occurrences, history }
+    enum Kind: String, Codable, Sendable { case card, search, occurrences, history, diffs }
 
     var kind: Kind
     /// A card's: the symbol it was on.

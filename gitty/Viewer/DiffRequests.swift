@@ -10,6 +10,8 @@ final class DiffRequests {
     private(set) var diffToShow: DiffToShow?
     /// The history to show next.
     private(set) var historyToShow: HistoryToShow?
+    /// The project whose Diffs page to show next.
+    private(set) var diffsToShow: String?
     /// Goes up with each one shown: the sheets it was chosen in (and the sidebar) close.
     private(set) var requestCount = 0
 
@@ -56,6 +58,16 @@ final class DiffRequests {
     func showHistory(_ scope: HistoryScope) {
         historyToShow = HistoryToShow(scope: scope)
         requestCount += 1
+    }
+
+    /// The project's other branches, as a page of the stack.
+    func showDiffs(of projectID: String) {
+        diffsToShow = projectID
+        requestCount += 1
+    }
+
+    func didShowDiffs() {
+        diffsToShow = nil
     }
 
     func didShowDiff() {

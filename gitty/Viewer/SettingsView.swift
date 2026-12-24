@@ -105,7 +105,7 @@ struct SettingsView: View {
         } header: {
             Text("Branches")
         } footer: {
-            Text("As you open the app or come back to it: lists the open project’s branches, and downloads the first 5 in the sidebar’s Diffs so they open at once (cloned projects). Wi-Fi Only leaves out hotspots and Low Data Mode.")
+            Text("As you open the app or come back to it: lists the open project’s branches, and downloads the first 5 unread in Diffs so they open at once (cloned projects). Wi-Fi Only leaves out hotspots and Low Data Mode.")
         }
     }
 
