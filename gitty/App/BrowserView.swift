@@ -37,9 +37,8 @@ struct BrowserView: View {
 
     /// The cards and search results stacked over the open file's Code level.
     @State private var cardPath: [CardRoute] = []
-    /// Projects open on their Diffs page (Settings), over the Code level.
-    @AppStorage("opensOnDiffs") private var opensOnDiffs = false
-    /// The app or a project just opened: its Diffs page is to come up, once its file shows.
+    /// The app or a project just opened: its Diffs page is to come up, once its file shows, if it
+    /// was left there.
     @State private var isOpeningProject = true
 
     private var codeTextStyle: CodeTextStyle {
@@ -72,6 +71,11 @@ struct BrowserView: View {
             // Swiping from the right edge pages cards (and scrolls results), so it doesn't open the
             // sidebar while anything but Diffs is stacked.
             .onChange(of: cardPath) {
+                // Where the project opens next time. (While one's opening, the stack that closes is
+                // the last one's.)
+                if !isOpeningProject {
+                    UserDefaults.standard.set(cardPath.contains(.diffs(projectID: openProjectID)), forKey: Self.diffsKey(openProjectID))
+                }
                 if case .diffs? = cardPath.last {
                     sideBar.isEdgeSwipeEnabled = true
                 } else {
@@ -176,7 +180,7 @@ struct BrowserView: View {
         else { return }
         let moved = change.newPrefix + currentURLString.dropFirst(change.oldPrefix.count)
         if openedURL?.absoluteString == currentURLString { openedURL = URL(string: moved) }
-        if case .diffs? = cardPath.last { isOpeningProject = true }  // Diffs again, on the new screen
+        isOpeningProject = true  // on Diffs again, if it was
         currentURLString = moved  // a fresh screen, at the new branch
     }
 
@@ -270,8 +274,11 @@ struct BrowserView: View {
 }
 
 extension BrowserView {
-    /// The project just opened, on its Diffs page if Settings says so: with a repository, and once
-    /// its file is the one open under it.
+    /// Whether a project was left on its Diffs page (or something opened from it).
+    private static func diffsKey(_ projectID: String) -> String { "opensOnDiffs:" + projectID }
+
+    /// The project just opened, on its Diffs page if it was left there: with a repository, and
+    /// once its file is the one open under it.
     private func showDiffsFirst() async {
         guard isOpeningProject, let url = currentURL,
               let project = ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()),
@@ -280,7 +287,8 @@ extension BrowserView {
         let clone = await CloneStore.shared.record(forProject: project.id)
         guard !Task.isCancelled else { return }
         isOpeningProject = false
-        guard opensOnDiffs, clone.map({ CloneIndex.shared.isRepository($0) }) ?? (project.webLink != nil) else { return }
+        guard UserDefaults.standard.bool(forKey: Self.diffsKey(project.id)),
+              clone.map({ CloneIndex.shared.isRepository($0) }) ?? (project.webLink != nil) else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true  // where it starts, not a page opened
         withTransaction(transaction) { cardPath = [.diffs(projectID: project.id)] }
