@@ -44,7 +44,7 @@ final class ProjectBranches {
     private(set) var flagged: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(flagged), forKey: "flaggedBranches:" + projectID) }
     }
-    /// The branch being downloaded for its diff (tapped, or by itself: `updateAutomatically`).
+    /// The branch being downloaded for its diff (tapped).
     private(set) var downloading: String? {
         didSet { progress = .start }
     }
@@ -149,14 +149,8 @@ final class ProjectBranches {
         await findMerged()
     }
 
-    /// Listed again from the remote (a clone's gone ones deleted), nothing downloaded but the
-    /// first unread ones, if Settings says so.
+    /// Listed again from the remote (a clone's gone ones deleted), nothing downloaded.
     func refresh() async throws {
-        try await list()
-        updateAutomatically(refreshing: false)
-    }
-
-    private func list() async throws {
         clone = await CloneStore.shared.record(forProject: projectID)  // a clone never asks GitHub's API
         if clone != nil {
             try await CloneStore.shared.refreshRefs(projectID: projectID)
@@ -188,10 +182,8 @@ final class ProjectBranches {
         Task { await findMerged() }
     }
 
-    /// Stops the download going on: the one tapped, or all of those gitty does by itself.
     func cancelDownload() {
         downloadTask?.cancel()
-        stopUpdating()
     }
 
     /// Where Git's protocol is asked about commits (`RemoteCommits`); `nil` for a folder.
@@ -280,23 +272,19 @@ final class ProjectBranches {
 
     // MARK: By itself
 
-    /// As the app opens or is come back to (at most once a minute): lists the branches, then
-    /// downloads the first unread ones, each if Settings says so on this network. Not your
-    /// folder's: its repository changes only when you ask. Failing says nothing: it's tried again
-    /// next time.
-    func updateAutomatically(refreshing: Bool) {
+    /// As the app opens or is come back to (at most once a minute): lists the branches, if
+    /// Settings says so on this network. Not your folder's: its repository changes only when you
+    /// ask. Failing says nothing: it's tried again next time.
+    func updateAutomatically() {
         guard autoTask == nil, !GitDownloads.shared.active.contains(projectID), clone?.isLocal != true else { return }
-        if refreshing {
-            if let lastAutoRefresh, lastAutoRefresh.timeIntervalSinceNow > -60 { return }
-            lastAutoRefresh = .now
-        }
+        if let lastAutoRefresh, lastAutoRefresh.timeIntervalSinceNow > -60 { return }
+        lastAutoRefresh = .now
         autoTask = Task {
-            if refreshing, await AutoUpdate.isAllowed(AutoUpdate.refreshKey) {
-                try? await list()
+            if await AutoUpdate.isAllowed(AutoUpdate.refreshKey) {
+                try? await refresh()
             } else if refs == nil {
                 await load()
             }
-            await downloadDiffs()
             autoTask = nil
         }
     }
@@ -304,21 +292,5 @@ final class ProjectBranches {
     /// Git does one thing at a time: what was asked for goes first.
     func stopUpdating() {
         autoTask?.cancel()
-    }
-
-    /// The first 5 unread, so they open at once.
-    private func downloadDiffs() async {
-        guard clone != nil, await AutoUpdate.isAllowed(AutoUpdate.downloadKey) else { return }
-        let waiting = diffs(unreadOnly: true).filter(unread.contains).prefix(5).filter { missing(for: $0) != nil }
-        guard !waiting.isEmpty else { return }
-        for name in waiting where !Task.isCancelled {
-            downloading = name
-            try? await FetchProgress.reporting(to: { if self.downloading == name { self.progress = $0 } }) {
-                try await CloneStore.shared.downloadForDiff(comparison(for: name), projectID: projectID, progress: $0)
-            }
-            if downloading == name { downloading = nil }
-        }
-        ProjectSizes.shared.invalidate(projectID)
-        await load()
     }
 }

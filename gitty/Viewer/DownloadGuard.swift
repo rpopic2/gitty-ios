@@ -39,6 +39,29 @@ final class DownloadGuard {
     }
 }
 
+/// Pull's or Clone's row while it goes on: what's come down so far, and Cancel.
+struct DownloadProgressRow: View {
+    let projectID: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .frame(width: 24)  // where the row's symbol was
+            if let download = GitDownloads.shared.download(for: projectID) {
+                Text(download.title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                Text(DownloadGuard.progressText(download.progress, estimate: download.estimate))
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                CancelDownloadButton { GitDownloads.shared.cancel(projectID: projectID) }
+            }
+        }
+    }
+}
+
 /// Cancel, at the end of a row that shows a download's progress.
 struct CancelDownloadButton: View {
     var font = Font.title3

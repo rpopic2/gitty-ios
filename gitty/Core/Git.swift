@@ -1046,6 +1046,28 @@ nonisolated extension GitRepository {
         return parents
     }
 
+    /// The commits that are here from `tip` back, nearest first. (`log` and `commits(from:to:)`
+    /// fail where a parent isn't here, as in `RemoteCommits`' packs.)
+    func commitsHere(from tip: String) -> [GitCommit] {
+        var odb: OpaquePointer?
+        guard git_repository_odb(&odb, pointer) == 0 else { return [] }
+        defer { git_odb_free(odb) }
+        var commits: [GitCommit] = []
+        var seen: Set<String> = [tip]
+        var next = [tip]
+        while !next.isEmpty {
+            let hash = next.removeFirst()
+            var id = git_oid()
+            guard let commit = try? self.commit(hash), git_oid_fromstr(&id, hash) == 0 else { continue }
+            commits.append(commit)
+            for var parent in rawParents(of: id, in: odb) {
+                let hash = Git.string(&parent)
+                if seen.insert(hash).inserted { next.append(hash) }
+            }
+        }
+        return commits
+    }
+
     private var gitDirectory: URL {
         URL(fileURLWithPath: String(cString: git_repository_path(pointer)), isDirectory: true)
     }

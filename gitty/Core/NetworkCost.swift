@@ -64,8 +64,6 @@ nonisolated enum AutoUpdate: String, CaseIterable, Sendable {
 
     /// Listing the open project's branches.
     static let refreshKey = "autoRefreshBranches"
-    /// Downloading the branches in the sidebar's Diffs.
-    static let downloadKey = "autoDownloadBranches"
 
     var title: String {
         switch self {

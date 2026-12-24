@@ -762,24 +762,6 @@ actor CloneStore {
         await noteFetched([ref], projectID: projectID)
     }
 
-    /// Downloads a comparison's branches ahead of time. Older history, for where
-    /// they split, only while the clone is shallow: a branch that shares none (`gh-pages`) would
-    /// go on until all of it was in.
-    func downloadForDiff(_ comparison: GitComparison, projectID: String,
-                         progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
-        let refs = [comparison.base, comparison.head].compactMap(\.ref)
-        let fetched = await fetchedRefs(projectID: projectID)
-        for ref in refs where !fetched.contains(ref.name) {
-            try await fetchRef(ref, projectID: projectID, progress: progress)
-        }
-        do {
-            _ = try await compare(comparison, projectID: projectID)
-        } catch CloneError.historyTooShort {
-            guard let depth = index.record(forProject: projectID)?.depth, depth < Self.deepenStep else { return }
-            try await loadMoreHistory(for: refs, projectID: projectID, progress: progress)
-        }
-    }
-
     /// Everything a comparison needs that the clone doesn't have, in one go: each side's branch
     /// or tag (its latest commit), then older history a step at a time until where they split is
     /// in (or the whole history is). Cancelled with its task.

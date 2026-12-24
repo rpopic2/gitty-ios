@@ -20,6 +20,10 @@ struct HistoryPage: View {
     let stackActions: StackActions?
     /// The capsule's actions are fanned out (the page blurs behind them).
     @State private var isMenuOpen = false
+    /// A new commit tapped: asks to pull, for its diff.
+    @State private var toPull: GitCommit?
+    /// The one whose diff opens once it's pulled, unless you've left meanwhile.
+    @State private var opening: String?
     /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
@@ -30,7 +34,7 @@ struct HistoryPage: View {
             }
             .listStyle(.insetGrouped)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
-            .refreshable { await Task { await model.pull() }.value }  // not cancelled as the list changes
+            .refreshable { await Task { await model.refresh() }.value }  // not cancelled as the list changes
             if isMenuOpen {
                 Rectangle()
                     .fill(.ultraThinMaterial)
@@ -43,7 +47,7 @@ struct HistoryPage: View {
                 if model.isLoading && model.commits.isEmpty {
                     ProgressView().controlSize(.small)
                 } else {
-                    Text(verbatim: "· \(model.commits.count)")
+                    Text(verbatim: "· \(model.newCommits.count + model.commits.count)")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
@@ -55,6 +59,61 @@ struct HistoryPage: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .toolbar(.hidden, for: .navigationBar)
         .task { await model.loadOnce() }
+        .onChange(of: CloneChanges.shared.pulls[model.projectID ?? ""]) { Task { await model.reload() } }
+        .onDisappear { opening = nil }
+        .confirmationDialog("This commit isn’t downloaded",
+                            isPresented: Binding(get: { toPull != nil }, set: { if !$0 { toPull = nil } }),
+                            titleVisibility: .visible, presenting: toPull) { commit in
+            Button("Pull") { pull(opening: commit) }
+        } message: { _ in
+            Text("Pull downloads the branch’s new commits and moves your files forward to them. Then its diff opens.")
+        }
+        .alert(model.problem?.title ?? "",
+               isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } }),
+               presenting: model.problem) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { problem in
+            Text(problem.message)
+        }
+    }
+
+    private func pull(opening commit: GitCommit? = nil) {
+        opening = commit?.id
+        model.pull {
+            if let commit, opening == commit.id { diffRequests?.showCommit(commit) }
+        }
+    }
+
+    /// Pull, when there's something to (your folder's: always, its remote's commits aren't
+    /// known), and the commits it would bring.
+    @ViewBuilder
+    private var newRows: some View {
+        if let projectID = model.projectID, model.isRepository {
+            if GitDownloads.shared.active.contains(projectID) {
+                DownloadProgressRow(projectID: projectID)
+            } else if let clone = model.clone, clone.hasNewCommits || clone.isLocal {
+                Button { pull() } label: {
+                    HStack {
+                        Label("Pull", systemImage: "arrow.triangle.2.circlepath")
+                        Spacer()
+                        if clone.hasNewCommits { Text("New commits").foregroundStyle(.secondary) }
+                    }
+                }
+            }
+        }
+        ForEach(model.newCommits) { commit in
+            Button { toPull = commit } label: {
+                HStack {
+                    CommitRow(commit: commit)
+                    Spacer(minLength: 8)
+                    Image(systemName: "icloud.and.arrow.down")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Not downloaded")
+                }
+            }
+            .foregroundStyle(.primary)
+        }
     }
 
     private var historySection: some View {
@@ -68,6 +127,7 @@ struct HistoryPage: View {
                 Text("History is shown for files in a project, at the branch the project is on.")
                     .foregroundStyle(.secondary)
             }
+            newRows
             let unseen = model.projectID.map { UnseenCommits.shared.ids(for: $0) } ?? []
             ForEach(model.commits) { commit in
                 Button { diffRequests?.showCommit(commit, path: model.filePath) } label: {
@@ -134,6 +194,10 @@ final class HistoryModel {
     private(set) var project: ProjectInfo?
     private(set) var clone: CloneRecord?
     private(set) var commits: [GitCommit] = []
+    /// The remote's, not pulled yet.
+    private(set) var newCommits: [GitCommit] = []
+    /// Refreshing or pulling failed.
+    var problem: Problem?
     /// More commits are in the clone than listed (a file's: than looked through).
     private(set) var hasMoreHere = false
     /// The list reaches where the clone's history starts: older commits are on GitHub.
@@ -142,6 +206,14 @@ final class HistoryModel {
     private(set) var isLoading = false
     private(set) var hasLoaded = false
     private(set) var errorMessage: String?
+    struct Problem {
+        let title: String
+        let message: String
+    }
+
+    /// It has a clone (or it's your folder) with Git.
+    var isRepository: Bool { clone.map { CloneIndex.shared.isRepository($0) } ?? false }
+
     /// How many commits are listed (a file's: looked through); Show More raises it.
     private var limit: Int
 
@@ -177,27 +249,58 @@ final class HistoryModel {
         }
         if let projectID {
             project = await ProjectStore.shared.project(id: projectID)
-            clone = await CloneStore.shared.record(forProject: projectID)
-            await loadLog()
         }
+        await reload()
         hasLoaded = true
     }
 
-    /// Pull to refresh: the branch's latest commit (a Web project's, listed again).
-    func pull() async {
+    /// Pulled down: what's new on the remote is listed. Nothing is downloaded or checked out:
+    /// that's Pull. (A Web project's: listed again.)
+    func refresh() async {
         guard let projectID else { return }
         if clone == nil {
             await GitHubHistory.shared.forget(projectID: projectID)
-            return await loadLog()
+        } else if isRepository {
+            do {
+                try await CloneStore.shared.refreshRefs(projectID: projectID)
+                Task { await ProjectBranches.of(projectID).load() }  // the sidebar and Diffs follow
+            } catch {
+                problem = Problem(title: String(localized: "Couldn’t Refresh"), message: error.localizedDescription)
+            }
         }
-        do {
-            try await CloneStore.shared.pull(projectID: projectID)
-            clone = await CloneStore.shared.record(forProject: projectID)
-            CloneChanges.shared.didPull(projectID)  // the Code level and the sidebar follow
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        await reload()
+    }
+
+    /// Listed again, as the clone is now.
+    func reload() async {
+        guard let projectID else { return }
+        clone = await CloneStore.shared.record(forProject: projectID)
         await loadLog()
+        await findNewCommits()
+    }
+
+    /// Pull, as the sidebar's; `then` once it's done.
+    func pull(then done: @escaping @MainActor () -> Void) {
+        guard let projectID, !GitDownloads.shared.active.contains(projectID) else { return }
+        ProjectBranches.of(projectID).stopUpdating()
+        GitDownloads.shared.start(projectID: projectID, title: String(localized: "Pulling…"), estimate: nil) { progress in
+            try await CloneStore.shared.pull(projectID: projectID, progress: progress)
+            CloneChanges.shared.didPull(projectID)  // this, the Code level and the sidebar follow
+            done()
+        } onError: { error in
+            self.problem = Problem(title: String(localized: "Couldn’t Pull"), message: error.localizedDescription)
+        }
+    }
+
+    /// The branch's commits that Pull would bring, asked of the remote over Git's own protocol. A
+    /// file's can't be: which commits changed it takes their files.
+    private func findNewCommits() async {
+        guard case .branch = scope, let clone, clone.hasNewCommits,
+              case .branch(let name) = clone.ref, let latest = clone.remoteRefs?.commits?[name],
+              let link = project?.link, let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo)
+        else { return newCommits = [] }
+        newCommits = (try? await RemoteCommits.new(upTo: latest, since: clone.commit, from: remote,
+                                                   token: GitHubAuth.shared.token())) ?? []
     }
 
     /// More of the commits already in the clone (no download).
@@ -217,11 +320,12 @@ final class HistoryModel {
         }
     }
 
-    /// The commits in the clone, offline: nothing is fetched here (Fetch Older does that). A Web
+    /// The commits in the clone, offline: nothing is fetched here (Pull and Fetch Older do that). A Web
     /// project's, from GitHub.
     private func loadLog() async {
         guard let projectID else { return }
         isLoading = true
+        errorMessage = nil
         defer { isLoading = false }
         do {
             let result: GitFileHistory

@@ -113,7 +113,7 @@ struct ProjectSection: View {
             .onChange(of: diffRequests?.requestCount) {
                 sideBar?.close()
             }
-            // Pulled elsewhere (a History page's pull to refresh): the branch row follows.
+            // Pulled elsewhere (a History page's Pull): the branch row follows.
             .onChange(of: CloneChanges.shared.pulls[projectID]) {
                 Task { await branches.load() }
             }
@@ -392,7 +392,7 @@ struct ProjectSection: View {
     /// As the app opens or is come back to.
     private func updateAutomatically() {
         guard let loadedProject, hasGit(loadedProject) else { return }
-        branches.updateAutomatically(refreshing: true)
+        branches.updateAutomatically()
     }
 
     private func load(refresh: Bool) async {
@@ -418,11 +418,11 @@ struct ProjectSection: View {
 
     /// Clone before it's cloned, then Pull (saying when the remote has new commits), for a
     /// clone and your Git folder alike; swipe a clone's for Delete Clone (your folder is yours).
-    /// A folder without Git: Refresh. While Git downloads, how far it's got (`progressRow`).
+    /// A folder without Git: Refresh. While Git downloads, how far it's got (`DownloadProgressRow`).
     @ViewBuilder
     private func pullRow(project: ProjectInfo) -> some View {
         if isBusy {
-            progressRow
+            DownloadProgressRow(projectID: projectID)
         } else if let clone, CloneIndex.shared.isRepository(clone) {
             Button { pull() } label: {
                 gitLabel("Pull", systemImage: "arrow.triangle.2.circlepath",
@@ -439,25 +439,6 @@ struct ProjectSection: View {
                             : nil)
             }
             .accessibilityHint("Downloads the whole project with Git, its latest commit only, for offline reading and history.")
-        }
-    }
-
-    /// Pull's or Clone's row while it goes on: what's come down so far, and Cancel.
-    private var progressRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .frame(width: 24)  // where the row's symbol was
-            Text(download?.title ?? "")
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 8)
-            if let download {
-                Text(DownloadGuard.progressText(download.progress, estimate: download.estimate))
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                CancelDownloadButton { GitDownloads.shared.cancel(projectID: projectID) }
-            }
         }
     }
 
@@ -487,10 +468,11 @@ struct ProjectSection: View {
     /// The branch's commits (cloning, if it isn't).
     private var historyRow: some View {
         Button {
+            UnseenCommits.shared.openedHistory(of: projectID)
             diffRequests?.showHistory(.branch(projectID: projectID))
         } label: {
             gitLabel("History", systemImage: "clock.arrow.circlepath", detail: nil)
-                .newDot(UnseenCommits.shared.hasAny(in: projectID))
+                .newDot(UnseenCommits.shared.hasNew(in: projectID))
         }
         .disabled(isBusy)
         .accessibilityHint("Shows the branch’s commits")

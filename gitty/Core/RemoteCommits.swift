@@ -1,7 +1,7 @@
 import Foundation
 
-/// Asks a remote about commits that aren't downloaded: when they were made, and whether they're
-/// merged. Git's branch list says neither, so it asks for commits alone, without their files (`git
+/// Asks a remote about commits that aren't downloaded: when they were made, whether they're merged,
+/// and which are new on a branch. Git's branch list says neither, so it asks for commits alone, without their files (`git
 /// fetch --filter=tree:0`, a few hundred bytes each), over Git's own protocol: no forge's API.
 /// libgit2 can't leave the files out of a fetch, hence the request made here; it does read the pack
 /// that comes back, in a repository made for it and thrown away (in the clone, the commits would
@@ -10,7 +10,7 @@ nonisolated enum RemoteCommits {
     /// When each commit was made.
     /// - Parameter token: a GitHub token: sent to github.com only.
     static func dates(of ids: [String], from remote: URL, token: String?) async throws -> [String: Date] {
-        try await fetch(ids, options: "deepen 1\n", from: remote, token: token) { repository in
+        try await fetch(ids, options: ["deepen 1\n"], from: remote, token: token) { repository in
             ids.reduce(into: [:]) { dates, id in dates[id] = try? repository.commit(id).date }
         }
     }
@@ -18,12 +18,19 @@ nonisolated enum RemoteCommits {
     /// The commits that aren't in `base`'s history. Told that `base` is here already, the remote
     /// sends only what it doesn't have: a merged branch's commit isn't sent.
     static func unmerged(_ ids: [String], into base: String, from remote: URL, token: String?) async throws -> Set<String> {
-        try await fetch(ids, options: "have \(base)\n", from: remote, token: token) { repository in
+        try await fetch(ids, options: ["have \(base)\n"], from: remote, token: token) { repository in
             Set(ids.filter { (try? repository.commit($0)) != nil })
         }
     }
 
-    private static func fetch<Result>(_ ids: [String], options: String, from remote: URL, token: String?,
+    /// A branch's commits since the one that's here, newest first (200 at most).
+    static func new(upTo latest: String, since commit: String, from remote: URL, token: String?) async throws -> [GitCommit] {
+        try await fetch([latest], options: ["have \(commit)\n", "deepen 200\n"], from: remote, token: token) { repository in
+            repository.commitsHere(from: latest)
+        }
+    }
+
+    private static func fetch<Result>(_ ids: [String], options: [String], from remote: URL, token: String?,
                                       read: (GitRepository) -> Result) async throws -> Result {
         var request = URLRequest(url: remote.appending(path: "git-upload-pack"), timeoutInterval: 15)
         request.httpMethod = "POST"
@@ -35,7 +42,7 @@ nonisolated enum RemoteCommits {
         }
         let wants = ids.map { packet("want \($0)\n") }.joined()
         request.httpBody = Data((packet("command=fetch\n") + "0001" + packet("no-progress\n") + packet("filter tree:0\n")
-            + wants + packet(options) + packet("done\n") + "0000").utf8)
+            + wants + options.map(packet).joined() + packet("done\n") + "0000").utf8)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
 
