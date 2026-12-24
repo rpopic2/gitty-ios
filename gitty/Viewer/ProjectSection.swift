@@ -38,8 +38,11 @@ struct ProjectSection: View {
     @State private var repositoryBytes: Int64 = 0
     /// Branches and tags, for the branch row.
     @State private var refs: ProjectRefs?
-    /// Diffs' rows: the branches with the latest commits, without the one checked out.
-    @State private var recentBranches: [String] = []
+    /// Diffs' rows: the new branches and those read since they were last listed, without the one
+    /// checked out.
+    @State private var diffBranches: [String] = []
+    /// The rows read since the branches were last listed: gone at the next listing.
+    @State private var readDiffs: Set<String> = []
     /// Branches and tags with something new, not opened yet: a blue dot.
     @State private var newBranches: Set<String> = []
     /// When the downloaded branches' latest commits were made.
@@ -55,9 +58,6 @@ struct ProjectSection: View {
     @State private var isPickingRef = false
     /// A branch or tag held in the picker, compared with the checkout once the picker's gone.
     @State private var pendingComparison: Comparing?
-    /// Show All Branches: the picker, to choose what to compare the checkout with.
-    @State private var isPickingComparison = false
-
     private struct Comparing: Identifiable {
         let head: GitSide
         var id: GitSide { head }
@@ -90,16 +90,14 @@ struct ProjectSection: View {
         }
         .environment(\.defaultMinListRowHeight, 53)  // a fifth taller than a list's usual rows
         if case .loaded(let project, _) = state {
-            if hasGit(project) {
-                Section("Diffs") {
-                    diffRows(project: project)
-                }
-                .environment(\.defaultMinListRowHeight, 44)
-            }
             Section("Review") {
                 reviewRows(project: project)
             }
             .environment(\.defaultMinListRowHeight, 34)  // one line each, as the project list's
+            if hasGit(project) {
+                Section("Diffs") { diffRows }
+                    .environment(\.defaultMinListRowHeight, 44)
+            }
         }
     }
 
@@ -136,6 +134,8 @@ struct ProjectSection: View {
             .onChange(of: CloneChanges.shared.pulls[projectID]) {
                 Task { await loadRefs() }
             }
+            // Another branch checked out: it leaves Diffs.
+            .onChange(of: loadedProject?.ref) { updateBranches() }
             // A diff's Download brought branches in.
             .onChange(of: CloneChanges.shared.fetches[projectID]) {
                 Task { await loadRefs() }
@@ -636,29 +636,13 @@ struct ProjectSection: View {
         diffRequests?.showComparison(GitComparison(base: .checkedOut, head: pending.head))
     }
 
-    /// Show All Branches: the same picker, but what's chosen is compared with the checkout (a
-    /// branch, a tag, or a commit by its hash).
-    private func comparisonPicker(current: String?) -> some View {
-        BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentNamesStore.refs.names(for: projectID),
-                     downloaded: clone == nil ? nil : fetchedRefs,
-                     onChooseSide: { side in pendingComparison = Comparing(head: side) },
-                     offersCheckedOut: false, title: "Compare Against",
-                     onRefresh: { await refreshRefs()?.localizedDescription })
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-    }
-
-    /// The branch row's picker. Comparing needs the clone.
+    /// The branch row's picker.
     private func branchPicker(current: String?) -> some View {
         let downloaded: Set<String>? = clone == nil ? nil : fetchedRefs
-        var onCompare: (@MainActor (GitRef) -> Void)?
-        if clone != nil {
-            onCompare = { ref in pendingComparison = Comparing(head: GitSide(ref)) }
-        }
         return BranchPicker(projectID: projectID, refs: refs, current: current, recent: RecentNamesStore.refs.names(for: projectID),
                             downloaded: downloaded,
                             onChoose: { switchRef(to: $0) },
-                            onCompare: onCompare,
+                            onCompare: { ref in pendingComparison = Comparing(head: GitSide(ref)) },
                             // Not downloaded: asked in the picker itself, then pulled.
                             onPull: { ref in
                                 RecentNamesStore.refs.add(ref.name, for: projectID)
@@ -670,7 +654,7 @@ struct ProjectSection: View {
     }
 
     /// The branches and tags listed again from the remote (a clone's gone ones deleted), nothing
-    /// downloaded but the recent ones, if Settings says so. Returns why it failed, or `nil`.
+    /// downloaded but the ones in Diffs, if Settings says so. Returns why it failed, or `nil`.
     private func refreshRefs() async -> (any Error)? {
         do {
             try await listRefs()
@@ -684,9 +668,11 @@ struct ProjectSection: View {
     private func listRefs() async throws {
         if clone != nil {
             try await CloneStore.shared.refreshRefs(projectID: projectID)
+            readDiffs = []
             await loadRefs()
         } else {
             refs = try await ProjectStore.shared.refs(for: projectID, refresh: true)
+            readDiffs = []
             updateBranches()
         }
     }
@@ -703,8 +689,9 @@ struct ProjectSection: View {
                 refs = listed
                 self.clone = await CloneStore.shared.record(forProject: projectID)
             }
-        } else {
-            refs = (try? await ProjectStore.shared.refs(for: projectID, refresh: refresh)) ?? refs
+        } else if let listed = try? await ProjectStore.shared.refs(for: projectID, refresh: refresh) {
+            refs = listed
+            if refresh { readDiffs = [] }
         }
         // Whatever the list came from: a clone without the remote's list still knows what it has.
         if clone != nil {
@@ -716,15 +703,20 @@ struct ProjectSection: View {
 
     // MARK: Diffs
 
-    /// The branches with the latest commits: tap one for its diff with the checkout, as a pull
-    /// request shows it. A blue dot: something new since it was last opened.
+    /// Branches with something new, like an inbox: tap one for its diff with the checkout, as a
+    /// pull request shows it. Unread ones have a blue dot; one that's been read stays, without it,
+    /// until the branches are listed again. Swipe left to remove one, right to mark it unread.
     @ViewBuilder
-    private func diffRows(project: ProjectInfo) -> some View {
-        ForEach(recentBranches, id: \.self) { name in
-            let isNew = newBranches.contains(name)
+    private var diffRows: some View {
+        if diffBranches.isEmpty {
+            Text("No New Diffs")
+                .foregroundStyle(.secondary)
+        }
+        ForEach(diffBranches, id: \.self) { name in
+            let isUnread = newBranches.contains(name)
             Button { showDiff(of: name) } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "arrow.triangle.branch")
+                    Image(systemName: "plusminus")
                         .frame(width: 24)
                         .accessibilityHidden(true)
                     Text(verbatim: name)
@@ -745,41 +737,55 @@ struct ProjectSection: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .newDot(isNew)
+                .newDot(isUnread)
                 .contentShape(Rectangle())
             }
             .accessibilityHint("Shows its diff with the branch checked out")
+            // Its swipe to the right is its own: it doesn't close the sidebar.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                sideBar?.swipeRows[name] = $0
+            }
+            .onDisappear { sideBar?.swipeRows[name] = nil }
+            .swipeActions(edge: .trailing) {
+                Button("Remove", systemImage: "xmark", role: .destructive) {
+                    RefDatesStore.standard.markOpened(name, for: projectID)
+                    readDiffs.remove(name)
+                    updateBranches()
+                }
+            }
+            .swipeActions(edge: .leading) {
+                Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") {
+                    if isUnread { markRead(name) } else { markUnread(name) }
+                }
+                .tint(.blue)
+            }
             .contextMenu {
                 Button("Switch to Branch", systemImage: "arrow.triangle.branch") { switchRef(to: .branch(name)) }
                     .disabled(isSwitchingRef || isBusy)
                 Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = name }
-                if !newBranches.isEmpty {
-                    Button("Mark All as Seen", systemImage: "checkmark.circle") {
-                        RefDatesStore.standard.markAllOpened(for: projectID)
-                        updateBranches()
+                if !newBranches.isDisjoint(with: diffBranches) {
+                    Button("Mark All as Read", systemImage: "envelope.open") {
+                        for name in diffBranches { markRead(name) }
                     }
                 }
             }
         }
-        Button {
-            isPickingComparison = true
-            if refs == nil { Task { await loadRefs() } }
-        } label: {
-            gitLabel("Show All Branches", systemImage: "list.bullet", detail: nil)
-                // New ones that aren't among the rows above.
-                .newDot(!newBranches.subtracting(recentBranches + [project.ref ?? ""]).isEmpty)
-        }
-        .sheet(isPresented: $isPickingComparison, onDismiss: pickerClosed) {
-            comparisonPicker(current: project.ref)
-        }
-        // Another branch checked out: it leaves the list, and the one before comes in.
-        .onChange(of: project.ref) { updateBranches() }
     }
 
     private func showDiff(of name: String) {
-        RefDatesStore.standard.markOpened(name, for: projectID)
-        updateBranches()
+        markRead(name)
         diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
+    }
+
+    private func markRead(_ name: String) {
+        RefDatesStore.standard.markOpened(name, for: projectID)
+        readDiffs.insert(name)
+        updateBranches()
+    }
+
+    private func markUnread(_ name: String) {
+        RefDatesStore.standard.markNew(name, for: projectID)
+        updateBranches()
     }
 
     /// The rows, from the list as it is now.
@@ -787,15 +793,15 @@ struct ProjectSection: View {
         guard let refs, case .loaded(let project, _) = state else { return }
         let store = RefDatesStore.standard
         store.note(refs, current: project.ref, for: projectID)
-        recentBranches = Array(store.newestFirst(refs.branches.filter { $0 != project.ref },
-                                                 commitDates: branchDates, for: projectID).prefix(5))
         newBranches = store.newNames(for: projectID)
+        let shown = newBranches.union(readDiffs).subtracting([project.ref ?? ""])
+        diffBranches = store.newestFirst(refs.branches.filter(shown.contains), commitDates: branchDates, for: projectID)
     }
 
     // MARK: By itself
 
     /// As the app opens or is come back to (at most once a minute): lists the branches, then
-    /// downloads the ones in Diffs, each if Settings says so on this network. Not your folder's:
+    /// downloads the first ones in Diffs, each if Settings says so on this network. Not your folder's:
     /// its repository changes only when you ask. Failing says nothing: it's tried again next time.
     private func updateAutomatically(refreshing: Bool) {
         guard autoTask == nil, !isBusy, case .loaded(let project, _) = state, hasGit(project), clone?.isLocal != true
@@ -810,14 +816,15 @@ struct ProjectSection: View {
             } else if refs == nil {
                 await loadRefs()
             }
-            await downloadRecentBranches()
+            await downloadDiffs()
             autoTask = nil
         }
     }
 
-    private func downloadRecentBranches() async {
+    /// The first 5 in Diffs, so they open at once.
+    private func downloadDiffs() async {
         guard clone != nil, await AutoUpdate.isAllowed(AutoUpdate.downloadKey) else { return }
-        let missing = recentBranches.filter { !fetchedRefs.contains($0) }
+        let missing = diffBranches.prefix(5).filter { !fetchedRefs.contains($0) }
         guard !missing.isEmpty else { return }
         for name in missing where !Task.isCancelled {
             downloadingBranch = name

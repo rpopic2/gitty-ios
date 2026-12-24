@@ -88,8 +88,10 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
         setNew(new.subtracting([name]), was: new, for: projectID)
     }
 
-    func markAllOpened(for projectID: String) {
-        defaults.removeObject(forKey: newKey(projectID))
+    /// Marked unread.
+    func markNew(_ name: String, for projectID: String) {
+        let new = newNames(for: projectID)
+        setNew(new.union([name]), was: new, for: projectID)
     }
 
     /// Pulled, perhaps past the commit last listed: the next list isn't new for being there.
@@ -141,10 +143,6 @@ struct BranchPicker: View {
     /// Choosing a comparison's side instead (a diff's info, `DiffInfoView`): the checkout and commits (typed
     /// as hashes) can be chosen too.
     var onChooseSide: (@MainActor (GitSide) -> Void)? = nil
-    /// Choosing a side: the checkout is offered too (not when it's what's compared against).
-    var offersCheckedOut = true
-    /// Instead of "Branches and Tags" (or "Compare", choosing a side).
-    var title: LocalizedStringKey? = nil
     /// Touch and hold a branch or tag: Compare with Checked Out (`nil`: not offered).
     var onCompare: (@MainActor (GitRef) -> Void)? = nil
     /// Choosing one the clone hasn't downloaded: asked right here (Pull downloads it and shows
@@ -175,7 +173,7 @@ struct BranchPicker: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .navigationTitle(title ?? (onChooseSide == nil ? "Branches and Tags" : "Compare"))
+            .navigationTitle(onChooseSide == nil ? "Branches and Tags" : "Compare")
             .confirmationDialog(toPull.map { String(localized: "“\($0.name)” ’s latest commit isn’t downloaded") } ?? "",
                                 isPresented: Binding(get: { toPull != nil }, set: { if !$0 { toPull = nil } }),
                                 titleVisibility: .visible, presenting: toPull) { ref in
@@ -238,7 +236,7 @@ struct BranchPicker: View {
             if let onChooseSide {
                 // A comparison's side: the checkout, or the commit a typed hash names.
                 Section {
-                    if query.isEmpty, offersCheckedOut {
+                    if query.isEmpty {
                         sideRow(.checkedOut, onChooseSide)
                     }
                     if let hash = GitSide.commitHash(in: query) {

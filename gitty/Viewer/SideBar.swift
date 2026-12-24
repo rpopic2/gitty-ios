@@ -43,6 +43,9 @@ final class SideBarState {
 
     /// Pull down on the sidebar: the open project's latest (its section sets it, `ProjectSection`).
     @ObservationIgnored var refreshProject: (@MainActor () async -> Void)?
+    /// Where the rows with an action for a swipe to the right are (only their height counts:
+    /// they're as wide as the sidebar). It doesn't close the sidebar there.
+    @ObservationIgnored var swipeRows: [String: CGRect] = [:]
 
     /// Any of it shows. Stored, not worked out from `reveal`, so reading it only redraws when
     /// it flips, not on every frame of a swipe.
@@ -282,7 +285,7 @@ private struct SideBarDim: View {
 
 /// The sidebar's swipes, on the whole window: UIKit's screen-edge swipe from the right edge opens
 /// it (on a Mac, a two-finger swipe to the left near the window's right side), and a swipe to
-/// the right anywhere closes it while it's open. They're attached to the
+/// the right anywhere but on a diff's row closes it while it's open. They're attached to the
 /// window (not to a view in front of the content), so they don't take touches from anything,
 /// and scroll views wait for them to fail before they start scrolling. Neither starts for a
 /// vertical swipe, so the sidebar's list scrolls as usual.
@@ -411,6 +414,9 @@ private struct ScreenEdgePan: UIViewRepresentable {
                   window.rootViewController?.presentedViewController == nil,
                   !Self.showsSwipeActions(state.sideBarView)
             else { return false }
+            // A diff's row marks it unread instead.
+            let y = closeRecognizer.location(in: window).y
+            guard !state.swipeRows.values.contains(where: { $0.minY - 10 <= y && y <= $0.maxY + 10 }) else { return false }
             let velocity = closeRecognizer.velocity(in: window)
             return velocity.x > 0 && velocity.x > abs(velocity.y)  // mostly rightward
         }
