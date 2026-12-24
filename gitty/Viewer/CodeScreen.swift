@@ -269,7 +269,6 @@ struct CodeScreen: View {
             SymbolsView(
                 symbols: model.listSymbols,
                 query: "",
-                isActive: true,
                 ownText: ownText,
                 scrollRequest: state.listScrollRequest,
                 initialID: { savedListSymbolID() },
@@ -425,7 +424,6 @@ struct CodeScreen: View {
         SymbolsView(
             symbols: symbols,
             query: query,
-            isActive: true,
             ownText: ownText,
             scrollRequest: nil,
             onCenteredSymbolChange: { _ in },
@@ -442,6 +440,7 @@ struct CodeScreen: View {
             onShowHistory: { showHistory(.file($0)) },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
+            folders: nil,
             // A diff's file title: its hunks (a search's: the file's symbols).
             onNeedsSymbols: { url in
                 if search.diff != nil { search.loadHunks(of: url) } else { model.needsSymbols(of: url) }
@@ -939,10 +938,9 @@ struct CodeScreen: View {
             SymbolsView(
                 symbols: entries,
                 query: query,
-                isActive: true,
                 ownText: ownText,
                 scrollRequest: nil,
-                    onCenteredSymbolChange: { _ in },
+                onCenteredSymbolChange: { _ in },
                 isBarCollapsed: bar.isHidden,
                 openFile: model.url,
                 collapseScope: model.collapseScope,
@@ -953,6 +951,7 @@ struct CodeScreen: View {
                 isInProject: model.symbolsProjectID != nil,
                 onShowHistory: { showHistory(.file($0)) },
                 downloadingFiles: model.downloadingFiles,
+                folders: nil,
                 onNeedsSymbols: { model.needsSymbols(of: $0) },
                 collapsed: search.collapsed,
                 textActions: codeTextActions(from: route),

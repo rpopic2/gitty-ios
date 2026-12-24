@@ -17,15 +17,13 @@ struct SymbolsView: View, Equatable {
     /// list at the place from before the search. (One list kept through searches piles up the
     /// blocks it built for every set of results, and scrolling gets slower.)
     let query: String
-    /// False while another mode covers the list (it stays alive to keep its place).
-    let isActive: Bool
     /// The open file's text, for its symbols' code (ready at once).
     let ownText: NSString?
     /// Brings a symbol into view (the pager closing on another one). Each request scrolls once,
     /// even to the same symbol as last time.
     let scrollRequest: SymbolScrollRequest?
     /// The saved place in the list, where it starts.
-    let initialID: @MainActor () -> Int?
+    var initialID: @MainActor () -> Int? = { nil }
     /// Another symbol reached the top of the screen (to save the place). It's reported without
     /// redrawing anything, here or in the screen around it: that happens many times a second.
     let onCenteredSymbolChange: @MainActor (CodeSymbol) -> Void
@@ -40,40 +38,39 @@ struct SymbolsView: View, Equatable {
     let rootFolderName: String
     let onOpen: @MainActor (CodeSymbol) -> Void
     /// A tap on a symbol's code: open its page with the tapped line where it was on screen.
-    let onOpenAt: (@MainActor (CodeSymbol, PageAnchor) -> Void)?
+    let onOpenAt: @MainActor (CodeSymbol, PageAnchor) -> Void
     let onBarCollapsedChange: @MainActor (Bool) -> Void
-    /// While searching: a swipe on the list closes the search field (the filter stays). That
-    /// swipe only closes it: the list doesn't scroll and the bar doesn't shrink.
-    let onCloseSearch: (@MainActor () -> Void)?
     /// The file is in a project: its long-press menus have Show History.
     let isInProject: Bool
     /// The long-press menu's Show History: the file's commits, a page of the stack.
-    let onShowHistory: (@MainActor (URL) -> Void)?
+    let onShowHistory: @MainActor (URL) -> Void
     /// A not-downloaded file's title was tapped: download it (its symbols then show).
-    let onDownloadFile: (@MainActor (URL) -> Void)?
+    var onDownloadFile: (@MainActor (URL) -> Void)? = nil
     /// Files downloading now (their titles show it).
     let downloadingFiles: Set<URL>
     /// `symbols`' folders, built with them away from the main thread: the whole project's list,
     /// shown under its folders' headers (`nil`: any other list, as it comes).
     let folders: [FolderGroup]?
     /// A file's title came on screen before its symbols were known: read them now.
-    let onNeedsSymbols: (@MainActor (URL) -> Void)?
+    var onNeedsSymbols: (@MainActor (URL) -> Void)? = nil
     /// Open on a not-downloaded file's title: open the file (which downloads it).
-    let onOpenURL: (@MainActor (URL) -> Void)?
+    var onOpenURL: (@MainActor (URL) -> Void)? = nil
+    /// What's collapsed: the Code level's (shared, saved), or a results page's own.
+    let collapsed: CollapsedCodeStore
     /// A blame's commit was tapped (its project and hash): show it.
-    let onShowCommit: (@MainActor (String, String, BlameFocus?) -> Void)?
+    var onShowCommit: (@MainActor (String, String, BlameFocus?) -> Void)? = nil
     /// A file with no symbols shows its whole text while unfolded. Only where the list has
     /// every file's symbols (the Code level): a results page or the stack has a file's title
     /// without them.
-    let showsWholeFiles: Bool
+    var showsWholeFiles = false
     /// The hold menu's text items (Comment, Search, Occurrences, Copy, Share, as when selecting
     /// text on a page): what Search, Occurrences and Comment do. `nil`: just Copy and Share.
     let textActions: CodeTextActions?
     /// The list started or stopped scrolling (dragged, coasting, or moved to a symbol).
-    let onScrollingChange: (@MainActor (Bool) -> Void)?
+    var onScrollingChange: (@MainActor (Bool) -> Void)? = nil
     /// The hold menu's Show in Code Level (a results page's): the stack set aside, and the
     /// Code level at the symbol. `nil`: not offered (the Code level itself).
-    let onShowInCodeLevel: (@MainActor (CodeSymbol) -> Void)?
+    var onShowInCodeLevel: (@MainActor (CodeSymbol) -> Void)? = nil
 
     /// The prepared code, per symbol (this list's ids).
     @State private var codeBlocks = CodeBlockStore()
@@ -87,8 +84,6 @@ struct SymbolsView: View, Equatable {
     @State private var peek = CodePeek()
     /// Who last changed the lines, for the peek's second stop.
     @State private var blames = BlameStore()
-    /// What's collapsed: the Code level's (shared, saved), or a results page's own.
-    let collapsed: CollapsedCodeStore
     /// The list's width, which the code wraps in.
     @State private var codeWidth: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
@@ -101,78 +96,15 @@ struct SymbolsView: View, Equatable {
     /// Scrolls the table: the pager closing on another symbol.
     @State private var tableScroll: CodeTableScrollRequest?
 
-    // An explicit init (not the memberwise one) so passing in an existing `@MainActor` closure
-    // doesn't warn about converting it to `@Sendable`.
-    init(symbols: [CodeSymbol], query: String, isActive: Bool,
-         ownText: NSString?,
-         scrollRequest: SymbolScrollRequest?,
-         initialID: @escaping @MainActor () -> Int? = { nil },
-         onCenteredSymbolChange: @escaping @MainActor (CodeSymbol) -> Void,
-         isBarCollapsed: @escaping @MainActor () -> Bool, openFile: URL,
-         collapseScope: String,
-         rootFolderName: String = "",
-         onOpen: @escaping @MainActor (CodeSymbol) -> Void,
-         onOpenAt: (@MainActor (CodeSymbol, PageAnchor) -> Void)? = nil,
-         onBarCollapsedChange: @escaping @MainActor (Bool) -> Void,
-         onCloseSearch: (@MainActor () -> Void)? = nil,
-         isInProject: Bool = false,
-         onShowHistory: (@MainActor (URL) -> Void)? = nil,
-         onDownloadFile: (@MainActor (URL) -> Void)? = nil,
-         downloadingFiles: Set<URL> = [],
-         folders: [FolderGroup]? = nil,
-         onNeedsSymbols: (@MainActor (URL) -> Void)? = nil,
-         onOpenURL: (@MainActor (URL) -> Void)? = nil,
-         collapsed: CollapsedCodeStore = .shared,
-         onShowCommit: (@MainActor (String, String, BlameFocus?) -> Void)? = nil,
-         showsWholeFiles: Bool = false,
-         textActions: CodeTextActions? = nil,
-         onScrollingChange: (@MainActor (Bool) -> Void)? = nil,
-         onShowInCodeLevel: (@MainActor (CodeSymbol) -> Void)? = nil) {
-        self.onScrollingChange = onScrollingChange
-        self.onShowInCodeLevel = onShowInCodeLevel
-        self.showsWholeFiles = showsWholeFiles
-        self.textActions = textActions
-        self.collapsed = collapsed
-        self.onShowCommit = onShowCommit
-        self.symbols = symbols
-        self.query = query
-        self.isActive = isActive
-        self.ownText = ownText
-        self.scrollRequest = scrollRequest
-        self.initialID = initialID
-        self.onCenteredSymbolChange = onCenteredSymbolChange
-        self.isBarCollapsed = isBarCollapsed
-        self.openFile = openFile
-        self.collapseScope = collapseScope
-        self.rootFolderName = rootFolderName
-        self.onOpen = onOpen
-        self.onOpenAt = onOpenAt
-        self.onBarCollapsedChange = onBarCollapsedChange
-        self.onCloseSearch = onCloseSearch
-        self.isInProject = isInProject
-        self.onShowHistory = onShowHistory
-        self.onDownloadFile = onDownloadFile
-        self.downloadingFiles = downloadingFiles
-        self.folders = folders
-        self.onNeedsSymbols = onNeedsSymbols
-        self.onOpenURL = onOpenURL
-    }
-
     /// What the list shows. The closures aren't compared: they reach the screen's state and
-    /// model, which stay current.
+    /// model, which stay current. (Which of them there are never changes in a list.)
     nonisolated static func == (lhs: SymbolsView, rhs: SymbolsView) -> Bool {
         lhs.symbols == rhs.symbols && lhs.query == rhs.query
-            && lhs.isActive == rhs.isActive && lhs.ownText === rhs.ownText
-            && lhs.scrollRequest == rhs.scrollRequest
+            && lhs.ownText === rhs.ownText && lhs.scrollRequest == rhs.scrollRequest
             && lhs.openFile == rhs.openFile && lhs.collapseScope == rhs.collapseScope
-            && lhs.rootFolderName == rhs.rootFolderName
-            && (lhs.onCloseSearch == nil) == (rhs.onCloseSearch == nil)
-            && lhs.isInProject == rhs.isInProject && (lhs.onShowHistory == nil) == (rhs.onShowHistory == nil)
+            && lhs.rootFolderName == rhs.rootFolderName && lhs.isInProject == rhs.isInProject
             && lhs.downloadingFiles == rhs.downloadingFiles && lhs.collapsed === rhs.collapsed
             && lhs.folders?.count == rhs.folders?.count
-            && (lhs.onShowCommit == nil) == (rhs.onShowCommit == nil)
-            && (lhs.onShowInCodeLevel == nil) == (rhs.onShowInCodeLevel == nil)
-            && lhs.showsWholeFiles == rhs.showsWholeFiles && (lhs.textActions == nil) == (rhs.textActions == nil)
     }
 
     var body: some View {
@@ -337,10 +269,6 @@ struct SymbolsView: View, Equatable {
             sections: sections, header: header, row: row, rowBackground: rowBackground, isRowEmpty: isRowEmpty, menu: menu,
             estimatedRowHeight: estimatedRow, estimatedHeaderHeight: estimatedHeader,
             initialID: start, scrollRequest: tableScroll,
-            // Hidden: stays put, and leaves status-bar taps to File. While searching, the swipe
-            // that closes the search mustn't scroll; scrolling comes back for the next swipe.
-            isScrollEnabled: isActive && !closesSearchOnSwipe,
-            scrollsToTop: isActive,
             bottomInset: FileBarMetrics.expandedHeight,
             onTopSectionChange: { id in
                 guard id != scroll.centeredID else { return }
@@ -361,7 +289,7 @@ struct SymbolsView: View, Equatable {
             // From the left edge it's going back.
             peek: CodeTable.Peek(
                 shouldBegin: { [peek] startX, velocity in
-                    isActive && abs(velocity.x) > abs(velocity.y) && (velocity.x > 0 || peek.isLocked)
+                    abs(velocity.x) > abs(velocity.y) && (velocity.x > 0 || peek.isLocked)
                         && startX > CodePeek.edgeWidth
                 },
                 onChange: { [peek] in peek.follow($0) },
@@ -414,7 +342,7 @@ struct SymbolsView: View, Equatable {
             isUserScrolling: position.isUserScrolling, isCoasting: position.isCoasting,
             contentHeight: position.contentHeight
         )
-        if isActive, let change { onBarCollapsedChange(change) }
+        if let change { onBarCollapsedChange(change) }
     }
 
     @ViewBuilder
@@ -430,7 +358,7 @@ struct SymbolsView: View, Equatable {
         let collapsed = collapsed
         let scope = collapseScope
         let isOpen = collapsed.isGroupOpen(node.path, scope: scope)
-        let toggle = { withAnimation(.smooth(duration: 0.25)) { collapsed.toggleGroup(node.path, scope: scope) } }
+        let toggle = { collapsed.toggleGroup(node.path, scope: scope) }
         return FolderHeader(path: label, fileCount: node.fileCount, isFolded: !isOpen, indent: indent, onToggle: toggle)
     }
 
@@ -439,7 +367,7 @@ struct SymbolsView: View, Equatable {
         let collapsed = collapsed
         let scope = collapseScope
         let isFolded = collapsed.isFolderFolded(group.path, scope: scope)
-        let toggle = { withAnimation(.smooth(duration: 0.25)) { collapsed.toggleFolder(group.path, scope: scope) } }
+        let toggle = { collapsed.toggleFolder(group.path, scope: scope) }
         return FolderHeader(path: label.isEmpty ? rootFolderName : label, fileCount: group.fileCount,
                             isFolded: isFolded, indent: indent, onToggle: toggle)
     }
@@ -454,9 +382,6 @@ struct SymbolsView: View, Equatable {
         let comment = textActions?.onCommentOnFolder
         func action(_ title: String.LocalizationValue, _ image: String, _ handler: @escaping @MainActor () -> Void) -> UIAction {
             UIAction(title: String(localized: title), image: UIImage(systemName: image)) { _ in handler() }
-        }
-        func animated(_ change: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
-            { withAnimation(.smooth(duration: 0.25)) { change() } }
         }
         var items: [UIMenuElement] = []
         let path: String, fileCount: Int
@@ -491,7 +416,7 @@ struct SymbolsView: View, Equatable {
     private static func levelAction(isOpen: Bool, _ set: @escaping @MainActor (_ opens: Bool) -> Void) -> UIAction {
         UIAction(title: isOpen ? String(localized: "Collapse All") : String(localized: "Expand All"),
                  image: UIImage(systemName: isOpen ? "chevron.right.2" : "chevron.down.2")) { _ in
-            withAnimation(.smooth(duration: 0.25)) { set(!isOpen) }
+            set(!isOpen)
         }
     }
 
@@ -536,9 +461,7 @@ struct SymbolsView: View, Equatable {
         return SymbolCode(symbol: symbol, isWholeFile: isWholeFile, store: codeBlocks, peek: peek, blames: blames,
                    collapsed: collapsed, openFile: openFile,
                    scope: collapseScope, onTap: { onOpen(symbol) },
-                   onTapAt: { anchor in
-                       if let onOpenAt { onOpenAt(symbol, anchor) } else { onOpen(symbol) }
-                   })
+                   onTapAt: { onOpenAt(symbol, $0) })
     }
 
     /// - Parameter indent: steps in, one step in from its folder's header inside a group.
@@ -602,22 +525,9 @@ struct SymbolsView: View, Equatable {
 
     // MARK: Scrolling
 
-    private var closesSearchOnSwipe: Bool {
-        isActive && onCloseSearch != nil
-    }
-
-    /// Around the table: the swipe that closes the search, the list's width (which
-    /// the code wraps in), and the code's background where a peek uncovers it.
+    /// Around the table: the list's width (which the code wraps in), and the code's background where a peek uncovers it.
     private func container<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
-            .gesture(
-                DragGesture(minimumDistance: 10).onChanged { _ in
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
-                                                    to: nil, from: nil, for: nil)
-                    onCloseSearch?()
-                },
-                including: closesSearchOnSwipe ? .all : .subviews
-            )
             // In the safe area: the rows' content is, though the list goes out to the edges.
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.width - $0.safeAreaInsets.leading - $0.safeAreaInsets.trailing
@@ -692,7 +602,7 @@ private struct CodeHeader: View {
             return
         }
         guard symbol.kind == .file || canCollapse(isCollapsed) else { return }
-        withAnimation(.smooth(duration: 0.25)) { collapsed.toggle(symbol, openFile: openFile, scope: scope) }
+        collapsed.toggle(symbol, openFile: openFile, scope: scope)
     }
 
     /// Whether there's code under the title (not just its declaration, a one-line symbol), so
@@ -808,14 +718,6 @@ private struct FolderHeader: View {
     /// How many groups it's in (a step in for each).
     let indent: Int
     let onToggle: @MainActor () -> Void
-
-    init(path: String, fileCount: Int, isFolded: Bool, indent: Int = 0, onToggle: @escaping @MainActor () -> Void) {
-        self.path = path
-        self.fileCount = fileCount
-        self.isFolded = isFolded
-        self.indent = indent
-        self.onToggle = onToggle
-    }
 
     var body: some View {
         // Bigger than a file's title, and on another background, so a folder doesn't look like
@@ -1436,21 +1338,6 @@ private struct SymbolCode: View {
     /// Read so a new theme makes it take its new block.
     @Environment(\.codeTextStyle) private var codeTextStyle
 
-    init(symbol: CodeSymbol, isWholeFile: Bool = false, store: CodeBlockStore, peek: CodePeek, blames: BlameStore,
-         collapsed: CollapsedCodeStore, openFile: URL, scope: String,
-         onTap: @escaping @MainActor () -> Void, onTapAt: @escaping @MainActor (PageAnchor) -> Void) {
-        self.symbol = symbol
-        self.isWholeFile = isWholeFile
-        self.store = store
-        self.peek = peek
-        self.blames = blames
-        self.collapsed = collapsed
-        self.openFile = openFile
-        self.scope = scope
-        self.onTap = onTap
-        self.onTapAt = onTapAt
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             if isShown {
@@ -1751,17 +1638,6 @@ private struct SymbolCodeText: View {
     let onTapAt: @MainActor (PageAnchor) -> Void
     @Environment(\.codeTextStyle) private var codeTextStyle
 
-    init(block: CodeBlock, peek: CodePeek, blames: BlameStore, file: URL, layoutKey: CodeLayoutKey?,
-         onTap: @escaping @MainActor () -> Void, onTapAt: @escaping @MainActor (PageAnchor) -> Void) {
-        self.block = block
-        self.peek = peek
-        self.blames = blames
-        self.file = file
-        self.layoutKey = layoutKey
-        self.onTap = onTap
-        self.onTapAt = onTapAt
-    }
-
     /// Nothing under the title: a one-line symbol (its declaration is all of it).
     private var isEmpty: Bool {
         if let layouts = block.layouts { layouts.isEmpty } else { block.placeholder.isEmpty }
@@ -1856,9 +1732,6 @@ private struct SymbolCodeText: View {
 /// scrolls. Not observed: updated every scroll frame without redrawing anything.
 private final class ScrollTracking {
     var tracker = BarCollapseTracker()
-    var isUserScrolling = false
-    /// Decelerating after a fling.
-    var isCoasting = false
     /// The symbol at the top of the screen.
     var centeredID: Int?
     /// The list has moved to where it starts, so `centeredID` changes are the reader's.

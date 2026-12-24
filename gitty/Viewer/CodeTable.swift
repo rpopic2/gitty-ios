@@ -71,9 +71,6 @@ struct CodeTable: UIViewRepresentable {
     /// Where the list starts, asked once (`nil`: the top).
     let initialID: @MainActor () -> Int?
     let scrollRequest: CodeTableScrollRequest?
-    let isScrollEnabled: Bool
-    /// Only the list on screen answers a tap on the status bar.
-    let scrollsToTop: Bool
     /// Room at the end for the bar.
     let bottomInset: CGFloat
     /// The section at the top changed (reported once the list is where it starts).
@@ -84,7 +81,7 @@ struct CodeTable: UIViewRepresentable {
     let onBeginDragging: @MainActor (CGFloat) -> Void
     let onScrollingChange: (@MainActor (Bool) -> Void)?
     /// Reads what rows' heights depend on (what's collapsed): when it changes, the rows on
-    /// screen take their new heights, animated (a collapsed row has none, so it isn't drawn to
+    /// screen take their new heights (a collapsed row has none, so it isn't drawn to
     /// tell the table itself).
     let observeHeights: @MainActor () -> Void
     /// A drag sideways: the line-number peek.
@@ -148,8 +145,6 @@ struct CodeTable: UIViewRepresentable {
         coordinator.isInSwiftUIUpdate = true
         defer { coordinator.isInSwiftUIUpdate = false }
         coordinator.parent = self
-        table.isScrollEnabled = isScrollEnabled
-        table.scrollsToTop = scrollsToTop
         if table.contentInset.bottom != bottomInset { table.contentInset.bottom = bottomInset }
         coordinator.update(sections)
         if let scrollRequest, scrollRequest != coordinator.lastScrollRequest {
@@ -288,14 +283,6 @@ struct CodeTable: UIViewRepresentable {
             cell.backgroundConfiguration = .clear()
             cell.selectionStyle = .none
             configure(cell, id: sections[indexPath.section].id)
-            // Made as the heights animate (a symbol just opened): hidden while the rows slide,
-            // then faded in (`fadeInHidden`). Otherwise shown, also if it was hidden when reused.
-            let content = cell.contentView
-            UIView.performWithoutAnimation { content.alpha = isAnimatingHeights ? 0 : 1 }
-            if isAnimatingHeights {
-                hiddenWhileSliding.append(content)
-                madeWhileAnimating.append(content)
-            }
             return cell
         }
 
@@ -310,7 +297,6 @@ struct CodeTable: UIViewRepresentable {
                 header.hasMenu = true
             }
             configure(header, id: sections[section].id)
-            if isAnimatingHeights { madeWhileAnimating.append(header.contentView) }
             return header
         }
 
@@ -394,41 +380,8 @@ struct CodeTable: UIViewRepresentable {
             nil
         }
 
-        /// While the heights change (in their animation): the cells and titles made meanwhile
-        /// (`madeWhileAnimating`, their content).
-        private var isAnimatingHeights = false
-        private var madeWhileAnimating: [UIView] = []
-        /// The cells' content made meanwhile: hidden until the rows have slid.
-        private var hiddenWhileSliding: [UIView] = []
-
-        /// The code of a symbol just opened comes in once the rows below have slid down: a cell
-        /// made in the heights' animation could still be laid out in it and fly in from the top
-        /// left (see `stopInnerAnimations`), so it isn't seen until then.
-        private func fadeInHidden() {
-            let views = hiddenWhileSliding
-            hiddenWhileSliding = []
-            guard !views.isEmpty else { return }
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-                for view in views { view.alpha = 1 }
-            }
-        }
-
-        /// A cell made in the heights' animation (a symbol just opened: its row, 0 high, had no
-        /// cell) had its content laid out in it, from where a new view starts: its code flew in
-        /// from the top left corner. Its content doesn't animate; the cell itself still moves
-        /// with the others.
-        private func stopInnerAnimations() {
-            let made = madeWhileAnimating
-            madeWhileAnimating = []
-            func stop(_ layer: CALayer) {
-                layer.removeAllAnimations()
-                layer.sublayers?.forEach(stop)
-            }
-            for view in made { stop(view.layer) }
-        }
-
-        /// Heights follow what's collapsed: each change takes the rows' new heights (animated, as
-        /// SwiftUI's own list did), then watches again.
+        /// Heights follow what's collapsed: each change takes the rows' new heights, then watches
+        /// again.
         func trackHeights() {
             withObservationTracking {
                 parent.observeHeights()
@@ -437,20 +390,14 @@ struct CodeTable: UIViewRepresentable {
                 MainActor.assumeIsolated { self?.heldTitle = self?.topAnchor() }
                 Task { @MainActor in
                     guard let self, let table = self.table else { return }
-                    self.isAnimatingHeights = true
-                    // SwiftUI's `.smooth(duration: 0.25)` (a spring without bounce), as the
-                    // title's chevron and the code's fade go: UIKit's own ease in and out
-                    // felt different.
-                    UIView.animate(springDuration: 0.25, bounce: 0) {
+                    self.trackHeights()
+                    UIView.performWithoutAnimation {
                         table.performBatchUpdates(nil)
                         self.holdTitle()
-                    } completion: { _ in
-                        self.heldTitle = nil
-                        self.fadeInHidden()
                     }
-                    self.isAnimatingHeights = false
-                    self.stopInnerAnimations()
-                    self.trackHeights()
+                    // Held a moment more: the row's cell resizes itself after this.
+                    try? await Task.sleep(for: .milliseconds(250))
+                    self.heldTitle = nil
                 }
             }
         }
@@ -460,9 +407,9 @@ struct CodeTable: UIViewRepresentable {
         /// The section at the top as a title was tapped to collapse its code, and how far its
         /// start was above the screen's top: while the heights change, the list keeps that
         /// title at the top with what comes after it right below, not scrolled on past it.
-        /// Kept until the heights' animation ends (or a drag), and held after every layout: the
-        /// collapsed row's cell also resizes itself (its SwiftUI content shrank), and UIKit then
-        /// moved the rows up under the same offset, after this table's own update had placed it.
+        /// Kept for a moment (or until a drag), and held after every layout: the collapsed
+        /// row's cell also resizes itself (its SwiftUI content shrank), and UIKit then moved the
+        /// rows up under the same offset, after this table's own update had placed it.
         private var heldTitle: (id: Int, offset: CGFloat)?
 
         /// The held title's code closed under the screen's top: back to its start.
