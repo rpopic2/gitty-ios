@@ -749,13 +749,15 @@ actor CloneStore {
 
     /// Downloads a branch or tag into the clone (its latest commits, as many as the clone is
     /// deep), without checking it out: a comparison's side that wasn't there.
-    func fetchRef(_ ref: GitRef, projectID: String) async throws {
+    func fetchRef(_ ref: GitRef, projectID: String,
+                  progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
         let token = await GitHubAuth.shared.token()
         let depth = record.depth
         try await serially(projectID) {
-            try GitRepository(at: folder).fetch(ref, depth: depth, token: token, isCancelled: { Task.isCancelled })
+            try GitRepository(at: folder).fetch(ref, depth: depth, token: token, progress: progress,
+                                                isCancelled: { Task.isCancelled })
         }
         await noteFetched([ref], projectID: projectID)
     }
@@ -763,28 +765,30 @@ actor CloneStore {
     /// Downloads a comparison's branches ahead of time. Older history, for where
     /// they split, only while the clone is shallow: a branch that shares none (`gh-pages`) would
     /// go on until all of it was in.
-    func downloadForDiff(_ comparison: GitComparison, projectID: String) async throws {
+    func downloadForDiff(_ comparison: GitComparison, projectID: String,
+                         progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         let refs = [comparison.base, comparison.head].compactMap(\.ref)
         let fetched = await fetchedRefs(projectID: projectID)
         for ref in refs where !fetched.contains(ref.name) {
-            try await fetchRef(ref, projectID: projectID)
+            try await fetchRef(ref, projectID: projectID, progress: progress)
         }
         do {
             _ = try await compare(comparison, projectID: projectID)
         } catch CloneError.historyTooShort {
             guard let depth = index.record(forProject: projectID)?.depth, depth < Self.deepenStep else { return }
-            try await loadMoreHistory(for: refs, projectID: projectID)
+            try await loadMoreHistory(for: refs, projectID: projectID, progress: progress)
         }
     }
 
     /// Everything a comparison needs that the clone doesn't have, in one go: each side's branch
     /// or tag (its latest commit), then older history a step at a time until where they split is
     /// in (or the whole history is). Cancelled with its task.
-    func download(for comparison: GitComparison, projectID: String) async throws {
+    func download(for comparison: GitComparison, projectID: String,
+                  progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         let refs = [comparison.base, comparison.head].compactMap(\.ref)
         let fetched = await fetchedRefs(projectID: projectID)
         for ref in refs where !fetched.contains(ref.name) {
-            try await fetchRef(ref, projectID: projectID)
+            try await fetchRef(ref, projectID: projectID, progress: progress)
         }
         var depth = index.record(forProject: projectID)?.depth
         while true {
@@ -795,7 +799,7 @@ actor CloneStore {
                 // Older history: where they split, or a commit side, is further back.
             }
             guard depth != nil else { return }  // the whole history is in: nothing more to fetch
-            try await loadMoreHistory(for: refs, projectID: projectID)
+            try await loadMoreHistory(for: refs, projectID: projectID, progress: progress)
             let deeper = index.record(forProject: projectID)?.depth
             guard deeper != depth else { return }
             depth = deeper
@@ -805,7 +809,8 @@ actor CloneStore {
 
     /// More history for a comparison's branches and tags (and the checked-out one), so where
     /// they split can be found.
-    func loadMoreHistory(for refs: [GitRef], projectID: String) async throws {
+    func loadMoreHistory(for refs: [GitRef], projectID: String,
+                         progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         guard var record = index.record(forProject: projectID) else { return }
         let folder = index.folder(of: record)
         let token = await GitHubAuth.shared.token()
@@ -815,7 +820,8 @@ actor CloneStore {
         try await serially(projectID) {
             let repository = try GitRepository(at: folder)
             for ref in all {
-                try repository.fetch(ref, depth: deeper, token: token, isCancelled: { Task.isCancelled })
+                try repository.fetch(ref, depth: deeper, token: token, progress: progress,
+                                     isCancelled: { Task.isCancelled })
             }
         }
         record.depth = deeper

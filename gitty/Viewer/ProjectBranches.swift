@@ -45,7 +45,11 @@ final class ProjectBranches {
         didSet { UserDefaults.standard.set(Array(flagged), forKey: "flaggedBranches:" + projectID) }
     }
     /// The branch being downloaded for its diff (tapped, or by itself: `updateAutomatically`).
-    private(set) var downloading: String?
+    private(set) var downloading: String? {
+        didSet { progress = .start }
+    }
+    /// How far that's got. Changes ten times a second: read it only where it shows.
+    private(set) var progress = FetchProgress.start
     @ObservationIgnored private var autoTask: Task<Void, Never>?
     @ObservationIgnored private var lastAutoRefresh: Date?
 
@@ -167,7 +171,9 @@ final class ProjectBranches {
         stopUpdating()
         downloading = name
         defer { if downloading == name { downloading = nil } }
-        try await CloneStore.shared.download(for: comparison(for: name), projectID: projectID)
+        try await FetchProgress.reporting(to: { if self.downloading == name { self.progress = $0 } }) {
+            try await CloneStore.shared.download(for: comparison(for: name), projectID: projectID, progress: $0)
+        }
         ProjectSizes.shared.invalidate(projectID)
         fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
         Task { await findMerged() }
@@ -292,7 +298,9 @@ final class ProjectBranches {
         guard !waiting.isEmpty else { return }
         for name in waiting where !Task.isCancelled {
             downloading = name
-            try? await CloneStore.shared.downloadForDiff(comparison(for: name), projectID: projectID)
+            try? await FetchProgress.reporting(to: { if self.downloading == name { self.progress = $0 } }) {
+                try await CloneStore.shared.downloadForDiff(comparison(for: name), projectID: projectID, progress: $0)
+            }
             if downloading == name { downloading = nil }
         }
         ProjectSizes.shared.invalidate(projectID)

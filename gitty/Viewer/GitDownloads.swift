@@ -64,3 +64,15 @@ final class GitDownloads {
         tasks[projectID]?.cancel()
     }
 }
+
+extension FetchProgress {
+    /// Runs `work`, showing its progress as it goes. (A last update can arrive just after it ends.)
+    @MainActor
+    static func reporting(to show: @escaping @MainActor (FetchProgress) -> Void,
+                          _ work: @MainActor (@escaping @Sendable (FetchProgress) -> Void) async throws -> Void) async throws {
+        let (updates, continuation) = AsyncStream.makeStream(of: FetchProgress.self, bufferingPolicy: .bufferingNewest(1))
+        defer { continuation.finish() }
+        Task { for await update in updates { show(update) } }
+        try await work { continuation.yield($0) }
+    }
+}

@@ -25,7 +25,8 @@ struct DiffInfoView: View {
     /// all of them on GitHub).
     @State private var refs: ProjectRefs?
     @State private var fetched: Set<String>?
-    @State private var isDownloading = false
+    /// While downloading what's missing.
+    @State private var progress: FetchProgress?
     @State private var downloadError: String?
     @Environment(\.dismiss) private var dismiss
     /// A commit in between, or Compare with Checked Out: its diff, on top (this closes).
@@ -185,10 +186,12 @@ struct DiffInfoView: View {
             case .notFetched, .historyTooShort:
                 Section {
                     Text(error.localizedDescription)
-                    if isDownloading {
+                    if let progress {
                         HStack {
                             ProgressView()
-                            Text("Downloading…").foregroundStyle(.secondary)
+                            Text(DownloadGuard.progressText(progress, estimate: nil))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
                         }
                     } else {
                         Button("Download", systemImage: "arrow.down.circle") { download(comparison) }
@@ -306,15 +309,17 @@ struct DiffInfoView: View {
     /// until where they split; then the page reads the diff again.
     private func download(_ comparison: GitComparison) {
         guard let projectID = search.projectID else { return }
-        isDownloading = true
+        progress = .start
         Task {
             do {
-                try await CloneStore.shared.download(for: comparison, projectID: projectID)
+                try await FetchProgress.reporting(to: { if progress != nil { progress = $0 } }) {
+                    try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: $0)
+                }
                 if downloadsAtOnce { dismiss() }
             } catch {
                 downloadError = error.localizedDescription
             }
-            isDownloading = false
+            progress = nil
             CloneChanges.shared.didFetch(projectID)
             await loadRefs()
             search.reload()

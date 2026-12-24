@@ -153,7 +153,7 @@ struct DiffsPage: View {
                         .accessibilityLabel("Flagged")
                 }
                 if branches.downloading == name {
-                    ProgressView().controlSize(.small)
+                    BranchDownloadProgress(branches: branches)
                 } else if branches.clone != nil, !branches.fetched.contains(name) {
                     Image(systemName: "icloud.and.arrow.down")
                         .font(.footnote)
@@ -226,5 +226,22 @@ struct DiffsPage: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+/// How far a row's download has got, worded as Pull's. (Its own view: only it is drawn again as
+/// that changes.)
+private struct BranchDownloadProgress: View {
+    let branches: ProjectBranches
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ProgressView().controlSize(.small)
+            Text(DownloadGuard.progressText(branches.progress, estimate: nil))
+                .font(.footnote)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .fixedSize()
     }
 }

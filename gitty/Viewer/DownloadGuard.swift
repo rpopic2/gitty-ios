@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Clone asks first, when Settings says so (`DownloadPrompt`), with its size. Git can't say beforehand how much it downloads, so the size is
-/// an estimate: the files', before compression.
+/// Clone asks first, when Settings says so (`DownloadPrompt`), with its size. Git can't say
+/// beforehand how much it downloads, so the size is an estimate: the files', before compression.
 @MainActor @Observable
 final class DownloadGuard {
     struct Pending: Identifiable {
