@@ -183,7 +183,9 @@ struct ProjectSection: View {
             // Closed while typing: it stays alive off screen, so the field wouldn't end editing
             // by itself.
             .onChange(of: sideBar?.isOpen) { _, isOpen in
-                if isOpen != true {
+                if isOpen == true {
+                    updateBranches()  // diffs opened meanwhile
+                } else {
                     isEditingFilter = false
                     applyFilter()
                 }
@@ -788,8 +790,7 @@ struct ProjectSection: View {
     }
 
     private func showDiff(of name: String) {
-        RecentNamesStore.viewedDiffs.add(name, for: projectID)
-        if diffBranches.contains(name) { markRead(name) } else { updateBranches() }  // Viewed's stays there
+        if diffBranches.contains(name) { markRead(name) }  // Viewed's stays there
         diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
     }
 

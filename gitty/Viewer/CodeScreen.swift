@@ -650,8 +650,17 @@ struct CodeScreen: View {
         let search = StackSearch(query: shown.name, source: source, diff: shown.diff, model: model)
         stackedSearches[search.id] = search
         cardPath.append(.results(search.id))
-        if case .commit(let id) = shown.diff.source, let projectID = search.projectID {
-            UnseenCommits.shared.markSeen(id, in: projectID)
+        if let projectID = search.projectID {
+            switch shown.diff.source {
+            case .commit(let id):
+                UnseenCommits.shared.markSeen(id, in: projectID)
+            case .comparison(base: .checkedOut, head: .branch(let name), mode: _):
+                // Wherever it was opened from: read, and in the sidebar's Viewed.
+                RefDatesStore.standard.markOpened(name, for: projectID)
+                RecentNamesStore.viewedDiffs.add(name, for: projectID)
+            case .comparison:
+                break
+            }
         }
         if let path = shown.path {
             Task { await openDiffCard(path: path, line: shown.line, in: search) }
