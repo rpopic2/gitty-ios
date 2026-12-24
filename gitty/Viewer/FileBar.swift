@@ -238,7 +238,7 @@ struct BarTouchLayer: UIViewRepresentable {
         coordinator.view = view
         view.addInteraction(UIContextMenuInteraction(delegate: coordinator))
         view.addGestureRecognizer(UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped)))
-        let pan = BarPanRecognizer(target: coordinator, action: #selector(Coordinator.panned(_:)))
+        let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.panned(_:)))
         pan.maximumNumberOfTouches = 1
         pan.delegate = coordinator
         view.addGestureRecognizer(pan)
@@ -341,9 +341,6 @@ struct BarTouchLayer: UIViewRepresentable {
         }
     }
 }
-
-/// The bar's pan: the sidebar's swipes don't make it wait (see `SideBar`), so it starts at once.
-final class BarPanRecognizer: UIPanGestureRecognizer {}
 
 /// The file name, the "Enter URL" placeholder, or the active symbol search.
 private struct BarTitle: View {

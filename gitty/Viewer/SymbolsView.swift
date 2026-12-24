@@ -98,8 +98,6 @@ struct SymbolsView: View, Equatable {
     @Environment(\.codeMark) private var codeMark
     @Environment(HighlightState.self) private var highlights: HighlightState?
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
-    /// Clone for Blame opens it: Clone is there.
-    @Environment(SideBarState.self) private var sideBar: SideBarState?
     /// Scrolls the table: the pager closing on another symbol.
     @State private var tableScroll: CodeTableScrollRequest?
 
@@ -360,11 +358,11 @@ struct SymbolsView: View, Equatable {
                 _ = collapsed.files
             },
             // A drag to the right peeks (either way, while the blame stays open: left closes it).
-            // From a page's left edge it's going back.
+            // From the left edge it's going back.
             peek: CodeTable.Peek(
                 shouldBegin: { [peek] startX, velocity in
                     isActive && abs(velocity.x) > abs(velocity.y) && (velocity.x > 0 || peek.isLocked)
-                        && (query.isEmpty || startX > CodePeek.edgeWidth)
+                        && startX > CodePeek.edgeWidth
                 },
                 onChange: { [peek] in peek.follow($0) },
                 onEnd: { [peek] in peek.end() }
@@ -588,8 +586,8 @@ struct SymbolsView: View, Equatable {
 
     /// Clone for Blame: the sidebar, where Clone is.
     private var cloneForBlame: (@MainActor () -> Void)? {
-        guard isInProject, let sideBar else { return nil }
-        return { sideBar.open() }
+        guard isInProject, let diffRequests else { return nil }
+        return { diffRequests.showSideBar() }
     }
 
     /// A tap in the blame (left of the code, while it stays open): that line's commit.

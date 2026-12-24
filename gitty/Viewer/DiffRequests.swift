@@ -12,8 +12,8 @@ final class DiffRequests {
     private(set) var historyToShow: HistoryToShow?
     /// The project whose Diffs page to show next.
     private(set) var diffsToShow: String?
-    /// Goes up with each one shown: the sheets it was chosen in (and the sidebar) close.
-    private(set) var requestCount = 0
+    /// Goes up with each time the sidebar is asked for (Clone for Blame: Clone is there).
+    private(set) var sideBarCount = 0
 
     struct DiffToShow: Identifiable {
         let id = UUID()
@@ -36,7 +36,6 @@ final class DiffRequests {
     func showDiff(named name: String, diff: DiffSpec, path: String? = nil, line: Int? = nil,
                   showsInfo: Bool = false) {
         diffToShow = DiffToShow(name: name, diff: diff, path: path, line: line, showsInfo: showsInfo)
-        requestCount += 1
     }
 
     /// A comparison's diff, as a page of the stack. Its info (where it can be changed) comes up
@@ -57,13 +56,15 @@ final class DiffRequests {
     /// The branch's or a file's commits, as a page of the stack.
     func showHistory(_ scope: HistoryScope) {
         historyToShow = HistoryToShow(scope: scope)
-        requestCount += 1
     }
 
     /// The project's other branches, as a page of the stack.
     func showDiffs(of projectID: String) {
         diffsToShow = projectID
-        requestCount += 1
+    }
+
+    func showSideBar() {
+        sideBarCount += 1
     }
 
     func didShowDiffs() {

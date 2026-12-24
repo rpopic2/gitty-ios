@@ -29,7 +29,7 @@ final class CodePeek {
     /// Pulled this far, the blame shows (with a tap of feedback).
     static let blameThreshold: CGFloat = width + 40
 
-    /// On a page of the stack, a drag starting this close to its left edge goes back instead.
+    /// A drag starting this close to the screen's left edge goes back instead.
     static let edgeWidth: CGFloat = 28
 
     /// Follows a drag (`PeekPan`): this far right (left, below 0).

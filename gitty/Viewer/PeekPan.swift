@@ -34,9 +34,8 @@ final class PeekPan: NSObject, UIGestureRecognizerDelegate {
                            recognizer.velocity(in: window))
     }
 
-    /// Not the window's (the sidebar's swipes): this waits for those.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        other is UIPanGestureRecognizer && !(other.view is UIWindow)
+        other is UIPanGestureRecognizer
     }
 }

@@ -12,10 +12,10 @@ struct ProjectSection: View {
     let projectID: String
     /// Its row on top (as listed, until it's read here): tap it for the projects' sheet.
     let project: ProjectInfo?
+    /// Set to this section's (the list around it is what's pulled down).
+    let pulledDown: ProjectRefresh
+    let onShowCode: @MainActor () -> Void
     let onChooseProject: @MainActor () -> Void
-    /// Whether the sidebar shows: closing it ends editing the filter, opening it measures the
-    /// space taken again (files may have downloaded meanwhile).
-    @Environment(SideBarState.self) private var sideBar: SideBarState?
     /// Show Diff in History or Compare: the diff's page shows, so these close.
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     /// The project's review, in progress and last shared.
@@ -70,6 +70,7 @@ struct ProjectSection: View {
     var body: some View {
         Section {
             ProjectHeaderRow(project: loadedProject ?? project, action: onChooseProject)
+            CodeRow(action: onShowCode)
             presentations(on: firstRow)
             if case .loaded(let project, _) = state {
                 rows(project: project)
@@ -92,16 +93,10 @@ struct ProjectSection: View {
     /// What the section does besides its rows, on its first row (see the type's comment).
     private func presentations<Content: View>(on content: Content) -> some View {
         content
+            // Each time it shows. Not cancelled when a screen covers it right away.
             .task {
-                sideBar?.refreshProject = { await refresh() }
-                if case .loading = state {  // once, not on each appearance
-                    await load(refresh: false)
-                    updateAutomatically()
-                }
-            }
-            // Not the scene's phase: the sidebar, in a view controller of its own, doesn't get it.
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                updateAutomatically()
+                pulledDown.action = { await refresh() }
+                await Task { await load(refresh: false) }.value
             }
             .sheet(isPresented: $isSigningIn) {
                 GitHubSignInView {
@@ -109,21 +104,9 @@ struct ProjectSection: View {
                     Task { await load(refresh: true) }
                 }
             }
-            // History or Compare: its page shows on the Code level, so the sidebar closes.
-            .onChange(of: diffRequests?.requestCount) {
-                sideBar?.close()
-            }
-            // Pulled elsewhere (a History page's Pull): the branch row follows.
-            .onChange(of: CloneChanges.shared.pulls[projectID]) {
-                Task { await branches.load() }
-            }
             // Another branch checked out: it leaves Diffs.
             .onChange(of: loadedProject?.ref) {
                 if let loadedProject { branches.current = loadedProject.ref }
-            }
-            // A diff's Download brought branches in.
-            .onChange(of: CloneChanges.shared.fetches[projectID]) {
-                Task { await branches.load() }
             }
             .sheet(item: $shownSharedReview) { shared in
                 SharedReviewView(review: shared)
@@ -151,26 +134,10 @@ struct ProjectSection: View {
             // A download ended, perhaps started by this project's view before it was left: show
             // what it did (the clone, the branch, the space taken).
             .onChange(of: GitDownloads.shared.finished[projectID]) {
-                Task {
-                    await load(refresh: false)
-                    await branches.load()
-                }
+                Task { await load(refresh: false) }
             }
-            // Delete Clone, swiping the project in the sidebar: Clone again, GitHub's branches.
-            .onChange(of: CloneChanges.shared.deletedClones[projectID]) {
-                Task {
-                    clone = nil
-                    await branches.load()
-                }
-            }
-            // Closed while typing: it stays alive off screen, so the field wouldn't end editing
-            // by itself.
-            .onChange(of: sideBar?.isOpen) { _, isOpen in
-                if isOpen != true {
-                    isEditingFilter = false
-                    applyFilter()
-                }
-            }
+            // Left while typing: the filter is what was typed.
+            .onDisappear { if hasLoadedFilter { applyFilter() } }
     }
 
     /// Pull down on the sidebar: the remote's branches listed again (nothing of the branch checked
@@ -389,12 +356,6 @@ struct ProjectSection: View {
 
     // MARK: Loading
 
-    /// As the app opens or is come back to.
-    private func updateAutomatically() {
-        guard let loadedProject, hasGit(loadedProject) else { return }
-        branches.updateAutomatically()
-    }
-
     private func load(refresh: Bool) async {
         do {
             let (project, tree) = try await ProjectStore.shared.tree(for: projectID, refresh: refresh)
@@ -408,7 +369,7 @@ struct ProjectSection: View {
             }
             state = .loaded(project, tree)
         } catch {
-            if case .loaded = state, refresh { return }  // keep the list; the pull just ends
+            if case .loaded = state { return }  // keep the list
             isSignedIn = await GitHubAuth.shared.isSignedIn
             state = .failed(error)
         }

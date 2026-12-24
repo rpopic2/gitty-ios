@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The root: the file at the URL the reader entered, or the start page before any, with the
-/// sidebar (projects, Settings) to the right. The last opened URL and the open project are
+/// The root: the sidebar (projects, Settings), with the file at the URL the reader entered over it,
+/// or the start page before any (it opens there; going back shows the sidebar). The last opened URL and the open project are
 /// remembered across launches. Links shared from Safari arrive as `gitty://open?url=…` (see the
 /// gittyShare extension). Only projects' files open: a GitHub link opens its repository as a
 /// project (added if it's new); any other address is refused, with Open in Browser.
@@ -22,7 +22,11 @@ struct BrowserView: View {
     /// in Browser.
     @State private var refusedURL: URL?
     @Environment(\.openURL) private var openURL
-    @State private var sideBar = SideBarState()
+    /// The Code level (or, with no file, the start page) is open over the sidebar.
+    @State private var isCodeShown = true
+    /// What the open file's screens share.
+    @State private var code: CodeScreenState?
+    @Namespace private var pagerNamespace
     @State private var isShowingSettings = false
     /// The review that Comment adds to, kept until it's shared or deleted.
     @State private var review = ReviewDraft()
@@ -35,7 +39,8 @@ struct BrowserView: View {
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
 
-    /// The cards and search results stacked over the open file's Code level.
+    /// The cards and search results stacked over the open file's Code level (or, opened from the
+    /// sidebar, right over it).
     @State private var cardPath: [CardRoute] = []
     /// The app or a project just opened: its Diffs page is to come up, once its file shows, if it
     /// was left there.
@@ -66,20 +71,16 @@ struct BrowserView: View {
                 }
             }
             // Another file: its own Code level, with nothing stacked on it.
-            .onChange(of: currentURLString) { cardPath = [] }
+            .onChange(of: currentURLString, initial: true) {
+                cardPath = []
+                code = currentURL.map { CodeScreenState(url: $0, opensAtFile: $0 == openedURL) }
+            }
             .task(id: [openProjectID, currentURLString, "\(isOpeningProject)"]) { await showDiffsFirst() }
-            // Swiping from the right edge pages cards (and scrolls results), so it doesn't open the
-            // sidebar while anything but Diffs is stacked.
             .onChange(of: cardPath) {
                 // Where the project opens next time. (While one's opening, the stack that closes is
                 // the last one's.)
                 if !isOpeningProject {
                     UserDefaults.standard.set(cardPath.contains(.diffs(projectID: openProjectID)), forKey: Self.diffsKey(openProjectID))
-                }
-                if case .diffs? = cardPath.last {
-                    sideBar.isEdgeSwipeEnabled = true
-                } else {
-                    sideBar.isEdgeSwipeEnabled = cardPath.isEmpty
                 }
             }
             // Again when a download ends: a project just cloned has its files.
@@ -106,61 +107,73 @@ struct BrowserView: View {
             }
     }
 
-    /// The screen in the sidebar's container, with what its views share.
+    /// The sidebar and what's over it, with what its views share.
     private var screen: some View {
-        SideBarContainer(state: sideBar) {
-            NavigationStack(path: $cardPath) {
-                if let url = currentURL {
-                    CodeScreen(url: url, projectID: openProjectID,
-                               opensAtFile: url == openedURL, cardPath: $cardPath,
-                               isEditingAddress: $isEditingAddress, rejectedAddress: rejectedAddress,
-                               onOpen: open, onPasteAndGo: pasteAndGo,
-                               onCloseFile: closeFile)
-                        .id(url)  // a new URL gets a fresh screen and model
-                } else {
-                    // A project opens at its file (see the task on `currentURLString`): this is only
-                    // for no project yet, or one with no files (not cloned yet: Clone is in its
-                    // section of the sidebar), with its name in the bar (empty: "Enter URL"); tap it
-                    // to paste a link.
-                    ZStack(alignment: .bottom) {
-                        NoFileView(hasProject: !openProjectID.isEmpty, onShowProject: { sideBar.open() })
-                        if isEditingAddress {
-                            AddressEditor(initialText: rejectedAddress ?? "", showsInitialError: rejectedAddress != nil,
-                                          onOpen: open, onCancel: { isEditingAddress = false })
-                                .id(rejectedAddress)  // a new rejected share restarts the editor with it
-                        } else {
-                            BottomBarStack(title: openProject?.title ?? "", isCollapsed: false, progressFraction: 0,
-                                           isProgressVisible: false, onExpand: {}, onEdit: { isEditingAddress = true },
-                                           copyText: openProject?.webURL?.absoluteString, onPasteAndGo: pasteAndGo)
-                        }
-                    }
-                    .toolbar(.hidden, for: .navigationBar)
-                }
-            }
-            // Like Mail's compose window: swiping it down sets the review aside, docked above the bar.
-            .sheet(isPresented: $review.isComposing) { ReviewComposer(draft: review) }
-            // In a view controller of its own (`SideBarContainer`), which starts a new environment:
-            // what its views share goes in again.
-            .environment(sideBar)
-            .environment(review)
-            .environment(highlights)
-            .environment(diffRequests)
-            .environment(\.codeTextStyle, codeTextStyle)
-        } sideBar: {
+        let project: ProjectInfo? = openProject  // read here, so the start page follows it
+        return NavigationStack(path: screens) {
             SideBarView(
                 selectedID: openProjectID,
+                onShowCode: { isCodeShown = true },
                 onSelect: showProject,
                 onDelete: { id in if id == openProjectID { openProjectID = "" } },
-                onSettings: {
-                    sideBar.close()
-                    isShowingSettings = true
-                }
+                onSettings: { isShowingSettings = true }
             )
+            .navigationDestination(for: Screen.self) { shown in
+                if let code {
+                    codeScreen(shown, code)
+                } else if currentURL == nil {
+                    startPage(of: project)
+                }
+            }
         }
-        .environment(sideBar)
+        // Like Mail's compose window: swiping it down sets the review aside, docked above the bar.
+        .sheet(isPresented: $review.isComposing) { ReviewComposer(draft: review) }
+        .background {
+            if let code { codeScreen(nil, code).id(ObjectIdentifier(code)) }
+        }
         .environment(review)
         .environment(highlights)
         .environment(diffRequests)
+    }
+
+    /// What's open over the sidebar: the Code level, then the stack's pages.
+    private var screens: Binding<[Screen]> {
+        Binding(get: { (isCodeShown ? [Screen.code] : []) + cardPath.map { Screen.page($0) } },
+                set: { screens in
+                    isCodeShown = screens.contains(.code)
+                    cardPath = screens.compactMap { if case .page(let page) = $0 { page } else { nil } }
+                })
+    }
+
+    private func codeScreen(_ screen: Screen?, _ code: CodeScreenState) -> CodeScreen {
+        CodeScreen(screen: screen, state: code, pagerNamespace: pagerNamespace, isCodeShown: $isCodeShown,
+                   isEditingAddress: $isEditingAddress, rejectedAddress: rejectedAddress,
+                   onOpen: open, onPasteAndGo: pasteAndGo, onCloseFile: closeFile,
+                   projectID: openProjectID, cardPath: $cardPath)
+    }
+
+    /// No file open. A project opens at its file (see the task on `currentURLString`): this is only
+    /// for no project yet, or one with no files (not cloned yet: Clone is in its section of the
+    /// sidebar), with its name in the bar (empty: "Enter URL"); tap it to paste a link.
+    private func startPage(of project: ProjectInfo?) -> some View {
+        ZStack(alignment: .bottom) {
+            NoFileView(hasProject: !openProjectID.isEmpty, onShowProject: showSideBar)
+            if isEditingAddress {
+                AddressEditor(initialText: rejectedAddress ?? "", showsInitialError: rejectedAddress != nil,
+                              onOpen: open, onCancel: { isEditingAddress = false })
+                    .id(rejectedAddress)  // a new rejected share restarts the editor with it
+            } else {
+                BottomBarStack(title: project?.title ?? "", isCollapsed: false, progressFraction: 0,
+                               isProgressVisible: false, onExpand: {}, onEdit: { isEditingAddress = true },
+                               copyText: project?.webURL?.absoluteString, onPasteAndGo: pasteAndGo)
+            }
+        }
+        .codeLevelBack { showSideBar() }
+    }
+
+    private func showSideBar() {
+        cardPath = []
+        isCodeShown = false
     }
 
     private func followsSwitches<Content: View>(on content: Content) -> some View {
@@ -171,6 +184,8 @@ struct BrowserView: View {
             .onChange(of: CloneChanges.shared.switches[openProjectID]) { _, change in
                 followSwitch(change)
             }
+            .onChange(of: diffRequests.sideBarCount) { showSideBar() }
+            .modifier(FollowsProject(projectID: openProjectID))
     }
 
     private func followSwitch(_ change: CloneChanges.RefSwitch?) {
@@ -203,12 +218,14 @@ struct BrowserView: View {
         case .invalid:
             rejectedAddress = address
             isEditingAddress = true
+            isCodeShown = true
         }
     }
 
     /// Opening a file shows its code, from its own entry.
     private func open(_ url: URL) {
         isOpeningProject = false
+        isCodeShown = true
         openFile(url)
     }
 
@@ -291,13 +308,16 @@ extension BrowserView {
               clone.map({ CloneIndex.shared.isRepository($0) }) ?? (project.webLink != nil) else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true  // where it starts, not a page opened
-        withTransaction(transaction) { cardPath = [.diffs(projectID: project.id)] }
+        withTransaction(transaction) {
+            cardPath = [.diffs(projectID: project.id)]
+            isCodeShown = false  // back from it is the sidebar, as when it's opened there
+        }
     }
 
     private func showCode(of projectID: String) {
         openProjectID = projectID
         isEditingAddress = false
-        sideBar.close()
+        isCodeShown = true
         let current = currentURL
         Task {
             let start = await ProjectStartFile.find(projectID: projectID, current: current)
@@ -312,9 +332,41 @@ extension BrowserView {
                 // Nothing of it to open yet (not cloned): no other project's file, and its section
                 // in the sidebar, with Clone.
                 currentURLString = ""
-                sideBar.open()
+                showSideBar()
             }
         }
+    }
+}
+
+/// Keeps the open project's branches as they are now, whatever shows: listed as the app opens or is
+/// come back to, and read again after each pull or download.
+private struct FollowsProject: ViewModifier {
+    let projectID: String
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: projectID) { await update() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                Task { await update() }
+            }
+            .onChange(of: CloneChanges.shared.pulls[projectID]) { reload() }
+            .onChange(of: CloneChanges.shared.fetches[projectID]) { reload() }
+            .onChange(of: CloneChanges.shared.deletedClones[projectID]) { reload() }
+            .onChange(of: GitDownloads.shared.finished[projectID]) { reload() }
+    }
+
+    private func reload() {
+        guard !projectID.isEmpty else { return }
+        Task { await ProjectBranches.of(projectID).load() }
+    }
+
+    private func update() async {
+        guard let project = await ProjectStore.shared.project(id: projectID) else { return }
+        let branches = ProjectBranches.of(projectID)
+        branches.current = project.ref
+        if branches.refs == nil { await branches.load() }
+        guard branches.clone.map({ CloneIndex.shared.isRepository($0) }) ?? (project.webLink != nil) else { return }
+        branches.updateAutomatically()
     }
 }
 

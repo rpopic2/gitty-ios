@@ -2,460 +2,13 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The right sidebar's state: how far it's pulled out. Shared through the environment so a
-/// screen can turn the edge swipe off (a symbol's page uses that swipe to page).
-@Observable
-final class SideBarState {
-    /// How much of the sidebar shows, 0 (closed) to `width` (open). It changes on every frame
-    /// of a swipe: only the dimming reads it (`SideBarDim`), so nothing else redraws; the
-    /// content's and the sidebar's UIKit views are moved directly (`placeSideBar`).
-    var reveal: CGFloat = 0 {
-        didSet {
-            if !isAnimatingSideBar {
-                sideBarView?.layer.removeAllAnimations()  // a drag takes over from an animation
-                placeSideBar()
-            }
-            let isOpen = reveal > 0
-            guard isOpen != self.isOpen else { return }
-            self.isOpen = isOpen
-            // Coming out: the keyboard goes (whatever it was typing into stays as it is).
-            if isOpen {
-                MainActor.assumeIsolated {
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
-                                                    to: nil, from: nil, for: nil)
-                }
-            }
-        }
-    }
-    var width: CGFloat = 320 {
-        didSet { placeSideBar() }
-    }
-    /// The sidebar's own UIKit view (`SlidingHost`): moved by its transform, so a swipe's frames
-    /// cost SwiftUI nothing for it, however many rows it has.
-    @ObservationIgnored weak var sideBarView: UIView?
-    /// The content's, moved the same way: SwiftUI moving it (an offset) laid it out on every
-    /// frame, and UIKit's views in it took a new safe area each time (in landscape it squeezed
-    /// before it moved).
-    @ObservationIgnored weak var contentView: UIView?
-    @ObservationIgnored private var isAnimatingSideBar = false
-    /// The swipe from the right edge opens it. Off while a screen needs that swipe.
-    var isEdgeSwipeEnabled = true
-
-    /// Pull down on the sidebar: the open project's latest (its section sets it, `ProjectSection`).
-    @ObservationIgnored var refreshProject: (@MainActor () async -> Void)?
-
-    /// Any of it shows. Stored, not worked out from `reveal`, so reading it only redraws when
-    /// it flips, not on every frame of a swipe.
-    private(set) var isOpen = false
-
-    func open() {
-        slide(to: width)
-    }
-
-    func close() {
-        slide(to: 0)
-    }
-
-    /// The content with SwiftUI's animation, the sidebar with UIKit's same curve.
-    private func slide(to value: CGFloat) {
-        isAnimatingSideBar = true
-        withAnimation(Self.animation) { reveal = value }
-        isAnimatingSideBar = false
-        UIView.animate(springDuration: Self.duration, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.placeSideBar()
-        }
-    }
-
-    /// Puts the sidebar where `reveal` says, as a pushed screen comes in: it follows the finger,
-    /// off to the right by what doesn't show, and the content goes left a third as fast. Both are
-    /// as wide as the window (`width`), so closed, the sidebar is just past its right edge.
-    func placeSideBar() {
-        let shown = width > 0 ? min(max(reveal / width, 0), 1) : 0
-        sideBarView?.transform = CGAffineTransform(translationX: width * (1 - shown), y: 0)
-        contentView?.transform = CGAffineTransform(translationX: -width * shown * Self.parallax, y: 0)
-    }
-
-    /// How far the content goes, for the sidebar's whole way: as a screen under a pushed one.
-    private static let parallax: CGFloat = 0.3
-
-    /// Ends a drag: open or close, whichever the finger was heading for.
-    /// - Parameter velocity: points per second, positive toward opening (leftward).
-    func settle(velocity: CGFloat) {
-        let opens = velocity > 400 || (velocity > -400 && reveal > width / 2)
-        opens ? open() : close()
-    }
-
-    /// Follows the finger while dragging.
-    func track(_ value: CGFloat) {
-        reveal = min(max(value, 0), width)
-    }
-
-    private static let duration = 0.3
-    private static let animation = Animation.smooth(duration: duration)
-}
-
-/// The app's content with the sidebar to its right, as wide as the screen. Swiping left from the
-/// right edge of the screen pushes the content off and pulls the sidebar in, following the
-/// finger; swiping right on the sidebar puts it back the same way.
-struct SideBarContainer<Content: View, SideBar: View>: View {
-    let state: SideBarState
-    let content: () -> Content
-    let sideBar: () -> SideBar
-
-    init(state: SideBarState, @ViewBuilder content: @escaping () -> Content,
-         @ViewBuilder sideBar: @escaping () -> SideBar) {
-        self.state = state
-        self.content = content
-        self.sideBar = sideBar
-    }
-
-    // This body reads none of `state`: if it did, it would run again when that changes (on
-    // every frame of a swipe, for `reveal`) and build the whole app's views again each time.
-    // Small modifiers read it instead (`SideBarSlide`, `SideBarDim`), and SwiftUI redraws
-    // just them.
-    var body: some View {
-        // In a UIKit view controller of its own, as wide as the window (it keeps its safe area
-        // inside), moved by its transform.
-        SlidingHost(state: state, isSideBar: false, content: content())
-            .ignoresSafeArea()
-            .overlay { SideBarDim(state: state) }
-            .modifier(SideBarSlide(state: state, isSideBar: false))
-            .accessibilityAction(named: "Show Projects") { state.open() }
-            // Over the content, so its width never sizes the screen. Built ahead of time, off
-            // screen, so the first frame of a swipe doesn't have to build its list.
-            .overlay(alignment: .topTrailing) {
-                SlidingHost(state: state, isSideBar: true, content: sideBar())
-                    .modifier(SideBarSlide(state: state, isSideBar: true))
-            }
-            .background(ScreenEdgePan(state: state))
-    }
-
-}
-
-/// Moves the content (left) or the sidebar (in from the right) with `reveal`, and leaves
-/// touches and VoiceOver to whichever shows. As a modifier, its body is all that runs again
-/// while the finger moves: the views it moves aren't rebuilt.
-private struct SideBarSlide: ViewModifier {
-    let state: SideBarState
-    let isSideBar: Bool
-
-    func body(content: Content) -> some View {
-        // Both moved by their UIKit views' transforms (`SideBarState.placeSideBar`), not here.
-        if isSideBar {
-            // As wide as the window, as a pushed screen: its background goes under the notch,
-            // its list stays in the safe area (`placeSideBar` moves it by its own width).
-            content
-                .ignoresSafeArea()
-                .allowsHitTesting(state.isOpen)
-                .accessibilityHidden(!state.isOpen)
-        } else {
-            content
-                .accessibilityHidden(state.isOpen)
-        }
-    }
-}
-
-/// The sidebar, or the content, in a UIKit view of its own (in a hosting controller), which
-/// `SideBarState` moves by its transform. SwiftUI moving them (an offset, every frame of a
-/// swipe) went through their layout each time (more the more rows the sidebar had), and the
-/// content's UIKit views took a new safe area each time.
-private struct SlidingHost<Content: View>: UIViewControllerRepresentable {
-    let state: SideBarState
-    let isSideBar: Bool
-    let content: Content
-
-    func makeUIViewController(context: Context) -> SideBarHostController {
-        let controller = SideBarHostController(rootView: root)
-        if isSideBar {
-            state.sideBarView = controller.host.view
-            // Its edge over the content, as a pushed screen's.
-            controller.host.view.layer.shadowColor = UIColor.black.cgColor
-            controller.host.view.layer.shadowOpacity = 0.2
-            controller.host.view.layer.shadowRadius = 8
-            controller.host.view.layer.shadowOffset = .zero
-        } else {
-            state.contentView = controller.host.view
-            // The window's width, side safe areas too, from the content's own view (SwiftUI's
-            // was the safe area's). The sidebar mustn't size it: as wide as the screen was, it
-            // kept everything at the landscape width after turning back.
-            controller.onWidthChange = { [weak state] width in
-                guard let state else { return }
-                state.width = width
-                if state.isOpen { state.reveal = width }
-            }
-        }
-        state.placeSideBar()
-        let state = state
-        controller.onSafeAreaChange = { [weak state] in state?.placeSideBar() }
-        return controller
-    }
-
-    func updateUIViewController(_ controller: SideBarHostController, context: Context) {
-        controller.host.rootView = root
-    }
-
-    /// The hosting controller starts a new environment: the sidebar's state goes in again (the
-    /// content's other shared things come with it, from `BrowserView`). VoiceOver's escape on
-    /// the sidebar closes it.
-    private var root: AnyView {
-        let state = state
-        guard isSideBar else { return AnyView(content.environment(state)) }
-        return AnyView(content
-            .environment(state)
-            .accessibilityAction(.escape) { state.close() })
-    }
-}
-
-final class SideBarHostController: UIViewController {
-    let host: UIHostingController<AnyView>
-
-    init(rootView: AnyView) {
-        host = UIHostingController(rootView: rootView)
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func loadView() {
-        view = PassThroughView()
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .clear
-        addChild(host)
-        host.view.backgroundColor = .clear
-        view.addSubview(host.view)
-        host.didMove(toParent: self)
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        // Bounds and center, not the frame: its transform moves it.
-        host.view.bounds = view.bounds
-        host.view.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        // A shadow (the sidebar's) along its outline, not worked out from what's drawn each frame.
-        if host.view.layer.shadowOpacity > 0 { host.view.layer.shadowPath = UIBezierPath(rect: view.bounds).cgPath }
-        if view.bounds.width != reportedWidth {
-            reportedWidth = view.bounds.width
-            onWidthChange?(view.bounds.width)
-        }
-    }
-
-    /// Turned (the safe area beside it changed) or first in a window: placed again, so it's
-    /// clear of the screen's edge.
-    override func viewSafeAreaInsetsDidChange() {
-        super.viewSafeAreaInsetsDidChange()
-        onSafeAreaChange?()
-    }
-
-    var onSafeAreaChange: (() -> Void)?
-    /// Its width, each time it changes (the content's: the window's).
-    var onWidthChange: ((CGFloat) -> Void)?
-    private var reportedWidth: CGFloat = 0
-
-    /// Touches where the sidebar isn't (it's off screen, or still sliding in) go to the content
-    /// under it.
-    private final class PassThroughView: UIView {
-        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-            let hit = super.hitTest(point, with: event)
-            return hit === self ? nil : hit
-        }
-    }
-}
-
-/// The content still showing while the sidebar slides: dimmed, and a tap puts it back.
-/// (Swiping right is the window's pan, in `ScreenEdgePan`.)
-private struct SideBarDim: View {
-    let state: SideBarState
-
-    var body: some View {
-        Color.black
-            .opacity(0.15 * state.reveal / max(state.width, 1))
-            .ignoresSafeArea()
-            .contentShape(Rectangle())
-            .onTapGesture { state.close() }
-            .allowsHitTesting(state.isOpen)
-    }
-}
-
-/// The sidebar's swipes, on the whole window: UIKit's screen-edge swipe from the right edge opens
-/// it (on a Mac, a two-finger swipe to the left near the window's right side), and a swipe to
-/// the right anywhere closes it while it's open. They're attached to the
-/// window (not to a view in front of the content), so they don't take touches from anything,
-/// and scroll views wait for them to fail before they start scrolling. Neither starts for a
-/// vertical swipe, so the sidebar's list scrolls as usual.
-private struct ScreenEdgePan: UIViewRepresentable {
-    let state: SideBarState
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> InstallerView {
-        let view = InstallerView()
-        view.isUserInteractionEnabled = false
-        view.recognizers = [context.coordinator.openRecognizer, context.coordinator.closeRecognizer,
-                            context.coordinator.trackpadOpenRecognizer]
-        return view
-    }
-
-    func updateUIView(_ view: InstallerView, context: Context) {
-        context.coordinator.state = state
-    }
-
-    /// Adds the recognizers to whichever window it's in.
-    final class InstallerView: UIView {
-        var recognizers: [UIGestureRecognizer] = []
-
-        override func willMove(toWindow newWindow: UIWindow?) {
-            super.willMove(toWindow: newWindow)
-            for recognizer in recognizers {
-                recognizer.view?.removeGestureRecognizer(recognizer)
-                newWindow?.addGestureRecognizer(recognizer)
-            }
-        }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var state: SideBarState?
-        /// A drag in from the right edge: a plain pan that only takes touches starting there
-        /// (UIKit's screen-edge recognizer never started in landscape).
-        let openRecognizer = UIPanGestureRecognizer()
-        /// How near the window's right edge the drag has to start.
-        private static let edgeWidth: CGFloat = 28
-        let closeRecognizer = UIPanGestureRecognizer()
-        /// On a Mac (or an iPad with a trackpad), where there's no screen edge to swipe from:
-        /// a two-finger swipe to the left, with the pointer near the window's right side.
-        let trackpadOpenRecognizer = UIPanGestureRecognizer()
-
-        override init() {
-            super.init()
-            openRecognizer.addTarget(self, action: #selector(openPan(_:)))
-            openRecognizer.delegate = self
-            closeRecognizer.addTarget(self, action: #selector(closePan(_:)))
-            closeRecognizer.delegate = self
-            // A two-finger swipe to the right closes it too.
-            closeRecognizer.allowedScrollTypesMask = .continuous
-            trackpadOpenRecognizer.allowedScrollTypesMask = .continuous
-            trackpadOpenRecognizer.allowedTouchTypes = []  // a trackpad's swipes only, never a touch
-            trackpadOpenRecognizer.addTarget(self, action: #selector(trackpadOpenPan(_:)))
-            trackpadOpenRecognizer.delegate = self
-        }
-
-        @objc private func trackpadOpenPan(_ recognizer: UIPanGestureRecognizer) {
-            guard let state, let view = recognizer.view else { return }
-            switch recognizer.state {
-            case .changed:
-                state.track(-recognizer.translation(in: view).x)
-            case .ended:
-                state.settle(velocity: -recognizer.velocity(in: view).x)
-            case .cancelled, .failed:
-                state.close()
-            default:
-                break
-            }
-        }
-
-        /// How near the window's right side the pointer has to be for the two-finger swipe.
-        private static func trackpadEdgeWidth(of window: UIView) -> CGFloat {
-            max(120, window.bounds.width * 0.25)
-        }
-
-        @objc private func openPan(_ recognizer: UIPanGestureRecognizer) {
-            guard let state, let view = recognizer.view else { return }
-            switch recognizer.state {
-            case .changed:
-                state.track(-recognizer.translation(in: view).x)
-            case .ended:
-                state.settle(velocity: -recognizer.velocity(in: view).x)
-            case .cancelled, .failed:
-                state.close()
-            default:
-                break
-            }
-        }
-
-        @objc private func closePan(_ recognizer: UIPanGestureRecognizer) {
-            guard let state, let view = recognizer.view else { return }
-            switch recognizer.state {
-            case .changed:
-                state.track(state.width - max(recognizer.translation(in: view).x, 0))
-            case .ended:
-                state.settle(velocity: -recognizer.velocity(in: view).x)
-            case .cancelled, .failed:
-                state.open()
-            default:
-                break
-            }
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let state else { return false }
-            if gestureRecognizer === trackpadOpenRecognizer {
-                guard state.isEdgeSwipeEnabled, !state.isOpen, let window = trackpadOpenRecognizer.view
-                else { return false }
-                let velocity = trackpadOpenRecognizer.velocity(in: window)
-                let location = trackpadOpenRecognizer.location(in: window)
-                return location.x > window.bounds.width - Self.trackpadEdgeWidth(of: window)
-                    && velocity.x < 0 && -velocity.x > abs(velocity.y)  // mostly leftward
-            }
-            if gestureRecognizer === openRecognizer {
-                guard state.isEdgeSwipeEnabled, !state.isOpen, let window = openRecognizer.view else { return false }
-                let velocity = openRecognizer.velocity(in: window)
-                return velocity.x < 0 && -velocity.x > abs(velocity.y)  // mostly leftward
-            }
-            // Only for the sidebar itself: not for a sheet over it (Settings), nor while a row's
-            // swipe actions (Delete) are out: swiping right puts those away, as in any list.
-            guard state.isOpen, let window = closeRecognizer.view as? UIWindow,
-                  window.rootViewController?.presentedViewController == nil,
-                  !Self.showsSwipeActions(state.sideBarView)
-            else { return false }
-            let velocity = closeRecognizer.velocity(in: window)
-            return velocity.x > 0 && velocity.x > abs(velocity.y)  // mostly rightward
-        }
-
-        /// A list row's swipe actions are out somewhere in `view`. (Not by looking for their views:
-        /// those can stay behind once they're put away, and kept the sidebar from closing.)
-        private static func showsSwipeActions(_ view: UIView?) -> Bool {
-            guard let view else { return false }
-            if let list = view as? UICollectionView {
-                return list.visibleCells.contains { $0.configurationState.isSwiped }
-            }
-            return view.subviews.contains { showsSwipeActions($0) }
-        }
-
-        /// The edge drag only takes a touch that starts at the window's right edge.
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard gestureRecognizer === openRecognizer, let window = openRecognizer.view else { return true }
-            return touch.location(in: window).x >= window.bounds.width - Self.edgeWidth
-        }
-
-        /// Alongside the screen's own drags: one starting first kept the edge swipe from starting
-        /// (on iPad, every time). Scroll views wait for these instead (below).
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            true
-        }
-
-        /// Scrolling (the file, the lists) waits until the touch is known not to be a sidebar
-        /// swipe, which UIKit decides within a few points. (A row's swipe to delete is leftward,
-        /// so it never closes the sidebar.)
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            // Not the bottom bar's swipes: they start away from the edge, and waiting held them up.
-            // Nothing waits for the two-finger swipe: it only starts near the right side, leftwards.
-            gestureRecognizer !== trackpadOpenRecognizer
-                && other is UIPanGestureRecognizer && !(other is BarPanRecognizer)
-                && other !== openRecognizer && other !== closeRecognizer && other !== trackpadOpenRecognizer
-        }
-    }
-}
-
-/// The sidebar: the open project's row, which opens your projects' sheet, then its filter, Git
-/// and review; Settings at the bottom (the code font and options are there).
+/// The sidebar, the first screen: the open project's row, which opens your projects' sheet, Code,
+/// then its filter, Git and review; Settings at the bottom (the code font and options are there).
 struct SideBarView: View {
     /// The open project's id, or "" for none.
     let selectedID: String
+    /// Code: the project's, over the sidebar.
+    let onShowCode: @MainActor () -> Void
     let onSelect: @MainActor (String) -> Void
     let onDelete: @MainActor (String) -> Void
     let onSettings: @MainActor () -> Void
@@ -463,15 +16,16 @@ struct SideBarView: View {
     @State private var projects: [ProjectInfo] = []
     /// The projects' sheet (the project's row at the top of the sidebar).
     @State private var isChoosingProject = false
-    /// Whether it shows: it's built ahead of time, and loads the projects each time it opens.
-    @Environment(SideBarState.self) private var state: SideBarState?
+    @State private var refresh = ProjectRefresh()
 
     // An explicit init (not the memberwise one) so passing in an existing `@MainActor` closure
     // doesn't warn about converting it to `@Sendable`.
-    init(selectedID: String, onSelect: @escaping @MainActor (String) -> Void,
+    init(selectedID: String, onShowCode: @escaping @MainActor () -> Void,
+         onSelect: @escaping @MainActor (String) -> Void,
          onDelete: @escaping @MainActor (String) -> Void,
          onSettings: @escaping @MainActor () -> Void) {
         self.selectedID = selectedID
+        self.onShowCode = onShowCode
         self.onSelect = onSelect
         self.onDelete = onDelete
         self.onSettings = onSettings
@@ -481,17 +35,19 @@ struct SideBarView: View {
         List {
             // The open project (its row opens the projects' sheet): its filter, Git and review.
             if !selectedID.isEmpty {
-                ProjectSection(projectID: selectedID, project: selectedProject) { isChoosingProject = true }
+                ProjectSection(projectID: selectedID, project: selectedProject, pulledDown: refresh,
+                               onShowCode: onShowCode) { isChoosingProject = true }
                     .id(selectedID)  // another project starts fresh
             } else {
                 Section {
                     ProjectHeaderRow(project: nil) { isChoosingProject = true }
+                    CodeRow(action: onShowCode)
                 }
             }
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
-        .refreshable { await state?.refreshProject?() }
+        .refreshable { await refresh.action?() }
         .sheet(isPresented: $isChoosingProject) {
             ProjectsSheet(projects: $projects, selectedID: selectedID,
                           onSelect: { id in
@@ -502,9 +58,7 @@ struct SideBarView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { settingsButton }
         .background(Color(uiColor: .systemGroupedBackground))
-        .modifier(SideBarScrollLock(state: state))
-        // Read once, and again only when the list is saved (not each time it opens: that was
-        // work during the swipe's first frames).
+        .toolbar(.hidden, for: .navigationBar)
         .task(id: ProjectListVersion.shared.value) {
             projects = await ProjectStore.shared.projects()
         }
@@ -526,6 +80,32 @@ struct SideBarView: View {
         .buttonStyle(.plain)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
+    }
+}
+
+/// What pulling the sidebar down does: the open project's section sets it.
+@MainActor
+final class ProjectRefresh {
+    var action: (@MainActor () async -> Void)?
+}
+
+/// Code, under the project's row: back to the code.
+struct CodeRow: View {
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                Text("Code")
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint("Shows the project’s code")
     }
 }
 
@@ -795,11 +375,6 @@ private struct SideBarProjectRow: View {
     /// Cloning or pulling, perhaps while another project shows. Read here, so only the row
     /// redraws when it changes, not the whole sidebar.
     private var isDownloading: Bool { GitDownloads.shared.active.contains(project.id) }
-    @Environment(SideBarState.self) private var sideBar: SideBarState?
-
-    private var measureKey: String {
-        "\(sideBar?.isOpen ?? true) \(ProjectSizes.shared.needsMeasuring(project.id))"
-    }
 
     var body: some View {
         ProjectLabel(symbolImage: project.symbolImage, title: project.title,
@@ -811,19 +386,8 @@ private struct SideBarProjectRow: View {
                     .accessibilityLabel("Downloading")
             }
         }
-        .task(id: measureKey) {
-            guard sideBar?.isOpen != false else { return }
+        .task(id: ProjectSizes.shared.needsMeasuring(project.id)) {
             await ProjectSizes.shared.measure(project)
         }
-    }
-}
-
-/// Off screen, the sidebar's list doesn't scroll (status-bar taps go to the screen showing). A
-/// modifier of its own, so only it redraws as the sidebar opens and closes.
-private struct SideBarScrollLock: ViewModifier {
-    let state: SideBarState?
-
-    func body(content: Content) -> some View {
-        content.scrollDisabled(!(state?.isOpen ?? true))
     }
 }
