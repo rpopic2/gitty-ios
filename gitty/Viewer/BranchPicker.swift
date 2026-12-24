@@ -39,16 +39,30 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
         defaults.dictionary(forKey: key(projectID)) as? [String: Double] ?? [:]
     }
 
-    /// The names listed now: the ones not seen before dated now, the ones gone forgotten.
+    /// The names listed now: the ones not seen before dated now (and new, unless it's the first
+    /// list), the ones gone forgotten.
     func note(_ names: [String], for projectID: String) -> [String: Double] {
         let known = dates(for: projectID)
         let now = Date.now.timeIntervalSince1970
         let dates = Dictionary(names.map { ($0, known[$0] ?? now) }, uniquingKeysWith: { first, _ in first })
         if dates != known { defaults.set(dates, forKey: key(projectID)) }
+        let found = names.filter { known[$0] == nil }
+        if !known.isEmpty, !found.isEmpty { defaults.set(found, forKey: newKey(projectID)) }
         return dates
     }
 
+    /// The ones the last list to have any new brought, not opened yet: a blue dot.
+    func newNames(for projectID: String) -> Set<String> {
+        Set(defaults.stringArray(forKey: newKey(projectID)) ?? [])
+    }
+
+    /// Chosen, pulled or compared: not new any more.
+    func markOpened(_ name: String, for projectID: String) {
+        defaults.set(newNames(for: projectID).subtracting([name]).sorted(), forKey: newKey(projectID))
+    }
+
     private func key(_ projectID: String) -> String { "refDates:" + projectID }
+    private func newKey(_ projectID: String) -> String { "newRefs:" + projectID }
 }
 
 /// Choosing a branch or tag: searched as symbols are (`SymbolSearch.matchingNames`, the part
@@ -88,6 +102,8 @@ struct BranchPicker: View {
     @State private var refreshError: String?
     /// When each was first listed (`RefDatesStore`), noted as the list comes and changes.
     @State private var dates: [String: Double]?
+    /// The ones with a blue dot, noted then too.
+    @State private var newNames: Set<String> = []
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -105,7 +121,7 @@ struct BranchPicker: View {
                                 isPresented: Binding(get: { toPull != nil }, set: { if !$0 { toPull = nil } }),
                                 titleVisibility: .visible, presenting: toPull) { ref in
                 Button("Pull \(ref.name)") {
-                    dismiss()
+                    close(choosing: ref)
                     onPull?(ref)
                 }
             } message: { _ in
@@ -122,6 +138,7 @@ struct BranchPicker: View {
             .task(id: refs) {
                 guard let refs else { return }
                 dates = RefDatesStore.standard.note(refs.branches + refs.tags, for: projectID)
+                newNames = RefDatesStore.standard.newNames(for: projectID)
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: onChooseSide == nil ? Text("Search Branches and Tags")
@@ -215,6 +232,12 @@ struct BranchPicker: View {
         }
     }
 
+    /// One was chosen: the picker goes, and so does its dot.
+    private func close(choosing ref: GitRef) {
+        RefDatesStore.standard.markOpened(ref.name, for: projectID)
+        dismiss()
+    }
+
     private func row(_ ref: GitRef) -> some View {
         let name = ref.name
         let isTag = if case .tag = ref { true } else { false }
@@ -224,7 +247,7 @@ struct BranchPicker: View {
                 toPull = ref
                 return
             }
-            dismiss()
+            close(choosing: ref)
             if let onChooseSide {
                 onChooseSide(GitSide(ref))
             } else if name != current {
@@ -256,6 +279,16 @@ struct BranchPicker: View {
                 }
             }
             .opacity(isDownloaded ? 1 : 0.6)
+            // In the row's margin, like Mail's unread dot.
+            .overlay(alignment: .leading) {
+                if newNames.contains(name) {
+                    Image(systemName: "circle.fill")
+                        .font(.system(size: 8))
+                        .foregroundStyle(.blue)
+                        .offset(x: -12)
+                        .accessibilityLabel("New")
+                }
+            }
             .contentShape(Rectangle())
         }
         .contextMenu {
@@ -264,7 +297,7 @@ struct BranchPicker: View {
             }
             if let onCompare, name != current {
                 Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
-                    dismiss()
+                    close(choosing: ref)
                     onCompare(ref)
                 }
             }
