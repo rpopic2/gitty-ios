@@ -417,7 +417,7 @@ private struct SymbolCaption: View {
 
     var body: some View {
         // A diff's file: what happened to it (added, modified…) in place of the file's icon.
-        StackCaption(depth: stackDepth, showsDepth: stackDepth > 1,
+        StackCaption(depth: stackDepth, showsDepth: stackActions?.hasOtherPages == true,
                      symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
                      title: symbol.name, actions: stackActions, ownItems: ownItems,
                      isMenuOpen: $isMenuOpen) {
@@ -646,12 +646,12 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
                       suggestedActions: [UIMenuElement]) -> UIMenu? {
-            let extra = RawTextStyle.commentItems(for: range, onComment: onComment)
-                + RawTextStyle.searchItems(for: range, in: textView,
-                                           searchTerm: symbolSearchTerm,
-                                           onSearch: onSearchSymbols)
+            let extra = RawTextStyle.searchItems(for: range, in: textView,
+                                                 searchTerm: symbolSearchTerm,
+                                                 onSearch: onSearchSymbols)
                 + RawTextStyle.occurrencesItems(for: range, in: textView,
                                                 onFind: occurrencesAction(in: textView))
+                + RawTextStyle.commentItems(for: range, onComment: onComment)
             // Highlight is holding an identifier, not a menu item.
             return RawTextStyle.editMenu(from: suggestedActions, adding: extra)
         }

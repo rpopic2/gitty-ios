@@ -25,6 +25,9 @@ struct CodeScreen: View {
 
     /// The cards and search results pushed over the Code level (`CardRoute`).
     @Binding var cardPath: [CardRoute]
+    /// `cardPath`, and after it the pages gone back from, to go forward to again in the stack's
+    /// sheet: until another page opens in their place, as a browser's history (read `stackPages`).
+    @State private var keptPages: [CardRoute] = []
     /// The cards in `cardPath`. Ones no longer in it are dropped when the next card opens (not
     /// when they close: they're still on screen while they zoom away).
     @State private var stackedCards: [UUID: StackedCard] = [:]
@@ -136,6 +139,13 @@ struct CodeScreen: View {
     /// What the screen follows: loading, the filter, diffs asked for, and the stack's pages.
     private func events<Content: View>(on screen: Content) -> some View {
         screen
+        .onChange(of: cardPath) {
+            // A search closed before anything was typed isn't one to go forward to.
+            keptPages = stackPages.enumerated().filter { index, page in
+                guard index >= cardPath.count, case .results(let id) = page else { return true }
+                return stackedSearches[id]?.query.isEmpty == false
+            }.map(\.element)
+        }
         // Not cancelled when a page covers it right away (Diffs, as the app opens).
         .task { await Task { await model.load() }.value }
         // The filter changed in the sidebar (once editing it ended): index again…
@@ -496,15 +506,20 @@ struct CodeScreen: View {
 
     // MARK: The stack's sheet
 
+    /// The open pages, then the ones gone back from (`keptPages`).
+    private var stackPages: [CardRoute] {
+        keptPages.starts(with: cardPath) ? keptPages : cardPath
+    }
+
     /// The stack's pages for its sheet, the bottom one first: each card's symbol as it is now,
     /// each search, Occurrences or diff with what it found, each history.
     private var stackItems: [StackItem] {
-        cardPath.compactMap { route in
+        stackPages.compactMap { route in
             switch route {
             case .card(let id):
                 guard let card = stackedCards[id] else { return nil }
                 let current = cardPlaces.current[id] ?? card.initialID
-                guard let symbol = card.symbols.first(where: { $0.id == current }) else { return nil }
+                guard let symbol = card.symbols.first(where: { $0.id == current }) ?? card.symbols.first else { return nil }
                 return StackItem(id: route, title: symbol.name, symbolImage: symbol.kind.systemImage,
                                  detail: symbol.kind == .file ? nil : (symbol.fileURL ?? model.url).displayFileName,
                                  symbol: symbol)
@@ -515,7 +530,8 @@ struct CodeScreen: View {
                     return StackItem(id: route, title: search.query, symbolImage: search.symbolName,
                                      detail: String(localized: "Diff · \(files.count)"), results: files)
                 }
-                return StackItem(id: route, title: search.query, symbolImage: search.symbolName,
+                return StackItem(id: route, title: search.query.isEmpty ? String(localized: "New Search") : search.query,
+                                 symbolImage: search.symbolName,
                                  detail: String(localized: "Search · \(search.results.count)"), results: search.results)
             case .occurrences(let id):
                 guard let search = stackedOccurrences[id] else { return nil }
@@ -547,9 +563,13 @@ struct CodeScreen: View {
             show: { isShowingStack = true },
             setAside: { setAsideStack() },
             // Every page closes, back to the Code level (nothing kept).
-            close: { cardPath = [] },
+            close: {
+                keptPages = []
+                cardPath = []
+            },
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
-            showInCodeLevel: { showInCodeLevel($0) }
+            showInCodeLevel: { showInCodeLevel($0) },
+            hasOtherPages: stackPages.count > 1
         )
     }
 
@@ -568,7 +588,7 @@ struct CodeScreen: View {
     }
 
     private var stackSheet: some View {
-        StackSheet(items: stackItems, openFile: model.url) { page, result in
+        StackSheet(items: stackItems, openCount: cardPath.count, openFile: model.url) { page, result in
             stackJump = StackJump(page: page, result: result)
             isShowingStack = false
         }
@@ -576,13 +596,13 @@ struct CodeScreen: View {
         .presentationDragIndicator(.visible)
     }
 
-    /// Chosen in the stack's sheet: back to the page, then the result's card on top of it.
+    /// Chosen in the stack's sheet: back (or forward) to the page, then the result's card on top of it.
     private func follow(_ jump: StackJump) {
         let isOnTop = cardPath.last == jump.page
-        goBack(to: jump.page)
+        go(to: jump.page)
         guard let result = jump.result else { return }
         Task {
-            // Once the pages above have gone: a card pushed as they close wouldn't zoom out of it.
+            // Once it's there: a card pushed as the others close wouldn't zoom out of it.
             if !isOnTop { try? await Task.sleep(for: .milliseconds(450)) }
             guard cardPath.last == jump.page else { return }
             switch jump.page {
@@ -646,10 +666,27 @@ struct CodeScreen: View {
                                         diff: DiffSpec(source: source), path: path, line: line))
     }
 
-    /// Back to a card of the stack: everything above it closes.
-    private func goBack(to card: CardRoute) {
-        guard let index = cardPath.firstIndex(of: card), index < cardPath.count - 1 else { return }
-        cardPath = Array(cardPath.prefix(through: index))
+    /// To a page of the stack: back, everything above it closing, or forward, to one gone back
+    /// from, with the pages before it.
+    private func go(to page: CardRoute) {
+        let pages = stackPages
+        guard page != cardPath.last, let index = pages.firstIndex(of: page) else { return }
+        for case .card(let id) in pages.prefix(through: index).dropFirst(cardPath.count) {
+            stackedCards[id] = leftCard(id)
+        }
+        cardPath = Array(pages.prefix(through: index))
+    }
+
+    /// A card as it was left: on the symbol it was on, and each page where it was (or where it
+    /// was tapped).
+    private func leftCard(_ id: UUID) -> StackedCard? {
+        guard let card = stackedCards[id] else { return nil }
+        let current = cardPlaces.current[id] ?? card.initialID
+        let left = cardPlaces.anchors[id] ?? [:]
+        return StackedCard(symbols: card.symbols, initialID: current,
+                           anchor: left[current] ?? (current == card.initialID ? card.anchor : nil),
+                           zoomSource: card.zoomSource, depth: card.depth,
+                           pageAnchors: card.pageAnchors.merging(left) { $1 })
     }
 
     /// A diff (a commit, a comparison, Changes): a page of the stack, on top of what's stacked
@@ -713,8 +750,8 @@ struct CodeScreen: View {
     /// on top of it.
     private func showDiffs(of projectID: String) {
         let route = CardRoute.diffs(projectID: projectID)
-        guard !cardPath.contains(route) else { return goBack(to: route) }
-        pruneStack()
+        guard !cardPath.contains(route) else { return go(to: route) }
+        // No `pruneStack`: gone back from, it's the same page again, with those after it.
         cardPath.append(route)
     }
 
@@ -780,9 +817,10 @@ struct CodeScreen: View {
         cardPath.append(.results(search.id))
     }
 
-    /// Cards and results pages that have closed since are gone for good. (Not as they close:
+    /// Another page is about to open: the ones gone back from are gone for good. (Not as they close:
     /// they're still on screen while they zoom away.)
     private func pruneStack() {
+        keptPages = cardPath
         stackedCards = stackedCards.filter { cardPath.contains(.card($0.key)) }
         for (id, search) in stackedSearches where !cardPath.contains(.results(id)) {
             if !isSetAside(.results(id)) { search.cancel() }
@@ -808,6 +846,7 @@ struct CodeScreen: View {
     /// brings it back, each card on the symbol it was on.
     private func setAsideStack() {
         guard keepStack() != nil else { return }
+        keptPages = []
         cardPath = []
         // The chip shows with the bar: brought back if it was scrolled away, so you see where
         // the stack went.
@@ -851,17 +890,11 @@ struct CodeScreen: View {
         for route in cardPath {
             switch route {
             case .card(let id):
-                guard let card = stackedCards[id] else { continue }
-                let current = cardPlaces.current[id] ?? card.initialID
-                // Back on the symbol it was on, where each page was left (or where it was tapped).
-                let left = cardPlaces.anchors[id] ?? [:]
-                let anchor = left[current] ?? (current == card.initialID ? card.anchor : nil)
-                live.cards[id] = StackedCard(symbols: card.symbols, initialID: current, anchor: anchor,
-                                             zoomSource: card.zoomSource, depth: card.depth,
-                                             pageAnchors: card.pageAnchors.merging(left) { $1 })
-                let symbol = card.symbols.first { $0.id == current }
+                guard let card = leftCard(id) else { continue }
+                live.cards[id] = card
+                let symbol = card.symbols.first { $0.id == card.initialID }
                 pages.append(SetAsidePage(kind: .card, item: symbol.map { CodeItem($0, openFile: model.url) },
-                                          anchor: anchor))
+                                          anchor: card.anchor))
                 if let symbol { top = (symbol.name, symbol.kind.systemImage) }
             case .results(let id):
                 guard let search = stackedSearches[id] else { continue }
@@ -1206,12 +1239,17 @@ struct CodeScreen: View {
         }
     }
 
-    /// The Code level capsule's fan: the stacks set aside here, the latest nearest (a flick
-    /// opens it).
+    /// The Code level capsule's fan: the stack gone back from altogether (its sheet, to go
+    /// forward in it), then the stacks set aside here, the latest nearest. A flick opens the
+    /// nearest.
     private var codeLevelItems: [FanItem] {
         let stacks = SetAsideStore.shared.stacks(at: setAsidePlace)
-        let latest = stacks.last?.id
-        return stacks.reversed().map { stack in
+        let left = cardPath.isEmpty && !keptPages.isEmpty
+            ? [FanItem(id: "left", title: String(localized: "Show Stack"), symbolImage: "square.stack",
+                       isFlicked: true, action: { isShowingStack = true }, onClose: { keptPages = [] })]
+            : []
+        let latest = left.isEmpty ? stacks.last?.id : nil
+        return left + stacks.reversed().map { stack in
             FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
                     count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) },
                     onClose: { drop(stack) })

@@ -436,7 +436,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         self.onSearched = onSearched
         self.shownCount = shownCount
         self.list = list
-        _isEditing = State(initialValue: search.startsEditing)
+        // Come forward to again, it's not being typed anymore.
+        _isEditing = State(initialValue: search.startsEditing && search.query.isEmpty)
     }
 
     var body: some View {
@@ -799,6 +800,8 @@ struct StackActions {
     /// Show in Code Level in a card's caption menu (and a result's hold menu): the stack set
     /// aside, and the Code level at the symbol, unfolded.
     var showInCodeLevel: (@MainActor (CodeSymbol) -> Void)? = nil
+    /// The stack has more than this page (under it, or gone back from): a card shows its icon.
+    var hasOtherPages = false
 }
 
 /// A stack page's capsule at the bottom, a card's or a results page's: "▣ 3 | icon title detail".
@@ -808,7 +811,7 @@ struct StackActions {
 struct StackCaption<Detail: View>: View {
     /// The page's place in the stack (0: none, the icon alone).
     let depth: Int
-    /// The place before the title (a card's from 2 up; a results page's always).
+    /// The place before the title (a card's when it isn't the only page; the others' always).
     let showsDepth: Bool
     let symbolImage: String
     let title: String
@@ -859,16 +862,16 @@ struct StackCaption<Detail: View>: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(Text("Searches. Touch and hold for its actions."))
                 .accessibilityActions {
-                    if let actions, showsDepth, depth > 0 {
+                    if let actions, showsDepth {
                         Button("Show Stack", action: actions.show)
                     }
                 }
         }
     }
 
-    /// On the stack count: the stack's symbols. Elsewhere: the capsule's own tap (search).
+    /// On the stack's icon or count: the stack's pages. Elsewhere: the capsule's own tap (search).
     private func tap(at point: CGPoint) {
-        if let actions, showsDepth, depth > 0, depthFrame.insetBy(dx: -8, dy: -12).contains(point) {
+        if let actions, showsDepth, depthFrame.insetBy(dx: -8, dy: -12).contains(point) {
             actions.show()
         } else if let action = onTap ?? actions?.search {
             action()
@@ -928,11 +931,14 @@ struct StackItem: Identifiable {
     var results: [CodeSymbol] = []
 }
 
-/// The stack's pages in a sheet, the bottom one first, a row each. Tap one to go back to it. Its
+/// The stack's pages in a sheet, the bottom one first, a row each, the ones gone back from dimmed
+/// after the open ones. Tap one to go back (or forward) to it. Its
 /// chevron unfolds what's in it: a card's first lines of code, or what a page found (tap a
 /// result for its card).
 struct StackSheet: View {
     let items: [StackItem]
+    /// How many of them are open; the rest were gone back from.
+    let openCount: Int
     let openFile: URL
     /// A row tapped, or a result in it.
     let onChoose: @MainActor (CardRoute, CodeSymbol?) -> Void
@@ -940,7 +946,8 @@ struct StackSheet: View {
 
     var body: some View {
         NavigationStack {
-            List(items) { item in
+            List(Array(items.enumerated()), id: \.element.id) { index, item in
+                let isOpen = index < openCount
                 if !item.results.isEmpty {
                     DisclosureGroup {
                         ForEach(item.results) { result in
@@ -949,16 +956,16 @@ struct StackSheet: View {
                             }
                         }
                     } label: {
-                        row(for: item)
+                        row(for: item, isOpen: isOpen)
                     }
                 } else if let symbol = item.symbol, !symbol.preview.isEmpty {
                     DisclosureGroup {
                         CodePreviewText(symbol: symbol, fileExtension: (symbol.fileURL ?? openFile).pathExtension)
                     } label: {
-                        row(for: item)
+                        row(for: item, isOpen: isOpen)
                     }
                 } else {
-                    row(for: item)
+                    row(for: item, isOpen: isOpen)
                 }
             }
             .navigationTitle("Stack")
@@ -971,8 +978,10 @@ struct StackSheet: View {
         }
     }
 
-    private func row(for item: StackItem) -> some View {
+    private func row(for item: StackItem, isOpen: Bool) -> some View {
         row(item.title, image: item.symbolImage, detail: item.detail) { onChoose(item.id, nil) }
+            .opacity(isOpen ? 1 : 0.4)
+            .accessibilityHint(isOpen ? "" : "Goes forward to it")
     }
 
     /// Plain-styled, so in a chevron's row a tap on it isn't the chevron's.

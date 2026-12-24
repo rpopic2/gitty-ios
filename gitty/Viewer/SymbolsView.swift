@@ -1587,6 +1587,8 @@ private struct CodeMenu {
         switch part {
         case .title:
             let text = symbol.kind == .file ? symbol.name : CodeHeader.declaration(of: symbol)
+            // No Definition: the title is the definition.
+            if let occurrences { items.append(occurrences) }
             if symbol.kind == .file, let onCommentOnFile = textActions?.onCommentOnFile {
                 let file = symbol.fileURL ?? openFile
                 items.append(action("Comment", "text.bubble") { onCommentOnFile(file) })
@@ -1600,20 +1602,9 @@ private struct CodeMenu {
                     }
                 })
             }
-            // No Definition: the title is the definition. Occurrences looks for its name.
-            if let onFind = textActions?.onFindOccurrences, let term = Occurrences.term(fromSelection: symbol.name) {
-                items.append(action("Occurrences", "text.magnifyingglass") {
-                    onFind(OccurrenceTerm(text: term, identifier: nil))
-                })
-            }
             items.append(action("Copy", "doc.on.doc") { UIPasteboard.general.string = text })
             items.append(action("Share", "square.and.arrow.up") { TextSharer.share(text) { _ in } })
         case .code:
-            if let onComment = textActions?.onComment {
-                items.append(action("Comment", "text.bubble") {
-                    withCode { range, fileText in onComment(range, symbol.fileURL, fileText) }
-                })
-            }
             if let onSearch = textActions?.onSearch {
                 items.append(action("Definition", "magnifyingglass") {
                     withCode { range, fileText in
@@ -1625,6 +1616,12 @@ private struct CodeMenu {
                     }
                 })
             }
+            if let occurrences { items.append(occurrences) }
+            if let onComment = textActions?.onComment {
+                items.append(action("Comment", "text.bubble") {
+                    withCode { range, fileText in onComment(range, symbol.fileURL, fileText) }
+                })
+            }
             items.append(action("Copy", "doc.on.doc") {
                 withCode { range, fileText in UIPasteboard.general.string = fileText.substring(with: range) }
             })
@@ -1633,6 +1630,13 @@ private struct CodeMenu {
             })
         }
         return items
+    }
+
+    /// Occurrences of the symbol's name.
+    private var occurrences: UIAction? {
+        guard let onFind = textActions?.onFindOccurrences, let term = Occurrences.term(fromSelection: symbol.name)
+        else { return nil }
+        return action("Occurrences", "text.magnifyingglass") { onFind(OccurrenceTerm(text: term, identifier: nil)) }
     }
 
     /// A diff's card: Copy and Share the change as a unified diff (a hunk's lines, or a
