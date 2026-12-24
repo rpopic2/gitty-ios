@@ -193,8 +193,6 @@ struct CodeScreen: View {
         }
         .sheet(item: $state.diffInfo) { item in
             DiffInfoView(search: item.search, downloadsAtOnce: item.downloadsAtOnce)
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
         }
         .alert("Couldn’t Refresh", isPresented: refreshAlertIsPresented, presenting: model.refreshError) { _ in
             Button("OK", role: .cancel) {}

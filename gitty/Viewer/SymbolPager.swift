@@ -218,13 +218,11 @@ struct SymbolPager: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $infoFile) { file in
-            FileInfoView(url: file.url, diff: file.diff,
+            FileInfoView(url: file.url,
                          onOpenWholeFile: file.symbol.flatMap { symbol in
                              onOpenWholeFile.map { open in { open(symbol) } }
                          },
                          onShowInCodeLevel: stackActions?.showInCodeLevel.map { show in { show(file.page) } })
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
         }
         .background(WillDisappearObserver { onWillClose(visibleID) })
         .onChange(of: scrolledID) { _, id in
@@ -237,12 +235,11 @@ struct SymbolPager: View {
         }
     }
 
-    /// Tapping a page's caption: the info panel of its file (a diff's: of its change too).
+    /// Tapping a page's caption: the info panel of its file (a diff's too).
     private func infoAction(for symbol: CodeSymbol) -> @MainActor () -> Void {
         let url = symbol.fileURL ?? openFile
         let from = symbol.kind == .file ? nil : symbol
-        let diff = symbol.diff
-        return { infoFile = InfoFile(url: url, page: symbol, symbol: from, diff: diff) }
+        return { infoFile = InfoFile(url: url, page: symbol, symbol: from) }
     }
 
     /// A diff's file among the diff's changed files ("3 of 7"); `nil` for anything else.
@@ -309,10 +306,8 @@ private struct InfoFile: Identifiable {
     let url: URL
     /// The page's symbol (Show in Code Level).
     let page: CodeSymbol
-    /// The symbol it was opened from (`nil`: a file's own page), for Open Whole File.
+    /// The symbol it was opened from (`nil`: a file's own page), for Whole File.
     let symbol: CodeSymbol?
-    /// A diff's file: its change, and the commits it's between.
-    var diff: DiffPart? = nil
     var id: URL { url }
 }
 

@@ -341,3 +341,26 @@ final class HistoryModel: StackPageContent {
         }
     }
 }
+
+/// The commit's first line, then its author, when and its short hash.
+struct CommitRow: View {
+    let commit: GitCommit
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(commit.summary.isEmpty ? String(localized: "No message") : commit.summary)
+                .lineLimit(2)
+            HStack(spacing: 4) {
+                Text(commit.author)
+                Text("·")
+                Text(commit.date, format: .relative(presentation: .named))
+                Text("·")
+                Text(commit.shortID).monospaced()
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

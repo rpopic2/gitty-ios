@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// A diff page's info (Show Info in its capsule's fan; up at once over a comparison just chosen).
-/// A commit's: its message, author, date and hash, and Compare with Checked Out. A comparison's:
+/// A commit's: its message, author and date, Copy Hash, and Compare with Checked Out. A comparison's:
 /// its two sides (tap one to change it, or swap them), how many files and lines it changes (the
 /// files are on the page), what's missing to show it (Download), and the commits in between.
 /// Changing the comparison changes the page under it. (A file's own info, its card's, is just the file.)
@@ -13,6 +13,7 @@ struct DiffInfoView: View {
     var downloadsAtOnce = false
 
     @State private var commit: GitCommit?
+    @State private var hasCopiedHash = false
     @State private var totals: (added: Int, removed: Int)?
     /// A comparison's commits in between (`head`'s that `base` doesn't have).
     @State private var resolved: ResolvedComparison?
@@ -43,23 +44,23 @@ struct DiffInfoView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if case .commit(let id)? = source {
-                    commitSection(id: id)
-                } else if let comparison {
-                    sidesSection(comparison)
-                    problemSection
-                    commitsSection
-                }
+        InfoSheet(title: comparison == nil ? "Commit" : "Comparison") {
+            if let comparison {
+                sides(comparison)
+            } else {
+                // The page's title until it's read.
+                let message = commit?.message.trimmingCharacters(in: .whitespacesAndNewlines) ?? search.query
+                InfoSubject(title: message.isEmpty ? String(localized: "No message") : message,
+                            subtitle: commit.map { "\($0.author) · \($0.date.formatted(date: .abbreviated, time: .shortened))" } ?? "")
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle(search.query)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+        } numbers: {
+            totalsLine
+        } rows: {
+            if case .commit(let id)? = source {
+                commitRows(id: id)
+            } else if let comparison {
+                problemRows(comparison)
+                commitsRow
             }
         }
         .sheet(item: $choosing) { which in
@@ -102,55 +103,33 @@ struct DiffInfoView: View {
 
     // MARK: A commit
 
-    /// The commit's whole message, who and when, its hash (hold it to copy); Compare with
-    /// Checked Out.
-    private func commitSection(id: String) -> some View {
-        Section {
-            if let commit {
-                VStack(alignment: .leading, spacing: 6) {
-                    let message = commit.message.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Text(message.isEmpty ? String(localized: "No message") : message)
-                        .textSelection(.enabled)
-                    Text("\(commit.author) · \(commit.date.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 2)
-            }
-            Text(verbatim: commit?.id ?? id)
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-            Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
-                diffRequests?.showComparison(GitComparison(base: .commit(id), head: .checkedOut), showsInfo: true)
-            }
-        } header: {
-            Text("Commit")
-        } footer: {
-            totalsLine
+    @ViewBuilder
+    private func commitRows(id: String) -> some View {
+        InfoRow(title: "Copy Hash", systemImage: hasCopiedHash ? "checkmark" : "doc.on.doc", detail: String(id.prefix(7))) {
+            UIPasteboard.general.string = commit?.id ?? id
+            hasCopiedHash = true
+        }
+        InfoRow(title: "Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
+            diffRequests?.showComparison(GitComparison(base: .commit(id), head: .checkedOut), showsInfo: true)
         }
     }
 
     // MARK: A comparison
 
     /// The two sides (tap one to change it), and Swap.
-    private func sidesSection(_ comparison: GitComparison) -> some View {
-        Section {
-            HStack(spacing: 8) {
-                sideButton(comparison.base, .base)
-                Image(systemName: "arrow.left")
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("compared with")
-                sideButton(comparison.head, .head)
-                Spacer(minLength: 4)
-                Button("Swap", systemImage: "arrow.left.arrow.right") {
-                    search.compare(GitComparison(base: comparison.head, head: comparison.base))
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+    private func sides(_ comparison: GitComparison) -> some View {
+        HStack(spacing: 8) {
+            sideButton(comparison.base, .base)
+            Image(systemName: "arrow.left")
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("compared with")
+            sideButton(comparison.head, .head)
+            Spacer(minLength: 4)
+            Button("Swap", systemImage: "arrow.left.arrow.right") {
+                search.compare(GitComparison(base: comparison.head, head: comparison.base))
             }
-        } footer: {
-            totalsLine
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
         }
     }
 
@@ -169,59 +148,55 @@ struct DiffInfoView: View {
     /// A side the clone hasn't downloaded, or history too short to find where they split:
     /// Download fetches what's missing, then the page shows the diff.
     @ViewBuilder
-    private var problemSection: some View {
-        if let comparison, let error = search.diffFailure as? CloneError {
-            switch error {
-            case .notFetched, .historyTooShort:
-                Section {
-                    Text(error.localizedDescription)
-                    if let progress {
-                        HStack {
-                            ProgressView()
-                            Text(DownloadGuard.progressText(progress, estimate: nil))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 8)
-                            CancelDownloadButton { downloadTask?.cancel() }
-                        }
-                    } else {
-                        Button("Download", systemImage: "arrow.down.circle") { download(comparison) }
-                    }
-                } footer: {
-                    Text("Downloads what’s missing: the branches’ latest commits, and older history until where they split is found.")
-                }
-            default:
-                EmptyView()
+    private func problemRows(_ comparison: GitComparison) -> some View {
+        switch search.diffFailure as? CloneError {
+        case .notFetched?, .historyTooShort?:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(search.diffFailure?.localizedDescription ?? "")
+                Text("Downloads what’s missing: the branches’ latest commits, and older history until where they split is found.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
+            if let progress {
+                HStack {
+                    ProgressView()
+                    Text(DownloadGuard.progressText(progress, estimate: nil))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    CancelDownloadButton { downloadTask?.cancel() }
+                }
+            } else {
+                Button("Download", systemImage: "arrow.down.circle") { download(comparison) }
+            }
+        default:
+            EmptyView()
         }
     }
 
     /// The commits in between, folded: tap one for its own diff.
     @ViewBuilder
-    private var commitsSection: some View {
+    private var commitsRow: some View {
         if let resolved, !resolved.commits.isEmpty {
-            Section {
-                DisclosureGroup {
-                    ForEach(resolved.commits) { commit in
-                        Button { diffRequests?.showCommit(commit) } label: {
-                            CommitRow(commit: commit)
-                        }
-                        .foregroundStyle(.primary)
+            DisclosureGroup {
+                ForEach(resolved.commits) { commit in
+                    Button { diffRequests?.showCommit(commit) } label: {
+                        CommitRow(commit: commit)
                     }
-                } label: {
-                    Text(resolved.hasMoreCommits
-                         ? String(localized: "More than \(resolved.commits.count) commits")
-                         : resolved.commits.count == 1 ? String(localized: "1 commit")
-                         : String(localized: "\(resolved.commits.count) commits"))
+                    .foregroundStyle(.primary)
                 }
+            } label: {
+                Text(resolved.hasMoreCommits
+                     ? String(localized: "More than \(resolved.commits.count) commits")
+                     : resolved.commits.count == 1 ? String(localized: "1 commit")
+                     : String(localized: "\(resolved.commits.count) commits"))
             }
         }
     }
 
     // MARK: Any diff
 
-    /// How many files, and lines added and removed across them: a line of text under the first
-    /// section, not a row (nothing to tap). None until there's a diff (something to download).
+    /// How many files, and lines added and removed across them. None until there's a diff (something to download).
     @ViewBuilder
     private var totalsLine: some View {
         if search.diffFailure == nil {
@@ -235,8 +210,6 @@ struct DiffInfoView: View {
                     ProgressView().controlSize(.small)
                 }
             }
-            .font(.footnote)
-            .monospacedDigit()
             .accessibilityElement(children: .combine)
         }
     }
