@@ -3,8 +3,8 @@ import UIKit
 
 /// A diff page's info (Show Info in its capsule's fan; up at once over a comparison just chosen).
 /// A commit's: its message, author, date and hash, and Compare with Checked Out. A comparison's:
-/// its two sides (tap one to change it, or swap them), what's missing to show it (Download), and the
-/// commits in between. Then how many files and lines it changes (the files are on the page).
+/// its two sides (tap one to change it, or swap them), how many files and lines it changes (the
+/// files are on the page), what's missing to show it (Download), and the commits in between.
 /// Changing the comparison changes the page under it. (A file's own info, its card's, is just the file.)
 struct DiffInfoView: View {
     let search: StackSearch
@@ -52,7 +52,6 @@ struct DiffInfoView: View {
                     problemSection
                     commitsSection
                 }
-                totalsSection
             }
             .listStyle(.insetGrouped)
             .navigationTitle(search.query)
@@ -106,7 +105,7 @@ struct DiffInfoView: View {
     /// The commit's whole message, who and when, its hash (hold it to copy); Compare with
     /// Checked Out.
     private func commitSection(id: String) -> some View {
-        Section("Commit") {
+        Section {
             if let commit {
                 VStack(alignment: .leading, spacing: 6) {
                     let message = commit.message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -125,6 +124,10 @@ struct DiffInfoView: View {
             Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
                 diffRequests?.showComparison(GitComparison(base: .commit(id), head: .checkedOut), showsInfo: true)
             }
+        } header: {
+            Text("Commit")
+        } footer: {
+            totalsLine
         }
     }
 
@@ -146,6 +149,8 @@ struct DiffInfoView: View {
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
             }
+        } footer: {
+            totalsLine
         }
     }
 
@@ -215,20 +220,22 @@ struct DiffInfoView: View {
 
     // MARK: Any diff
 
-    /// How many files, and lines added and removed across them.
-    private var totalsSection: some View {
-        Section {
-            HStack(spacing: 12) {
+    /// How many files, and lines added and removed across them: a line of text under the first
+    /// section, not a row (nothing to tap). None until there's a diff (something to download).
+    @ViewBuilder
+    private var totalsLine: some View {
+        if search.diffFailure == nil {
+            HStack(spacing: 8) {
                 let count = search.diffFiles.count
                 Text(count == 1 ? String(localized: "1 file changed") : String(localized: "\(count) files changed"))
-                Spacer(minLength: 8)
                 if let totals {
                     Text(verbatim: "+\(totals.added)").foregroundStyle(.green)
                     Text(verbatim: "−\(totals.removed)").foregroundStyle(.red)
-                } else if search.diffFailure == nil {
-                    ProgressView()
+                } else {
+                    ProgressView().controlSize(.small)
                 }
             }
+            .font(.footnote)
             .monospacedDigit()
             .accessibilityElement(children: .combine)
         }
