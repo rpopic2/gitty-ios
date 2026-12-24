@@ -27,6 +27,7 @@ struct DiffInfoView: View {
     @State private var fetched: Set<String>?
     /// While downloading what's missing.
     @State private var progress: FetchProgress?
+    @State private var downloadTask: Task<Void, Never>?
     @State private var downloadError: String?
     @Environment(\.dismiss) private var dismiss
     /// A commit in between, or Compare with Checked Out: its diff, on top (this closes).
@@ -192,6 +193,8 @@ struct DiffInfoView: View {
                             Text(DownloadGuard.progressText(progress, estimate: nil))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
+                            Spacer(minLength: 8)
+                            CancelDownloadButton { downloadTask?.cancel() }
                         }
                     } else {
                         Button("Download", systemImage: "arrow.down.circle") { download(comparison) }
@@ -310,14 +313,14 @@ struct DiffInfoView: View {
     private func download(_ comparison: GitComparison) {
         guard let projectID = search.projectID else { return }
         progress = .start
-        Task {
+        downloadTask = Task {
             do {
                 try await FetchProgress.reporting(to: { if progress != nil { progress = $0 } }) {
                     try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: $0)
                 }
                 if downloadsAtOnce { dismiss() }
             } catch {
-                downloadError = error.localizedDescription
+                if !Task.isCancelled { downloadError = error.localizedDescription }
             }
             progress = nil
             CloneChanges.shared.didFetch(projectID)

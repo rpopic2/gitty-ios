@@ -456,11 +456,7 @@ struct ProjectSection: View {
                     .font(.footnote)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                Button("Cancel", systemImage: "xmark.circle.fill") { GitDownloads.shared.cancel(projectID: projectID) }
-                    .labelStyle(.iconOnly)
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                    .buttonStyle(.borderless)  // only the button, not the whole row
+                CancelDownloadButton { GitDownloads.shared.cancel(projectID: projectID) }
             }
         }
     }

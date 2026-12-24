@@ -50,6 +50,7 @@ final class ProjectBranches {
     }
     /// How far that's got. Changes ten times a second: read it only where it shows.
     private(set) var progress = FetchProgress.start
+    @ObservationIgnored private var downloadTask: Task<Void, any Error>?
     @ObservationIgnored private var autoTask: Task<Void, Never>?
     @ObservationIgnored private var lastAutoRefresh: Date?
 
@@ -166,17 +167,31 @@ final class ProjectBranches {
         }
     }
 
-    /// Downloads what a branch's diff needs, without switching to it.
+    /// Downloads what a branch's diff needs, without switching to it. Cancelled, it throws
+    /// `CancellationError`.
     func download(_ name: String) async throws {
         stopUpdating()
         downloading = name
         defer { if downloading == name { downloading = nil } }
-        try await FetchProgress.reporting(to: { if self.downloading == name { self.progress = $0 } }) {
-            try await CloneStore.shared.download(for: comparison(for: name), projectID: projectID, progress: $0)
+        let task = Task {
+            try await FetchProgress.reporting(to: { if self.downloading == name { self.progress = $0 } }) {
+                try await CloneStore.shared.download(for: comparison(for: name), projectID: projectID, progress: $0)
+            }
         }
+        downloadTask = task
+        let result = await task.result
+        // Stopped partway too: one of its branches may be in.
         ProjectSizes.shared.invalidate(projectID)
         fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
+        if task.isCancelled { throw CancellationError() }
+        try result.get()
         Task { await findMerged() }
+    }
+
+    /// Stops the download going on: the one tapped, or all of those gitty does by itself.
+    func cancelDownload() {
+        downloadTask?.cancel()
+        stopUpdating()
     }
 
     /// Where Git's protocol is asked about commits (`RemoteCommits`); `nil` for a folder.

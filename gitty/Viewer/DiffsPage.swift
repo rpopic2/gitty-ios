@@ -132,53 +132,61 @@ struct DiffsPage: View {
     private func row(_ name: String) -> some View {
         let isUnread = branches.unread.contains(name)
         let isFlagged = branches.flagged.contains(name)
-        return Button {
-            if branches.missing(for: name) != nil {
-                guard branches.downloading != name else { return }
-                if DownloadPrompt.asks { toDownload = name } else { download(name) }
+        let label = HStack(spacing: 3) {
+            Text(verbatim: name)
+                .font(.body.monospaced())
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            if isFlagged {
+                Image(systemName: "flag.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel("Flagged")
+            }
+            if branches.downloading == name {
+                BranchDownloadProgress(branches: branches)
+            } else if branches.clone != nil, !branches.fetched.contains(name) {
+                Image(systemName: "icloud.and.arrow.down")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Not downloaded")
+            }
+            if branches.merged.contains(name) {
+                Image(systemName: "arrow.triangle.merge")
+                    .font(.footnote)
+                    .foregroundStyle(.purple)
+                    .accessibilityLabel("Merged")
+            }
+            if let date = branches.dates[name] {
+                Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .newDot(isUnread, distance: 18)
+        .contentShape(Rectangle())
+        return Group {
+            if branches.downloading == name {
+                label  // not a button: its Cancel is one
             } else {
-                show(name)
+                Button {
+                    if branches.missing(for: name) == nil {
+                        show(name)
+                    } else if DownloadPrompt.asks {
+                        toDownload = name
+                    } else {
+                        download(name)
+                    }
+                } label: {
+                    label
+                }
+                .accessibilityHint("Shows its diff with the default branch")
             }
-        } label: {
-            HStack(spacing: 3) {
-                Text(verbatim: name)
-                    .font(.body.monospaced())
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 4)
-                if isFlagged {
-                    Image(systemName: "flag.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                        .accessibilityLabel("Flagged")
-                }
-                if branches.downloading == name {
-                    BranchDownloadProgress(branches: branches)
-                } else if branches.clone != nil, !branches.fetched.contains(name) {
-                    Image(systemName: "icloud.and.arrow.down")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Not downloaded")
-                }
-                if branches.merged.contains(name) {
-                    Image(systemName: "arrow.triangle.merge")
-                        .font(.footnote)
-                        .foregroundStyle(.purple)
-                        .accessibilityLabel("Merged")
-                }
-                if let date = branches.dates[name] {
-                    Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .newDot(isUnread, distance: 18)
-            .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
         // The dot, 8 wide, with 10 on both its sides; and 10 after the date.
         .listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
-        .accessibilityHint("Shows its diff with the default branch")
         .swipeActions(edge: .trailing) {
             Button(isFlagged ? "Unflag" : "Flag", systemImage: isFlagged ? "flag.slash" : "flag") {
                 branches.toggleFlag(name)
@@ -212,6 +220,7 @@ struct DiffsPage: View {
             do {
                 try await branches.download(name)
                 if opening == name { show(name) }
+            } catch is CancellationError {
             } catch {
                 downloadError = error.localizedDescription
             }
@@ -229,7 +238,7 @@ struct DiffsPage: View {
     }
 }
 
-/// How far a row's download has got, worded as Pull's. (Its own view: only it is drawn again as
+/// How far a row's download has got, worded as Pull's, and Cancel. (Its own view: only it is drawn again as
 /// that changes.)
 private struct BranchDownloadProgress: View {
     let branches: ProjectBranches
@@ -241,6 +250,7 @@ private struct BranchDownloadProgress: View {
                 .font(.footnote)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
+            CancelDownloadButton(font: .body) { branches.cancelDownload() }
         }
         .fixedSize()
     }

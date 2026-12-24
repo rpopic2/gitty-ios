@@ -57,11 +57,7 @@ struct OlderCommitsRow: View {
                     .font(.footnote)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                Button("Cancel", systemImage: "xmark.circle.fill") { fetch.cancel() }
-                    .labelStyle(.iconOnly)
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                    .buttonStyle(.borderless)
+                CancelDownloadButton { fetch.cancel() }
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Fetching older commits")

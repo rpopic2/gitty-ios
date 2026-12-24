@@ -39,6 +39,20 @@ final class DownloadGuard {
     }
 }
 
+/// Cancel, at the end of a row that shows a download's progress.
+struct CancelDownloadButton: View {
+    var font = Font.title3
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        Button("Cancel", systemImage: "xmark.circle.fill", action: action)
+            .labelStyle(.iconOnly)
+            .font(font)
+            .foregroundStyle(.secondary)
+            .buttonStyle(.borderless)  // only the button, not the whole row
+    }
+}
+
 extension View {
     /// Asks before a download `downloads` holds back.
     func downloadConfirmation(_ downloads: DownloadGuard) -> some View {
