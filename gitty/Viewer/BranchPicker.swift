@@ -24,8 +24,8 @@ nonisolated struct RecentNamesStore: @unchecked Sendable {
     }
 }
 
-/// When each of a project's branches and tags was first listed on this device, so the newest
-/// come first (one a refresh just found, at the top). The first list's are all the same.
+/// What each of a project's branches and tags was when the picker last showed, so the ones with
+/// something new since (just made, or a branch with new commits) come first, with a blue dot.
 nonisolated struct RefDatesStore: @unchecked Sendable {
     static let standard = RefDatesStore(defaults: .standard)
 
@@ -35,28 +35,51 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
         self.defaults = defaults
     }
 
+    /// When each was last found new. The first list's are all the same.
     func dates(for projectID: String) -> [String: Double] {
         defaults.dictionary(forKey: key(projectID)) as? [String: Double] ?? [:]
     }
 
-    /// The names listed now: the ones not seen before dated now (and new, unless it's the first
-    /// list), the ones gone forgotten.
-    func note(_ names: [String], for projectID: String) -> [String: Double] {
-        let known = dates(for: projectID)
-        let now = Date.now.timeIntervalSince1970
-        let dates = Dictionary(names.map { ($0, known[$0] ?? now) }, uniquingKeysWith: { first, _ in first })
-        if dates != known { defaults.set(dates, forKey: key(projectID)) }
-        let found = names.filter { known[$0] == nil }
-        if !known.isEmpty, !found.isEmpty { defaults.set(found, forKey: newKey(projectID)) }
-        return dates
+    /// The commit each branch was at.
+    private func commits(for projectID: String) -> [String: String] {
+        defaults.dictionary(forKey: commitsKey(projectID)) as? [String: String] ?? [:]
     }
 
-    /// Whether a list just read has any the picker hasn't shown: a dot on the branch row. The
-    /// project's first list is what later ones are compared with.
-    func hasNew(_ names: [String], for projectID: String) -> Bool {
+    /// The ones in `refs` that weren't listed before, or have moved to another commit (not the
+    /// branch checked out: Pull's row tells its new commits). None in a project's first list.
+    private func found(in refs: ProjectRefs, current: String?, projectID: String) -> [String] {
         let known = dates(for: projectID)
-        if known.isEmpty { _ = note(names, for: projectID) }
-        return !known.isEmpty && names.contains { known[$0] == nil }
+        guard !known.isEmpty else { return [] }
+        let commits = commits(for: projectID)
+        return (refs.branches + refs.tags).filter { name in
+            if known[name] == nil { return true }
+            guard name != current, let old = commits[name], let new = refs.commits?[name] else { return false }
+            return old != new
+        }
+    }
+
+    /// The picker shows `refs`: the ones found new dated now, the ones gone forgotten.
+    func note(_ refs: ProjectRefs, current: String?, for projectID: String) {
+        let found = found(in: refs, current: current, projectID: projectID)
+        let new = Set(found)
+        let known = dates(for: projectID)
+        let now = Date.now.timeIntervalSince1970
+        let dates = Dictionary((refs.branches + refs.tags).map { ($0, new.contains($0) ? now : known[$0] ?? now) },
+                               uniquingKeysWith: { first, _ in first })
+        if dates != known { defaults.set(dates, forKey: key(projectID)) }
+        if let commits = refs.commits { defaults.set(commits, forKey: commitsKey(projectID)) }
+        if !found.isEmpty { defaults.set(found, forKey: newKey(projectID)) }
+    }
+
+    /// Whether a list just read has something new that the picker hasn't shown: a dot on the
+    /// branch row. The project's first list is what later ones are compared with.
+    func hasNew(_ refs: ProjectRefs, current: String?, for projectID: String) -> Bool {
+        if dates(for: projectID).isEmpty {
+            note(refs, current: current, for: projectID)
+        } else if let commits = refs.commits, self.commits(for: projectID).isEmpty {
+            defaults.set(commits, forKey: commitsKey(projectID))
+        }
+        return !found(in: refs, current: current, projectID: projectID).isEmpty
     }
 
     /// The ones the last list to have any new brought, not opened yet: a blue dot.
@@ -69,7 +92,16 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
         defaults.set(newNames(for: projectID).subtracting([name]).sorted(), forKey: newKey(projectID))
     }
 
+    /// Pulled, perhaps past the commit last listed: the next list isn't new for being there.
+    func markPulled(_ name: String, to commit: String, for projectID: String) {
+        var commits = commits(for: projectID)
+        commits[name] = commit
+        defaults.set(commits, forKey: commitsKey(projectID))
+        markOpened(name, for: projectID)
+    }
+
     private func key(_ projectID: String) -> String { "refDates:" + projectID }
+    private func commitsKey(_ projectID: String) -> String { "refCommits:" + projectID }
     private func newKey(_ projectID: String) -> String { "newRefs:" + projectID }
 }
 
@@ -89,8 +121,8 @@ extension View {
 }
 
 /// Choosing a branch or tag: searched as symbols are (`SymbolSearch.matchingNames`, the part
-/// after the last `/` counting most), the ones used lately first, then the newest (as first
-/// listed here: `RefDatesStore`). On a cloned project, each says
+/// after the last `/` counting most), the ones used lately first, then the newest (made,
+/// or with new commits: `RefDatesStore`). On a cloned project, each says
 /// whether the clone has it (an iPhone) or not (a cloud: choosing one asks to pull it).
 struct BranchPicker: View {
     let projectID: String
@@ -123,7 +155,7 @@ struct BranchPicker: View {
     @State private var toPull: GitRef?
     @State private var isRefreshing = false
     @State private var refreshError: String?
-    /// When each was first listed (`RefDatesStore`), noted as the list comes and changes.
+    /// When each was last found new (`RefDatesStore`), noted as the list comes and changes.
     @State private var dates: [String: Double]?
     /// The ones with a blue dot, noted then too.
     @State private var newNames: Set<String> = []
@@ -160,7 +192,9 @@ struct BranchPicker: View {
             // A refresh's new branches and tags, dated now: they come first.
             .task(id: refs) {
                 guard let refs else { return }
-                dates = RefDatesStore.standard.note(refs.branches + refs.tags, for: projectID)
+                let current = current ?? CloneIndex.shared.record(forProject: projectID)?.ref.name
+                RefDatesStore.standard.note(refs, current: current, for: projectID)
+                dates = RefDatesStore.standard.dates(for: projectID)
                 newNames = RefDatesStore.standard.newNames(for: projectID)
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),

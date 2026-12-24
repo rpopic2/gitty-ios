@@ -371,6 +371,8 @@ nonisolated struct ProjectRefs: Codable, Equatable, Sendable {
     /// Its default branch, when Git listed them (the remote's `HEAD`): what a clone of a project
     /// with no ref yet checks out.
     var defaultBranch: String? = nil
+    /// The commit each branch is at, when the remote listed them.
+    var commits: [String: String]? = nil
 }
 
 /// Projects and their file lists. The list is fetched when a project is added and again only on
@@ -516,27 +518,34 @@ actor ProjectStore {
             try await CloneStore.shared.refreshLocal(projectID: id)
             return await CloneStore.shared.record(forProject: id)?.remoteRefs ?? ProjectRefs(branches: [], tags: [])
         }
-        let branches = try await names(at: "/repos/\(link.owner)/\(link.repo)/branches")
-        let tags = try await names(at: "/repos/\(link.owner)/\(link.repo)/tags")
-        let refs = ProjectRefs(branches: branches, tags: tags)
+        let branches = try await refs(at: "/repos/\(link.owner)/\(link.repo)/branches")
+        let tags = try await refs(at: "/repos/\(link.owner)/\(link.repo)/tags")
+        let refs = ProjectRefs(branches: branches.map(\.name), tags: tags.map(\.name),
+                               commits: Dictionary(branches.map { ($0.name, $0.commit.sha) }, uniquingKeysWith: { $1 }))
         refsCache[id] = refs
         return refs
     }
 
     private var refsCache: [String: ProjectRefs] = [:]
 
-    /// Every `name` in a paged list (up to 1,000).
-    private func names(at path: String) async throws -> [String] {
-        nonisolated struct Item: Decodable { let name: String }
-        var names: [String] = []
+    /// A branch or tag, as GitHub lists it.
+    private nonisolated struct ListedRef: Decodable {
+        nonisolated struct Commit: Decodable { let sha: String }
+        let name: String
+        let commit: Commit
+    }
+
+    /// Every branch or tag in a paged list (up to 1,000).
+    private func refs(at path: String) async throws -> [ListedRef] {
+        var refs: [ListedRef] = []
         for page in 1...10 {
             let (data, response) = try await get(path: path, query: "per_page=100&page=\(page)", etag: nil)
             try check(response)
-            let items = try JSONDecoder().decode([Item].self, from: data)
-            names += items.map(\.name)
+            let items = try JSONDecoder().decode([ListedRef].self, from: data)
+            refs += items
             if items.count < 100 { break }
         }
-        return names
+        return refs
     }
 
     /// Moves the project to another branch or tag (same folder): its file list is fetched for

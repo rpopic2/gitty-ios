@@ -236,11 +236,15 @@ nonisolated final class GitRepository {
             try Git.check(git_remote_ls(&heads, &count, remote))
             var branches: [String] = []
             var tags: [String] = []
+            var commits: [String: String] = [:]
             for index in 0..<count {
                 guard let head = heads?[index]?.pointee, let raw = head.name else { continue }
                 let name = String(cString: raw)
                 if name.hasPrefix("refs/heads/") {
-                    branches.append(String(name.dropFirst("refs/heads/".count)))
+                    let branch = String(name.dropFirst("refs/heads/".count))
+                    branches.append(branch)
+                    var id = head.oid
+                    commits[branch] = Git.string(&id)
                 } else if name.hasPrefix("refs/tags/"), !name.hasSuffix("^{}") {
                     tags.append(String(name.dropFirst("refs/tags/".count)))
                 }
@@ -252,7 +256,7 @@ nonisolated final class GitRepository {
                 ? head.ptr.map { String(String(cString: $0).dropFirst("refs/heads/".count)) } : nil
             let order: (String, String) -> Bool = { $0.localizedStandardCompare($1) == .orderedAscending }
             return ProjectRefs(branches: branches.sorted(by: order), tags: tags.sorted(by: order),
-                               defaultBranch: defaultBranch)
+                               defaultBranch: defaultBranch, commits: commits)
         }
     }
 

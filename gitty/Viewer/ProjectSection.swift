@@ -47,7 +47,8 @@ struct ProjectSection: View {
     @State private var repositoryBytes: Int64 = 0
     /// Branches and tags, for the branch row.
     @State private var refs: ProjectRefs?
-    /// It has some the picker hasn't shown yet: a blue dot on the branch row.
+    /// It has new ones, or new commits on some, that the picker hasn't shown yet: a blue dot on
+    /// the branch row.
     @State private var hasNewRefs = false
     @State private var isSwitchingRef = false
     /// A cloned project's branches and tags the clone has downloaded (the others need a pull).
@@ -395,7 +396,7 @@ struct ProjectSection: View {
             let (project, tree) = try await ProjectStore.shared.tree(for: projectID, refresh: refresh)
             clone = await CloneStore.shared.record(forProject: projectID)
             repositoryBytes = Self.bytes(of: tree)
-            if refs == nil || refresh { Task { await loadRefs() } }
+            if refs == nil || refresh { Task { await loadRefs(refresh: refresh) } }
             if !hasLoadedFilter {  // the saved filter, once
                 filterText = ProjectFilterStore.standard.text(for: projectID)
                 filter = FileFilter(filterText)
@@ -609,6 +610,7 @@ struct ProjectSection: View {
             try await CloneStore.shared.pull(projectID: projectID, progress: progress)
             CloneChanges.shared.didPull(projectID)  // the Code level shows the new files
             clone = await CloneStore.shared.record(forProject: projectID)
+            markPulled()
             if let tree = try? await CloneStore.shared.tree(projectID: projectID) {
                 let (moved, tree) = try await ProjectStore.shared.setRef(ref.name, for: project.id, tree: tree)
                 show(moved, tree)
@@ -664,10 +666,10 @@ struct ProjectSection: View {
         }
         .disabled(isSwitchingRef || isBusy)
         .onChange(of: refs, initial: true) {
-            if let refs { hasNewRefs = RefDatesStore.standard.hasNew(refs.branches + refs.tags, for: projectID) }
+            if let refs { hasNewRefs = RefDatesStore.standard.hasNew(refs, current: project.ref, for: projectID) }
         }
         .accessibilityLabel("Branch")
-        .accessibilityValue(hasNewRefs ? Text("\(project.ref ?? ""), new branches") : Text(verbatim: project.ref ?? ""))
+        .accessibilityValue(hasNewRefs ? Text("\(project.ref ?? ""), new branches or commits") : Text(verbatim: project.ref ?? ""))
         // Touch and hold: copy its name, or compare the checkout with another branch, tag or
         // commit (the clone has what's compared).
         .contextMenu {
@@ -750,11 +752,11 @@ struct ProjectSection: View {
 
     /// The branches and tags: a cloned project's from the clone (listed from the remote when
     /// cloning and on each pull down), with which ones it has downloaded; otherwise GitHub's.
-    private func loadRefs() async {
+    private func loadRefs(refresh: Bool = false) async {
         if let clone, let remote = clone.remoteRefs {
             refs = remote
         } else {
-            refs = try? await ProjectStore.shared.refs(for: projectID)
+            refs = (try? await ProjectStore.shared.refs(for: projectID, refresh: refresh)) ?? refs
         }
         // Whatever the list came from: a clone without the remote's list still knows what it has.
         if clone != nil { fetchedRefs = await CloneStore.shared.fetchedRefs(projectID: projectID) }
@@ -801,9 +803,16 @@ struct ProjectSection: View {
                 startDownload(title, estimate: estimate) { progress in
                     try await switchClone(to: ref, from: project, pulling: true, progress: progress)
                     fetchedRefs.insert(ref.name)
+                    markPulled()
                 }
             }
         }
+    }
+
+    /// The branch just pulled has nothing new.
+    private func markPulled() {
+        guard let clone else { return }
+        RefDatesStore.standard.markPulled(clone.ref.name, to: clone.commit, for: projectID)
     }
 
     private func switchClone(to ref: GitRef, from project: ProjectInfo, pulling: Bool,
