@@ -3,9 +3,9 @@ import UIKit
 
 /// The Diffs page of the stack (Diffs in the sidebar): the project's branches, like an
 /// inbox. Tap one for its diff with the default branch, as a pull request shows it, on top; swipe
-/// back to the list. One not read since it last changed has a blue dot. With the filter on, one that's
-/// been read stays, without its dot, until the branches are listed again (pull down), or is swiped
-/// left out of the list. Swipe right to mark one read or unread.
+/// back to the list. One not read since it last changed has a blue dot. With the filter on, one
+/// that's been read stays, without its dot, until the list is pulled down or filtered again. Swipe
+/// left to flag one (an orange dot: it stays in the list), right to mark it read or unread.
 struct DiffsPage: View {
     static let symbolName = "plusminus"
     static var title: String { String(localized: "Diffs") }
@@ -131,6 +131,7 @@ struct DiffsPage: View {
 
     private func row(_ name: String) -> some View {
         let isUnread = branches.unread.contains(name)
+        let isFlagged = branches.flagged.contains(name)
         return Button {
             if branches.missing(for: name) != nil {
                 guard branches.downloading != name else { return }
@@ -165,7 +166,7 @@ struct DiffsPage: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .newDot(isUnread, distance: 18)
+            .newDot(isUnread, isFlagged: isFlagged, distance: 18)
             .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
@@ -173,9 +174,10 @@ struct DiffsPage: View {
         .listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
         .accessibilityHint("Shows its diff with the default branch")
         .swipeActions(edge: .trailing) {
-            if showsUnreadOnly {  // showing all, it would stay
-                Button("Remove", systemImage: "xmark", role: .destructive) { branches.remove(name) }
+            Button(isFlagged ? "Unflag" : "Flag", systemImage: isFlagged ? "flag.slash" : "flag") {
+                branches.toggleFlag(name)
             }
+            .tint(.orange)
         }
         .swipeActions(edge: .leading) {
             Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") {
@@ -213,6 +215,7 @@ struct DiffsPage: View {
     private func refresh() async {
         do {
             try await branches.refresh()
+            branches.forgetJustRead()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

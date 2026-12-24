@@ -35,8 +35,15 @@ final class ProjectBranches {
     private(set) var merged: Set<String> = []
     /// What `findMerged` has asked about, and for which commit of the default branch: not again.
     @ObservationIgnored private var askedMerged: (base: String, remote: Set<String>, here: Set<String>) = ("", [], [])
-    /// Those read since the branches were last listed: they stay among the unread until then.
-    private var justRead: Set<String> = []
+    /// Those read since the list was last pulled down or filtered: they stay in it until then
+    /// (saved, so opening the app again doesn't take them away).
+    private var justRead: Set<String> = [] {
+        didSet { UserDefaults.standard.set(Array(justRead), forKey: "justReadBranches:" + projectID) }
+    }
+    /// Flagged, to come back to: an orange dot, and in the list until it's taken off.
+    private(set) var flagged: Set<String> = [] {
+        didSet { UserDefaults.standard.set(Array(flagged), forKey: "flaggedBranches:" + projectID) }
+    }
     /// The branch being downloaded for its diff (tapped, or by itself: `updateAutomatically`).
     private(set) var downloading: String?
     @ObservationIgnored private var autoTask: Task<Void, Never>?
@@ -44,13 +51,16 @@ final class ProjectBranches {
 
     private init(projectID: String) {
         self.projectID = projectID
+        justRead = Set(UserDefaults.standard.stringArray(forKey: "justReadBranches:" + projectID) ?? [])
+        flagged = Set(UserDefaults.standard.stringArray(forKey: "flaggedBranches:" + projectID) ?? [])
     }
 
-    /// Diffs' rows: all, the latest first; or the unread ones and those just read, the oldest
-    /// first, to catch up in the order they were made (those with no date known last).
+    /// Diffs' rows: all, the latest first; or the unread ones, those just read and those
+    /// flagged, the oldest first, to catch up in the order they were made (those with no date
+    /// known last).
     func diffs(unreadOnly: Bool) -> [String] {
         guard unreadOnly else { return others }
-        let rows = others.filter { unread.contains($0) || justRead.contains($0) }
+        let rows = others.filter { unread.contains($0) || justRead.contains($0) || flagged.contains($0) }
         return rows.filter { dates[$0] != nil }.reversed() + rows.filter { dates[$0] == nil }
     }
 
@@ -85,14 +95,11 @@ final class ProjectBranches {
         update()
     }
 
-    /// Read, and out of the unread ones now.
-    func remove(_ name: String) {
-        RefDatesStore.standard.markRead([name], for: projectID)
-        justRead.remove(name)
-        update()
+    func toggleFlag(_ name: String) {
+        flagged.formSymmetricDifference([name])
     }
 
-    /// Diffs filtered again: the ones just read go.
+    /// Diffs pulled down or filtered again: the ones just read go.
     func forgetJustRead() {
         justRead = []
     }
@@ -122,7 +129,6 @@ final class ProjectBranches {
             }
         } else if let listed = try? await ProjectStore.shared.refs(for: projectID, refresh: refresh) {
             refs = listed
-            if refresh { justRead = [] }
         }
         // Whatever the list came from: a clone without the remote's list still knows what it has.
         if clone != nil {
@@ -149,11 +155,9 @@ final class ProjectBranches {
         clone = await CloneStore.shared.record(forProject: projectID)  // a clone never asks GitHub's API
         if clone != nil {
             try await CloneStore.shared.refreshRefs(projectID: projectID)
-            justRead = []
             await load()
         } else {
             refs = try await ProjectStore.shared.refs(for: projectID, refresh: true)
-            justRead = []
             await load()
         }
     }

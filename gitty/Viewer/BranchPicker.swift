@@ -107,15 +107,19 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
 extension View {
     /// A blue dot in a row's margin, like Mail's unread one.
     /// - Parameter distance: from the dot's left side to the row's content (the dot is 8 wide).
-    func newDot(_ isNew: Bool, distance: CGFloat = 14) -> some View {
+    /// - Parameter isFlagged: an orange one; around the blue one, when it's new too (as Mail does).
+    func newDot(_ isNew: Bool, isFlagged: Bool = false, distance: CGFloat = 14) -> some View {
         overlay(alignment: .leading) {
-            if isNew {
+            if isNew || isFlagged {
                 Image(systemName: "circle.fill")
                     .resizable()
                     .frame(width: 8, height: 8)
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(isNew ? .blue : .orange)
+                    .overlay {
+                        if isNew, isFlagged { Circle().stroke(.orange, lineWidth: 1.5).padding(-2.5) }
+                    }
                     .offset(x: -distance)
-                    .accessibilityLabel("New")
+                    .accessibilityLabel(isFlagged ? (isNew ? "New, Flagged" : "Flagged") : "New")
             }
         }
     }
