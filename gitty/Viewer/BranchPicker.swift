@@ -26,7 +26,7 @@ nonisolated struct RecentNamesStore: @unchecked Sendable {
 
 /// When each of a project's branches and tags was last found changed, for the most recent ones
 /// first, and the commit each branch was read at: one that's elsewhere now is unread (a blue dot,
-/// and in the sidebar's Diffs).
+/// and in Diffs).
 nonisolated struct RefDatesStore: @unchecked Sendable {
     static let standard = RefDatesStore(defaults: .standard)
 

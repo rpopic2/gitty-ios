@@ -7,6 +7,8 @@ struct FanItem: Identifiable {
     let symbolImage: String
     /// Cards, after the title (a stack's).
     var count: Int? = nil
+    /// Something new in it: a blue dot after the title.
+    var isNew = false
     var isDestructive = false
     /// A flick up on the capsule chooses it (one item of a fan).
     var isFlicked = false
@@ -27,6 +29,8 @@ struct FanItem: Identifiable {
 struct HoldFan<Base: View>: View {
     /// Nearest the capsule first.
     let items: [FanItem]
+    /// A line before this one, between two groups of them (`nil`: none).
+    var lineBefore: Int? = nil
     @Binding var isOpen: Bool
     /// A tap on the capsule, where it landed on screen (`nil`: the chips come out).
     var onTap: (@MainActor (CGPoint) -> Void)? = nil
@@ -63,6 +67,8 @@ struct HoldFan<Base: View>: View {
 
     /// From one chip to the next.
     private static var step: CGFloat { FanChip.height + 8 }
+    /// The room the line takes between two chips.
+    private static var lineRoom: CGFloat { 12 }
 
     /// How far beside a chip the finger still chooses it.
     private static var chipMargin: CGFloat { 4 }
@@ -87,6 +93,13 @@ struct HoldFan<Base: View>: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { place, item in
                         chip(item, place: place)
                     }
+                    if let lineBefore {
+                        Capsule()
+                            .fill(.secondary)
+                            .frame(width: 160, height: 1)
+                            .offset(y: isOpen ? -(baseFrame.height + height(of: lineBefore) - Self.lineRoom / 2 + 4) : 0)
+                            .opacity(isOpen ? 0.5 : 0)
+                    }
                 }
                 .frame(width: max(baseFrame.width, 260), height: fanHeight, alignment: .bottom)
                 .contentShape(Rectangle())
@@ -109,14 +122,26 @@ struct HoldFan<Base: View>: View {
     }
 
     private var fanHeight: CGFloat {
-        baseFrame.height + 8 + CGFloat(items.count) * Self.step
+        baseFrame.height + 8 + height(of: items.count)
+    }
+
+    /// How far over the nearest chip's place another's is.
+    private func height(of place: Int) -> CGFloat {
+        CGFloat(place) * Self.step + (lineBefore.map { place >= $0 } == true ? Self.lineRoom : 0)
+    }
+
+    /// The chip whose row a point on screen is in. Each one's band starts a little under it: the
+    /// capsule keeps its whole height (a finger on its top half isn't on the chip above).
+    private func place(at point: CGPoint) -> Int? {
+        let aboveBase = baseFrame.minY - point.y - 4
+        return items.indices.first { height(of: $0) <= aboveBase && aboveBase < height(of: $0) + Self.step }
     }
 
     /// Item `place`'s chip: that many steps over the capsule when out (behind it, folded).
     private func chip(_ item: FanItem, place: Int) -> some View {
-        let y: CGFloat = isOpen ? -(baseFrame.height + 8 + CGFloat(place) * Self.step) : 0
+        let y: CGFloat = isOpen ? -(baseFrame.height + 8 + height(of: place)) : 0
         let isClosing = item.id == closing
-        return FanChip(title: item.title, symbolImage: item.symbolImage, count: item.count,
+        return FanChip(title: item.title, symbolImage: item.symbolImage, count: item.count, isNew: item.isNew,
                        isDestructive: item.isDestructive || isClosing, isHighlighted: item.id == highlighted)
             // Its own width, before the frame (which spans the fan).
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths[item.id] = $0 }
@@ -185,16 +210,11 @@ struct HoldFan<Base: View>: View {
             }
     }
 
-    /// The chip fanned out at a point on screen. Each one's band starts a little under it: the
-    /// capsule keeps its whole height (a finger on its top half isn't on the chip above). Across,
-    /// the chip's own width, and a little more each side.
+    /// The chip fanned out at a point on screen: in its row, on its own width and a little more
+    /// each side.
     private func item(at point: CGPoint) -> FanItem? {
-        guard isOpen else { return nil }
-        let aboveBase = baseFrame.maxY - point.y - baseFrame.height - 4
-        guard aboveBase >= 0 else { return nil }
-        let place = Int((aboveBase / Self.step).rounded(.down))
-        guard items.indices.contains(place) else { return nil }
-        let item = items[place]
+        guard isOpen, let index = self.place(at: point) else { return nil }
+        let item = items[index]
         let halfWidth = (chipWidths[item.id] ?? 260) / 2 + Self.chipMargin
         return abs(point.x - baseFrame.midX) <= halfWidth ? item : nil
     }
@@ -202,12 +222,8 @@ struct HoldFan<Base: View>: View {
     /// A closable chip whose row the finger is on, once the finger has left it on the left, or
     /// gone `closeReach` left of the middle, whichever comes first (a long chip's edge is far).
     private func closableItem(at point: CGPoint) -> FanItem? {
-        guard isOpen else { return nil }
-        let aboveBase = baseFrame.maxY - point.y - baseFrame.height - 4
-        guard aboveBase >= 0 else { return nil }
-        let place = Int((aboveBase / Self.step).rounded(.down))
-        guard items.indices.contains(place), items[place].onClose != nil else { return nil }
-        let item = items[place]
+        guard isOpen, let index = self.place(at: point), items[index].onClose != nil else { return nil }
+        let item = items[index]
         let offChip = baseFrame.midX - (chipWidths[item.id] ?? 260) / 2 - Self.chipMargin
         let reach = baseFrame.midX - Self.closeReach
         return point.x < max(offChip, reach) ? item : nil
@@ -219,11 +235,23 @@ struct HoldFan<Base: View>: View {
     }
 }
 
-/// A chip: an icon, a title, and a count after it.
+/// The blue dot after a title: something new there.
+struct NewDot: View {
+    var body: some View {
+        Circle()
+            .fill(.blue)
+            .frame(width: 8, height: 8)
+            .accessibilityElement()
+            .accessibilityLabel("New")
+    }
+}
+
+/// A chip: an icon, a title, and a count (or a blue dot) after it.
 struct FanChip: View {
     let title: String
     let symbolImage: String
     var count: Int? = nil
+    var isNew = false
     var isDestructive = false
     /// Under the finger: letting go chooses it.
     var isHighlighted = false
@@ -246,6 +274,7 @@ struct FanChip: View {
                 }
                 .foregroundStyle(.secondary)
             }
+            if isNew { NewDot() }
         }
         .font(.subheadline)
         .padding(.horizontal, 14)

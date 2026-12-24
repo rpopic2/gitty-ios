@@ -832,6 +832,8 @@ struct StackCaption<Detail: View>: View {
     let actions: StackActions?
     /// The page's own actions, first.
     var ownItems: [FanItem] = []
+    /// The stacks set aside (the Code level's), last: over a line, with the review.
+    var stacks: [FanItem] = []
     /// Its actions are fanned out (the page blurs behind them).
     @Binding var isMenuOpen: Bool
     /// The stack count on screen: a tap there shows the stack.
@@ -865,12 +867,17 @@ struct StackCaption<Detail: View>: View {
             items.append(FanItem(id: "close", title: String(localized: "Close Stack"), symbolImage: "xmark",
                                  isDestructive: true, action: close))
         }
-        return items
+        return items + stacks
+    }
+
+    /// The Code level's own items open something new; those after them come back to something.
+    private var lineBefore: Int? {
+        actions == nil && !ownItems.isEmpty && items.count > ownItems.count ? ownItems.count : nil
     }
 
     var body: some View {
         // Tap: search. Hold: its actions.
-        HoldFan(items: items, isOpen: $isMenuOpen, onTap: { point in tap(at: point) }) {
+        HoldFan(items: items, lineBefore: lineBefore, isOpen: $isMenuOpen, onTap: { point in tap(at: point) }) {
             capsule
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)

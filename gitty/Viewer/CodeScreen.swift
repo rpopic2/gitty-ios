@@ -166,27 +166,19 @@ struct CodeScreen: View {
             }
         }
         .onChange(of: codeTextStyle) { Task { await model.restyle() } }
-        // What's asked for in the sidebar opens over the Code level: going back shows the code.
-        // Show Diff, in a commit's or a comparison's files (perhaps in a sheet over the sidebar).
+        // Show Diff, in a commit's or a comparison's files, or a branch compared in the sidebar (it
+        // opens over the Code level too).
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
             isCodeShown = true
             showDiff(shown)
             diffRequests?.didShowDiff()
         }
-        // History, in the sidebar or a file's info.
+        // A file's history, in its info.
         .onChange(of: diffRequests?.historyToShow?.id) {
             guard let shown = diffRequests?.historyToShow else { return }
-            isCodeShown = true
             showHistory(shown.scope)
             diffRequests?.didShowHistory()
-        }
-        // Diffs, in the sidebar.
-        .onChange(of: diffRequests?.diffsToShow) {
-            guard let projectID = diffRequests?.diffsToShow else { return }
-            isCodeShown = true
-            showDiffs(of: projectID)
-            diffRequests?.didShowDiffs()
         }
     }
 
@@ -1085,13 +1077,15 @@ struct CodeScreen: View {
             )
             .id(rejectedAddress)  // a new rejected share restarts the editor with it
         } else {
-            // One capsule, as every page of the stack has: tap to search, hold for the stacks set
-            // aside (the latest nearest; a flick up opens it) and the project. Scrolling down
-            // hides it, as a results page's.
+            // One capsule, as every page of the stack has: tap to search, hold for Diffs, History
+            // and the stacks set aside (a flick up opens the latest). Scrolling down hides it, as a
+            // results page's.
             StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: barTitle,
-                         actions: nil, ownItems: codeLevelItems, isMenuOpen: $state.areStacksFanned,
+                         actions: nil, ownItems: newItems, stacks: setAsideItems,
+                         isMenuOpen: $state.areStacksFanned,
                          onTap: { searchInStack(for: "", from: nil, startsEditing: true) }) {
                 if model.isProgressVisible { ProgressView().controlSize(.small) }  // downloading
+                if newItems.contains(where: \.isNew) { NewDot() }
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 8)
@@ -1102,12 +1096,31 @@ struct CodeScreen: View {
         }
     }
 
-    /// The Code level capsule's fan: the stacks set aside here, the latest nearest (a flick
-    /// opens it).
-    private var codeLevelItems: [FanItem] {
+    /// The Code level capsule's fan, nearest it: Diffs and History, new pages of the stack, for a
+    /// project with a repository.
+    private var newItems: [FanItem] {
+        guard let projectID = model.symbolsProjectID,
+              CloneIndex.shared.record(forProject: projectID).map({ CloneIndex.shared.isRepository($0) }) ?? true
+        else { return [] }
+        let unread = ProjectBranches.of(projectID).unread.count
+        return [
+            FanItem(id: "diffs", title: unread == 0 ? DiffsPage.title : "\(DiffsPage.title) · \(unread)",
+                    symbolImage: DiffsPage.symbolName, isNew: unread > 0,
+                    action: { showDiffs(of: projectID) }),
+            FanItem(id: "history", title: String(localized: "History"), symbolImage: HistoryPage.symbolName,
+                    isNew: UnseenCommits.shared.hasNew(in: projectID),
+                    action: {
+                        UnseenCommits.shared.openedHistory(of: projectID)
+                        showHistory(.branch(projectID: projectID))
+                    }),
+        ]
+    }
+
+    /// Over them, the stacks set aside here, growing up: the latest on top (a flick opens it).
+    private var setAsideItems: [FanItem] {
         let stacks = SetAsideStore.shared.stacks(at: setAsidePlace)
         let latest = stacks.last?.id
-        return stacks.reversed().map { stack in
+        return stacks.map { stack in
             FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
                     count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) },
                     onClose: { drop(stack) })

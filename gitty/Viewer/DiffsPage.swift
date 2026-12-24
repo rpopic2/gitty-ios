@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The Diffs page of the stack (Diffs in the sidebar): the project's branches, like an
+/// The Diffs page of the stack (Diffs, holding the capsule): the project's branches, like an
 /// inbox. Tap one for its diff with the default branch, as a pull request shows it, on top; swipe
 /// back to the list. One not read since it last changed has a blue dot. With the filter on, one
 /// that's been read stays, without its dot, until the list is pulled down or filtered again. Swipe

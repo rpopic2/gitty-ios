@@ -8,7 +8,7 @@ enum HistoryScope: Hashable {
 }
 
 /// A History page of the stack, newest first, from the project's clone (a Web project's from
-/// GitHub): the branch's commits (History in the sidebar) or a file's (Show History). Tap a
+/// GitHub): the branch's commits (History, holding the capsule) or a file's (Show History). Tap a
 /// commit for its diff, on top (a file's card on top of that); swipe back to the list, as it
 /// was left.
 struct HistoryPage: View {

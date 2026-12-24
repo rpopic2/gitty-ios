@@ -3,7 +3,7 @@ import UIKit
 
 /// The open project, at the top of the sidebar: its row (where it's from, the space it takes;
 /// tap it for the projects' sheet), the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
-/// at the Code level, Git (the branch or tag, Clone, Pull, History, Diffs)
+/// at the Code level, Git (the branch or tag, Clone, Pull)
 /// and its review. Pull the sidebar down to list the branches again.
 ///
 /// The first section of the sidebar's list. Its sheets and alerts hang on its first row (always
@@ -16,7 +16,7 @@ struct ProjectSection: View {
     let pulledDown: ProjectRefresh
     let onShowCode: @MainActor () -> Void
     let onChooseProject: @MainActor () -> Void
-    /// Show Diff in History or Compare: the diff's page shows, so these close.
+    /// A branch compared in the picker: its diff's page shows, over the code.
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     /// The project's review, in progress and last shared.
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
@@ -194,10 +194,6 @@ struct ProjectSection: View {
         if hasGit(project) { branchRow(project: project) }
         pullRow(project: project)
         webRefreshRow
-        if hasGit(project) {
-            historyRow
-            diffsRow
-        }
     }
 
     /// A Web project's: its files and branches listed again (a clone has Pull; pull the sidebar
@@ -424,30 +420,6 @@ struct ProjectSection: View {
             errorTitle = String(localized: "Couldn’t Read the Folder")
             cloneError = error
         }
-    }
-
-    /// The branch's commits (cloning, if it isn't).
-    private var historyRow: some View {
-        Button {
-            UnseenCommits.shared.openedHistory(of: projectID)
-            diffRequests?.showHistory(.branch(projectID: projectID))
-        } label: {
-            gitLabel("History", systemImage: "clock.arrow.circlepath", detail: nil)
-                .newDot(UnseenCommits.shared.hasNew(in: projectID))
-        }
-        .disabled(isBusy)
-        .accessibilityHint("Shows the branch’s commits")
-    }
-
-    /// The other branches' diffs, as a page of the stack; how many aren't read.
-    private var diffsRow: some View {
-        Button {
-            diffRequests?.showDiffs(of: projectID)
-        } label: {
-            gitLabel("Diffs", systemImage: DiffsPage.symbolName,
-                     detail: branches.unread.isEmpty ? nil : "\(branches.unread.count)")
-        }
-        .accessibilityHint("Lists the other branches, to see what they change")
     }
 
     /// A Git row: its symbol, its name, and a detail at the end.

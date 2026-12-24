@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The commits Pull brought whose diffs haven't been opened yet, by project: a blue dot in
-/// History, and on its row in the sidebar until that's tapped.
+/// History, and in the capsule's hold menu until it's opened.
 @MainActor @Observable
 final class UnseenCommits {
     static let shared = UnseenCommits()
@@ -27,7 +27,7 @@ final class UnseenCommits {
         Set(commits[projectID] ?? [])
     }
 
-    /// The sidebar's dot.
+    /// The hold menu's dot.
     func hasNew(in projectID: String) -> Bool {
         commits[projectID] != nil && !opened.contains(projectID)
     }

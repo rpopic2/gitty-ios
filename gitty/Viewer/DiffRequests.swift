@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// Diffs and histories asked for from anywhere (a commit in History, a comparison chosen, a
-/// commit in a diff's info, History in the sidebar or a file's info): the Code level opens each
+/// commit in a diff's info, a file's history in its info): the Code level opens each
 /// as a page of its stack, then sets it back to `nil`.
 @MainActor @Observable
 final class DiffRequests {
@@ -10,8 +10,6 @@ final class DiffRequests {
     private(set) var diffToShow: DiffToShow?
     /// The history to show next.
     private(set) var historyToShow: HistoryToShow?
-    /// The project whose Diffs page to show next.
-    private(set) var diffsToShow: String?
     /// Goes up with each time the sidebar is asked for (Clone for Blame: Clone is there).
     private(set) var sideBarCount = 0
 
@@ -53,22 +51,13 @@ final class DiffRequests {
                  diff: DiffSpec(source: source), path: path, line: line, showsInfo: showsInfo)
     }
 
-    /// The branch's or a file's commits, as a page of the stack.
+    /// A file's commits, as a page of the stack.
     func showHistory(_ scope: HistoryScope) {
         historyToShow = HistoryToShow(scope: scope)
     }
 
-    /// The project's other branches, as a page of the stack.
-    func showDiffs(of projectID: String) {
-        diffsToShow = projectID
-    }
-
     func showSideBar() {
         sideBarCount += 1
-    }
-
-    func didShowDiffs() {
-        diffsToShow = nil
     }
 
     func didShowDiff() {
