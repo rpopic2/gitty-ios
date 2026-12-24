@@ -128,17 +128,17 @@ struct DiffsPage: View {
                 show(name)
             }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 3) {
                 Text(verbatim: name)
                     .font(.body.monospaced())
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
                 if branches.merged.contains(name) {
-                    Label("Merged", systemImage: "arrow.triangle.merge")
+                    Image(systemName: "arrow.triangle.merge")
                         .font(.footnote)
                         .foregroundStyle(.purple)
-                        .fixedSize()
+                        .accessibilityLabel("Merged")
                 }
                 if branches.downloading == name {
                     ProgressView()

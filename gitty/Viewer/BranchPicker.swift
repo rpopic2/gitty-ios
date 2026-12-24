@@ -112,7 +112,7 @@ extension View {
                 Image(systemName: "circle.fill")
                     .font(.system(size: 8))
                     .foregroundStyle(.blue)
-                    .offset(x: -12)
+                    .offset(x: -14)
                     .accessibilityLabel("New")
             }
         }
