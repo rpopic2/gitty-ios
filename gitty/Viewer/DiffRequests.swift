@@ -39,7 +39,7 @@ final class DiffRequests {
     /// A comparison's diff, as a page of the stack. Its info (where it can be changed) comes up
     /// only when there's something to download for it.
     func showComparison(_ comparison: GitComparison, showsInfo: Bool = false) {
-        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
+        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head)
         showDiff(named: DiffSpec.name(for: source), diff: DiffSpec(source: source), showsInfo: showsInfo)
     }
 

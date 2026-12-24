@@ -245,10 +245,9 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
     /// The project it searches.
     var projectID: String? { model.symbolsProjectID }
 
-    /// Another comparison on the same page (a side changed in its info, swapped, or the other
-    /// way of comparing): its files follow, and its name.
+    /// Another comparison on the same page (a side changed in its info, or swapped): its files follow, and its name.
     func compare(_ comparison: GitComparison) {
-        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
+        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head)
         diff = DiffSpec(source: source)
         let name = DiffSpec.name(for: source)
         if name == query { start() } else { query = name }  // a new name starts it itself

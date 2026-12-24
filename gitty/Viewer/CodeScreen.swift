@@ -32,7 +32,7 @@ final class CodeScreenState {
         let result: CodeSymbol?
     }
 
-    /// A diff page's Show Info: the diff's commit (or comparison), totals and files.
+    /// A diff page's Show Info: the diff's commit (or comparison) and totals.
     fileprivate var diffInfo: DiffInfoItem?
 
     fileprivate struct DiffInfoItem: Identifiable {
@@ -192,10 +192,7 @@ struct CodeScreen: View {
             stackSheet
         }
         .sheet(item: $state.diffInfo) { item in
-            DiffInfoView(search: item.search, downloadsAtOnce: item.downloadsAtOnce, onOpenFile: { file in
-                state.diffInfo = nil
-                openStackedCard(at: file, anchor: nil, from: item.search)
-            })
+            DiffInfoView(search: item.search, downloadsAtOnce: item.downloadsAtOnce)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
@@ -631,7 +628,7 @@ struct CodeScreen: View {
         switch shown.diff.source {
         case .commit(let id):
             UnseenCommits.shared.markSeen(id, in: projectID)
-        case .comparison(base: _, head: .branch(let name), mode: _):
+        case .comparison(base: _, head: .branch(let name)):
             // Wherever it was opened from: read, in Branches too.
             ProjectBranches.of(projectID).markRead([name])
         case .comparison:
@@ -659,7 +656,7 @@ struct CodeScreen: View {
 
     /// A comparison's diff, its info up (to change the sides there).
     private func showComparison(_ comparison: GitComparison) {
-        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
+        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head)
         showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source), diff: DiffSpec(source: source),
                                         showsInfo: true))
     }

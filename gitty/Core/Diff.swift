@@ -8,7 +8,7 @@ nonisolated struct DiffSpec: Codable, Hashable, Sendable {
         case commit(String)
         /// What's between two sides as the clone has them now: a branch follows its local commit
         /// (a pull down moves it), nothing is fetched to show it.
-        case comparison(base: GitSide, head: GitSide, mode: GitComparison.Mode)
+        case comparison(base: GitSide, head: GitSide)
     }
 
     let source: Source
@@ -19,8 +19,8 @@ nonisolated struct DiffSpec: Codable, Hashable, Sendable {
         case .commit(let id):
             let summary = (commitSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return summary.isEmpty ? String(localized: "Commit \(String(id.prefix(7)))") : String(summary.prefix(60))
-        case .comparison(let base, let head, let mode):
-            return GitComparison(base: base, head: head, mode: mode).title
+        case .comparison(let base, let head):
+            return GitComparison(base: base, head: head).title
         }
     }
 }
@@ -109,8 +109,8 @@ nonisolated enum DiffContents {
         case .commit(let id):
             sides = DiffSides(commit: id, before: id, after: id)
             changes = try await store.changes(projectID: projectID, commit: id)
-        case .comparison(let base, let head, let mode):
-            let resolved = try await store.compare(GitComparison(base: base, head: head, mode: mode), projectID: projectID)
+        case .comparison(let base, let head):
+            let resolved = try await store.compare(GitComparison(base: base, head: head), projectID: projectID)
             sides = DiffSides(commit: nil, before: resolved.before, after: resolved.after)
             changes = try await store.changes(projectID: projectID, from: resolved.before, to: resolved.after)
         }

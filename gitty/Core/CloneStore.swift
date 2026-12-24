@@ -677,7 +677,7 @@ actor CloneStore {
     // MARK: Comparing
 
     /// Works out a comparison in the clone, offline: both sides' commits, where they split
-    /// (for `.sinceSplit`) and the commits in between. Throws `CloneError.notFetched` for a side
+    /// and the commits in between. Throws `CloneError.notFetched` for a side
     /// it doesn't have, and `.historyTooShort` when where they split isn't downloaded.
     func compare(_ comparison: GitComparison, projectID: String) async throws -> ResolvedComparison {
         guard let record = index.record(forProject: projectID) else {
@@ -701,17 +701,9 @@ actor CloneStore {
             }
             let base = try commit(of: comparison.base)
             let head = try commit(of: comparison.head)
-            let split = repository.mergeBase(base, head)
-            let before: String
-            switch comparison.mode {
-            case .sinceSplit:
-                guard let split else { throw CloneError.historyTooShort }
-                before = split
-            case .direct:
-                before = base
-            }
-            let (commits, hasMore) = try repository.commits(from: split ?? base, to: head, limit: 200)
-            return ResolvedComparison(comparison: comparison, before: before, after: head,
+            guard let split = repository.mergeBase(base, head) else { throw CloneError.historyTooShort }
+            let (commits, hasMore) = try repository.commits(from: split, to: head, limit: 200)
+            return ResolvedComparison(comparison: comparison, before: split, after: head,
                                       afterCommit: try repository.commit(head), commits: commits,
                                       hasMoreCommits: hasMore)
         }

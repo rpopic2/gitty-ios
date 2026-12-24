@@ -80,11 +80,10 @@ actor GitHubHistory {
 
     // MARK: Comparing
 
-    /// Two sides compared on GitHub (`base...head`, or `base..head` for `.direct`). The checkout
+    /// Two sides compared on GitHub (`base...head`). The checkout
     /// is the project's branch or tag.
     func compare(_ comparison: GitComparison, projectID: String) async throws -> ResolvedComparison {
         nonisolated struct Response: Decodable {
-            let base_commit: Item
             let merge_base_commit: Item
             let commits: [Item]
             let total_commits: Int
@@ -97,11 +96,10 @@ actor GitHubHistory {
             case .checkedOut: ref
             }
         }
-        let separator = comparison.mode == .sinceSplit ? "..." : ".."
-        let basehead = Self.pathSegment(name(comparison.base)) + separator + Self.pathSegment(name(comparison.head))
+        let basehead = Self.pathSegment(name(comparison.base)) + "..." + Self.pathSegment(name(comparison.head))
         let response = try await decode(Response.self, path: "/repos/\(link.owner)/\(link.repo)/compare/\(basehead)")
         let after = try await commit(projectID: projectID, id: name(comparison.head))
-        let before = comparison.mode == .sinceSplit ? response.merge_base_commit.sha : response.base_commit.sha
+        let before = response.merge_base_commit.sha
         files[Self.key(projectID, before, after.id)] = (response.files ?? []).map(Self.changedFile)
         let listed = response.commits.reversed().map(\.commit)  // GitHub's are oldest first
         return ResolvedComparison(comparison: comparison, before: before, after: after.id, afterCommit: after,

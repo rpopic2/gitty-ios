@@ -50,28 +50,18 @@ nonisolated enum GitSide: Hashable, Codable, Sendable {
     }
 }
 
-/// Two sides to compare, and how.
+/// Two sides to compare: what `head` changed since it split off `base` (`base...head`, like a pull
+/// request).
 nonisolated struct GitComparison: Hashable, Sendable {
-    enum Mode: String, Hashable, Codable, Sendable {
-        /// What `head` changed since it split off `base` (`base...head`, like a pull request).
-        case sinceSplit
-        /// The difference between the two, directly (`base..head`): `base`'s own changes since
-        /// they split show too, as if `head` undid them.
-        case direct
-    }
-
     var base: GitSide
     var head: GitSide
-    var mode: Mode = .sinceSplit
 
-    /// "main...feature" or "main..feature".
-    var title: String {
-        base.label + (mode == .sinceSplit ? "..." : "..") + head.label
-    }
+    /// "main...feature".
+    var title: String { base.label + "..." + head.label }
 }
 
-/// A comparison worked out in the clone: the commit its diff starts from (where the two split,
-/// or `base` itself) and the one it goes to, and the commits in between.
+/// A comparison worked out in the clone: the commit its diff starts from (where the two split)
+/// and the one it goes to, and the commits in between.
 nonisolated struct ResolvedComparison: Hashable, Sendable {
     let comparison: GitComparison
     let before: String

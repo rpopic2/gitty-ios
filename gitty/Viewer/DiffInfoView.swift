@@ -3,17 +3,14 @@ import UIKit
 
 /// A diff page's info (Show Info in its capsule's fan; up at once over a comparison just chosen).
 /// A commit's: its message, author, date and hash, and Compare with Checked Out. A comparison's:
-/// its two sides (tap one to change it, or swap them) and how they're compared, what's missing
-/// to show it (Download), and the commits in between. Then how many files and lines it changes,
-/// and its files: tap one for its card, on top of the diff's page. Changing the comparison
-/// changes the page under it. (A file's own info, its card's, is just the file.)
+/// its two sides (tap one to change it, or swap them), what's missing to show it (Download), and the
+/// commits in between. Then how many files and lines it changes (the files are on the page).
+/// Changing the comparison changes the page under it. (A file's own info, its card's, is just the file.)
 struct DiffInfoView: View {
     let search: StackSearch
     /// It came up to download what's missing without asking (Settings): it starts at once, and
     /// this closes when it's done.
     var downloadsAtOnce = false
-    /// A file tapped: its card opens (this closes).
-    let onOpenFile: @MainActor (CodeSymbol) -> Void
 
     @State private var commit: GitCommit?
     @State private var totals: (added: Int, removed: Int)?
@@ -41,8 +38,8 @@ struct DiffInfoView: View {
     private var source: DiffSpec.Source? { search.diff?.source }
 
     private var comparison: GitComparison? {
-        guard case .comparison(let base, let head, let mode)? = source else { return nil }
-        return GitComparison(base: base, head: head, mode: mode)
+        guard case .comparison(let base, let head)? = source else { return nil }
+        return GitComparison(base: base, head: head)
     }
 
     var body: some View {
@@ -56,7 +53,6 @@ struct DiffInfoView: View {
                     commitsSection
                 }
                 totalsSection
-                filesSection
             }
             .listStyle(.insetGrouped)
             .navigationTitle(search.query)
@@ -134,7 +130,7 @@ struct DiffInfoView: View {
 
     // MARK: A comparison
 
-    /// The two sides (tap one to change it), Swap, and how they're compared.
+    /// The two sides (tap one to change it), and Swap.
     private func sidesSection(_ comparison: GitComparison) -> some View {
         Section {
             HStack(spacing: 8) {
@@ -145,24 +141,11 @@ struct DiffInfoView: View {
                 sideButton(comparison.head, .head)
                 Spacer(minLength: 4)
                 Button("Swap", systemImage: "arrow.left.arrow.right") {
-                    search.compare(GitComparison(base: comparison.head, head: comparison.base, mode: comparison.mode))
+                    search.compare(GitComparison(base: comparison.head, head: comparison.base))
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
             }
-            Picker("Compare", selection: Binding(get: { comparison.mode }, set: { mode in
-                var changed = comparison
-                changed.mode = mode
-                search.compare(changed)
-            })) {
-                Text("Since They Split").tag(GitComparison.Mode.sinceSplit)
-                Text("Direct").tag(GitComparison.Mode.direct)
-            }
-            .pickerStyle(.segmented)
-        } footer: {
-            Text(comparison.mode == .sinceSplit
-                 ? "What \(comparison.head.label) changed since it split off \(comparison.base.label), like a pull request."
-                 : "Everything that differs between them, \(comparison.base.label)’s own changes since they split included.")
         }
     }
 
@@ -248,49 +231,6 @@ struct DiffInfoView: View {
             }
             .monospacedDigit()
             .accessibilityElement(children: .combine)
-        }
-    }
-
-    /// Its files: tap one for its card.
-    private var filesSection: some View {
-        Section("Files") {
-            ForEach(search.diffFiles) { file in
-                Button {
-                    onOpenFile(file)
-                } label: {
-                    HStack(spacing: 10) {
-                        if let change = file.diff?.change {
-                            Image(systemName: change.systemImage)
-                                .foregroundStyle(change.tint)
-                                .accessibilityLabel(Text(change.title))
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            let path = file.diff?.path ?? file.name
-                            Text(verbatim: (path as NSString).lastPathComponent)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            if let oldPath = file.diff?.oldPath {
-                                Text("from \(oldPath)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.head)
-                            } else {
-                                let folder = (path as NSString).deletingLastPathComponent
-                                if !folder.isEmpty {
-                                    Text(verbatim: folder)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.head)
-                                }
-                            }
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .foregroundStyle(.primary)
-            }
         }
     }
 
