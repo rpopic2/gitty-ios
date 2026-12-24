@@ -281,39 +281,6 @@ struct SymbolSearchEditor: View {
     }
 }
 
-/// Keeps the keyboard up while a search field gives way to another on a new page (the bar's to
-/// the results page's): the old one leaves the window before the new one is focused, which
-/// dropped the keyboard and brought it back up. A hidden field with the same keyboard holds it
-/// in between; the new field takes it over.
-@MainActor
-enum KeyboardHandOff {
-    private static let holder: UITextField = {
-        let field = UITextField(frame: .zero)
-        field.alpha = 0
-        field.isAccessibilityElement = false
-        field.keyboardType = .asciiCapable  // as `BarTextField`'s search
-        field.returnKeyType = .search
-        field.autocapitalizationType = .none
-        field.autocorrectionType = .no
-        field.spellCheckingType = .no
-        return field
-    }()
-
-    /// Before the old field goes: the holder takes the keyboard (only if a field has it).
-    static func hold() {
-        guard let window = UIApplication.shared.connectedScenes
-            .compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first
-        else { return }
-        if holder.superview !== window { window.addSubview(holder) }
-        holder.becomeFirstResponder()
-        // No field took it over: the keyboard goes, rather than staying up with nothing to type in.
-        Task {
-            try? await Task.sleep(for: .seconds(1))
-            if holder.isFirstResponder { holder.resignFirstResponder() }
-        }
-    }
-}
-
 /// A downward swipe on the bar: hides the keyboard, then runs `action` (if any). The address
 /// editor only hides the keyboard (the field stays open); the symbol search closes.
 /// The lists above the bars hide the keyboard as soon as they scroll.

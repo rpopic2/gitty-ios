@@ -18,16 +18,6 @@ nonisolated enum CodeItem: Codable, Hashable, Sendable {
         }
     }
 
-    /// The same thing: a symbol is the same one wherever it has moved to in its file.
-    func isSame(as other: CodeItem) -> Bool {
-        switch (self, other) {
-        case (.file(let lhs), .file(let rhs)): lhs == rhs
-        case (.symbol(let lhs), .symbol(let rhs)): lhs.file == rhs.file && lhs.kind == rhs.kind && lhs.name == rhs.name
-        case (.lines(let lhs), .lines(let rhs)): lhs == rhs
-        default: false
-        }
-    }
-
     /// The item for an entry in the list: a file's entry is the whole file, lines are lines,
     /// anything else that symbol.
     /// - Parameter openFile: the file that symbols without a `fileURL` are in.

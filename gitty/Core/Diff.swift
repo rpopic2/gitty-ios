@@ -64,10 +64,8 @@ nonisolated struct DiffPart: Hashable, Sendable {
         return before + 1  // after the hunk's header
     }
 
-    /// A comment on the whole hunk: its lines' numbers before and after, and the lines.
-    func reviewSelection(commit: String, summary: String) -> ReviewDiffSelection {
-        let old = lines.compactMap(\.oldNumber)
-        let new = lines.compactMap(\.newNumber)
+    /// A comment on the whole hunk: where it starts before and after, and its lines.
+    var reviewSelection: ReviewDiffSelection {
         let text = lines.map { line in
             switch line.kind {
             case .added: "+" + line.text
@@ -76,9 +74,8 @@ nonisolated struct DiffPart: Hashable, Sendable {
             case .hunk, .note: line.text
             }
         }.joined(separator: "\n")
-        return ReviewDiffSelection(path: path, oldPath: oldPath, commit: commit, summary: summary,
-                                   oldLines: old.min().map { $0...(old.max() ?? $0) },
-                                   newLines: new.min().map { $0...(new.max() ?? $0) }, diff: text)
+        return ReviewDiffSelection(path: path, oldLine: lines.lazy.compactMap(\.oldNumber).first,
+                                   newLine: lines.lazy.compactMap(\.newNumber).first, diff: text)
     }
 
     /// A hunk's first changed line (0-based, in `lines`), where its page opens.

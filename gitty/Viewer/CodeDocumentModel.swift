@@ -43,8 +43,6 @@ final class CodeDocumentModel {
     /// Other files' text, for their symbols' pages. Loaded when a page needs it; a few are kept.
     private var otherTexts: [URL: NSAttributedString] = [:]
     private(set) var isBarCollapsed = false
-    /// Goes up each time the reader taps the collapsed bar, so the text view can stop a fling.
-    private(set) var barTapCount = 0
 
     /// 0...1. Drawn with `scaleEffect`, so animating it never re-lays out the bar.
     private(set) var progressFraction: Double = 0
@@ -578,23 +576,21 @@ final class CodeDocumentModel {
         }
     }
 
-    /// A comment on lines selected on a diff page: its commit (a comparison's newer side), the file, the lines' numbers before and after, and the change (the page's text has
-    /// one line per diff line).
+    /// A comment on lines selected on a diff page: the file, where the lines start before
+    /// and after, and the change (the page's text has one line per diff line).
     func diffSelection(for symbol: CodeSymbol, range: NSRange) -> ReviewDiffSelection? {
         guard let part = symbol.diff, let sides = part.sides,
               let shown = diffTexts[Self.diffTextKey(part.path, sides)],
               range.length > 0, NSMaxRange(range) <= shown.text.length else { return nil }
         let lines = ReviewText.lines(of: range, in: shown.text.string as NSString)
         let picked = shown.diff.selection((lines.start - 1)...(lines.end - 1))
-        return ReviewDiffSelection(path: part.path, oldPath: part.oldPath, commit: sides.commit ?? sides.after,
-                                   summary: "", oldLines: picked.old, newLines: picked.new,
-                                   diff: picked.text)
+        return ReviewDiffSelection(path: part.path, oldLine: picked.old, newLine: picked.new, diff: picked.text)
     }
 
     /// A comment on a whole hunk (its card's long-press menu).
     func diffSelection(forHunk symbol: CodeSymbol) -> ReviewDiffSelection? {
-        guard let part = symbol.diff, !part.lines.isEmpty, let sides = part.sides else { return nil }
-        return part.reviewSelection(commit: sides.commit ?? sides.after, summary: "")
+        guard let part = symbol.diff, !part.lines.isEmpty else { return nil }
+        return part.reviewSelection
     }
 
     /// A diff page's text: its file's whole diff, every line with the changes in it (`nil`
@@ -746,12 +742,6 @@ final class CodeDocumentModel {
     }
 
     // MARK: - Bottom bar
-
-    /// The reader tapped the collapsed bar.
-    func expandBarFromTap() {
-        barTapCount += 1
-        setBarCollapsed(false)
-    }
 
     /// Not animated here: the bar animates itself (`CodeScreen`). An animation around this
     /// change would run through the whole screen, the scrolling list included, and stop a fling.

@@ -82,27 +82,25 @@ final class ReviewDraft {
 
     /// Adds a comment on `selection` at the end of its project's review and opens the
     /// composer, cursor ready.
-    func add(_ selection: ReviewSelection, format: ReviewFormat, projectID: String) {
-        add(block: ReviewText.block(for: selection, format: format), format: format,
-            projectID: projectID)
+    func add(_ selection: ReviewSelection, projectID: String) {
+        add(block: ReviewText.block(for: selection), projectID: projectID)
     }
 
     /// A comment on a whole file or folder: just its path.
-    func add(path: String, format: ReviewFormat, projectID: String) {
-        add(block: ReviewText.block(forPath: path, format: format), format: format,
-            projectID: projectID)
+    func add(path: String, projectID: String) {
+        add(block: ReviewText.block(forPath: path), projectID: projectID)
     }
 
     /// A comment on lines of a diff (a diff's card or page).
-    func add(_ selection: ReviewDiffSelection, format: ReviewFormat, projectID: String) {
-        add(block: ReviewText.block(for: selection, format: format), format: format, projectID: projectID)
+    func add(_ selection: ReviewDiffSelection, projectID: String) {
+        add(block: ReviewText.block(for: selection), projectID: projectID)
     }
 
-    private func add(block: String, format: ReviewFormat, projectID: String) {
+    private func add(block: String, projectID: String) {
         self.projectID = projectID
         var review = reviews[projectID] ?? ProjectReview()
         if !review.hasDraft { review.commentCount = 0 }
-        review.text = ReviewText.appending(block, to: review.text, format: format)
+        review.text = ReviewText.appending(block, to: review.text)
         review.commentCount += 1
         review.isPutAway = false
         reviews[projectID] = review

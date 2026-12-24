@@ -10,7 +10,7 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 - **Stacks:** cards and search results stack over the Code level; set a stack aside and bring it back from the capsule's hold fan. Pages you go back from stay in the stack's sheet, to go forward to, until another opens in their place or the stack closes.
 - **Git** (libgit2): clone, branches, history, blame, and diffs of commits and between branches, as pages of the stack. A Web project (GitHub's, not cloned) reads its history, commits and comparisons from GitHub's API; a cloned one only from its clone. Codeberg projects are read only from a clone (Clone in the project's section of the sidebar); `Forge` is where another forge's addresses go.
 - **Diffs:** a page listing the branches you haven't read, or that changed since, like an inbox (its row in the sidebar has the count); tap one for its diff with the default branch. Merged ones are marked. The filter button shows the read ones too. Settings can open projects on this page, and list the branches and download the first 5 as the app opens.
-- **Review:** select code and choose Comment. Comments name the file, lines and commit, in compact or Markdown form, then Share.
+- **Review:** select code and choose Comment. Comments are Markdown: the file and line, the code, then what you write. Then Share.
 - **Syntax** for C, C#, Swift, Rust, Python, Zig, JavaScript, TypeScript, HTML, CSS and Protocol Buffers (tree-sitter), with GitHub, Xcode, Subtle or Solarized colors.
 
 ## Building

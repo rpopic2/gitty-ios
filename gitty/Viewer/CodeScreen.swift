@@ -84,7 +84,6 @@ struct CodeScreen: View {
     @State private var startsAtFile: Bool
     /// The review that Comment adds to.
     @Environment(ReviewDraft.self) private var review
-    @AppStorage("reviewFormat") private var reviewFormat: ReviewFormat = .compact
     /// The code font: when it changes, the pages' text is styled again.
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
@@ -302,7 +301,6 @@ struct CodeScreen: View {
                 initialID: { savedListSymbolID() },
                 onCenteredSymbolChange: { saveListPosition($0, for: file) },
                 isBarCollapsed: { model.isBarCollapsed },
-                barTapCount: model.barTapCount,
                 openFile: model.url,
                 collapseScope: model.collapseScope,
                 rootFolderName: model.symbolsProjectTitle ?? model.fileName,
@@ -482,7 +480,6 @@ struct CodeScreen: View {
             // Whether the capsule is hidden now: without it, the list thought it never was, so
             // scrolling up never brought it back.
             isBarCollapsed: bar.isHidden,
-            barTapCount: 0,
             openFile: model.url,
             collapseScope: model.collapseScope,
             rootFolderName: model.symbolsProjectTitle ?? model.fileName,
@@ -1072,7 +1069,6 @@ struct CodeScreen: View {
                 scrollRequest: nil,
                     onCenteredSymbolChange: { _ in },
                 isBarCollapsed: bar.isHidden,
-                barTapCount: 0,
                 openFile: model.url,
                 collapseScope: model.collapseScope,
                 rootFolderName: model.symbolsProjectTitle ?? model.fileName,
@@ -1254,11 +1250,11 @@ struct CodeScreen: View {
         SymbolSearch.query(fromSelection: selection)
     }
 
-    /// Comment on lines of a diff's change: the commit, the file, both sides' line numbers
-    /// and the change (`ReviewDiffSelection`), at the end of the project's review.
+    /// Comment on lines of a diff's change: the file, the first line changed and its
+    /// number (`ReviewDiffSelection`), at the end of the project's review.
     private func comment(onDiff selection: ReviewDiffSelection?) {
         guard let selection, let projectID = model.symbolsProjectID else { return }
-        review.add(selection, format: reviewFormat, projectID: projectID)
+        review.add(selection, projectID: projectID)
     }
 
     /// Comment on a whole file or folder: its path (as the review names files) at the end of the
@@ -1267,7 +1263,6 @@ struct CodeScreen: View {
     ///   - url: the file; for a folder, where the project's files start.
     ///   - folder: the folder's path from there ("" for the top), or `nil` for the file.
     private func comment(onPathOf url: URL, folder: String?) {
-        let format = reviewFormat
         let review = review
         Task {
             let projects = await ProjectStore.shared.projects()
@@ -1278,7 +1273,7 @@ struct CodeScreen: View {
                 if path.isEmpty { path = "/" }  // the repository's top
             }
             let project = ProjectSymbolIndex.project(containing: url, in: projects)
-            review.add(path: path, format: format, projectID: project?.id ?? "")
+            review.add(path: path, projectID: project?.id ?? "")
         }
     }
 
@@ -1293,23 +1288,19 @@ struct CodeScreen: View {
     /// - Parameter text: the file's.
     private func comment(on range: NSRange, inFile file: URL?, text: NSString) {
         guard range.length > 0, NSMaxRange(range) <= text.length else { return }
-        let lines = ReviewText.lines(of: range, in: text)
+        let line = ReviewText.lineNumber(at: range.location, in: text)
         let code = text.substring(with: range)
         let url = file ?? model.url
-        let format = reviewFormat
         let review = review
         Task {
             let projects = await ProjectStore.shared.projects()
-            // A cloned project's file is at a known commit: the comment says which.
-            let commit = CloneIndex.shared.location(of: url)?.record.commit
             let selection = ReviewSelection(
                 location: ReviewText.location(for: url, projects: projects),
-                startLine: lines.start, endLine: lines.end, code: code,
-                language: ReviewText.language(for: url), commit: commit
+                startLine: line, code: code, language: ReviewText.language(for: url)
             )
             let project = ProjectSymbolIndex.project(containing: url, in: projects)
             // Each project has its review ("" for files outside projects).
-            review.add(selection, format: format, projectID: project?.id ?? "")
+            review.add(selection, projectID: project?.id ?? "")
         }
     }
 

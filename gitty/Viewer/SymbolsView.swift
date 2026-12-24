@@ -32,7 +32,6 @@ struct SymbolsView: View, Equatable {
     /// Whether the bar is collapsed now. Read as the list scrolls rather than passed in, so the
     /// bar changing doesn't redraw the list.
     let isBarCollapsed: @MainActor () -> Bool
-    let barTapCount: Int
     /// The open file, which symbols without a `fileURL` are in.
     let openFile: URL
     /// Where the list's files are, for what's collapsed (see `CollapsedCodeStore`).
@@ -111,7 +110,7 @@ struct SymbolsView: View, Equatable {
          scrollRequest: SymbolScrollRequest?,
          initialID: @escaping @MainActor () -> Int? = { nil },
          onCenteredSymbolChange: @escaping @MainActor (CodeSymbol) -> Void,
-         isBarCollapsed: @escaping @MainActor () -> Bool, barTapCount: Int, openFile: URL,
+         isBarCollapsed: @escaping @MainActor () -> Bool, openFile: URL,
          collapseScope: String,
          rootFolderName: String = "",
          onOpen: @escaping @MainActor (CodeSymbol) -> Void,
@@ -145,7 +144,6 @@ struct SymbolsView: View, Equatable {
         self.initialID = initialID
         self.onCenteredSymbolChange = onCenteredSymbolChange
         self.isBarCollapsed = isBarCollapsed
-        self.barTapCount = barTapCount
         self.openFile = openFile
         self.collapseScope = collapseScope
         self.rootFolderName = rootFolderName
@@ -168,7 +166,6 @@ struct SymbolsView: View, Equatable {
         lhs.symbols == rhs.symbols && lhs.query == rhs.query
             && lhs.isActive == rhs.isActive && lhs.ownText === rhs.ownText
             && lhs.scrollRequest == rhs.scrollRequest
-            && lhs.barTapCount == rhs.barTapCount
             && lhs.openFile == rhs.openFile && lhs.collapseScope == rhs.collapseScope
             && lhs.rootFolderName == rhs.rootFolderName
             && (lhs.onCloseSearch == nil) == (rhs.onCloseSearch == nil)
@@ -647,9 +644,6 @@ struct SymbolsView: View, Equatable {
             .background(Color(uiColor: RawTextStyle.backgroundColor))
             // Gone mid-scroll, it never says it stopped: new lists would wait for good.
             .onDisappear { onScrollingChange?(false) }
-            .onChange(of: barTapCount) {
-                scroll.tracker.holdOpen()
-            }
     }
 }
 

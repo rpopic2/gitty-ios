@@ -18,8 +18,6 @@ struct SettingsView: View {
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
-    /// How comments are written in the review.
-    @AppStorage("reviewFormat") private var reviewFormat: ReviewFormat = .compact
     /// Occurrences matches only identifiers of the selection's kind (tree-sitter).
     @AppStorage(OccurrenceTerm.sameKindKey) private var occurrencesSameKind = false
 
@@ -86,10 +84,6 @@ struct SettingsView: View {
 
     private var optionsSection: some View {
         Section {
-            Picker("Comments", selection: $reviewFormat) {
-                Text("Compact").tag(ReviewFormat.compact)
-                Text("Markdown").tag(ReviewFormat.markdown)
-            }
             Toggle("Same Kind Occurrences", isOn: $occurrencesSameKind)
         } header: {
             Text("Options")
@@ -113,15 +107,11 @@ struct SettingsView: View {
         }
     }
 
-    /// What the options do, briefly.
+    /// What the option does, briefly.
     private var optionsFooter: String {
-        let comments = reviewFormat == .compact
-            ? String(localized: "Comments start with the file and lines, like main.c:12-14.")
-            : String(localized: "Comments start with a heading for the file and lines, and the code.")
-        let kind = occurrencesSameKind
+        occurrencesSameKind
             ? String(localized: "Occurrences finds only names of the same kind (a field, a type…), not in comments or strings; slower on big projects.")
             : String(localized: "Occurrences finds the word anywhere.")
-        return comments + " " + kind
     }
 
     // MARK: GitHub
