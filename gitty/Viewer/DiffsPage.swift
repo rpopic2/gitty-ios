@@ -148,11 +148,12 @@ struct DiffsPage: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.leading, 6)  // room for the dot: further out, it would touch the row's edge
-            .newDot(isUnread)
+            .newDot(isUnread, distance: 18)
             .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
+        // The dot, 8 wide, with 10 on both its sides; and 10 after the date.
+        .listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
         .accessibilityHint("Shows its diff with the default branch")
         .swipeActions(edge: .trailing) {
             if showsUnreadOnly {  // showing all, it would stay
