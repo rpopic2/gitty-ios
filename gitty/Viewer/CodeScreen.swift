@@ -1209,15 +1209,9 @@ private struct StatusBarBackdrop: View {
 
 extension View {
     /// The ways back to the sidebar from the screen over it, which has no navigation bar: a swipe from
-    /// the left edge, a keyboard's (a Mac has no edge to swipe from) and VoiceOver's.
+    /// the left edge, and VoiceOver's.
     func codeLevelBack(_ back: @escaping @MainActor () -> Void) -> some View {
         background { CodeLevelBackSwipe() }
-            .background {
-                Button("Show Projects", action: back)
-                    .keyboardShortcut("[", modifiers: .command)
-                    .opacity(0)
-                    .accessibilityHidden(true)
-            }
             .accessibilityAction(named: "Show Projects", back)
             .toolbar(.hidden, for: .navigationBar)
     }

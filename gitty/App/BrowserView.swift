@@ -42,9 +42,6 @@ struct BrowserView: View {
     /// The cards and search results stacked over the open file's Code level (or, opened from the
     /// sidebar, right over it).
     @State private var cardPath: [CardRoute] = []
-    /// The app or a project just opened: its Diffs page is to come up, once its file shows, if it
-    /// was left there.
-    @State private var isOpeningProject = true
 
     private var codeTextStyle: CodeTextStyle {
         CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme)
@@ -74,14 +71,6 @@ struct BrowserView: View {
             .onChange(of: currentURLString, initial: true) {
                 cardPath = []
                 code = currentURL.map { CodeScreenState(url: $0, opensAtFile: $0 == openedURL) }
-            }
-            .task(id: [openProjectID, currentURLString, "\(isOpeningProject)"]) { await showDiffsFirst() }
-            .onChange(of: cardPath) {
-                // Where the project opens next time. (While one's opening, the stack that closes is
-                // the last one's.)
-                if !isOpeningProject {
-                    UserDefaults.standard.set(cardPath.contains(.diffs(projectID: openProjectID)), forKey: Self.diffsKey(openProjectID))
-                }
             }
             // Again when a download ends: a project just cloned has its files.
             .task(id: [openProjectID, currentURLString, "\(GitDownloads.shared.finished[openProjectID] ?? 0)"]) {
@@ -195,7 +184,6 @@ struct BrowserView: View {
         else { return }
         let moved = change.newPrefix + currentURLString.dropFirst(change.oldPrefix.count)
         if openedURL?.absoluteString == currentURLString { openedURL = URL(string: moved) }
-        isOpeningProject = true  // on Diffs again, if it was
         currentURLString = moved  // a fresh screen, at the new branch
     }
 
@@ -224,7 +212,6 @@ struct BrowserView: View {
 
     /// Opening a file shows its code, from its own entry.
     private func open(_ url: URL) {
-        isOpeningProject = false
         isCodeShown = true
         openFile(url)
     }
@@ -247,7 +234,6 @@ struct BrowserView: View {
                 showProject(project.id)
                 if let listed = try? await ProjectStore.shared.tree(for: project.id).0,
                    ProjectSymbolIndex.project(containing: url, in: [listed]) != nil {
-                    isOpeningProject = false
                     show(url)
                 }
             } else {
@@ -282,42 +268,12 @@ struct BrowserView: View {
         }
     }
 
-    /// Makes a project the open one, at the Code level: its file it opens at (the last one
-    /// opened, see `ProjectStartFile`), unless the open file is already in it.
-    private func showProject(_ id: String) {
-        isOpeningProject = true
-        showCode(of: id)
-    }
-}
-
-extension BrowserView {
-    /// Whether a project was left on its Diffs page (or something opened from it).
-    private static func diffsKey(_ projectID: String) -> String { "opensOnDiffs:" + projectID }
-
-    /// The project just opened, on its Diffs page if it was left there: with a repository, and
-    /// once its file is the one open under it.
-    private func showDiffsFirst() async {
-        guard isOpeningProject, let url = currentURL,
-              let project = ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()),
-              project.id == openProjectID
-        else { return }
-        let clone = await CloneStore.shared.record(forProject: project.id)
-        guard !Task.isCancelled else { return }
-        isOpeningProject = false
-        guard UserDefaults.standard.bool(forKey: Self.diffsKey(project.id)),
-              clone.map({ CloneIndex.shared.isRepository($0) }) ?? (project.webLink != nil) else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true  // where it starts, not a page opened
-        withTransaction(transaction) {
-            cardPath = [.diffs(projectID: project.id)]
-            isCodeShown = false  // back from it is the sidebar, as when it's opened there
-        }
-    }
-
-    private func showCode(of projectID: String) {
+    /// Makes a project the open one, with its file it opens at (the last one opened, see
+    /// `ProjectStartFile`), unless the open file is already in it. Chosen in the sidebar, it stays
+    /// there: Code shows it.
+    private func showProject(_ projectID: String) {
         openProjectID = projectID
         isEditingAddress = false
-        isCodeShown = true
         let current = currentURL
         Task {
             let start = await ProjectStartFile.find(projectID: projectID, current: current)
