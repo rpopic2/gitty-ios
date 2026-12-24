@@ -757,6 +757,7 @@ struct CodeScreen: View {
     private func diffsView(projectID: String, route: CardRoute) -> some View {
         DiffsPage(branches: ProjectBranches.of(projectID), stackDepth: stackNumber(of: route),
                   stackActions: stackActions)
+            .id(projectID)  // another project's is a fresh page, though it's in the same place
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
             .navigationTransition(.zoom(sourceID: Self.screenSourceID, in: pagerNamespace))
     }
