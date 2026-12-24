@@ -25,9 +25,19 @@ struct ProjectSection: View {
     @State private var state: LoadState = .loading
     /// The project's clone, if it's cloned.
     @State private var clone: CloneRecord?
-    /// A Git download going on (Clone, Pull, pull down, a branch), in the Pull row with Cancel.
+    /// A Git download going on (Clone, Pull, a branch: in the Pull row; Fetch: in its own), with Cancel.
     /// Kept for the whole app: it goes on while another project shows.
     private var download: GitDownloads.Download? { GitDownloads.shared.download(for: projectID) }
+    /// A download tapped, before it starts (its size is asked for first on a mobile network):
+    /// its row shows it right away.
+    @State private var preparing: Preparing?
+
+    private struct Preparing {
+        let title: String
+        let isFetch: Bool
+    }
+
+    private var isBusy: Bool { download != nil || preparing != nil }
     /// Asks before a big download on a mobile network.
     @State private var downloads = DownloadGuard()
     @State private var cloneError: (any Error)?
@@ -219,7 +229,9 @@ struct ProjectSection: View {
     /// listed again. A folder without Git has Refresh as its Pull row already.
     @ViewBuilder
     private var fetchRow: some View {
-        if download == nil, clone.map({ CloneIndex.shared.isRepository($0) }) ?? true {
+        if isShowingProgress(ofFetch: true) {
+            progressRow
+        } else if clone.map({ CloneIndex.shared.isRepository($0) }) ?? true {
             Button { Task { await refresh() } } label: {
                 if clone == nil {
                     gitLabel("Refresh", systemImage: "arrow.clockwise", detail: nil)
@@ -227,6 +239,7 @@ struct ProjectSection: View {
                     gitLabel("Fetch", systemImage: "arrow.down.circle.dotted", detail: nil)
                 }
             }
+            .disabled(isBusy)
             .accessibilityHint(clone == nil ? "Lists the project’s files again"
                                : "Downloads the branch’s latest commits without moving it to them")
         }
@@ -398,30 +411,16 @@ struct ProjectSection: View {
 
     /// Clone before it's cloned, then Pull (with how many new commits a pull down found), for a
     /// clone and your Git folder alike; swipe a clone's for Delete Clone (your folder is yours).
-    /// A folder without Git: Refresh. While Git downloads, what's come down so far and Cancel.
+    /// A folder without Git: Refresh. While Git downloads, how far it's got (`progressRow`).
     @ViewBuilder
     private func pullRow(project: ProjectInfo) -> some View {
-        if let download {
-            HStack(spacing: 10) {
-                ProgressView()
-                Text(download.title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 8)
-                Text(DownloadGuard.progressText(download.progress, estimate: download.estimate))
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Button("Cancel", systemImage: "xmark.circle.fill") { GitDownloads.shared.cancel(projectID: projectID) }
-                    .labelStyle(.iconOnly)
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                    .buttonStyle(.borderless)  // only the button, not the whole row
-            }
+        if isShowingProgress(ofFetch: false) {
+            progressRow
         } else if let clone, CloneIndex.shared.isRepository(clone) {
             Button { pullTapped() } label: {
                 gitLabel("Pull", systemImage: "arrow.triangle.2.circlepath", detail: newCommitsText(clone.newCommits))
             }
+            .disabled(isBusy)
             .accessibilityHint("Downloads the branch’s latest commits and moves it forward to them")
         } else if clone != nil {
             refreshRow
@@ -433,6 +432,34 @@ struct ProjectSection: View {
                             : nil)
             }
             .accessibilityHint("Downloads the whole project with Git, its latest commit only, for offline reading and history.")
+        }
+    }
+
+    private func isShowingProgress(ofFetch isFetch: Bool) -> Bool {
+        (download?.isFetch ?? preparing?.isFetch) == isFetch
+    }
+
+    /// Pull's, Clone's or Fetch's row while it goes on: what's come down so far, and Cancel once
+    /// it has started.
+    private var progressRow: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .frame(width: 24)  // where the row's symbol was
+            Text(download?.title ?? preparing?.title ?? "")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            if let download {
+                Text(DownloadGuard.progressText(download.progress, estimate: download.estimate))
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Button("Cancel", systemImage: "xmark.circle.fill") { GitDownloads.shared.cancel(projectID: projectID) }
+                    .labelStyle(.iconOnly)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(.borderless)  // only the button, not the whole row
+            }
         }
     }
 
@@ -466,7 +493,7 @@ struct ProjectSection: View {
         } label: {
             gitLabel("History", systemImage: "clock.arrow.circlepath", detail: nil)
         }
-        .disabled(download != nil)
+        .disabled(isBusy)
         .accessibilityHint("Shows the branch’s commits")
     }
 
@@ -494,11 +521,22 @@ struct ProjectSection: View {
         return count == 1 ? String(localized: "1 new commit") : String(localized: "\(count) new commits")
     }
 
-    /// Runs a Git download, shown in the Pull row with Cancel (`GitDownloads`: it goes on while
+    /// Starts a download with `action`, asking first on a mobile network when it's big. Its row
+    /// shows it from the tap, while its size is asked for.
+    private func prepareDownload(_ title: String, isFetch: Bool = false,
+                                 estimate: @escaping @MainActor () async -> Int64?,
+                                 action: @escaping @MainActor (_ estimate: Int64?) -> Void) async {
+        guard !isBusy else { return }
+        preparing = Preparing(title: title, isFetch: isFetch)
+        await downloads.run(estimate: estimate, action: action)
+        preparing = nil
+    }
+
+    /// Runs a Git download, shown in its row with Cancel (`GitDownloads`: it goes on while
     /// another project shows). Cancelling isn't an error.
-    private func startDownload(_ title: String, estimate: Int64? = nil,
+    private func startDownload(_ title: String, isFetch: Bool = false, estimate: Int64? = nil,
                                _ work: @escaping @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void) {
-        GitDownloads.shared.start(projectID: projectID, title: title, estimate: estimate, work: work) { error in
+        GitDownloads.shared.start(projectID: projectID, title: title, isFetch: isFetch, estimate: estimate, work: work) { error in
             isSignedIn = await GitHubAuth.shared.isSignedIn
             errorTitle = String(localized: "Couldn’t Clone")
             cloneError = error
@@ -529,8 +567,11 @@ struct ProjectSection: View {
     /// on screen) and the remote's branches; Pull then shows how many are new.
     private func fetchClone() async {
         guard let ref = clone?.ref else { return }
-        await downloads.run(estimate: { await CloneStore.shared.downloadEstimate(of: ref, projectID: projectID) }) { estimate in
-            startDownload(String(localized: "Fetching…"), estimate: estimate) { progress in
+        let title = String(localized: "Fetching…")
+        await prepareDownload(title, isFetch: true, estimate: {
+            await CloneStore.shared.downloadEstimate(of: ref, projectID: projectID)
+        }) { estimate in
+            startDownload(title, isFetch: true, estimate: estimate) { progress in
                 do {
                     try await CloneStore.shared.fetch(projectID: projectID, progress: progress)
                 } catch {
@@ -552,7 +593,7 @@ struct ProjectSection: View {
         guard let ref = clone?.ref else { return }
         let isFetched = (clone?.newCommits ?? 0) > 0
         Task {
-            await downloads.run(estimate: {
+            await prepareDownload(String(localized: "Pulling…"), estimate: {
                 if isFetched { return 0 }
                 return await CloneStore.shared.downloadEstimate(of: ref, projectID: projectID)
             }) { estimate in pull(estimate: estimate) }
@@ -618,7 +659,7 @@ struct ProjectSection: View {
             }
             .contentShape(Rectangle())
         }
-        .disabled(isSwitchingRef || download != nil)
+        .disabled(isSwitchingRef || isBusy)
         .accessibilityLabel("Branch")
         .accessibilityValue(Text(verbatim: project.ref ?? ""))
         // Touch and hold: copy its name, or compare the checkout with another branch, tag or
@@ -745,9 +786,12 @@ struct ProjectSection: View {
     /// (asking first on a mobile network when it's big).
     private func pullRef(_ ref: GitRef) {
         guard case .loaded(let project, _) = state else { return }
+        let title = String(localized: "Pulling \(ref.name)…")
         Task {
-            await downloads.run(estimate: { await CloneStore.shared.downloadEstimate(of: ref, projectID: projectID) }) { estimate in
-                startDownload(String(localized: "Pulling \(ref.name)…"), estimate: estimate) { progress in
+            await prepareDownload(title, estimate: {
+                await CloneStore.shared.downloadEstimate(of: ref, projectID: projectID)
+            }) { estimate in
+                startDownload(title, estimate: estimate) { progress in
                     try await switchClone(to: ref, from: project, pulling: true, progress: progress)
                     fetchedRefs.insert(ref.name)
                 }

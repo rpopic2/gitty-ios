@@ -35,7 +35,7 @@ final class DownloadGuard {
 
     /// What's downloaded so far: "3.2 MB", or "3.2 MB / ~48 MB" with an estimate (the files'
     /// size, so the download usually ends below it). After the download, the phase and how far
-    /// it's got: "Unpacking 40%", "Writing files 80%".
+    /// it's got: "Unpacking 40%", "Writing files 80%". Before anything has come: "Connecting…".
     static func progressText(_ progress: FetchProgress, estimate: Int64?) -> String {
         let percent = progress.fraction.formatted(.percent.precision(.fractionLength(0)))
         switch progress.phase {
@@ -43,6 +43,7 @@ final class DownloadGuard {
         case .checkingOut: return String(localized: "Writing files \(percent)")
         case .receiving: break
         }
+        guard progress.receivedBytes > 0 else { return String(localized: "Connecting…") }
         let received = Int64(progress.receivedBytes).formatted(.byteCount(style: .file))
         guard let estimate, estimate > 0 else { return received }
         return received + " / ~" + estimate.formatted(.byteCount(style: .file))

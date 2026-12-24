@@ -9,6 +9,8 @@ final class GitDownloads {
     struct Download {
         let id = UUID()
         let title: String
+        /// Fetch's: it shows in Fetch's row (the others, in Pull's).
+        let isFetch: Bool
         /// Roughly how much it downloads, when known.
         let estimate: Int64?
         var progress = FetchProgress.start
@@ -29,11 +31,11 @@ final class GitDownloads {
 
     /// Runs `work` (replacing the project's download, if one is going on). Its error, unless
     /// it was cancelled, goes to `onError`.
-    func start(projectID: String, title: String, estimate: Int64?,
+    func start(projectID: String, title: String, isFetch: Bool, estimate: Int64?,
                work: @escaping @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void,
                onError: @escaping @MainActor (any Error) async -> Void) {
         tasks[projectID]?.cancel()
-        let shown = Download(title: title, estimate: estimate)
+        let shown = Download(title: title, isFetch: isFetch, estimate: estimate)
         downloads[projectID] = shown
         active.insert(projectID)
         let (updates, continuation) = AsyncStream.makeStream(of: FetchProgress.self, bufferingPolicy: .bufferingNewest(1))
