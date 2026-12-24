@@ -521,7 +521,7 @@ actor CloneStore {
         index.save(latest)
     }
 
-    /// Refresh in the branch picker: the remote's branches and tags listed again, and the
+    /// Branches or the sidebar pulled down: the remote's branches and tags listed again, and the
     /// downloaded ones it doesn't have any more deleted (except the one checked out). Nothing
     /// is downloaded.
     @discardableResult

@@ -1,14 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// The Diffs page of the stack (Diffs, holding the capsule): the project's branches, like an
+/// The Branches page of the stack (Branches, holding the capsule): the project's branches, like an
 /// inbox. Tap one for its diff with the default branch, as a pull request shows it, on top; swipe
 /// back to the list. One not read since it last changed has a blue dot. With the filter on, one
 /// that's been read stays, without its dot, until the list is pulled down or filtered again. Swipe
-/// left to flag one (it stays in the list), right to mark it read or unread.
-struct DiffsPage: View {
-    static let symbolName = "plusminus"
-    static var title: String { String(localized: "Diffs") }
+/// left to flag one (it stays in the list), right to mark it read or unread. Hold one to check it
+/// out (the default one: tap its name on top).
+struct BranchesPage: View {
+    static let symbolName = "arrow.triangle.branch"
+    static var title: String { String(localized: "Branches") }
 
     let branches: ProjectBranches
     /// How many cards are under it (0: the stack's icon alone).
@@ -21,10 +22,15 @@ struct DiffsPage: View {
     @State private var projectTitle: String?
     @State private var errorMessage: String?
     /// Tapped, but the clone hasn't downloaded it: asks to, when Settings says so.
-    @State private var toDownload: String?
+    @State private var toDownload: Request?
     /// Being downloaded to open: not once the page is left.
     @State private var opening: String?
-    @State private var downloadError: String?
+    @State private var problem: (title: String, message: String)?
+    /// A branch asked for: its diff, or to check it out.
+    private struct Request {
+        let name: String
+        var checksOut = false
+    }
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     var body: some View {
@@ -38,7 +44,7 @@ struct DiffsPage: View {
                             Text("Loading branches…").foregroundStyle(.secondary)
                         }
                     } else if branches.refs != nil, names.isEmpty {
-                        Text(showsUnreadOnly ? "No Unread Diffs" : "No Other Branches")
+                        Text(showsUnreadOnly ? "No Unread Branches" : "No Other Branches")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(names, id: \.self) { row($0) }
@@ -86,28 +92,59 @@ struct DiffsPage: View {
             if branches.refs == nil { errorMessage = String(localized: "Couldn’t list the branches. Pull down to try again.") }
         }
         .onDisappear { opening = nil }
-        .confirmationDialog(toDownload.map { String(localized: "“\(branches.missing(for: $0) ?? $0)”’s latest commit isn’t downloaded") } ?? "",
+        .confirmationDialog(toDownload.map { String(localized: "“\($0.checksOut ? $0.name : branches.missing(for: $0.name) ?? $0.name)”’s latest commit isn’t downloaded") } ?? "",
                             isPresented: Binding(get: { toDownload != nil }, set: { if !$0 { toDownload = nil } }),
-                            titleVisibility: .visible, presenting: toDownload) { name in
-            Button("Download") { download(name) }
-        } message: { _ in
-            Text("Downloads it into the clone and shows its diff. The project stays on the branch checked out.")
+                            titleVisibility: .visible, presenting: toDownload) { request in
+            Button("Download") { open(request, isAsked: true) }
+        } message: { request in
+            Text(request.checksOut ? "Downloads it into the clone and checks it out."
+                                   : "Downloads it into the clone and shows its diff. The project stays on the branch checked out.")
         }
-        .alert("Couldn’t Download", isPresented: Binding(get: { downloadError != nil }, set: { if !$0 { downloadError = nil } }),
-               presenting: downloadError) { _ in
+        .alert(problem?.title ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }),
+               presenting: problem) { _ in
             Button("OK", role: .cancel) {}
-        } message: { message in
-            Text(message)
+        } message: { problem in
+            Text(problem.message)
         }
     }
 
-    /// What they're compared with, and Mail's filter button: only the unread ones, or all.
+    /// Check Out, or that it is.
+    @ViewBuilder
+    private func checkOutButton(_ name: String) -> some View {
+        if branches.current == name {
+            Button("Checked Out", systemImage: "checkmark") {}.disabled(true)
+        } else {
+            Button("Check Out", systemImage: BranchesPage.symbolName) { open(Request(name: name, checksOut: true)) }
+                .disabled(branches.downloading != nil || GitDownloads.shared.active.contains(branches.projectID))
+        }
+    }
+
+    private var checkmark: some View {
+        Image(systemName: "checkmark")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tint)
+            .accessibilityLabel("Checked Out")
+    }
+
+    /// What they're compared with (tap it to check that out), and Mail's filter button: only the
+    /// unread ones, or all.
     private var header: some View {
         HStack {
             if let base = branches.defaultBranch {
-                Text("Compared with \(base)")
-                    .textCase(nil)
-                    .lineLimit(1)
+                Menu {
+                    checkOutButton(base)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Compared with \(base)").lineLimit(1)
+                        if branches.current == base { checkmark }
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                    }
+                    .foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .textCase(nil)
+                if branches.downloading == base { BranchDownloadProgress(branches: branches) }
             }
             Spacer()
             Button {
@@ -137,6 +174,7 @@ struct DiffsPage: View {
                 .font(.body.monospaced())
                 .lineLimit(1)
                 .truncationMode(.middle)
+            if branches.current == name { checkmark }
             Spacer(minLength: 4)
             if isFlagged {
                 Image(systemName: "flag.fill")
@@ -170,17 +208,7 @@ struct DiffsPage: View {
             if branches.downloading == name {
                 label  // not a button: its Cancel is one
             } else {
-                Button {
-                    if branches.missing(for: name) == nil {
-                        show(name)
-                    } else if DownloadPrompt.asks {
-                        toDownload = name
-                    } else {
-                        download(name)
-                    }
-                } label: {
-                    label
-                }
+                Button { open(Request(name: name)) } label: { label }
                 .accessibilityHint("Shows its diff with the default branch")
             }
         }
@@ -200,6 +228,7 @@ struct DiffsPage: View {
             .tint(.blue)
         }
         .contextMenu {
+            checkOutButton(name)
             Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = name }
             if !branches.unread.isEmpty {
                 Button("Mark All as Read", systemImage: "envelope.open") {
@@ -209,20 +238,27 @@ struct DiffsPage: View {
         }
     }
 
-    private func show(_ name: String) {
-        // Its page marks it read (`CodeScreen.showDiff`).
-        diffRequests?.showComparison(branches.comparison(for: name))
-    }
-
-    private func download(_ name: String) {
-        opening = name
+    /// Its diff, or checked out (the page closes and the code is at that branch, where files'
+    /// addresses have it in them); downloaded first if it has to be, asking when Settings says so.
+    private func open(_ request: Request, isAsked: Bool = false) {
+        let name = request.name
+        let isHere = request.checksOut ? branches.clone == nil || branches.fetched.contains(name)
+                                       : branches.missing(for: name) == nil
+        if !isHere, !isAsked, DownloadPrompt.asks { return toDownload = request }
+        if !request.checksOut { opening = name }
         Task {
             do {
-                try await branches.download(name)
-                if opening == name { show(name) }
+                if request.checksOut {
+                    try await branches.checkOut(name)
+                } else {
+                    if !isHere { try await branches.download(name) }
+                    // Its page marks it read (`CodeScreen.showDiff`).
+                    if opening == name { diffRequests?.showComparison(branches.comparison(for: name)) }
+                }
             } catch is CancellationError {
             } catch {
-                downloadError = error.localizedDescription
+                problem = (request.checksOut ? String(localized: "Couldn’t Check Out") : String(localized: "Couldn’t Download"),
+                           error.localizedDescription)
             }
         }
     }

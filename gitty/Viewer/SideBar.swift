@@ -136,7 +136,7 @@ struct CodeRow: View {
     }
 }
 
-/// The open project's row, at the top of the sidebar: its icon, name, where it's from and the
+/// The open project's row, at the top of the sidebar: its icon, name, where it's from, its branch and the
 /// space it takes on this device (or Choose Project, with none open). Tap it for the projects'
 /// sheet.
 struct ProjectHeaderRow: View {
@@ -408,7 +408,7 @@ private struct SideBarProjectRow: View {
 
     var body: some View {
         ProjectLabel(symbolImage: project.symbolImage, title: project.title,
-                     subtitle: [project.subtitle, project.ref].compactMap { $0 }.joined(separator: " · "),
+                     subtitle: project.subtitle,
                      bytes: isDownloading ? nil : ProjectSizes.shared.bytes[project.id]) {
             if isDownloading {
                 ProgressView()

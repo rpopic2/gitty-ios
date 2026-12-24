@@ -212,12 +212,13 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
         }
     }
 
-    /// Under the title: the repository's owner, or that it's on this device.
+    /// Under the title: the repository's owner, or that it's on this device, and its branch.
     var subtitle: String {
-        switch source {
+        let place = switch source {
         case .repository(let link): link.owner
         case .local: String(localized: "On This Device")
         }
+        return [place, ref].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// The project on its forge (`nil` for a local folder).
@@ -516,12 +517,12 @@ actor ProjectStore {
     // MARK: Branches and tags
 
     /// The repository's branches and tags, from GitHub's API: fetched once per run (or on
-    /// `refresh`), for the branch row and for Clone.
+    /// `refresh`), for Branches and for Clone.
     func refs(for id: String, refresh: Bool = false) async throws -> ProjectRefs {
         guard let project = project(id: id) else { throw ProjectError.unknownProject }
         if !refresh, let known = refsCache[id] { return known }
         // A folder on this device: its repository's own (`git branch -a`), read again from it
-        // (Refresh in the branch picker asks the remote). A clone with no Web API: as Git listed
+        // (pulling Branches down asks the remote). A clone with no Web API: as Git listed
         // them.
         guard let link = project.webLink else {
             try await CloneStore.shared.refreshLocal(projectID: id)

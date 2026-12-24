@@ -69,9 +69,9 @@ struct DiffInfoView: View {
         }
         .sheet(item: $choosing) { which in
             if let comparison, let projectID = search.projectID {
-                BranchPicker(projectID: projectID, refs: refs, current: nil,
+                BranchPicker(projectID: projectID, refs: refs,
                              recent: RecentNamesStore.refs.names(for: projectID), downloaded: fetched,
-                             onChooseSide: { side in
+                             onChoose: { side in
                                  var changed = comparison
                                  if which == .base { changed.base = side } else { changed.head = side }
                                  search.compare(changed)

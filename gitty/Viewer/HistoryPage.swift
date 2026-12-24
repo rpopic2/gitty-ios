@@ -262,7 +262,7 @@ final class HistoryModel: StackPageContent {
         } else if isRepository {
             do {
                 try await CloneStore.shared.refreshRefs(projectID: projectID)
-                Task { await ProjectBranches.of(projectID).load() }  // the sidebar and Diffs follow
+                Task { await ProjectBranches.of(projectID).load() }  // Branches follows
             } catch {
                 problem = Problem(title: String(localized: "Couldn’t Refresh"), message: error.localizedDescription)
             }

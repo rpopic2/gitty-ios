@@ -15,8 +15,8 @@ enum CardRoute: Hashable {
     case occurrences(OccurrenceSearch)
     /// The branch's or a file's commits (`HistoryPage`).
     case history(HistoryModel)
-    /// A project's branches, for their diffs (`DiffsPage`).
-    case diffs(projectID: String)
+    /// A project's branches, for their diffs (`BranchesPage`).
+    case branches(projectID: String)
 }
 
 /// What a page of the stack shows (`CardRoute`): equal only to itself.

@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// A project's branches as last listed, and which are read: what the sidebar (the branch row, the
-/// picker, Diffs' count) and the Diffs page show. One for each project, for the whole app.
+/// A project's branches as last listed, and which are read: what the capsule's hold
+/// menu and the Branches page show. One for each project, for the whole app.
 @MainActor @Observable
 final class ProjectBranches {
     private static var all: [String: ProjectBranches] = [:]
@@ -44,7 +44,7 @@ final class ProjectBranches {
     private(set) var flagged: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(flagged), forKey: "flaggedBranches:" + projectID) }
     }
-    /// The branch being downloaded for its diff (tapped).
+    /// The branch being downloaded for its diff, or checked out.
     private(set) var downloading: String? {
         didSet { progress = .start }
     }
@@ -60,7 +60,7 @@ final class ProjectBranches {
         flagged = Set(UserDefaults.standard.stringArray(forKey: "flaggedBranches:" + projectID) ?? [])
     }
 
-    /// Diffs' rows: all, the latest first; or the unread ones, those just read and those
+    /// The Branches page's rows: all, the latest first; or the unread ones, those just read and those
     /// flagged, the oldest first, to catch up in the order they were made (those with no date
     /// known last).
     func diffs(unreadOnly: Bool) -> [String] {
@@ -104,7 +104,7 @@ final class ProjectBranches {
         flagged.formSymmetricDifference([name])
     }
 
-    /// Diffs pulled down or filtered again: the ones just read go.
+    /// The page pulled down or filtered again: the ones just read go.
     func forgetJustRead() {
         justRead = []
     }
@@ -164,22 +164,56 @@ final class ProjectBranches {
     /// Downloads what a branch's diff needs, without switching to it. Cancelled, it throws
     /// `CancellationError`.
     func download(_ name: String) async throws {
+        try await working(on: name) {
+            try await CloneStore.shared.download(for: self.comparison(for: name), projectID: self.projectID, progress: $0)
+        }
+        Task { await findMerged() }
+    }
+
+    /// Checks out a branch: in the clone (or your folder), downloading its latest commit first if
+    /// it isn't in; a Web project's files are listed at it instead. The open file follows
+    /// (`BrowserView`). Cancelled, it throws `CancellationError`.
+    func checkOut(_ name: String) async throws {
+        guard let old = await ProjectStore.shared.project(id: projectID), old.ref != name else { return }
+        var moved = old
+        moved.ref = name
+        guard let oldPrefix = old.rawURL(for: "")?.absoluteString, let prefix = moved.rawURL(for: "")?.absoluteString
+        else { return }
+        let id = projectID, isCloned = clone != nil, isHere = fetched.contains(name)
+        try await working(on: name) { progress in
+            if isCloned {
+                let tree = try await CloneStore.shared.switchTo(.branch(name), projectID: id, rawPrefix: prefix,
+                                                                pulling: !isHere, progress: progress)
+                // The branch checked out now (your folder's `origin/x` checks out as `x`).
+                let ref = await CloneStore.shared.record(forProject: id)?.ref.name ?? ""
+                _ = try await ProjectStore.shared.setRef(ref.isEmpty ? name : ref, for: id, tree: tree)
+            } else {
+                _ = try await ProjectStore.shared.setRef(name, for: id)
+            }
+        }
+        RecentNamesStore.refs.add(name, for: id)
+        clone = await CloneStore.shared.record(forProject: id)
+        guard let new = await ProjectStore.shared.project(id: id), let newPrefix = new.rawURL(for: "")?.absoluteString
+        else { return }
+        current = new.ref
+        CloneChanges.shared.didSwitch(id, from: oldPrefix, to: newPrefix)
+    }
+
+    /// Runs Git's work for a branch, with its progress (`downloading`) and Cancel.
+    private func working(on name: String,
+                         _ work: @escaping @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void) async throws {
         stopUpdating()
         downloading = name
         defer { if downloading == name { downloading = nil } }
         let task = Task {
-            try await FetchProgress.reporting(to: { if self.downloading == name { self.progress = $0 } }) {
-                try await CloneStore.shared.download(for: comparison(for: name), projectID: projectID, progress: $0)
-            }
+            try await FetchProgress.reporting(to: { if self.downloading == name { self.progress = $0 } }, work)
         }
         downloadTask = task
         let result = await task.result
         // Stopped partway too: one of its branches may be in.
         ProjectSizes.shared.invalidate(projectID)
         fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
-        if task.isCancelled { throw CancellationError() }
-        try result.get()
-        Task { await findMerged() }
+        do { try result.get() } catch { throw task.isCancelled ? CancellationError() as any Error : error }
     }
 
     func cancelDownload() {

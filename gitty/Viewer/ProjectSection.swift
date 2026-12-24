@@ -3,7 +3,7 @@ import UIKit
 
 /// The open project, at the top of the sidebar: its row (where it's from, the space it takes;
 /// tap it for the projects' sheet), the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
-/// at the Code level, Git (the branch or tag, Clone, Pull)
+/// at the Code level, Git (Clone, Pull)
 /// and its review. Pull the sidebar down to list the branches again.
 ///
 /// The first section of the sidebar's list. Its sheets and alerts hang on its first row (always
@@ -16,14 +16,12 @@ struct ProjectSection: View {
     let pulledDown: ProjectRefresh
     let onShowCode: @MainActor () -> Void
     let onChooseProject: @MainActor () -> Void
-    /// A branch compared in the picker: its diff's page shows, over the code.
-    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     /// The project's review, in progress and last shared.
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
     @State private var shownSharedReview: SharedReview?
 
     @State private var state: LoadState = .loading
-    /// Its branches and clone, shared with the Diffs page.
+    /// Its branches and clone, shared with the Branches page.
     private var branches: ProjectBranches { ProjectBranches.of(projectID) }
     private var clone: CloneRecord? {
         get { branches.clone }
@@ -40,18 +38,6 @@ struct ProjectSection: View {
     @State private var errorTitle = String(localized: "Couldn’t Clone")
     /// The whole repository's files' size, roughly what Clone downloads (compressed, less).
     @State private var repositoryBytes: Int64 = 0
-    @State private var isSwitchingRef = false
-    /// The branch picker is up.
-    @State private var isPickingRef = false
-    /// A branch or tag held in the picker, compared with the checkout once the picker's gone.
-    @State private var pendingComparison: Comparing?
-    private struct Comparing: Identifiable {
-        let head: GitSide
-        var id: GitSide { head }
-    }
-    /// A branch or tag chosen that the clone hasn't downloaded: asks to pull it.
-    @State private var refToPull: GitRef?
-
     @State private var isSignedIn = false
     @State private var isSigningIn = false
     /// The filter as typed, saved as it changes; `filter` (the icon's colour) when editing ends.
@@ -104,7 +90,7 @@ struct ProjectSection: View {
                     Task { await load(refresh: true) }
                 }
             }
-            // Another branch checked out: it leaves Diffs.
+            // Another branch checked out: it counts as read.
             .onChange(of: loadedProject?.ref) {
                 if let loadedProject { branches.current = loadedProject.ref }
             }
@@ -121,15 +107,6 @@ struct ProjectSection: View {
             } message: { error in
                 Text(error.localizedDescription)
             }
-            .confirmationDialog(
-                refToPull.map { String(localized: "“\($0.name)”’s latest commit isn’t downloaded") } ?? "",
-                isPresented: Binding(get: { refToPull != nil }, set: { if !$0 { refToPull = nil } }),
-                titleVisibility: .visible, presenting: refToPull
-            ) { ref in
-                Button("Pull \(ref.name)") { pullRef(ref) }
-            } message: { ref in
-                Text("Pull downloads it into the clone and shows the branch’s files. Until then the project stays on \(clone?.ref.name ?? "its branch").")
-            }
             .downloadConfirmation(downloads)
             // A download ended, perhaps started by this project's view before it was left: show
             // what it did (the clone, the branch, the space taken).
@@ -145,7 +122,9 @@ struct ProjectSection: View {
     /// branches come from GitHub again.
     private func refresh() async {
         if let clone, CloneIndex.shared.isRepository(clone) {
-            if let error = await refreshRefs() {
+            do {
+                try await branches.refresh()
+            } catch {
                 errorTitle = String(localized: "Couldn’t Refresh")
                 cloneError = error
             }
@@ -189,9 +168,6 @@ struct ProjectSection: View {
     /// Git's rows (the filter is the first row).
     @ViewBuilder
     private func rows(project: ProjectInfo) -> some View {
-        // The same rows for every project, each where it applies: Git's with a repository (a
-        // clone, your folder, or a Web project that can be cloned), Refresh alone without.
-        if hasGit(project) { branchRow(project: project) }
         pullRow(project: project)
         webRefreshRow
     }
@@ -207,12 +183,6 @@ struct ProjectSection: View {
             .disabled(isBusy)
             .accessibilityHint("Lists the project’s files again")
         }
-    }
-
-    /// Git's rows apply: a repository on this device, or a Web project (Clone makes it one). A
-    /// repository that's only read from a clone (Codeberg's) has just Clone until it's cloned.
-    private func hasGit(_ project: ProjectInfo) -> Bool {
-        clone.map { CloneIndex.shared.isRepository($0) } ?? (project.webLink != nil)
     }
 
     /// Tap to edit; saved as you type, and the Code level follows it when it shows.
@@ -497,148 +467,6 @@ struct ProjectSection: View {
 
     private var cloneNeedsSignIn: Bool {
         (cloneError as? GitError)?.isAuthentication == true && !isSignedIn
-    }
-
-    // MARK: Branch
-
-    /// The branch or tag the project shows: tap it for the picker (searchable, recent first).
-    /// Choosing another lists its files (and switches the clone, if there is one).
-    private func branchRow(project: ProjectInfo) -> some View {
-        Button {
-            isPickingRef = true
-            if branches.refs == nil { Task { await branches.load() } }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.triangle.branch")
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-                Text(verbatim: project.ref ?? "")
-                    .font(.body.monospaced())
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 8)
-                if isSwitchingRef {
-                    ProgressView()
-                } else {
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .disabled(isSwitchingRef || isBusy)
-        .accessibilityLabel("Branch")
-        .accessibilityValue(Text(verbatim: project.ref ?? ""))
-        .contextMenu {
-            if let ref = project.ref {
-                Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = ref }
-            }
-        }
-        .sheet(isPresented: $isPickingRef, onDismiss: pickerClosed) {
-            branchPicker(current: project.ref)
-        }
-    }
-
-    /// A picker's gone, perhaps with fewer dots. A side chosen in it: the checkout compared with
-    /// it, as a diff page.
-    private func pickerClosed() {
-        branches.update()
-        guard let pending = pendingComparison else { return }
-        pendingComparison = nil
-        diffRequests?.showComparison(GitComparison(base: .checkedOut, head: pending.head))
-    }
-
-    /// The branch row's picker.
-    private func branchPicker(current: String?) -> some View {
-        let downloaded: Set<String>? = clone == nil ? nil : branches.fetched
-        return BranchPicker(projectID: projectID, refs: branches.refs, current: current, recent: RecentNamesStore.refs.names(for: projectID),
-                            downloaded: downloaded,
-                            onChoose: { switchRef(to: $0) },
-                            onCompare: { ref in pendingComparison = Comparing(head: GitSide(ref)) },
-                            // Not downloaded: asked in the picker itself, then pulled.
-                            onPull: { ref in
-                                RecentNamesStore.refs.add(ref.name, for: projectID)
-                                pullRef(ref)
-                            },
-                            onRefresh: { await refreshRefs()?.localizedDescription })
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-    }
-
-    /// The branches and tags listed again. Returns why it failed, or `nil`.
-    private func refreshRefs() async -> (any Error)? {
-        do {
-            try await branches.refresh()
-            return nil
-        } catch {
-            return error
-        }
-    }
-
-    // MARK: Switching
-
-    /// Shows another branch or tag. A cloned project checks out one it has downloaded (offline,
-    /// as it was fetched then: pull down for newer) and lists its files from the clone, with no
-    /// network at all; one it hasn't downloaded is pulled, asking first when
-    /// Settings says so (`refToPull`). A project that
-    /// isn't cloned lists its files from GitHub.
-    private func switchRef(to ref: GitRef) {
-        guard case .loaded(let project, _) = state, ref.name != project.ref else { return }
-        RecentNamesStore.refs.add(ref.name, for: projectID)
-        if clone != nil, !branches.fetched.contains(ref.name) {
-            if DownloadPrompt.asks { refToPull = ref } else { pullRef(ref) }
-            return
-        }
-        isSwitchingRef = true
-        Task {
-            defer { isSwitchingRef = false }
-            do {
-                if clone != nil {
-                    try await switchClone(to: ref, from: project, pulling: false)
-                } else {
-                    let (moved, tree) = try await ProjectStore.shared.setRef(ref.name, for: projectID)
-                    show(moved, tree)
-                    announceSwitch(from: project, to: moved)
-                }
-            } catch {
-                errorTitle = String(localized: "Couldn’t Switch Branch")
-                cloneError = error
-            }
-        }
-    }
-
-    /// Pull on a branch or tag the clone hasn't downloaded: its latest commit, checked out.
-    private func pullRef(_ ref: GitRef) {
-        guard !isBusy, case .loaded(let project, _) = state else { return }
-        startDownload(String(localized: "Pulling \(ref.name)…")) { progress in
-            try await switchClone(to: ref, from: project, pulling: true, progress: progress)
-        }
-    }
-
-    private func switchClone(to ref: GitRef, from project: ProjectInfo, pulling: Bool,
-                             progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws {
-        let name = ref.name
-        var moved = project
-        moved.ref = name
-        guard let prefix = moved.rawURL(for: "")?.absoluteString else { return }
-        let tree = try await CloneStore.shared.switchTo(ref, projectID: projectID,
-                                                        rawPrefix: prefix, pulling: pulling, progress: progress)
-        clone = await CloneStore.shared.record(forProject: projectID)
-        // The branch checked out now (your folder's `origin/x` checks out as `x`; a tag, its name).
-        let shownName = (clone?.ref.name).flatMap { $0.isEmpty ? nil : $0 } ?? name
-        let (shown, shownTree) = try await ProjectStore.shared.setRef(shownName, for: projectID, tree: tree)
-        show(shown, shownTree)
-        announceSwitch(from: project, to: shown)
-    }
-
-    /// The open file follows the project to its new branch or tag (`BrowserView`).
-    private func announceSwitch(from old: ProjectInfo, to new: ProjectInfo) {
-        guard let oldPrefix = old.rawURL(for: "")?.absoluteString, let newPrefix = new.rawURL(for: "")?.absoluteString
-        else { return }
-        CloneChanges.shared.didSwitch(projectID, from: oldPrefix, to: newPrefix)
     }
 
     nonisolated private static func bytes(of tree: ProjectTree) -> Int64 {

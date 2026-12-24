@@ -104,7 +104,7 @@ struct CodeScreen: View {
             case .results(let search): resultsView(search, route: route)
             case .occurrences(let search): occurrencesView(search, route: route)
             case .history(let history): historyView(history, route: route)
-            case .diffs(let projectID): diffsView(projectID: projectID, route: route)
+            case .branches(let projectID): branchesView(projectID: projectID, route: route)
             }
         }
     }
@@ -166,11 +166,9 @@ struct CodeScreen: View {
             }
         }
         .onChange(of: codeTextStyle) { Task { await model.restyle() } }
-        // Show Diff, in a commit's or a comparison's files, or a branch compared in the sidebar (it
-        // opens over the Code level too).
+        // Show Diff, in a commit's or a comparison's files, or a branch's diff.
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
-            isCodeShown = true
             showDiff(shown)
             diffRequests?.didShowDiff()
         }
@@ -496,8 +494,8 @@ struct CodeScreen: View {
             case .history(let history):
                 return StackItem(id: route, title: history.title, symbolImage: HistoryPage.symbolName,
                                  detail: String(localized: "History"))
-            case .diffs:
-                return StackItem(id: route, title: DiffsPage.title, symbolImage: DiffsPage.symbolName,
+            case .branches:
+                return StackItem(id: route, title: BranchesPage.title, symbolImage: BranchesPage.symbolName,
                                  detail: String(localized: "Branches"))
             }
         }
@@ -558,7 +556,7 @@ struct CodeScreen: View {
             switch jump.page {
             case .results(let search): openStackedCard(at: result, anchor: nil, from: search)
             case .occurrences(let search): openOccurrence(result, anchor: nil, in: search, route: jump.page)
-            case .card, .history, .diffs: break  // no results
+            case .card, .history, .branches: break  // no results
             }
         }
     }
@@ -634,7 +632,7 @@ struct CodeScreen: View {
         case .commit(let id):
             UnseenCommits.shared.markSeen(id, in: projectID)
         case .comparison(base: _, head: .branch(let name), mode: _):
-            // Wherever it was opened from: read, in Diffs too.
+            // Wherever it was opened from: read, in Branches too.
             ProjectBranches.of(projectID).markRead([name])
         case .comparison:
             break
@@ -675,15 +673,15 @@ struct CodeScreen: View {
 
     /// The project's other branches: a page of the stack (one at most). A diff tapped there opens
     /// on top of it.
-    private func showDiffs(of projectID: String) {
-        let route = CardRoute.diffs(projectID: projectID)
+    private func showBranches(of projectID: String) {
+        let route = CardRoute.branches(projectID: projectID)
         guard !cardPath.contains(route) else { return go(to: route) }
         // Gone back from, it's the same page again, with those after it (`keptPages`).
         cardPath.append(route)
     }
 
-    private func diffsView(projectID: String, route: CardRoute) -> some View {
-        DiffsPage(branches: ProjectBranches.of(projectID), stackDepth: stackNumber(of: route),
+    private func branchesView(projectID: String, route: CardRoute) -> some View {
+        BranchesPage(branches: ProjectBranches.of(projectID), stackDepth: stackNumber(of: route),
                   stackActions: stackActions)
             .id(projectID)  // another project's is a fresh page, though it's in the same place
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
@@ -806,9 +804,9 @@ struct CodeScreen: View {
                 if case .file(let url) = history.scope { page.file = url }
                 pages.append(page)
                 top = (history.title, HistoryPage.symbolName)
-            case .diffs:
-                pages.append(SetAsidePage(kind: .diffs))
-                top = (DiffsPage.title, DiffsPage.symbolName)
+            case .branches:
+                pages.append(SetAsidePage(kind: .branches))
+                top = (BranchesPage.title, BranchesPage.symbolName)
             }
         }
         guard let top else { return nil }
@@ -833,7 +831,7 @@ struct CodeScreen: View {
             switch page {
             case .card(let card): card.startWhereLeft()
             case .results(let search): search.refilter()  // the filter may have changed since
-            case .occurrences, .history, .diffs: break
+            case .occurrences, .history, .branches: break
             }
         }
         cardPath = path
@@ -878,9 +876,9 @@ struct CodeScreen: View {
                     continue
                 }
                 route = .history(HistoryModel(scope: scope, source: source))
-            case .diffs:
+            case .branches:
                 guard let projectID = model.symbolsProjectID else { continue }
-                route = .diffs(projectID: projectID)
+                route = .branches(projectID: projectID)
             }
             path.append(route)
             source = AnyHashable(route)
@@ -1077,7 +1075,7 @@ struct CodeScreen: View {
             )
             .id(rejectedAddress)  // a new rejected share restarts the editor with it
         } else {
-            // One capsule, as every page of the stack has: tap to search, hold for Diffs, History
+            // One capsule, as every page of the stack has: tap to search, hold for Branches, History
             // and the stacks set aside (a flick up opens the latest). Scrolling down hides it, as a
             // results page's.
             StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: barTitle,
@@ -1096,7 +1094,7 @@ struct CodeScreen: View {
         }
     }
 
-    /// The Code level capsule's fan, nearest it: Diffs and History, new pages of the stack, for a
+    /// The Code level capsule's fan, nearest it: Branches and History, new pages of the stack, for a
     /// project with a repository.
     private var newItems: [FanItem] {
         guard let projectID = model.symbolsProjectID,
@@ -1104,9 +1102,9 @@ struct CodeScreen: View {
         else { return [] }
         let unread = ProjectBranches.of(projectID).unread.count
         return [
-            FanItem(id: "diffs", title: unread == 0 ? DiffsPage.title : "\(DiffsPage.title) · \(unread)",
-                    symbolImage: DiffsPage.symbolName, isNew: unread > 0,
-                    action: { showDiffs(of: projectID) }),
+            FanItem(id: "branches", title: unread == 0 ? BranchesPage.title : "\(BranchesPage.title) · \(unread)",
+                    symbolImage: BranchesPage.symbolName, isNew: unread > 0,
+                    action: { showBranches(of: projectID) }),
             FanItem(id: "history", title: String(localized: "History"), symbolImage: HistoryPage.symbolName,
                     isNew: UnseenCommits.shared.hasNew(in: projectID),
                     action: {
