@@ -18,6 +18,7 @@ struct DiffsPage: View {
     @AppStorage("showsUnreadDiffsOnly") private var showsUnreadOnly = true
     /// The capsule's actions are fanned out (the page blurs behind them).
     @State private var isMenuOpen = false
+    @State private var projectTitle: String?
     @State private var errorMessage: String?
     /// Tapped, but the clone hasn't downloaded it: asks to.
     @State private var toDownload: String?
@@ -42,7 +43,15 @@ struct DiffsPage: View {
                     }
                     ForEach(names, id: \.self) { row($0) }
                 } header: {
-                    header
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: projectTitle ?? " ")  // its room kept until it's known
+                            .font(.title2.bold())
+                            .foregroundStyle(.primary)
+                            .textCase(nil)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        header
+                    }
                 } footer: {
                     if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
                 }
@@ -71,6 +80,7 @@ struct DiffsPage: View {
         .toolbar(.hidden, for: .navigationBar)
         // As last listed (a clone's needs no network): pull down for newer.
         .task {
+            projectTitle = await ProjectStore.shared.project(id: branches.projectID)?.title
             guard branches.refs == nil else { return }
             await branches.load()
             if branches.refs == nil { errorMessage = String(localized: "Couldn’t list the branches. Pull down to try again.") }
