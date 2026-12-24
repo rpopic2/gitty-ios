@@ -740,16 +740,20 @@ actor CloneStore {
         await noteFetched([ref], projectID: projectID)
     }
 
-    /// Downloads a branch ahead of time, for its diff with the checkout. Older history, for where
+    /// Downloads a comparison's branches ahead of time. Older history, for where
     /// they split, only while the clone is shallow: a branch that shares none (`gh-pages`) would
     /// go on until all of it was in.
-    func downloadForDiff(branch name: String, projectID: String) async throws {
-        try await fetchRef(.branch(name), projectID: projectID)
+    func downloadForDiff(_ comparison: GitComparison, projectID: String) async throws {
+        let refs = [comparison.base, comparison.head].compactMap(\.ref)
+        let fetched = await fetchedRefs(projectID: projectID)
+        for ref in refs where !fetched.contains(ref.name) {
+            try await fetchRef(ref, projectID: projectID)
+        }
         do {
-            _ = try await compare(GitComparison(base: .checkedOut, head: .branch(name)), projectID: projectID)
+            _ = try await compare(comparison, projectID: projectID)
         } catch CloneError.historyTooShort {
             guard let depth = index.record(forProject: projectID)?.depth, depth < Self.deepenStep else { return }
-            try await loadMoreHistory(for: [.branch(name)], projectID: projectID)
+            try await loadMoreHistory(for: refs, projectID: projectID)
         }
     }
 

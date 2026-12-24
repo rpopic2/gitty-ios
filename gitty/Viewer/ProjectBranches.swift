@@ -23,11 +23,11 @@ final class ProjectBranches {
     private(set) var fetched: Set<String> = []
     /// When the branches' latest commits were made, as far as known.
     private(set) var dates: [String: Date] = [:]
-    /// The branch checked out: not among Diffs.
+    /// The branch checked out: its new commits are Pull's to tell, so it counts as read.
     var current: String? {
         didSet { if current != oldValue { update() } }
     }
-    /// The branches but the one checked out, the latest first.
+    /// The branches but the default one, the latest first.
     private(set) var others: [String] = []
     /// Those not read since they last changed: a blue dot.
     private(set) var unread: Set<String> = []
@@ -42,9 +42,30 @@ final class ProjectBranches {
         self.projectID = projectID
     }
 
-    /// Diffs' rows: all, or the unread ones and those just read.
+    /// Diffs' rows: all, the latest first; or the unread ones and those just read, the oldest
+    /// first, to catch up in the order they were made (those with no date known last).
     func diffs(unreadOnly: Bool) -> [String] {
-        unreadOnly ? others.filter { unread.contains($0) || justRead.contains($0) } : others
+        guard unreadOnly else { return others }
+        let rows = others.filter { unread.contains($0) || justRead.contains($0) }
+        return rows.filter { dates[$0] != nil }.reversed() + rows.filter { dates[$0] == nil }
+    }
+
+    /// The branch diffs are against, as a pull request's: the remote's default one. A folder's
+    /// repository doesn't say: `main` or `master`.
+    var defaultBranch: String? {
+        refs?.defaultBranch ?? ["main", "master"].first { refs?.branches.contains($0) == true }
+    }
+
+    /// A branch's diff: with the default branch (with none, the checkout).
+    func comparison(for name: String) -> GitComparison {
+        GitComparison(base: defaultBranch.map { .branch($0) } ?? .checkedOut, head: .branch(name))
+    }
+
+    /// The branch to download first for a branch's diff: itself, or the default one (`nil`:
+    /// both are here).
+    func missing(for name: String) -> String? {
+        guard clone != nil else { return nil }
+        return [name, defaultBranch].compactMap { $0 }.first { !fetched.contains($0) }
     }
 
     // MARK: Reading
@@ -77,7 +98,7 @@ final class ProjectBranches {
         guard let refs else { return }
         let store = RefDatesStore.standard
         store.note(refs, current: current, for: projectID)
-        others = store.newestFirst(refs.branches.filter { $0 != current }, commitDates: dates, for: projectID)
+        others = store.newestFirst(refs.branches.filter { $0 != defaultBranch ?? current }, commitDates: dates, for: projectID)
         unread = store.unread(in: refs, for: projectID).intersection(others)
     }
 
@@ -132,13 +153,12 @@ final class ProjectBranches {
         }
     }
 
-    /// Downloads what a branch's diff with the checkout needs, without switching to it.
+    /// Downloads what a branch's diff needs, without switching to it.
     func download(_ name: String) async throws {
         stopUpdating()
         downloading = name
         defer { if downloading == name { downloading = nil } }
-        try await CloneStore.shared.download(for: GitComparison(base: .checkedOut, head: .branch(name)),
-                                             projectID: projectID)
+        try await CloneStore.shared.download(for: comparison(for: name), projectID: projectID)
         ProjectSizes.shared.invalidate(projectID)
         fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
     }
@@ -204,11 +224,11 @@ final class ProjectBranches {
     /// The first 5 unread, so they open at once.
     private func downloadDiffs() async {
         guard clone != nil, await AutoUpdate.isAllowed(AutoUpdate.downloadKey) else { return }
-        let missing = others.filter(unread.contains).prefix(5).filter { !fetched.contains($0) }
-        guard !missing.isEmpty else { return }
-        for name in missing where !Task.isCancelled {
+        let waiting = diffs(unreadOnly: true).filter(unread.contains).prefix(5).filter { missing(for: $0) != nil }
+        guard !waiting.isEmpty else { return }
+        for name in waiting where !Task.isCancelled {
             downloading = name
-            try? await CloneStore.shared.downloadForDiff(branch: name, projectID: projectID)
+            try? await CloneStore.shared.downloadForDiff(comparison(for: name), projectID: projectID)
             if downloading == name { downloading = nil }
         }
         ProjectSizes.shared.invalidate(projectID)

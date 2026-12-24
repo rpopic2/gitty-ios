@@ -247,7 +247,7 @@ final class CodeDocumentModel {
 
     /// The open file's project: `symbolsProjectID`, its title and its files' scope.
     @discardableResult
-    private func findProject() async -> ProjectInfo? {
+    func findProject() async -> ProjectInfo? {
         let projects = await ProjectStore.shared.projects()
         let project = ProjectSymbolIndex.project(containing: url, in: projects)
         if let project, let prefix = ProjectSymbolIndex.prefix(of: project), collapseScope != prefix {

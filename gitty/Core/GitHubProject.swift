@@ -530,6 +530,7 @@ actor ProjectStore {
         let branches = try await refs(at: "/repos/\(link.owner)/\(link.repo)/branches")
         let tags = try await refs(at: "/repos/\(link.owner)/\(link.repo)/tags")
         let refs = ProjectRefs(branches: branches.map(\.name), tags: tags.map(\.name),
+                               defaultBranch: try? await defaultBranch(of: link),
                                commits: Dictionary(branches.map { ($0.name, $0.commit.sha) }, uniquingKeysWith: { $1 }))
         refsCache[id] = refs
         return refs

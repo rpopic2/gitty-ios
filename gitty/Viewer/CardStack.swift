@@ -14,7 +14,7 @@ enum CardRoute: Hashable {
     case occurrences(UUID)
     /// The branch's or a file's commits (`HistoryPage`).
     case history(UUID)
-    /// A project's other branches (`DiffsPage`).
+    /// A project's branches, for their diffs (`DiffsPage`).
     case diffs(projectID: String)
 }
 
@@ -304,7 +304,7 @@ final class StackSearch: ResultsPageSearch {
                 var total = 0
                 var failure: (any Error)?
                 var source: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
-                if let projectID = model.symbolsProjectID, let project = await ProjectStore.shared.project(id: projectID) {
+                if let project = await model.findProject() {  // perhaps not known yet, as the app opens
                     do {
                         let (sides, changes, all) = try await DiffContents.changes(diff, project: project)
                         total = all

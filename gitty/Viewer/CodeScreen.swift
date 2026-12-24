@@ -135,7 +135,8 @@ struct CodeScreen: View {
     /// What the screen follows: loading, the filter, diffs asked for, and the stack's pages.
     private func events<Content: View>(on screen: Content) -> some View {
         screen
-        .task { await model.load() }
+        // Not cancelled when a page covers it right away (Diffs, as the app opens).
+        .task { await Task { await model.load() }.value }
         // The filter changed in the sidebar (once editing it ended): index again…
         .onChange(of: CloneChanges.shared.filters[model.symbolsProjectID ?? ""]) {
             if model.symbolIndex.isReady { model.loadProjectSymbols() }
@@ -661,16 +662,15 @@ struct CodeScreen: View {
         let search = StackSearch(query: shown.name, source: source, diff: shown.diff, model: model)
         stackedSearches[search.id] = search
         cardPath.append(.results(search.id))
-        if let projectID = search.projectID {
-            switch shown.diff.source {
-            case .commit(let id):
-                UnseenCommits.shared.markSeen(id, in: projectID)
-            case .comparison(base: .checkedOut, head: .branch(let name), mode: _):
-                // Wherever it was opened from: read, in Diffs too.
-                ProjectBranches.of(projectID).markRead([name])
-            case .comparison:
-                break
-            }
+        let projectID = search.projectID ?? projectID
+        switch shown.diff.source {
+        case .commit(let id):
+            UnseenCommits.shared.markSeen(id, in: projectID)
+        case .comparison(base: _, head: .branch(let name), mode: _):
+            // Wherever it was opened from: read, in Diffs too.
+            ProjectBranches.of(projectID).markRead([name])
+        case .comparison:
+            break
         }
         if let path = shown.path {
             Task { await openDiffCard(path: path, line: shown.line, in: search) }

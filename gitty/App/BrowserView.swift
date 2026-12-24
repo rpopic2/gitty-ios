@@ -37,6 +37,10 @@ struct BrowserView: View {
 
     /// The cards and search results stacked over the open file's Code level.
     @State private var cardPath: [CardRoute] = []
+    /// Projects open on their Diffs page (Settings), over the Code level.
+    @AppStorage("opensOnDiffs") private var opensOnDiffs = false
+    /// The app or a project just opened: its Diffs page is to come up, once its file shows.
+    @State private var isOpeningProject = true
 
     private var codeTextStyle: CodeTextStyle {
         CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme)
@@ -64,9 +68,16 @@ struct BrowserView: View {
             }
             // Another file: its own Code level, with nothing stacked on it.
             .onChange(of: currentURLString) { cardPath = [] }
+            .task(id: [openProjectID, currentURLString, "\(isOpeningProject)"]) { await showDiffsFirst() }
             // Swiping from the right edge pages cards (and scrolls results), so it doesn't open the
-            // sidebar while anything is stacked.
-            .onChange(of: cardPath.isEmpty) { sideBar.isEdgeSwipeEnabled = cardPath.isEmpty }
+            // sidebar while anything but Diffs is stacked.
+            .onChange(of: cardPath) {
+                if case .diffs? = cardPath.last {
+                    sideBar.isEdgeSwipeEnabled = true
+                } else {
+                    sideBar.isEdgeSwipeEnabled = cardPath.isEmpty
+                }
+            }
             // Again when a download ends: a project just cloned has its files.
             .task(id: [openProjectID, currentURLString, "\(GitDownloads.shared.finished[openProjectID] ?? 0)"]) {
                 let current = currentURL
@@ -165,6 +176,7 @@ struct BrowserView: View {
         else { return }
         let moved = change.newPrefix + currentURLString.dropFirst(change.oldPrefix.count)
         if openedURL?.absoluteString == currentURLString { openedURL = URL(string: moved) }
+        if case .diffs? = cardPath.last { isOpeningProject = true }  // Diffs again, on the new screen
         currentURLString = moved  // a fresh screen, at the new branch
     }
 
@@ -192,6 +204,7 @@ struct BrowserView: View {
 
     /// Opening a file shows its code, from its own entry.
     private func open(_ url: URL) {
+        isOpeningProject = false
         openFile(url)
     }
 
@@ -213,6 +226,7 @@ struct BrowserView: View {
                 showProject(project.id)
                 if let listed = try? await ProjectStore.shared.tree(for: project.id).0,
                    ProjectSymbolIndex.project(containing: url, in: [listed]) != nil {
+                    isOpeningProject = false
                     show(url)
                 }
             } else {
@@ -250,11 +264,28 @@ struct BrowserView: View {
     /// Makes a project the open one, at the Code level: its file it opens at (the last one
     /// opened, see `ProjectStartFile`), unless the open file is already in it.
     private func showProject(_ id: String) {
+        isOpeningProject = true
         showCode(of: id)
     }
 }
 
 extension BrowserView {
+    /// The project just opened, on its Diffs page if Settings says so: with a repository, and once
+    /// its file is the one open under it.
+    private func showDiffsFirst() async {
+        guard isOpeningProject, let url = currentURL,
+              let project = ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()),
+              project.id == openProjectID
+        else { return }
+        let clone = await CloneStore.shared.record(forProject: project.id)
+        guard !Task.isCancelled else { return }
+        isOpeningProject = false
+        guard opensOnDiffs, clone.map({ CloneIndex.shared.isRepository($0) }) ?? (project.webLink != nil) else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true  // where it starts, not a page opened
+        withTransaction(transaction) { cardPath = [.diffs(projectID: project.id)] }
+    }
+
     private func showCode(of projectID: String) {
         openProjectID = projectID
         isEditingAddress = false

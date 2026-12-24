@@ -23,6 +23,8 @@ struct SettingsView: View {
     /// Occurrences matches only identifiers of the selection's kind (tree-sitter).
     @AppStorage(OccurrenceTerm.sameKindKey) private var occurrencesSameKind = false
 
+    /// Projects open on their Diffs page (`BrowserView`).
+    @AppStorage("opensOnDiffs") private var opensOnDiffs = false
     @AppStorage(AutoUpdate.refreshKey) private var autoRefresh: AutoUpdate = .off
     @AppStorage(AutoUpdate.downloadKey) private var autoDownload: AutoUpdate = .off
 
@@ -100,12 +102,13 @@ struct SettingsView: View {
 
     private var branchesSection: some View {
         Section {
+            Toggle("Open Projects on Diffs", isOn: $opensOnDiffs)
             autoUpdatePicker("Refresh Automatically", selection: $autoRefresh)
             autoUpdatePicker("Download Diffs", selection: $autoDownload)
         } header: {
             Text("Branches")
         } footer: {
-            Text("As you open the app or come back to it: lists the open project’s branches, and downloads the first 5 unread in Diffs so they open at once (cloned projects). Wi-Fi Only leaves out hotspots and Low Data Mode.")
+            Text("Open Projects on Diffs shows a project’s Diffs first, with its code underneath. The others, as you open the app or come back to it: lists the open project’s branches, and downloads the first 5 unread in Diffs so they open at once (cloned projects). Wi-Fi Only leaves out hotspots and Low Data Mode.")
         }
     }
 

@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// The Diffs page of the stack (Diffs in the sidebar): the project's other branches, like an
-/// inbox. Tap one for its diff with the checkout, as a pull request shows it, on top; swipe back
-/// to the list. One not read since it last changed has a blue dot. With the filter on, one that's
+/// The Diffs page of the stack (Diffs in the sidebar): the project's branches, like an
+/// inbox. Tap one for its diff with the default branch, as a pull request shows it, on top; swipe
+/// back to the list. One not read since it last changed has a blue dot. With the filter on, one that's
 /// been read stays, without its dot, until the branches are listed again (pull down), or is swiped
 /// left out of the list. Swipe right to mark one read or unread.
 struct DiffsPage: View {
@@ -69,12 +69,17 @@ struct DiffsPage: View {
         .animation(.smooth(duration: 0.25), value: isMenuOpen)
         .background(Color(uiColor: .systemGroupedBackground))
         .toolbar(.hidden, for: .navigationBar)
-        .task { if branches.refs == nil { await refresh() } }
+        // As last listed (a clone's needs no network): pull down for newer.
+        .task {
+            guard branches.refs == nil else { return }
+            await branches.load()
+            if branches.refs == nil { errorMessage = String(localized: "Couldn’t list the branches. Pull down to try again.") }
+        }
         .onDisappear { opening = nil }
-        .confirmationDialog(toDownload.map { String(localized: "“\($0)”’s latest commit isn’t downloaded") } ?? "",
+        .confirmationDialog(toDownload.map { String(localized: "“\(branches.missing(for: $0) ?? $0)”’s latest commit isn’t downloaded") } ?? "",
                             isPresented: Binding(get: { toDownload != nil }, set: { if !$0 { toDownload = nil } }),
                             titleVisibility: .visible, presenting: toDownload) { name in
-            Button("Download \(name)") { download(name) }
+            Button("Download") { download(name) }
         } message: { _ in
             Text("Downloads it into the clone and shows its diff. The project stays on the branch checked out.")
         }
@@ -86,10 +91,14 @@ struct DiffsPage: View {
         }
     }
 
-    /// "Diffs", with Mail's filter button: only the unread ones, or all.
+    /// What they're compared with, and Mail's filter button: only the unread ones, or all.
     private var header: some View {
         HStack {
-            Text("Diffs")
+            if let base = branches.defaultBranch {
+                Text("Compared with \(base)")
+                    .textCase(nil)
+                    .lineLimit(1)
+            }
             Spacer()
             Button {
                 withAnimation {
@@ -113,7 +122,7 @@ struct DiffsPage: View {
     private func row(_ name: String) -> some View {
         let isUnread = branches.unread.contains(name)
         return Button {
-            if branches.clone != nil, !branches.fetched.contains(name) {
+            if branches.missing(for: name) != nil {
                 if branches.downloading != name { toDownload = name }
             } else {
                 show(name)
@@ -137,7 +146,7 @@ struct DiffsPage: View {
             .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
-        .accessibilityHint("Shows its diff with the branch checked out")
+        .accessibilityHint("Shows its diff with the default branch")
         .swipeActions(edge: .trailing) {
             if showsUnreadOnly {  // showing all, it would stay
                 Button("Remove", systemImage: "xmark", role: .destructive) { branches.remove(name) }
@@ -161,7 +170,7 @@ struct DiffsPage: View {
 
     private func show(_ name: String) {
         // Its page marks it read (`CodeScreen.showDiff`).
-        diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
+        diffRequests?.showComparison(branches.comparison(for: name))
     }
 
     private func download(_ name: String) {
