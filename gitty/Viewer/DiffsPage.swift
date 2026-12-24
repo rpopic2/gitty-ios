@@ -148,6 +148,7 @@ struct DiffsPage: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .padding(.leading, 6)  // room for the dot: further out, it would touch the row's edge
             .newDot(isUnread)
             .contentShape(Rectangle())
         }
