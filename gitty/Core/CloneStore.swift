@@ -618,18 +618,6 @@ actor CloneStore {
         { fraction in progress(FetchProgress(fraction: fraction, receivedBytes: 0, phase: .checkingOut)) }
     }
 
-    /// Roughly what fetching `ref`'s latest commit downloads: the size of its files the clone
-    /// doesn't have yet, before Git compresses them. From GitHub's file list for the commit (one
-    /// request); `nil` when that fails or is cut short (a very large repository).
-    func downloadEstimate(of ref: GitRef, projectID: String) async -> Int64? {
-        guard let record = index.record(forProject: projectID),
-              let tree = try? await ProjectStore.shared.remoteTree(for: projectID, ref: ref.name),
-              !tree.truncated
-        else { return nil }
-        let folder = index.folder(of: record)
-        return try? await serially(projectID) { try GitRepository(at: folder).missingBytes(of: tree.entries) }
-    }
-
     // MARK: History
     // A project that isn't cloned (a Web project) has its history from GitHub's API instead:
     // `GitHubHistory`.

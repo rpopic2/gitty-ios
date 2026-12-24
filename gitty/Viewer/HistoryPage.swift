@@ -18,8 +18,6 @@ struct HistoryPage: View {
     /// How many cards are under it (0: the stack's icon alone).
     let stackDepth: Int
     let stackActions: StackActions?
-    /// Asks before a big download on a mobile network.
-    @State private var downloads = DownloadGuard()
     /// The capsule's actions are fanned out (the page blurs behind them).
     @State private var isMenuOpen = false
     /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
@@ -32,13 +30,7 @@ struct HistoryPage: View {
             }
             .listStyle(.insetGrouped)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
-            .refreshable {
-                guard let ref = model.clone?.ref else { return await model.pull() }  // a Web project: GitHub again
-                let projectID = model.projectID ?? ""
-                await downloads.run(estimate: { await CloneStore.shared.downloadEstimate(of: ref, projectID: projectID) }) { _ in
-                    Task { await model.pull() }
-                }
-            }
+            .refreshable { await Task { await model.pull() }.value }  // not cancelled as the list changes
             if isMenuOpen {
                 Rectangle()
                     .fill(.ultraThinMaterial)
@@ -62,7 +54,6 @@ struct HistoryPage: View {
         .animation(.smooth(duration: 0.25), value: isMenuOpen)
         .background(Color(uiColor: .systemGroupedBackground))
         .toolbar(.hidden, for: .navigationBar)
-        .downloadConfirmation(downloads)
         .task { await model.loadOnce() }
     }
 

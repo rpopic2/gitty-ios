@@ -1,8 +1,8 @@
 import Foundation
 import Network
 
-/// Whether the network costs: cellular, a personal hotspot, or Low Data Mode. Big Git downloads
-/// ask first then (`DownloadGuard`).
+/// Whether the network costs: cellular, a personal hotspot, or Low Data Mode. A big clone asks
+/// first then (`DownloadGuard`).
 nonisolated final class NetworkCost: @unchecked Sendable {
     static let shared = NetworkCost()
 

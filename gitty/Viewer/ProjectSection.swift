@@ -28,12 +28,8 @@ struct ProjectSection: View {
     /// A Git download going on (Clone, Pull, a branch), in the Pull row with Cancel.
     /// Kept for the whole app: it goes on while another project shows.
     private var download: GitDownloads.Download? { GitDownloads.shared.download(for: projectID) }
-    /// A download tapped, before it starts (its size is asked for first on a mobile network):
-    /// its row shows it right away.
-    @State private var preparing: String?
-
-    private var isBusy: Bool { download != nil || preparing != nil }
-    /// Asks before a big download on a mobile network.
+    private var isBusy: Bool { download != nil }
+    /// Asks before a big clone on a mobile network.
     @State private var downloads = DownloadGuard()
     @State private var cloneError: (any Error)?
     /// What the error alert is about (cloning, or a local folder's checkout or refresh).
@@ -434,8 +430,8 @@ struct ProjectSection: View {
         if isBusy {
             progressRow
         } else if let clone, CloneIndex.shared.isRepository(clone) {
-            Button { pullTapped() } label: {
-                gitLabel("Pull", systemImage: "arrow.triangle.2.circlepath", 
+            Button { pull() } label: {
+                gitLabel("Pull", systemImage: "arrow.triangle.2.circlepath",
                          detail: clone.hasNewCommits ? String(localized: "New commits") : nil)
             }
             .accessibilityHint("Downloads the branch’s latest commits and moves it forward to them")
@@ -452,13 +448,12 @@ struct ProjectSection: View {
         }
     }
 
-    /// Pull's or Clone's row while it goes on: what's come down so far, and Cancel once
-    /// it has started.
+    /// Pull's or Clone's row while it goes on: what's come down so far, and Cancel.
     private var progressRow: some View {
         HStack(spacing: 10) {
             ProgressView()
                 .frame(width: 24)  // where the row's symbol was
-            Text(download?.title ?? preparing ?? "")
+            Text(download?.title ?? "")
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
@@ -530,22 +525,11 @@ struct ProjectSection: View {
         .contentShape(Rectangle())
     }
 
-    /// Starts a download with `action`, asking first on a mobile network when it's big. Its row
-    /// shows it from the tap, while its size is asked for.
-    private func prepareDownload(_ title: String,
-                                 estimate: @escaping @MainActor () async -> Int64?,
-                                 action: @escaping @MainActor (_ estimate: Int64?) -> Void) async {
-        guard !isBusy else { return }
-        autoTask?.cancel()  // Git does one thing at a time: what was asked for goes first
-        preparing = title
-        await downloads.run(estimate: estimate, action: action)
-        preparing = nil
-    }
-
     /// Runs a Git download, shown in its row with Cancel (`GitDownloads`: it goes on while
     /// another project shows). Cancelling isn't an error.
     private func startDownload(_ title: String, estimate: Int64? = nil,
                                _ work: @escaping @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void) {
+        autoTask?.cancel()  // Git does one thing at a time: what was asked for goes first
         GitDownloads.shared.start(projectID: projectID, title: title, estimate: estimate, work: work) { error in
             isSignedIn = await GitHubAuth.shared.isSignedIn
             errorTitle = String(localized: "Couldn’t Clone")
@@ -555,11 +539,8 @@ struct ProjectSection: View {
 
     /// Clone, asking first on a mobile network when it's big.
     private func cloneTapped(_ project: ProjectInfo) {
-        let bytes = repositoryBytes
-        Task {
-            await downloads.run(estimate: { bytes > 0 ? bytes : nil }, isCheap: true) { estimate in
-                startClone(project, estimate: estimate)
-            }
+        downloads.run(estimate: repositoryBytes > 0 ? repositoryBytes : nil) { estimate in
+            startClone(project, estimate: estimate)
         }
     }
 
@@ -573,20 +554,10 @@ struct ProjectSection: View {
         }
     }
 
-    /// Pull, asking first on a mobile network when it's big.
-    private func pullTapped() {
-        guard let ref = clone?.ref else { return }
-        Task {
-            await prepareDownload(String(localized: "Pulling…"), estimate: {
-                await CloneStore.shared.downloadEstimate(of: ref, projectID: projectID)
-            }) { estimate in pull(estimate: estimate) }
-        }
-    }
-
     /// Pull: the branch's latest commit, checked out; the file list from the clone.
-    private func pull(estimate: Int64?) {
-        guard case .loaded(let project, _) = state, let ref = clone?.ref else { return }
-        startDownload(String(localized: "Pulling…"), estimate: estimate) { progress in
+    private func pull() {
+        guard !isBusy, case .loaded(let project, _) = state, let ref = clone?.ref else { return }
+        startDownload(String(localized: "Pulling…")) { progress in
             try await CloneStore.shared.pull(projectID: projectID, progress: progress)
             CloneChanges.shared.didPull(projectID)  // the Code level shows the new files
             clone = await CloneStore.shared.record(forProject: projectID)
@@ -721,11 +692,17 @@ struct ProjectSection: View {
     }
 
     /// The branches and tags: a cloned project's from the clone (listed from the remote when
-    /// cloning and on each pull or refresh), with which ones it has downloaded; otherwise GitHub's.
+    /// cloning and on each pull or refresh; now, if it never was), with which ones it has
+    /// downloaded; a Web project's from GitHub.
     private func loadRefs(refresh: Bool = false) async {
         clone = await CloneStore.shared.record(forProject: projectID)
-        if let remote = clone?.remoteRefs {
-            refs = remote
+        if let clone, !clone.isLocal {
+            if let listed = clone.remoteRefs {
+                refs = listed
+            } else if let listed = try? await CloneStore.shared.refreshRefs(projectID: projectID) {
+                refs = listed
+                self.clone = await CloneStore.shared.record(forProject: projectID)
+            }
         } else {
             refs = (try? await ProjectStore.shared.refs(for: projectID, refresh: refresh)) ?? refs
         }
@@ -882,20 +859,12 @@ struct ProjectSection: View {
         }
     }
 
-    /// Pull on a branch or tag the clone hasn't downloaded: its latest commit, checked out
-    /// (asking first on a mobile network when it's big).
+    /// Pull on a branch or tag the clone hasn't downloaded: its latest commit, checked out.
     private func pullRef(_ ref: GitRef) {
-        guard case .loaded(let project, _) = state else { return }
-        let title = String(localized: "Pulling \(ref.name)…")
-        Task {
-            await prepareDownload(title, estimate: {
-                await CloneStore.shared.downloadEstimate(of: ref, projectID: projectID)
-            }) { estimate in
-                startDownload(title, estimate: estimate) { progress in
-                    try await switchClone(to: ref, from: project, pulling: true, progress: progress)
-                    markPulled()
-                }
-            }
+        guard !isBusy, case .loaded(let project, _) = state else { return }
+        startDownload(String(localized: "Pulling \(ref.name)…")) { progress in
+            try await switchClone(to: ref, from: project, pulling: true, progress: progress)
+            markPulled()
         }
     }
 

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Git downloads that may be big ask first on a network that costs (cellular, a hotspot, Low
-/// Data Mode): over `limit`, or when the size can't be told. Git can't say beforehand how much
-/// a fetch downloads, so the size is an estimate: the files', before compression.
+/// Clone asks first on a network that costs (cellular, a hotspot, Low Data Mode): over `limit`,
+/// or when the size can't be told. Git can't say beforehand how much it downloads, so the size is
+/// an estimate: the files', before compression.
 @MainActor @Observable
 final class DownloadGuard {
     static let limit: Int64 = 50_000_000
@@ -16,20 +16,12 @@ final class DownloadGuard {
 
     var pending: Pending?
 
-    /// Runs `action` now, or asks first (see the type), passing it the estimate. On Wi-Fi it
-    /// estimates only when `isCheap` (no request needed), and doesn't ask.
-    func run(estimate: @escaping @MainActor () async -> Int64?, isCheap: Bool = false,
-             action: @escaping @MainActor (_ estimate: Int64?) -> Void) async {
-        guard NetworkCost.shared.isExpensive else {
-            let bytes: Int64? = if isCheap { await estimate() } else { nil }
-            action(bytes)
-            return
-        }
-        let bytes = await estimate()
-        if let bytes, bytes <= Self.limit {
-            action(bytes)
+    /// Runs `action` now, or asks first (see the type), passing it the estimate.
+    func run(estimate: Int64?, action: @escaping @MainActor (_ estimate: Int64?) -> Void) {
+        if !NetworkCost.shared.isExpensive || estimate.map({ $0 <= Self.limit }) == true {
+            action(estimate)
         } else {
-            pending = Pending(bytes: bytes, action: action)
+            pending = Pending(bytes: estimate, action: action)
         }
     }
 
@@ -47,14 +39,6 @@ final class DownloadGuard {
         let received = Int64(progress.receivedBytes).formatted(.byteCount(style: .file))
         guard let estimate, estimate > 0 else { return received }
         return received + " / ~" + estimate.formatted(.byteCount(style: .file))
-    }
-
-    /// What Clone downloads, roughly: the whole repository's files, from the project's saved
-    /// file list.
-    static func cloneEstimate(projectID: String) async -> Int64? {
-        guard let tree = try? await ProjectStore.shared.tree(for: projectID).1, !tree.truncated else { return nil }
-        let bytes = tree.entries.reduce(Int64(0)) { $0 + Int64($1.size ?? 0) }
-        return bytes > 0 ? bytes : nil
     }
 }
 

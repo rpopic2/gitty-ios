@@ -570,21 +570,6 @@ nonisolated final class GitRepository {
         return collector.paths
     }
 
-    /// The size of the files among `entries` (a tree's, by their hashes) this clone doesn't
-    /// have: what fetching them would add, before compression.
-    func missingBytes(of entries: [ProjectTree.Entry]) throws -> Int64 {
-        var odb: OpaquePointer?
-        try Git.check(git_repository_odb(&odb, pointer))
-        defer { git_odb_free(odb) }
-        var bytes: Int64 = 0
-        for entry in entries where entry.kind == .file {
-            var id = git_oid()
-            guard git_oid_fromstr(&id, entry.sha) == 0 else { continue }
-            if git_odb_exists(odb, &id) == 0 { bytes += Int64(entry.size ?? 0) }
-        }
-        return bytes
-    }
-
     // MARK: History
 
     /// The commits that changed `path` (relative to the repository), newest first, looking
