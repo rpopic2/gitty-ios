@@ -58,6 +58,7 @@ struct SideBarView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { settingsButton }
         .background(Color(uiColor: .systemGroupedBackground))
+        .gesture(RightEdgeSwipe(action: onShowCode))
         .toolbar(.hidden, for: .navigationBar)
         .task(id: ProjectListVersion.shared.value) {
             projects = await ProjectStore.shared.projects()
@@ -87,6 +88,32 @@ struct SideBarView: View {
 @MainActor
 final class ProjectRefresh {
     var action: (@MainActor () async -> Void)?
+}
+
+/// A swipe from the right edge, as Safari's forward: `action` as it starts (it doesn't follow the
+/// finger). The list's scrolling and its rows' swipes wait for it, and it fails at once anywhere else.
+private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
+    let action: @MainActor () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
+        let swipe = UIScreenEdgePanGestureRecognizer()
+        swipe.edges = .right
+        swipe.delegate = context.coordinator
+        return swipe
+    }
+
+    func handleUIGestureRecognizerAction(_ swipe: UIScreenEdgePanGestureRecognizer, context: Context) {
+        if swipe.state == .began { action() }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer
+        }
+    }
 }
 
 /// Code, under the project's row: back to the code.
