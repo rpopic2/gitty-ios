@@ -540,32 +540,9 @@ struct ProjectHeaderRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: project?.symbolImage ?? "folder")
-                    .font(.body)
-                    .foregroundStyle(.tint)
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: project?.title ?? String(localized: "Choose Project"))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if let subtitle = project?.subtitle, !subtitle.isEmpty {
-                        Text(verbatim: subtitle)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-                Spacer(minLength: 8)
-                if let project, let bytes = ProjectSizes.shared.bytes[project.id], bytes > 0 {
-                    Text(bytes, format: .byteCount(style: .file))
-                        .font(.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("\(bytes.formatted(.byteCount(style: .file))) on this device")
-                }
+            ProjectLabel(symbolImage: project?.symbolImage ?? "folder",
+                         title: project?.title ?? String(localized: "Choose Project"),
+                         subtitle: project?.subtitle ?? "", bytes: project.flatMap { ProjectSizes.shared.bytes[$0.id] }) {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
@@ -575,6 +552,47 @@ struct ProjectHeaderRow: View {
             .contentShape(Rectangle())
         }
         .accessibilityHint("Chooses another project")
+    }
+}
+
+/// A project, in the sidebar and in the projects' sheet: its icon, its name over whose it is, the
+/// space it takes on this device, and `trailing`.
+private struct ProjectLabel<Trailing: View>: View {
+    let symbolImage: String
+    let title: String
+    let subtitle: String
+    let bytes: Int64?
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbolImage)
+                .font(.body)
+                .foregroundStyle(.tint)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(verbatim: subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 8)
+            if let bytes, bytes > 0 {
+                Text(bytes, format: .byteCount(style: .file))
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("\(bytes.formatted(.byteCount(style: .file))) on this device")
+            }
+            trailing()
+        }
     }
 }
 
@@ -641,7 +659,6 @@ private struct ProjectsSheet: View {
                         Text("A project is a repository on GitHub or Codeberg, a folder of one on GitHub, or a folder on this device.")
                     }
                 }
-                .environment(\.defaultMinListRowHeight, 34)  // one line each
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Projects")
@@ -773,16 +790,13 @@ private struct ProjectsSheet: View {
     }
 }
 
-/// A project, on one line: its name, then owner · branch (and folder), and the space it takes
-/// on this device.
+/// A project in the sheet, as large as the sidebar's: owner · branch (and folder) under its name.
+/// Its size is measured again only once it's changed.
 private struct SideBarProjectRow: View {
     let project: ProjectInfo
     /// Cloning or pulling, perhaps while another project shows. Read here, so only the row
     /// redraws when it changes, not the whole sidebar.
     private var isDownloading: Bool { GitDownloads.shared.active.contains(project.id) }
-    /// The space it takes (`ProjectSizes`, saved): measured again only once it's changed, while
-    /// the sidebar shows.
-    private var storedBytes: Int64? { ProjectSizes.shared.bytes[project.id] }
     @Environment(SideBarState.self) private var sideBar: SideBarState?
 
     private var measureKey: String {
@@ -790,35 +804,14 @@ private struct SideBarProjectRow: View {
     }
 
     var body: some View {
-        Label {
-            // One line: the name, then owner · branch (and folder), smaller.
-            HStack(spacing: 6) {
-                Text(project.title)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                Text([project.subtitle, project.ref].compactMap { $0 }.joined(separator: " · "))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 4)
-                if isDownloading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("Downloading")
-                } else if let storedBytes, storedBytes > 0 {
-                    Text(storedBytes, format: .byteCount(style: .file))
-                        .font(.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                        .accessibilityLabel("\(storedBytes.formatted(.byteCount(style: .file))) on this device")
-                }
+        ProjectLabel(symbolImage: project.symbolImage, title: project.title,
+                     subtitle: [project.subtitle, project.ref].compactMap { $0 }.joined(separator: " · "),
+                     bytes: isDownloading ? nil : ProjectSizes.shared.bytes[project.id]) {
+            if isDownloading {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Downloading")
             }
-        } icon: {
-            Image(systemName: project.symbolImage)
-                .foregroundStyle(.tint)
         }
         .task(id: measureKey) {
             guard sideBar?.isOpen != false else { return }
