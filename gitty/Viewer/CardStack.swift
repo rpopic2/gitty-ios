@@ -5,32 +5,72 @@ import UIKit
 /// were opened: tapping a symbol in the list opens a card, searching (in the bar, or Search on
 /// a card) pushes the results, and a result pushes another card on top.
 /// Nothing is ever taken out from under the page on screen (that cost the card above its
-/// swipe-down): every results page stays, but only the latest keeps its results. An older one
-/// keeps its query and searches again when you come back to it.
+/// swipe-down).
+/// Each holds what it shows, so a page lives as long as a stack has it: the open one (or the pages
+/// gone back from), or one set aside.
 enum CardRoute: Hashable {
-    case card(UUID)
-    case results(UUID)
+    case card(StackedCard)
+    case results(StackSearch)
     /// Occurrences of a word (a card's text menu).
-    case occurrences(UUID)
+    case occurrences(OccurrenceSearch)
     /// The branch's or a file's commits (`HistoryPage`).
-    case history(UUID)
+    case history(HistoryModel)
     /// A project's branches, for their diffs (`DiffsPage`).
     case diffs(projectID: String)
 }
 
+/// What a page of the stack shows (`CardRoute`): equal only to itself.
+nonisolated protocol StackPageContent: AnyObject, Hashable {}
 
-/// What a card in the stack pages through, and where it opened.
-struct StackedCard {
+nonisolated extension StackPageContent {
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs === rhs }
+    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+}
+
+/// What a card in the stack pages through, where it opened, and where it is now.
+@MainActor @Observable
+final class StackedCard: StackPageContent {
     let symbols: [CodeSymbol]
-    let initialID: Int
-    let anchor: PageAnchor?
+    /// The page it opens on. (Not the one on screen: `currentID`.)
+    private(set) var initialID: Int
+    private(set) var anchor: PageAnchor?
     /// What it zooms out of, and back into when it's swiped down.
     let zoomSource: AnyHashable
-    /// Its place in the stack: 1 for the card opened from the list, then up by one for each
-    /// page on top (results pages too). Nothing under a page is ever taken out, so it stays.
-    let depth: Int
     /// Where its other pages open (see `SymbolPager.pageAnchors`): an occurrence's line.
-    var pageAnchors: [Int: PageAnchor] = [:]
+    private(set) var pageAnchors: [Int: PageAnchor]
+    /// The symbol on screen (paging changes it), once it has opened.
+    var currentID: Int?
+    /// Where its pages were left (by symbol).
+    @ObservationIgnored var leftAnchors: [Int: PageAnchor] = [:]
+
+    init(symbols: [CodeSymbol], initialID: Int, anchor: PageAnchor?, zoomSource: AnyHashable,
+         pageAnchors: [Int: PageAnchor] = [:]) {
+        self.symbols = symbols
+        self.initialID = initialID
+        self.anchor = anchor
+        self.zoomSource = zoomSource
+        self.pageAnchors = pageAnchors
+    }
+
+    /// The symbol it's on (it always has one: it opened on it).
+    var symbol: CodeSymbol {
+        let id = currentID ?? initialID
+        return symbols.first { $0.id == id } ?? symbols[0]
+    }
+
+    /// Where that symbol's page was left (or where it was tapped).
+    var leftAnchor: PageAnchor? {
+        let id = currentID ?? initialID
+        return leftAnchors[id] ?? (id == initialID ? anchor : nil)
+    }
+
+    /// Before it's shown again (gone forward to, or its stack brought back): it opens on the
+    /// symbol it was on, each page where it was.
+    func startWhereLeft() {
+        anchor = leftAnchor
+        initialID = currentID ?? initialID
+        pageAnchors.merge(leftAnchors) { $1 }
+    }
 }
 
 /// What a results page shows (a search, or occurrences): its text, edited in the capsule (it
@@ -67,9 +107,7 @@ extension ResultsPageSearch {
 /// then the symbols it matches. The Code list itself is never
 /// filtered. Or a diff (`diff`): its changed files and their hunks, named by `query`.
 @MainActor @Observable
-final class StackSearch: ResultsPageSearch {
-    /// Its results page's (`CardRoute.results`).
-    let id: UUID
+final class StackSearch: ResultsPageSearch, StackPageContent {
     /// What its results page zooms out of.
     let source: AnyHashable
     /// Edited on the results page: the search runs again.
@@ -111,9 +149,8 @@ final class StackSearch: ResultsPageSearch {
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(id: UUID = UUID(), query: String, source: AnyHashable, startsEditing: Bool = false,
+    init(query: String, source: AnyHashable, startsEditing: Bool = false,
          diff: DiffSpec? = nil, model: CodeDocumentModel) {
-        self.id = id
         self.startsEditing = startsEditing
         self.diff = diff
         self.query = query
@@ -265,12 +302,8 @@ final class StackSearch: ResultsPageSearch {
         version += 1
     }
 
-    /// Its page closed: stops looking.
-    func cancel() {
-        task?.cancel()
-        task = nil
-        resumeWaiters()
-    }
+    /// No stack has its page anymore: stops looking.
+    deinit { task?.cancel() }
 
     private func start() {
         task?.cancel()
@@ -765,14 +798,6 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemGroupedBackground))
     }
-}
-
-/// The symbol on screen in each card of the stack (paging changes it), for the stack's list. Only the stack icons read it, so a page turn redraws just them.
-@MainActor @Observable
-final class CardPlaces {
-    var current: [UUID: Int] = [:]
-    /// Where each card's pages were left (by symbol): a stack set aside opens there again.
-    @ObservationIgnored var anchors: [UUID: [Int: PageAnchor]] = [:]
 }
 
 /// What a stack page's capsule offers (`StackCaption`), and its stack's sheet.

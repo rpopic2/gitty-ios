@@ -183,8 +183,7 @@ struct HistoryPage: View {
 /// What a History page shows, loaded when it first appears. Kept with its page, so going back
 /// to it finds the list as it was (and how far it was scrolled).
 @MainActor @Observable
-final class HistoryModel {
-    let id = UUID()
+final class HistoryModel: StackPageContent {
     let scope: HistoryScope
     /// What its page zooms out of.
     let source: AnyHashable

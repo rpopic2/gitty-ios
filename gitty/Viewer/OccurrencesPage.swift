@@ -16,8 +16,7 @@ nonisolated struct OccurrenceFile: Sendable {
 /// the two after it) under its file; tap one for its card at that line, paging through the
 /// others. Files that aren't downloaded are left out (`skippedFiles`).
 @MainActor @Observable
-final class OccurrenceSearch: ResultsPageSearch {
-    let id = UUID()
+final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     /// What it looks for (and, with Same Kind, the identifier's kind).
     private(set) var lookup: OccurrenceTerm
     var term: String { lookup.text }
@@ -128,8 +127,14 @@ final class OccurrenceSearch: ResultsPageSearch {
             }
             return
         }
-        let files = files
-        task = Task { [weak self] in await self?.search(files) }
+        let files = files, query = lookup
+        // Held weakly while it looks, so it stops once its page is gone.
+        task = Task { [weak self] in
+            await Self.search(files, for: query) { self?.publish($0) }
+            guard !Task.isCancelled, let self else { return }
+            resultsQuery = query.text
+            isSearching = false
+        }
     }
 
     /// The hunks with it, each under its file's entry (the cards themselves), the first line
@@ -161,17 +166,15 @@ final class OccurrenceSearch: ResultsPageSearch {
         return (entries, lines, count)
     }
 
-    /// Its page is gone: stop looking.
-    func cancel() {
-        task?.cancel()
-    }
+    /// No stack has its page anymore: stops looking.
+    deinit { task?.cancel() }
 
     /// Files a few at a time, side by side (parsing them, with Same Kind, is the slow part),
     /// their occurrences kept in file order.
-    private func search(_ files: [OccurrenceFile]) async {
+    private static func search(_ files: [OccurrenceFile], for query: OccurrenceTerm,
+                               publish: ([(OccurrenceFile, [Found])]) -> Void) async {
         var lastPublish = ContinuousClock.now
         var pending: [(OccurrenceFile, [Found])] = []
-        let query = lookup
         let width = max(2, ProcessInfo.processInfo.activeProcessorCount)
         var start = 0
         while start < files.count {
@@ -200,8 +203,6 @@ final class OccurrenceSearch: ResultsPageSearch {
         }
         guard !Task.isCancelled else { return }
         publish(pending)
-        resultsQuery = query.text
-        isSearching = false
     }
 
     private func publish(_ batch: [(OccurrenceFile, [Found])]) {
