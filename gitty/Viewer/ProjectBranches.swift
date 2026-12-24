@@ -23,11 +23,11 @@ final class ProjectBranches {
     private(set) var fetched: Set<String> = []
     /// When the branches' latest commits were made, as far as known.
     private(set) var dates: [String: Date] = [:]
-    /// The branch checked out: its new commits are Pull's to tell, so it counts as read.
+    /// The branch checked out.
     var current: String? {
         didSet { if current != oldValue { update() } }
     }
-    /// The branches but the default one, the latest first.
+    /// The branches but the default one, the oldest first, to catch up in the order they were made.
     private(set) var others: [String] = []
     /// Those not read since they last changed: a blue dot.
     private(set) var unread: Set<String> = []
@@ -60,13 +60,9 @@ final class ProjectBranches {
         flagged = Set(UserDefaults.standard.stringArray(forKey: "flaggedBranches:" + projectID) ?? [])
     }
 
-    /// The Branches page's rows: all, the latest first; or the unread ones, those just read and those
-    /// flagged, the oldest first, to catch up in the order they were made (those with no date
-    /// known last).
+    /// The Branches page's rows: all, or the unread ones, those just read and those flagged.
     func diffs(unreadOnly: Bool) -> [String] {
-        guard unreadOnly else { return others }
-        let rows = others.filter { unread.contains($0) || justRead.contains($0) || flagged.contains($0) }
-        return rows.filter { dates[$0] != nil }.reversed() + rows.filter { dates[$0] == nil }
+        others.filter { !unreadOnly || unread.contains($0) || justRead.contains($0) || flagged.contains($0) }
     }
 
     /// The branch diffs are against, as a pull request's: the remote's default one. A folder's
@@ -113,8 +109,9 @@ final class ProjectBranches {
     func update() {
         guard let refs else { return }
         let store = RefDatesStore.standard
-        store.note(refs, current: current, for: projectID)
-        others = store.newestFirst(refs.branches.filter { $0 != defaultBranch ?? current }, commitDates: dates, for: projectID)
+        store.note(refs, for: projectID)
+        others = store.newestFirst(refs.branches.filter { $0 != defaultBranch ?? current }, commitDates: dates,
+                                   for: projectID).reversed()
         unread = store.unread(in: refs, for: projectID).intersection(others)
     }
 

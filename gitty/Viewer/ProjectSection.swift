@@ -91,7 +91,7 @@ struct ProjectSection: View {
                     Task { await load(refresh: true) }
                 }
             }
-            // Another branch checked out: it counts as read.
+            // Another branch checked out.
             .onChange(of: loadedProject?.ref) {
                 if let loadedProject { branches.current = loadedProject.ref }
             }

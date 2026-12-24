@@ -57,8 +57,8 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
     }
 
     /// `refs` was listed: the ones that weren't before, or have moved to another commit, are dated
-    /// now. The branch checked out counts as read (Pull's row tells its new commits).
-    func note(_ refs: ProjectRefs, current: String?, for projectID: String) {
+    /// now.
+    func note(_ refs: ProjectRefs, for projectID: String) {
         let known = foundDates(for: projectID)
         let oldCommits = commits(for: projectID)
         let listed = refs.commits ?? [:]
@@ -70,7 +70,6 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
         }, uniquingKeysWith: { first, _ in first })
         if dates != known { defaults.set(dates, forKey: key(projectID)) }
         if listed != oldCommits { defaults.set(listed, forKey: commitsKey(projectID)) }
-        if let current { markRead([current], for: projectID) }
     }
 
     /// The branches not read since they last changed, as last listed.
@@ -79,7 +78,7 @@ nonisolated struct RefDatesStore: @unchecked Sendable {
         return Set(refs.branches.filter { read[$0] != refs.commits?[$0] ?? "" })
     }
 
-    /// Their diffs opened, or they were chosen, compared or checked out.
+    /// Their diffs opened, or marked so.
     func markRead(_ names: [String], for projectID: String) {
         let listed = commits(for: projectID)
         let old = readCommits(for: projectID)
