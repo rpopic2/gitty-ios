@@ -1131,8 +1131,8 @@ struct CodeScreen: View {
         cardPath.append(.card(id))
     }
 
-    /// A result's card, on top of the results, paging through them. With a diff in the stack
-    /// that changes its file: the file's whole diff, at the symbol.
+    /// A result's card, on top of the results, paging through them: the files checked
+    /// out, as the results are, even over a diff. (A diff's own hunk or file: its whole diff.)
     private func openStackedCard(at symbol: CodeSymbol, anchor: PageAnchor?, from search: StackSearch) {
         noteSearched(search)
         pruneStack()
@@ -1145,17 +1145,6 @@ struct CodeScreen: View {
             let line = symbol.kind == .hunk ? diff.wholeDiffLine(of: anchor?.line ?? diff.firstChange) : 0
             stackedCards[id] = StackedCard(symbols: files, initialID: entry.id,
                                            anchor: PageAnchor(line: line, screenY: anchor?.screenY ?? 160),
-                                           zoomSource: AnyHashable(CardRoute.results(search.id)),
-                                           depth: cardPath.count + 1)
-            cardPath.append(.card(id))
-            return
-        }
-        let diffs = cardPath.reversed().compactMap { route -> StackSearch? in
-            if case .results(let id) = route, let page = stackedSearches[id], page.diff != nil { page } else { nil }
-        }
-        if let place = diffs.lazy.compactMap({ $0.wholeDiffPage(for: symbol, openFile: model.url) }).first {
-            stackedCards[id] = StackedCard(symbols: [place.entry], initialID: place.entry.id,
-                                           anchor: PageAnchor(line: place.line, screenY: anchor?.screenY ?? 160),
                                            zoomSource: AnyHashable(CardRoute.results(search.id)),
                                            depth: cardPath.count + 1)
             cardPath.append(.card(id))

@@ -182,17 +182,6 @@ final class StackSearch: ResultsPageSearch {
         }
     }
 
-    /// A card for a symbol (from a search over this diff): its file's whole diff, at the
-    /// symbol's line, when the diff changes its file (`nil`: it doesn't).
-    func wholeDiffPage(for symbol: CodeSymbol, openFile: URL) -> (entry: CodeSymbol, line: Int)? {
-        let file = symbol.fileURL ?? openFile
-        guard symbol.diff == nil, let entry = diffCards.first(where: { $0.kind == .file && $0.fileURL == file }),
-              let part = entry.diff
-        else { return nil }
-        loadHunks(of: file)  // its hunks, for where the symbol is in the diff (and its list)
-        return (entry, wholeDiffLine(ofNewLine: symbol.line, path: part.path))
-    }
-
     /// A line of a changed file (1-based, in its newer version) in the file's whole diff: the
     /// new file's lines before it, the lines removed before it, and the diff's header. Counted
     /// from the file's hunks read so far (`hunksLoaded`).
