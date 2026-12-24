@@ -25,7 +25,7 @@ nonisolated struct RecentNamesStore: @unchecked Sendable {
 }
 
 /// When each of a project's branches and tags was first listed on this device, so the newest
-/// come first (one a fetch just found, at the top). The first list's are all the same.
+/// come first (one a refresh just found, at the top). The first list's are all the same.
 nonisolated struct RefDatesStore: @unchecked Sendable {
     static let standard = RefDatesStore(defaults: .standard)
 
@@ -77,15 +77,15 @@ struct BranchPicker: View {
     /// Choosing one the clone hasn't downloaded: asked right here (Pull downloads it and shows
     /// it), instead of once the picker has gone. `nil`: `onChoose` decides.
     var onPull: (@MainActor (GitRef) -> Void)? = nil
-    /// Fetch, top right: the remote's branches and tags listed again (the ones it doesn't have
+    /// Refresh, top right: the remote's branches and tags listed again (the ones it doesn't have
     /// any more go). Returns why it failed, or `nil`.
-    var onFetch: (@MainActor () async -> String?)? = nil
+    var onRefresh: (@MainActor () async -> String?)? = nil
 
     @State private var query = ""
     /// A branch or tag that isn't downloaded, chosen: Pull it?
     @State private var toPull: GitRef?
-    @State private var isFetching = false
-    @State private var fetchError: String?
+    @State private var isRefreshing = false
+    @State private var refreshError: String?
     /// When each was first listed (`RefDatesStore`), noted as the list comes and changes.
     @State private var dates: [String: Double]?
     @Environment(\.dismiss) private var dismiss
@@ -111,14 +111,14 @@ struct BranchPicker: View {
             } message: { _ in
                 Text("Pull downloads its latest commit into the clone and shows its files.")
             }
-            .alert("Couldn’t Fetch", isPresented: Binding(get: { fetchError != nil }, set: { if !$0 { fetchError = nil } }),
-                   presenting: fetchError) { _ in
+            .alert("Couldn’t Refresh", isPresented: Binding(get: { refreshError != nil }, set: { if !$0 { refreshError = nil } }),
+                   presenting: refreshError) { _ in
                 Button("OK", role: .cancel) {}
             } message: { message in
                 Text(message)
             }
             .navigationBarTitleDisplayMode(.inline)
-            // A fetch's new branches and tags, dated now: they come first.
+            // A refresh's new branches and tags, dated now: they come first.
             .task(id: refs) {
                 guard let refs else { return }
                 dates = RefDatesStore.standard.note(refs.branches + refs.tags, for: projectID)
@@ -126,23 +126,23 @@ struct BranchPicker: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: onChooseSide == nil ? Text("Search Branches and Tags")
                                                     : Text("Branch, Tag or Commit Hash"))
-            // Searching, the bar stays (its title and Fetch): hidden, the field moved up to the
+            // Searching, the bar stays (its title and Refresh): hidden, the field moved up to the
             // top of the sheet, under its handle.
             .searchPresentationToolbarBehavior(.avoidHidingContent)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .toolbar {
-                // Swipe the sheet down to close it. Fetch lists GitHub's branches and tags again.
-                if let onFetch {
+                // Swipe the sheet down to close it. Refresh lists GitHub's branches and tags again.
+                if let onRefresh {
                     ToolbarItem(placement: .topBarTrailing) {
-                        if isFetching {
+                        if isRefreshing {
                             ProgressView()
                         } else {
-                            Button("Fetch") {
-                                isFetching = true
+                            Button("Refresh") {
+                                isRefreshing = true
                                 Task {
-                                    fetchError = await onFetch()
-                                    isFetching = false
+                                    refreshError = await onRefresh()
+                                    isRefreshing = false
                                 }
                             }
                         }

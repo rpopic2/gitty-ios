@@ -510,7 +510,7 @@ actor ProjectStore {
         guard let project = project(id: id) else { throw ProjectError.unknownProject }
         if !refresh, let known = refsCache[id] { return known }
         // A folder on this device: its repository's own (`git branch -a`), read again from it
-        // (Fetch in the branch picker asks the remote). A clone with no Web API: as Git listed
+        // (Refresh in the branch picker asks the remote). A clone with no Web API: as Git listed
         // them.
         guard let link = project.webLink else {
             try await CloneStore.shared.refreshLocal(projectID: id)

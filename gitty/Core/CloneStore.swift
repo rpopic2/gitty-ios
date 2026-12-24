@@ -467,7 +467,7 @@ actor CloneStore {
         }) ?? []
     }
 
-    /// Fetch in the branch picker: the remote's branches and tags listed again, and the
+    /// Refresh in the branch picker: the remote's branches and tags listed again, and the
     /// downloaded ones it doesn't have any more deleted (except the one checked out). Nothing
     /// is downloaded.
     @discardableResult

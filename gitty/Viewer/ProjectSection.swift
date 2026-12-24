@@ -698,7 +698,7 @@ struct ProjectSection: View {
                      downloaded: fetchedRefs,
                      onChooseSide: { side in pendingComparison = Comparing(head: side) },
                      offersCheckedOut: false, title: "Compare Against",
-                     onFetch: { await fetchRefs() })
+                     onRefresh: { await refreshRefs() })
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
     }
@@ -719,14 +719,14 @@ struct ProjectSection: View {
                                 RecentNamesStore.refs.add(ref.name, for: projectID)
                                 pullRef(ref)
                             },
-                            onFetch: { await fetchRefs() })
+                            onRefresh: { await refreshRefs() })
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
     }
 
-    /// Fetch in the branch picker: the branches and tags listed again from GitHub (a clone's
+    /// Refresh in the branch picker: the branches and tags listed again from GitHub (a clone's
     /// gone ones deleted), nothing downloaded. Returns why it failed, or `nil`.
-    private func fetchRefs() async -> String? {
+    private func refreshRefs() async -> String? {
         do {
             if clone != nil {
                 try await CloneStore.shared.refreshRefs(projectID: projectID)
