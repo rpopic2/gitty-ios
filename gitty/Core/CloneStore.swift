@@ -812,11 +812,14 @@ actor CloneStore {
     }
 
     /// Who last changed each run of a file's lines (its path in the repository), at the
-    /// checked-out commit.
+    /// checked-out commit. Cancelled before its turn, it isn't worked out.
     func blame(projectID: String, path: String) async throws -> [GitBlameHunk] {
         guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
-        return try await serially(projectID) { try GitRepository(at: folder).blame(of: path) }
+        return try await serially(projectID) {
+            try Task.checkCancellation()
+            return try GitRepository(at: folder).blame(of: path)
+        }
     }
 
     func commit(projectID: String, id: String) async throws -> GitCommit {

@@ -1816,7 +1816,7 @@ private struct SymbolCodeText: View {
                     .alignmentGuide(.top) { $0[.bottom] + SymbolTitle.minHeight / 2 - $0.height / 2 }
             }
             // The blame, the first time it shows for this file.
-            .task(id: peek.isBlameShown) {
+            .task(id: peek.isBlameShown ? file : nil) {
                 if peek.isBlameShown { await blames.load(file) }
             }
     }

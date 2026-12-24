@@ -121,7 +121,17 @@ final class BlameStore {
         return location.project.link != nil
     }
 
+    /// For a block on screen, until it scrolls away (cancelled): a file only passed by isn't
+    /// blamed. They're blamed one at a time, each through its whole history, so the file being
+    /// read would wait for them all.
     func load(_ file: URL) async {
+        do {
+            try await Task.sleep(for: .milliseconds(150))
+            // Another block of the file asked first. If that one scrolls away, this one asks.
+            while states[file] == .loading { try await Task.sleep(for: .milliseconds(150)) }
+        } catch {
+            return
+        }
         // Not cloned last time: it may be now.
         if let state = states[file], state != .notCloned { return }
         states[file] = .loading
@@ -140,11 +150,12 @@ final class BlameStore {
         do {
             let hunks = try await CloneStore.shared.blame(projectID: projectID, path: location.path)
             states[file] = .loaded(FileBlame(projectID: projectID, hunks: hunks, path: location.path))
+        } catch is CancellationError {
+            states[file] = nil
         } catch {
             states[file] = .unavailable
         }
     }
-
 }
 
 /// Slides the Code level's list while peeking. Only this redraws as the finger moves.
