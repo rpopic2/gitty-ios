@@ -31,6 +31,10 @@ final class ProjectBranches {
     private(set) var others: [String] = []
     /// Those not read since they last changed: a blue dot.
     private(set) var unread: Set<String> = []
+    /// Those merged into the default branch, as far as known.
+    private(set) var merged: Set<String> = []
+    /// What `findMerged` has asked about, and for which commit of the default branch: not again.
+    @ObservationIgnored private var askedMerged: (base: String, remote: Set<String>, here: Set<String>) = ("", [], [])
     /// Those read since the branches were last listed: they stay among the unread until then.
     private var justRead: Set<String> = []
     /// The branch being downloaded for its diff (tapped, or by itself: `updateAutomatically`).
@@ -131,6 +135,7 @@ final class ProjectBranches {
             setDates(known)
             update()
         }
+        await findMerged()
     }
 
     /// Listed again from the remote (a clone's gone ones deleted), nothing downloaded but the
@@ -161,6 +166,63 @@ final class ProjectBranches {
         try await CloneStore.shared.download(for: comparison(for: name), projectID: projectID)
         ProjectSizes.shared.invalidate(projectID)
         fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
+        Task { await findMerged() }
+    }
+
+    /// Where Git's protocol is asked about commits (`RemoteCommits`); `nil` for a folder.
+    private func gitAddress() async -> URL? {
+        guard clone?.isLocal != true, let link = await ProjectStore.shared.project(id: projectID)?.link else { return nil }
+        return link.forge.cloneURL(owner: link.owner, repo: link.repo)
+    }
+
+    // MARK: Merged
+
+    /// The commits known to be merged: they stay so, so they're saved.
+    private var savedMerged: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "mergedCommits:" + projectID) ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "mergedCommits:" + projectID) }
+    }
+
+    /// Finds which branches are merged. The remote tells whose commits are in the default branch,
+    /// downloaded or not; one squashed as it was merged can only be told once it's downloaded.
+    /// Each is looked at again when the default branch or it has moved.
+    private func findMerged() async {
+        guard let base = defaultBranch else { return merged = [] }
+        if clone?.isLocal == true {
+            merged = await CloneStore.shared.merged(others, into: base, projectID: projectID)
+            return
+        }
+        guard let listed = refs?.commits, let baseCommit = listed[base] else { return }
+        if askedMerged.base != baseCommit { askedMerged = (baseCommit, [], []) }
+        var found: Set<String> = []
+        func keep(_ ids: Set<String>) {
+            found = savedMerged.union(ids).intersection(listed.values)
+            if !ids.isEmpty { savedMerged = found }
+            merged = Set(others.filter { listed[$0].map(found.contains) == true })
+        }
+        keep([])
+
+        let ids = Set(others.compactMap { listed[$0] }).subtracting(found).subtracting(askedMerged.remote)
+            .subtracting([baseCommit])  // just made: nothing of its own yet
+        if !ids.isEmpty, let remote = await gitAddress(),
+           let unmerged = try? await RemoteCommits.unmerged(Array(ids), into: baseCommit, from: remote,
+                                                            token: GitHubAuth.shared.token()) {
+            guard askedMerged.base == baseCommit else { return }  // it moved meanwhile: asked again
+            askedMerged.remote.formUnion(ids)
+            keep(ids.subtracting(unmerged))
+        }
+        if clone != nil, fetched.contains(base) {
+            let names = others.filter { name in
+                guard fetched.contains(name), let id = listed[name] else { return false }
+                return !found.contains(id) && !askedMerged.here.contains(id)
+            }
+            if !names.isEmpty {
+                let here = await CloneStore.shared.merged(names, into: base, projectID: projectID)
+                guard askedMerged.base == baseCommit else { return }
+                askedMerged.here.formUnion(names.compactMap { listed[$0] })
+                keep(Set(here.compactMap { listed[$0] }))
+            }
+        }
     }
 
     // MARK: Dates
@@ -178,16 +240,14 @@ final class ProjectBranches {
         dates = (refs?.commits ?? [:]).compactMapValues { saved[$0] }.merging(known) { $1 }
     }
 
-    /// Asks the remote for the dates still missing (`CommitDates`). Failing says nothing: it's
+    /// Asks the remote for the dates still missing (`RemoteCommits`). Failing says nothing: it's
     /// tried again next time. Returns whether any came.
     private func fetchDates(besides known: [String: Date]) async -> Bool {
         let listed = Set((refs?.commits ?? [:]).filter { known[$0.key] == nil }.values)
         let saved = savedDates.filter { listed.contains($0.key) }
         let missing = listed.subtracting(saved.keys)
-        guard !missing.isEmpty, clone?.isLocal != true,
-              let link = await ProjectStore.shared.project(id: projectID)?.link,
-              let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo),
-              let fetched = try? await CommitDates.fetch(Array(missing), from: remote, token: GitHubAuth.shared.token())
+        guard !missing.isEmpty, let remote = await gitAddress(),
+              let fetched = try? await RemoteCommits.dates(of: Array(missing), from: remote, token: GitHubAuth.shared.token())
         else { return false }
         savedDates = saved.merging(fetched) { $1 }
         return true

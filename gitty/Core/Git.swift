@@ -773,6 +773,26 @@ nonisolated final class GitRepository {
         return Git.string(&base)
     }
 
+    /// Merging `head` into `base` would change nothing: its changes are there, though its commits
+    /// may not be (squashed or rebased as they were merged). Nothing is merged.
+    func hasChanges(of head: String, in base: String) -> Bool {
+        var baseID = git_oid(), headID = git_oid()
+        var baseCommit: OpaquePointer?, headCommit: OpaquePointer?
+        defer { git_commit_free(baseCommit); git_commit_free(headCommit) }
+        guard git_oid_fromstr(&baseID, base) == 0, git_oid_fromstr(&headID, head) == 0,
+              git_commit_lookup(&baseCommit, pointer, &baseID) == 0,
+              git_commit_lookup(&headCommit, pointer, &headID) == 0
+        else { return false }
+        var merged: OpaquePointer?, tree: OpaquePointer?, diff: OpaquePointer?
+        defer { git_index_free(merged); git_tree_free(tree); git_diff_free(diff) }
+        guard git_merge_commits(&merged, pointer, baseCommit, headCommit, nil) == 0,
+              git_index_has_conflicts(merged) == 0,
+              git_commit_tree(&tree, baseCommit) == 0,
+              git_diff_tree_to_index(&diff, pointer, tree, merged, nil) == 0
+        else { return false }
+        return git_diff_num_deltas(diff) == 0
+    }
+
     /// `head`'s commits that `base` doesn't have (`git log base..head`), newest first, up to
     /// `limit`; and whether there are more.
     func commits(from base: String, to head: String, limit: Int) throws -> (commits: [GitCommit], hasMore: Bool) {

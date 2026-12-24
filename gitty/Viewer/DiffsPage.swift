@@ -134,6 +134,12 @@ struct DiffsPage: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
+                if branches.merged.contains(name) {
+                    Label("Merged", systemImage: "arrow.triangle.merge")
+                        .font(.footnote)
+                        .foregroundStyle(.purple)
+                        .fixedSize()
+                }
                 if branches.downloading == name {
                     ProgressView()
                 } else if let date = branches.dates[name] {

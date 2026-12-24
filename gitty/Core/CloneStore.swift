@@ -493,6 +493,26 @@ actor CloneStore {
         }) ?? [:]
     }
 
+    /// Which of these branches, all downloaded, are merged into `base`: their commits or, in a
+    /// clone, their changes (squashed) are in it. One with nothing of its own yet isn't.
+    func merged(_ names: [String], into base: String, projectID: String) async -> Set<String> {
+        guard let record = index.record(forProject: projectID) else { return [] }
+        let folder = index.folder(of: record)
+        let isLocal = record.isLocal
+        return (try? await serially(projectID) { () throws -> Set<String> in
+            let repository = try GitRepository(at: folder)
+            func commit(of name: String) -> String? {
+                isLocal ? repository.fetchedCommit(of: .branch(name)) : repository.originCommit(of: .branch(name))
+            }
+            guard let baseCommit = commit(of: base) else { return [] }
+            return Set(names.filter { name in
+                guard let head = commit(of: name), head != baseCommit else { return false }
+                return repository.mergeBase(baseCommit, head) == head
+                    || !isLocal && repository.hasChanges(of: head, in: baseCommit)
+            })
+        }) ?? []
+    }
+
     /// Branches just fetched: the remote's list has the commits they're at now (it may have been
     /// listed before they moved there).
     private func noteFetched(_ refs: [GitRef], projectID: String) async {
