@@ -119,7 +119,7 @@ struct DiffInfoView: View {
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
             Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
-                diffRequests?.showComparison(GitComparison(base: .commit(id), head: .checkedOut))
+                diffRequests?.showComparison(GitComparison(base: .commit(id), head: .checkedOut), showsInfo: true)
             }
         }
     }
@@ -308,6 +308,7 @@ struct DiffInfoView: View {
                 downloadError = error.localizedDescription
             }
             isDownloading = false
+            CloneChanges.shared.didFetch(projectID)
             await loadRefs()
             search.reload()
         }

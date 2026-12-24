@@ -537,13 +537,16 @@ nonisolated final class GitRepository {
         return gone.compactMap { git_reference_remove(pointer, $0.reference) == 0 ? $0.name : nil }
     }
 
-    /// How many commits `newer` has that `older` doesn't (0 if either isn't known).
-    func commitsAhead(_ newer: String, of older: String) -> Int {
-        var newerID = git_oid(), olderID = git_oid()
-        guard git_oid_fromstr(&newerID, newer) == 0, git_oid_fromstr(&olderID, older) == 0 else { return 0 }
-        var ahead = 0, behind = 0
-        guard git_graph_ahead_behind(&ahead, &behind, pointer, &newerID, &olderID) == 0 else { return 0 }
-        return ahead
+    /// The remote's branch, at the commit `listed` has for it, isn't what was last fetched.
+    func isBehind(_ branch: String, _ listed: [String: String]) -> Bool {
+        listed[branch].map { $0 != originCommit(of: .branch(branch)) } ?? false
+    }
+
+    /// Deletes the clone's own branch (not the one fetched from `origin`, which it's made again
+    /// from when it's checked out), if both are there.
+    func forgetBranch(_ ref: GitRef) {
+        guard case .branch(let name) = ref, originCommit(of: ref) != nil else { return }
+        _ = git_reference_remove(pointer, "refs/heads/" + name)
     }
 
     /// Every file's path in the checked-out commit, in Git's order: each folder's entries by

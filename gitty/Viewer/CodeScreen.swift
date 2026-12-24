@@ -650,13 +650,22 @@ struct CodeScreen: View {
         let search = StackSearch(query: shown.name, source: source, diff: shown.diff, model: model)
         stackedSearches[search.id] = search
         cardPath.append(.results(search.id))
+        if case .commit(let id) = shown.diff.source, let projectID = search.projectID {
+            UnseenCommits.shared.markSeen(id, in: projectID)
+        }
         if let path = shown.path {
             Task { await openDiffCard(path: path, line: shown.line, in: search) }
         }
-        if shown.showsInfo {
+        Task {
             // Once the page has come in: a sheet presented while it's pushed didn't show.
-            Task {
-                try? await Task.sleep(for: .milliseconds(450))
+            try? await Task.sleep(for: .milliseconds(450))
+            if !shown.showsInfo { await search.diffLoaded() }
+            // Something to download first: its info has the button.
+            let needsDownload = switch search.diffFailure as? CloneError {
+            case .notFetched?, .historyTooShort?: true
+            default: false
+            }
+            if shown.showsInfo || needsDownload {
                 if cardPath.last == .results(search.id) { diffInfo = DiffInfoItem(search: search) }
             }
         }

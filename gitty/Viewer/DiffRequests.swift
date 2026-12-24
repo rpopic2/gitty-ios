@@ -37,10 +37,11 @@ final class DiffRequests {
         requestCount += 1
     }
 
-    /// A comparison's diff, as a page of the stack, its info up (where it can be changed).
-    func showComparison(_ comparison: GitComparison) {
+    /// A comparison's diff, as a page of the stack. Its info (where it can be changed) comes up
+    /// only when there's something to download for it.
+    func showComparison(_ comparison: GitComparison, showsInfo: Bool = false) {
         let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head, mode: comparison.mode)
-        showDiff(named: DiffSpec.name(for: source), diff: DiffSpec(source: source), showsInfo: true)
+        showDiff(named: DiffSpec.name(for: source), diff: DiffSpec(source: source), showsInfo: showsInfo)
     }
 
     /// A commit's changes, as a page of the stack (a file's card on top, at a line, if given;

@@ -23,6 +23,9 @@ struct SettingsView: View {
     /// Occurrences matches only identifiers of the selection's kind (tree-sitter).
     @AppStorage(OccurrenceTerm.sameKindKey) private var occurrencesSameKind = false
 
+    @AppStorage(AutoUpdate.refreshKey) private var autoRefresh: AutoUpdate = .off
+    @AppStorage(AutoUpdate.downloadKey) private var autoDownload: AutoUpdate = .off
+
     private enum Account {
         case loading
         case signedOut
@@ -35,6 +38,7 @@ struct SettingsView: View {
             Form {
                 codeSection
                 optionsSection
+                branchesSection
                 gitHubSection
                 storageSection
                 aboutSection
@@ -91,6 +95,23 @@ struct SettingsView: View {
             Text("Options")
         } footer: {
             Text(optionsFooter)
+        }
+    }
+
+    private var branchesSection: some View {
+        Section {
+            autoUpdatePicker("Refresh Automatically", selection: $autoRefresh)
+            autoUpdatePicker("Download Recent", selection: $autoDownload)
+        } header: {
+            Text("Branches")
+        } footer: {
+            Text("As you open the app or come back to it: lists the open project’s branches, and downloads the ones in the sidebar’s Diffs so they open at once (cloned projects). Wi-Fi Only leaves out hotspots and Low Data Mode.")
+        }
+    }
+
+    private func autoUpdatePicker(_ title: LocalizedStringKey, selection: Binding<AutoUpdate>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(AutoUpdate.allCases, id: \.self) { Text($0.title).tag($0) }
         }
     }
 

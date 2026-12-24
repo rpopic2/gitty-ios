@@ -77,9 +77,11 @@ struct HistoryPage: View {
                 Text("History is shown for files in a project, at the branch the project is on.")
                     .foregroundStyle(.secondary)
             }
+            let unseen = model.projectID.map { UnseenCommits.shared.ids(for: $0) } ?? []
             ForEach(model.commits) { commit in
                 Button { diffRequests?.showCommit(commit, path: model.filePath) } label: {
                     CommitRow(commit: commit)
+                        .newDot(unseen.contains(commit.id))
                 }
                 .foregroundStyle(.primary)
                 // Touch and hold: its hash, its info (over its diff), or what's changed since it
@@ -95,7 +97,13 @@ struct HistoryPage: View {
                         diffRequests?.showCommit(commit, showsInfo: true)
                     }
                     Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
-                        diffRequests?.showComparison(GitComparison(base: .commit(commit.id), head: .checkedOut))
+                        diffRequests?.showComparison(GitComparison(base: .commit(commit.id), head: .checkedOut),
+                                                     showsInfo: true)
+                    }
+                    if let projectID = model.projectID, unseen.contains(commit.id) {
+                        Button("Mark All as Seen", systemImage: "checkmark.circle") {
+                            UnseenCommits.shared.markAllSeen(in: projectID)
+                        }
                     }
                 }
             }

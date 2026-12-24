@@ -21,9 +21,6 @@ nonisolated struct CloneRecord: Codable, Equatable, Sendable {
     /// The remote's branches and tags, listed (not downloaded) when cloning and on each fetch:
     /// the project's branch menu, without GitHub's API.
     var remoteRefs: ProjectRefs? = nil
-    /// Fetched (pull down in the project), not checked out yet: how many commits newer than
-    /// `commit` the branch is. Pull checks them out.
-    var newCommits: Int? = nil
     /// A folder on this device (`ProjectSource.local`): not a clone of gitty's, but read,
     /// switched, fetched and pulled the same way, where it is. gitty never deletes it.
     var localFolder: LocalFolder? = nil
@@ -32,6 +29,12 @@ nonisolated struct CloneRecord: Codable, Equatable, Sendable {
     var localSignature: String? = nil
 
     var isLocal: Bool { localFolder != nil }
+
+    /// The remote's branch, as last listed, isn't at the commit checked out: Pull has something.
+    var hasNewCommits: Bool {
+        guard case .branch(let name) = ref, let latest = remoteRefs?.commits?[name] else { return false }
+        return latest != commit
+    }
 }
 
 extension ProjectInfo {
@@ -247,7 +250,7 @@ nonisolated enum CloneError: LocalizedError, Equatable {
         case .notCloned:
             "This project isn’t cloned."
         case .notFetched(let ref):
-            "“\(ref)” isn’t downloaded. Pull it to read it."
+            "“\(ref)”’s latest commit isn’t downloaded."
         case .historyTooShort:
             "The downloaded history doesn’t go back to where they split. Load more history to compare them."
         case .deletedOnRemote(let ref):
@@ -410,7 +413,7 @@ actor CloneStore {
 
     /// Switches the clone to another branch or tag, and returns its file list (from the clone).
     /// One it has downloaded before is just checked out, offline, as it was fetched then; one it
-    /// hasn't is downloaded (its latest commit) only when `pulling`, otherwise it throws
+    /// hasn't is downloaded only when `pulling` (its latest commits), otherwise it throws
     /// `CloneError.notFetched`.
     /// - Parameter rawPrefix: the project's raw file address at the new ref.
     @discardableResult
@@ -419,28 +422,31 @@ actor CloneStore {
         guard var record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
         let token = pulling ? await GitHubAuth.shared.token() : nil
-        let depth = Self.initialDepth
+        let depth = record.depth
+        let isClone = !record.isLocal && ref != record.ref
         // Checked out like `git checkout`, a clone and your folder alike (refused when an
         // uncommitted change would be overwritten).
         let (branch, commit, fetched) = try await serially(projectID) { () throws -> (String?, String, Bool) in
             let repository = try GitRepository(at: folder)
             var fetched = false
-            if repository.fetchedCommit(of: ref) == nil {
+            if pulling || repository.fetchedCommit(of: ref) == nil {
                 guard pulling else { throw CloneError.notFetched(ref.name) }
                 try repository.fetch(ref, depth: depth, token: token, progress: progress, isCancelled: { Task.isCancelled })
                 fetched = true
             }
+            // A clone's own branch from the last time it was here is where it was then: made
+            // again from the one fetched since (it never has commits of its own).
+            if isClone { repository.forgetBranch(ref) }
             let (branch, commit) = try repository.switchWorkingTree(to: ref, progress: fetched ? Self.checkingOut(progress) : nil)
             return (branch, commit, fetched)
         }
         record.ref = branch.map { .branch($0) } ?? ref
         record.commit = commit
-        if fetched, record.depth != nil { record.depth = Self.initialDepth }
-        record.newCommits = nil
         record.rawPrefix = rawPrefix
         record.localSignature = nil
         record.checkedOutAt = .now
         index.save(record)
+        if fetched { await noteFetched([ref], projectID: projectID) }
         await documents.clonesChanged()
         return try await tree(projectID: projectID)
     }
@@ -454,17 +460,53 @@ actor CloneStore {
         return try await serially(projectID) { try GitRepository(at: folder).tree(of: ref) }
     }
 
-    /// The branches and tags the clone has downloaded (by name), for the branch menu: from the
-    /// clone's own refs. (From the remote's list, a clone made before it was kept had none: every
-    /// branch asked to be pulled again, even one pulled a minute before.)
+    /// The branches and tags the clone has downloaded (by name), for the branch menu, but not a
+    /// branch the remote has newer commits on (as last listed): from the clone's own refs, so a
+    /// clone made before the list was kept has them too.
     func fetchedRefs(projectID: String) async -> Set<String> {
         guard let record = index.record(forProject: projectID) else { return [] }
         // A local folder has every branch it lists: none to pull.
         if record.isLocal, let refs = record.remoteRefs { return Set(refs.branches + refs.tags) }
         let folder = index.folder(of: record)
+        let listed = record.remoteRefs?.commits ?? [:]
         return (try? await serially(projectID) { () throws -> Set<String> in
-            try GitRepository(at: folder).fetchedRefNames()
+            let repository = try GitRepository(at: folder)
+            return repository.fetchedRefNames().filter { !repository.isBehind($0, listed) }
         }) ?? []
+    }
+
+    /// When each downloaded branch's latest commit was made, for the most recent ones first.
+    func branchDates(projectID: String) async -> [String: Date] {
+        guard let record = index.record(forProject: projectID), let refs = record.remoteRefs else { return [:] }
+        let fetched = await fetchedRefs(projectID: projectID)
+        let names = refs.branches.filter(fetched.contains)
+        let folder = index.folder(of: record)
+        let isLocal = record.isLocal
+        return (try? await serially(projectID) { () throws -> [String: Date] in
+            let repository = try GitRepository(at: folder)
+            var dates: [String: Date] = [:]
+            for name in names {
+                let commit = isLocal ? repository.fetchedCommit(of: .branch(name)) : repository.originCommit(of: .branch(name))
+                dates[name] = commit.flatMap { try? repository.commit($0).date }
+            }
+            return dates
+        }) ?? [:]
+    }
+
+    /// Branches just fetched: the remote's list has the commits they're at now (it may have been
+    /// listed before they moved there).
+    private func noteFetched(_ refs: [GitRef], projectID: String) async {
+        guard let record = index.record(forProject: projectID), !record.isLocal else { return }
+        let folder = index.folder(of: record)
+        let commits = (try? await serially(projectID) { () throws -> [String: String] in
+            let repository = try GitRepository(at: folder)
+            var commits: [String: String] = [:]
+            for case .branch(let name) in refs { commits[name] = repository.originCommit(of: .branch(name)) }
+            return commits
+        }) ?? [:]
+        guard var latest = index.record(forProject: projectID), latest.remoteRefs?.commits != nil else { return }
+        for (name, commit) in commits { latest.remoteRefs?.commits?[name] = commit }
+        index.save(latest)
     }
 
     /// Refresh in the branch picker: the remote's branches and tags listed again, and the
@@ -498,84 +540,77 @@ actor CloneStore {
         }
     }
 
-    /// Pull down in the project: lists the remote's branches and tags again, deletes the
-    /// downloaded ones it doesn't have any more (like `git fetch --prune`, except the one checked
-    /// out), and downloads the branch or tag's latest commits (as much history as before) without
-    /// checking them out. Returns how many commits are new (`newCommits`); Pull checks them out.
-    /// - Throws: `CloneError.deletedOnRemote` when the one checked out is gone from GitHub
+    /// Pull, like `git pull --prune --ff-only`, in a clone and your folder alike: lists the
+    /// remote's branches and tags again (the downloaded ones it doesn't have any more go), fetches
+    /// the branch's latest commits, and moves the branch forward to them, checked out safely. The
+    /// new commits are marked (`UnseenCommits`). Refused (by libgit2) over an uncommitted change
+    /// it would overwrite, and when the branch has commits of its own. Returns whether anything
+    /// changed.
+    /// - Throws: `CloneError.deletedOnRemote` when the one checked out is gone from the remote
     ///   (nothing to fetch; the remote's list is saved all the same).
     @discardableResult
-    func fetch(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws -> Int {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
-        let folder = index.folder(of: record)
-        let token = await GitHubAuth.shared.token()
-        let ref = record.ref
-        let depth = record.depth
-        let checkedOut = record.commit
-        let (refs, newCommits) = try await serially(projectID) { () throws -> (ProjectRefs?, Int?) in
-            let repository = try GitRepository(at: folder)
-            // Listed first: offline or refused, the fetch below fails as before, and nothing is pruned.
-            let refs = try? repository.remoteRefs(token: token)
-            if let refs {
-                repository.pruneRefs(notIn: refs, keeping: ref)
-                let names: [String]
-                switch ref {
-                case .branch: names = refs.branches
-                case .tag: names = refs.tags
-                }
-                if !names.contains(ref.name) { return (refs, nil) }
-            }
-            try repository.fetch(ref, depth: depth, token: token, progress: progress, isCancelled: { Task.isCancelled })
-            let latest = repository.originCommit(of: ref) ?? checkedOut
-            return (refs, latest == checkedOut ? 0 : max(1, repository.commitsAhead(latest, of: checkedOut)))
-        }
-        try await keepRefs(refs, projectID: projectID)
-        if var latest = index.record(forProject: projectID) {
-            latest.newCommits = newCommits ?? 0
-            index.save(latest)
-        }
-        guard let newCommits else { throw CloneError.deletedOnRemote(ref.name) }
-        return newCommits
-    }
-
-    /// Pull, like `git pull --ff-only`, in a clone and your folder alike: fetches the branch's
-    /// latest commits (as much history as before) and moves the branch forward to them, checked
-    /// out safely. Refused (by libgit2) over an uncommitted change it would overwrite, and when
-    /// the branch has commits of its own. Returns whether anything changed.
-    @discardableResult
     func pull(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws -> Bool {
-        guard var record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        guard let before = index.record(forProject: projectID) else { throw CloneError.notCloned }
         // A folder without Git: there's only reading it again.
-        guard index.isRepository(record) else { return try await refreshLocal(projectID: projectID) }
-        let folder = index.folder(of: record)
+        guard index.isRepository(before) else { return try await refreshLocal(projectID: projectID) }
+        let folder = index.folder(of: before)
         let token = await GitHubAuth.shared.token()
-        let ref = record.ref
-        let depth = record.depth
-        let commit: String
+        let ref = before.ref
+        let startDepth = before.depth
+        let commit: String, depth: Int?, new: [String]
         do {
-            commit = try await serially(projectID) {
+            // Listed first: offline or refused, the fetch below fails, and nothing is pruned.
+            let refs = try? await serially(projectID) {
                 let repository = try GitRepository(at: folder)
-                try repository.fetch(ref, depth: depth, token: token, progress: progress, isCancelled: { Task.isCancelled })
+                let refs = try repository.remoteRefs(token: token)
+                repository.pruneRefs(notIn: refs, keeping: ref)
+                return refs
+            }
+            if let refs {
+                try await keepRefs(refs, projectID: projectID)
+                let names = if case .tag = ref { refs.tags } else { refs.branches }
+                if !names.contains(ref.name) { throw CloneError.deletedOnRemote(ref.name) }
+            }
+            (commit, depth, new) = try await serially(projectID) { () throws -> (String, Int?, [String]) in
+                let repository = try GitRepository(at: folder)
+                let old = repository.resolve(.checkedOut)
+                var depth = startDepth
+                func fetch() throws {
+                    try repository.fetch(ref, depth: depth, token: token, progress: progress, isCancelled: { Task.isCancelled })
+                }
+                try fetch()
+                // More new commits than the clone is deep: deeper, until they reach the old one.
+                for step in [Self.historyStep, Self.deepenStep] {
+                    guard let current = depth, let old, let latest = repository.originCommit(of: ref),
+                          repository.mergeBase(old, latest) == nil
+                    else { break }
+                    depth = current + step
+                    try fetch()
+                }
                 try repository.switchWorkingTree(to: ref)  // a clone from before checked out no branch of its own
-                return try repository.fastForward(progress: Self.checkingOut(progress))
+                let commit = try repository.fastForward(progress: Self.checkingOut(progress))
+                guard let old, old != commit else { return (commit, depth, []) }
+                return (commit, depth, try repository.commits(from: old, to: commit, limit: 500).commits.map(\.id))
             }
         } catch {
             // Your folder is read again all the same (its edits), offline or refused.
-            if record.isLocal { _ = try? await refreshLocal(projectID: projectID) }
+            if before.isLocal { _ = try? await refreshLocal(projectID: projectID) }
             throw error
         }
+        await UnseenCommits.shared.add(new, for: projectID)
         // Your folder: read again, its edits too.
-        if record.isLocal { return try await refreshLocal(projectID: projectID) || commit != record.commit }
-        record.newCommits = nil
-        guard commit != record.commit else {
-            index.save(record)
-            return false
+        if before.isLocal { return try await refreshLocal(projectID: projectID) || commit != before.commit }
+        guard var record = index.record(forProject: projectID) else { return false }
+        record.depth = depth
+        if case .branch(let name) = ref { record.remoteRefs?.commits?[name] = commit }
+        let isMoved = commit != record.commit
+        if isMoved {
+            record.commit = commit
+            record.checkedOutAt = .now
         }
-        record.commit = commit
-        record.checkedOutAt = .now
         index.save(record)
-        await documents.clonesChanged()
-        return true
+        if isMoved { await documents.clonesChanged() }
+        return isMoved
     }
 
     /// A checkout's progress, reported as a download's last phase.
@@ -636,6 +671,7 @@ actor CloneStore {
         }
         record.depth = deeper
         index.save(record)
+        await noteFetched([ref], projectID: projectID)
     }
 
     // MARK: Comparing
@@ -648,14 +684,23 @@ actor CloneStore {
             return try await GitHubHistory.shared.compare(comparison, projectID: projectID)
         }
         let folder = index.folder(of: record)
+        let isLocal = record.isLocal
+        let listed = record.remoteRefs?.commits ?? [:]
         return try await serially(projectID) { () throws -> ResolvedComparison in
             let repository = try GitRepository(at: folder)
-            guard let base = repository.resolve(comparison.base) else {
-                throw CloneError.notFetched(comparison.base.label)
+            // A clone's branch is the one fetched, at the remote's latest commit (as last listed).
+            func commit(of side: GitSide) throws -> String {
+                let commit: String?
+                if !isLocal, case .branch(let name) = side {
+                    commit = repository.isBehind(name, listed) ? nil : repository.originCommit(of: .branch(name))
+                } else {
+                    commit = repository.resolve(side)
+                }
+                guard let commit else { throw CloneError.notFetched(side.label) }
+                return commit
             }
-            guard let head = repository.resolve(comparison.head) else {
-                throw CloneError.notFetched(comparison.head.label)
-            }
+            let base = try commit(of: comparison.base)
+            let head = try commit(of: comparison.head)
             let split = repository.mergeBase(base, head)
             let before: String
             switch comparison.mode {
@@ -694,15 +739,29 @@ actor CloneStore {
         }
     }
 
-    /// Downloads a branch or tag into the clone (its latest commit), without checking it out:
-    /// a comparison's side that wasn't there.
+    /// Downloads a branch or tag into the clone (its latest commits, as many as the clone is
+    /// deep), without checking it out: a comparison's side that wasn't there.
     func fetchRef(_ ref: GitRef, projectID: String) async throws {
         guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
         let token = await GitHubAuth.shared.token()
-        let depth = Self.initialDepth
+        let depth = record.depth
         try await serially(projectID) {
             try GitRepository(at: folder).fetch(ref, depth: depth, token: token, isCancelled: { Task.isCancelled })
+        }
+        await noteFetched([ref], projectID: projectID)
+    }
+
+    /// Downloads a branch ahead of time, for its diff with the checkout. Older history, for where
+    /// they split, only while the clone is shallow: a branch that shares none (`gh-pages`) would
+    /// go on until all of it was in.
+    func downloadForDiff(branch name: String, projectID: String) async throws {
+        try await fetchRef(.branch(name), projectID: projectID)
+        do {
+            _ = try await compare(GitComparison(base: .checkedOut, head: .branch(name)), projectID: projectID)
+        } catch CloneError.historyTooShort {
+            guard let depth = index.record(forProject: projectID)?.depth, depth < Self.deepenStep else { return }
+            try await loadMoreHistory(for: [.branch(name)], projectID: projectID)
         }
     }
 
@@ -749,6 +808,7 @@ actor CloneStore {
         }
         record.depth = deeper
         index.save(record)
+        await noteFetched(all, projectID: projectID)
     }
 
     /// Who last changed each run of a file's lines (its path in the repository), at the
@@ -805,9 +865,9 @@ actor CloneStore {
     }
 }
 
-/// Pulls and fetches made in Project, for the Code level showing the project to follow: a pull
-/// changes the checked-out files, and a fetch moves the branches a comparison's diff
-/// follows. Counted per project.
+/// Pulls and downloads, for the views showing the project to follow: a pull changes the
+/// checked-out files, and a comparison's Download brings branches in (the sidebar's list shows
+/// it). Counted per project.
 @MainActor @Observable
 final class CloneChanges {
     static let shared = CloneChanges()
