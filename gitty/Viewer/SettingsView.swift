@@ -25,7 +25,7 @@ struct SettingsView: View {
 
     /// Projects open on their Diffs page (`BrowserView`).
     @AppStorage("opensOnDiffs") private var opensOnDiffs = false
-    @AppStorage(DownloadPrompt.key) private var downloadPrompt: DownloadPrompt = .onMobile
+    @AppStorage(DownloadPrompt.key) private var downloadPrompt: DownloadPrompt = .always
     @AppStorage(AutoUpdate.refreshKey) private var autoRefresh: AutoUpdate = .off
     @AppStorage(AutoUpdate.downloadKey) private var autoDownload: AutoUpdate = .off
 

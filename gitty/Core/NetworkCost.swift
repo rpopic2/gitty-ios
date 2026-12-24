@@ -50,7 +50,7 @@ nonisolated enum DownloadPrompt: String, CaseIterable, Sendable {
 
     /// It asks, on this network.
     static var asks: Bool {
-        switch UserDefaults.standard.string(forKey: key).flatMap({ DownloadPrompt(rawValue: $0) }) ?? .onMobile {
+        switch UserDefaults.standard.string(forKey: key).flatMap({ DownloadPrompt(rawValue: $0) }) ?? .always {
         case .onMobile: NetworkCost.shared.isExpensive
         case .always: true
         case .never: false
