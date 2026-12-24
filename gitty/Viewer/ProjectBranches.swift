@@ -40,7 +40,7 @@ final class ProjectBranches {
     private var justRead: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(justRead), forKey: "justReadBranches:" + projectID) }
     }
-    /// Flagged, to come back to: an orange dot, and in the list until it's taken off.
+    /// Flagged, to come back to: a flag, and in the list until it's taken off.
     private(set) var flagged: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(flagged), forKey: "flaggedBranches:" + projectID) }
     }

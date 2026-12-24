@@ -5,7 +5,7 @@ import UIKit
 /// inbox. Tap one for its diff with the default branch, as a pull request shows it, on top; swipe
 /// back to the list. One not read since it last changed has a blue dot. With the filter on, one
 /// that's been read stays, without its dot, until the list is pulled down or filtered again. Swipe
-/// left to flag one (an orange dot: it stays in the list), right to mark it read or unread.
+/// left to flag one (it stays in the list), right to mark it read or unread.
 struct DiffsPage: View {
     static let symbolName = "plusminus"
     static var title: String { String(localized: "Diffs") }
@@ -146,6 +146,12 @@ struct DiffsPage: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 4)
+                if isFlagged {
+                    Image(systemName: "flag.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel("Flagged")
+                }
                 if branches.downloading == name {
                     ProgressView().controlSize(.small)
                 } else if branches.clone != nil, !branches.fetched.contains(name) {
@@ -166,7 +172,7 @@ struct DiffsPage: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .newDot(isUnread, isFlagged: isFlagged, distance: 18)
+            .newDot(isUnread, distance: 18)
             .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
