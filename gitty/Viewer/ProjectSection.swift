@@ -1,13 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// The open project, at the top of the sidebar: its row (where it's from, the space it takes;
-/// tap it for the projects' sheet), the filter (`Scripts`, `*.cs *.md`, see `FileFilter`) that narrows the project's files
-/// at the Code level, Git (Clone, Pull)
-/// and its review. Pull the sidebar down to list the branches again.
+/// The open project, at the top of the sidebar: its row (where it's from, its branch, the space it
+/// takes; tap it for the projects' sheet), Git (Clone, Pull) and the filter (`Scripts`,
+/// `*.cs *.md`, see `FileFilter`) that narrows the project's files at the Code level. Then Code, and
+/// its review. Pull the sidebar down to list the branches again.
 ///
-/// The first section of the sidebar's list. Its sheets and alerts hang on its first row (always
-/// there), not on the section: modifiers on a section can go to each of its rows.
+/// Its sheets and alerts hang on the filter's row (always there: a spinner or an error until it's
+/// read), not on the section: modifiers on a section can go to each of its rows.
 struct ProjectSection: View {
     let projectID: String
     /// Its row on top (as listed, until it's read here): tap it for the projects' sheet.
@@ -56,13 +56,14 @@ struct ProjectSection: View {
     var body: some View {
         Section {
             ProjectHeaderRow(project: loadedProject ?? project, action: onChooseProject)
-            CodeRow(action: onShowCode)
-            presentations(on: firstRow)
             if case .loaded(let project, _) = state {
-                rows(project: project)
+                pullRow(project: project)
+                webRefreshRow
             }
+            presentations(on: filterOrStateRow)
         }
         .environment(\.defaultMinListRowHeight, 53)  // a fifth taller than a list's usual rows
+        CodeSection(action: onShowCode)
         if case .loaded(let project, _) = state {
             Section("Review") {
                 reviewRows(project: project)
@@ -76,7 +77,7 @@ struct ProjectSection: View {
         return nil
     }
 
-    /// What the section does besides its rows, on its first row (see the type's comment).
+    /// What the section does besides its rows, on the filter's row (see the type's comment).
     private func presentations<Content: View>(on content: Content) -> some View {
         content
             // Each time it shows. Not cancelled when a screen covers it right away.
@@ -139,7 +140,7 @@ struct ProjectSection: View {
 
     /// The filter; while loading, a spinner; failing, why.
     @ViewBuilder
-    private var firstRow: some View {
+    private var filterOrStateRow: some View {
         switch state {
         case .loading:
             HStack {
@@ -163,13 +164,6 @@ struct ProjectSection: View {
         case .loaded:
             filterRow
         }
-    }
-
-    /// Git's rows (the filter is the first row).
-    @ViewBuilder
-    private func rows(project: ProjectInfo) -> some View {
-        pullRow(project: project)
-        webRefreshRow
     }
 
     /// A Web project's: its files and branches listed again (a clone has Pull; pull the sidebar

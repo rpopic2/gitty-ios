@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The sidebar, the first screen: the open project's row, which opens your projects' sheet, Code,
-/// then its filter, Git and review; Settings at the bottom (the code font and options are there).
+/// The sidebar, the first screen: the open project's row, which opens your projects' sheet, Git
+/// and its filter; Code; then its review; Settings at the bottom (the code font and options are there).
 struct SideBarView: View {
     /// The open project's id, or "" for none.
     let selectedID: String
@@ -33,7 +33,7 @@ struct SideBarView: View {
 
     var body: some View {
         List {
-            // The open project (its row opens the projects' sheet): its filter, Git and review.
+            // The open project (its row opens the projects' sheet): Git, its filter, Code and its review.
             if !selectedID.isEmpty {
                 ProjectSection(projectID: selectedID, project: selectedProject, pulledDown: refresh,
                                onShowCode: onShowCode) { isChoosingProject = true }
@@ -41,8 +41,8 @@ struct SideBarView: View {
             } else {
                 Section {
                     ProjectHeaderRow(project: nil) { isChoosingProject = true }
-                    CodeRow(action: onShowCode)
                 }
+                CodeSection(action: onShowCode)
             }
         }
         .listStyle(.insetGrouped)
@@ -116,23 +116,32 @@ private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
     }
 }
 
-/// Code, under the project's row: back to the code.
-struct CodeRow: View {
+/// Code, a section of its own, larger than the other rows: on to the code.
+struct CodeSection: View {
     let action: @MainActor () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-                Text("Code")
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 8)
+        Section {
+            Button(action: action) {
+                HStack(spacing: 10) {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .foregroundStyle(.tint)
+                        .frame(width: 32)
+                        .accessibilityHidden(true)
+                    Text("Code")
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.primary)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .accessibilityHint("Shows the project’s code")
         }
-        .accessibilityHint("Shows the project’s code")
+        .environment(\.defaultMinListRowHeight, 72)
     }
 }
 
