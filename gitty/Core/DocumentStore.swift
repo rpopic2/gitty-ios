@@ -105,7 +105,7 @@ actor DocumentStore {
     }
 
     /// Deletes the files downloaded one by one under `prefix` (a project just cloned: its files
-    /// come from the clone now).
+    /// come from the clone now; or one deleted).
     func deleteDownloads(under prefix: String) {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.pathExtension == "json" {
@@ -132,20 +132,6 @@ actor DocumentStore {
         try? FileManager.default.removeItem(at: paths.data)
     }
 
-    /// How many files are saved and how much space they take, for Settings.
-    func storageUsage() -> (count: Int, bytes: Int64) {
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])) ?? []
-        var count = 0
-        var bytes: Int64 = 0
-        for file in files {
-            if file.pathExtension == "data" { count += 1 }
-            let size = (try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize
-            bytes += Int64(size ?? 0)
-        }
-        return (count, bytes)
-    }
-
     /// The space the files downloaded one by one under `prefix` (a project's) take; not a
     /// clone's files.
     func downloadedBytes(under prefix: String) -> Int64 {
@@ -160,13 +146,6 @@ actor DocumentStore {
             bytes += Int64(size ?? 0)
         }
         return bytes
-    }
-
-    /// Deletes every saved copy. Files download again when they're opened.
-    func deleteAll() {
-        savedList = nil
-        try? FileManager.default.removeItem(at: directory)
-        directoryReady = false
     }
 
     /// Downloads `url`. If a copy exists, asks the server whether it changed first.

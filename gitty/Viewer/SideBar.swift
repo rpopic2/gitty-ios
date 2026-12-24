@@ -379,8 +379,8 @@ private struct ProjectsSheet: View {
         }
     }
 
-    /// Removes the project from the list, with its clone. Files downloaded one by
-    /// one stay on the device.
+    /// Removes the project from the list, with its clone or the files downloaded one by one (of
+    /// every branch).
     private func delete(_ project: ProjectInfo) {
         projects.removeAll { $0.id == project.id }
         GitDownloads.shared.cancel(projectID: project.id)  // a clone going on
@@ -390,6 +390,9 @@ private struct ProjectsSheet: View {
         Task {
             await CloneStore.shared.delete(projectID: project.id)
             await ProjectStore.shared.remove(id: project.id)
+            if let link = project.webLink {
+                await DocumentStore.shared.deleteDownloads(under: "https://raw.githubusercontent.com/\(link.owner)/\(link.repo)/")
+            }
             ProjectSymbolIndex.deleteSaved(projectID: project.id)
         }
     }

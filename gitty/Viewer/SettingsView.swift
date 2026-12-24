@@ -1,19 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// Settings, from the bottom of the sidebar: how code looks, the options, the GitHub account,
-/// the space saved files and clones take, and About.
+/// Settings, from the bottom of the sidebar: how code looks, the options, the GitHub account
+/// and About.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     @State private var account: Account = .loading
-    @State private var usage: (count: Int, bytes: Int64)?
-    /// Cloned projects and the space their clones take.
-    @State private var cloneUsage: (count: Int, bytes: Int64)?
     @State private var isSigningIn = false
     @State private var isConfirmingSignOut = false
-    @State private var isConfirmingDeleteAll = false
     /// The code font and its size, for pages and the symbol levels.
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
@@ -38,7 +34,6 @@ struct SettingsView: View {
                 optionsSection
                 branchesSection
                 gitHubSection
-                storageSection
                 aboutSection
             }
             .navigationTitle("Settings")
@@ -133,7 +128,7 @@ struct SettingsView: View {
                         Button("Sign Out", role: .destructive) { signOut() }
                         Button("Manage Access on GitHub") { openURL(GitHubAppConfig.authorizationsURL) }
                     } message: {
-                        Text("Saved files stay on this device. To revoke gitty’s access, use GitHub’s settings.")
+                        Text("Files already downloaded stay on this device. To revoke gitty’s access, use GitHub’s settings.")
                     }
             }
         } header: {
@@ -146,51 +141,6 @@ struct SettingsView: View {
     private func signOut() {
         account = .signedOut
         Task { await GitHubAuth.shared.signOut() }
-    }
-
-    // MARK: Storage
-
-    private var storageSection: some View {
-        Section {
-            LabeledContent("Saved Files") {
-                if let usage {
-                    Text("^[\(usage.count) file](inflect: true), \(Text(usage.bytes, format: .byteCount(style: .file)))")
-                } else {
-                    ProgressView()
-                }
-            }
-            LabeledContent("Clones") {
-                if let cloneUsage {
-                    if cloneUsage.count == 0 {
-                        Text("None")
-                    } else {
-                        Text("^[\(cloneUsage.count) project](inflect: true), \(Text(cloneUsage.bytes, format: .byteCount(style: .file)))")
-                    }
-                } else {
-                    ProgressView()
-                }
-            }
-            Button("Delete All Saved Files", role: .destructive) { isConfirmingDeleteAll = true }
-                .disabled((usage?.count ?? 0) == 0)
-                .confirmationDialog("Delete all saved files?", isPresented: $isConfirmingDeleteAll,
-                                    titleVisibility: .visible) {
-                    Button("Delete All Saved Files", role: .destructive) { deleteAll() }
-                } message: {
-                    Text("Files download again when you open them. Your projects, recent files and clones stay.")
-                }
-        } header: {
-            Text("Storage")
-        } footer: {
-            Text("Saved files open offline and never expire. They download again only when you pull to refresh. A clone has a whole project; delete it by swiping the project in the sidebar (Delete Clone keeps the project).")
-        }
-    }
-
-    private func deleteAll() {
-        usage = (0, 0)
-        Task {
-            await DocumentStore.shared.deleteAll()
-            usage = await DocumentStore.shared.storageUsage()
-        }
     }
 
     // MARK: About
@@ -218,8 +168,6 @@ struct SettingsView: View {
         } else {
             account = .signedOut
         }
-        usage = await DocumentStore.shared.storageUsage()
-        cloneUsage = await Task.detached(priority: .userInitiated) { CloneIndex.shared.storageUsage() }.value
     }
 }
 

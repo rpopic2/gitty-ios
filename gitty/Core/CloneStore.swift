@@ -139,14 +139,6 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         return StoredDocument(url: url, data: data, metadata: metadata(url, record))
     }
 
-    /// How many projects are cloned and the space their clones take (files and Git's data), for
-    /// Settings. Goes through every file: call it off the main thread. (Local folders aren't
-    /// gitty's to count.)
-    func storageUsage() -> (count: Int, bytes: Int64) {
-        let records = allRecords().filter { !$0.isLocal }
-        return (records.count, records.reduce(0) { $0 + bytes(of: $1) })
-    }
-
     /// The space one clone takes: its files and Git's data. Off the main thread.
     func bytes(of record: CloneRecord) -> Int64 {
         guard !record.isLocal else { return 0 }
