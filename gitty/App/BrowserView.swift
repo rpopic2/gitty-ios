@@ -39,8 +39,7 @@ struct BrowserView: View {
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
 
-    /// The cards and search results stacked over the open file's Code level (or, opened from the
-    /// sidebar, right over it).
+    /// The cards and search results stacked over the open file's Code level.
     @State private var cardPath: [CardRoute] = []
 
     private var codeTextStyle: CodeTextStyle {

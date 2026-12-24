@@ -71,7 +71,7 @@ struct CodeScreen: View {
     /// the list is marked as its source (that tracking cost scrolling), so it zooms from the
     /// middle of the screen.
     let pagerNamespace: Namespace.ID
-    /// The Code level is open, under the stack's pages (off: they're right over the sidebar).
+    /// The Code level is open over the sidebar, under the stack's pages.
     @Binding var isCodeShown: Bool
     /// Tapping the bar edits the address; the editor covers the screen while it's open.
     @Binding var isEditingAddress: Bool
@@ -166,21 +166,25 @@ struct CodeScreen: View {
             }
         }
         .onChange(of: codeTextStyle) { Task { await model.restyle() } }
+        // What's asked for in the sidebar opens over the Code level: going back shows the code.
         // Show Diff, in a commit's or a comparison's files (perhaps in a sheet over the sidebar).
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
+            isCodeShown = true
             showDiff(shown)
             diffRequests?.didShowDiff()
         }
         // History, in the sidebar or a file's info.
         .onChange(of: diffRequests?.historyToShow?.id) {
             guard let shown = diffRequests?.historyToShow else { return }
+            isCodeShown = true
             showHistory(shown.scope)
             diffRequests?.didShowHistory()
         }
         // Diffs, in the sidebar.
         .onChange(of: diffRequests?.diffsToShow) {
             guard let projectID = diffRequests?.diffsToShow else { return }
+            isCodeShown = true
             showDiffs(of: projectID)
             diffRequests?.didShowDiffs()
         }
@@ -519,7 +523,7 @@ struct CodeScreen: View {
         StackActions(
             show: { state.isShowingStack = true },
             setAside: { setAsideStack() },
-            // Every page closes, back to what's under them (nothing kept).
+            // Every page closes, back to the Code level (nothing kept).
             close: { cardPath = [] },
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
             showInCodeLevel: { showInCodeLevel($0) },
@@ -751,7 +755,6 @@ struct CodeScreen: View {
     private func setAsideStack() {
         guard keepStack() != nil else { return }
         cardPath = []
-        isCodeShown = true
         // The chip shows with the bar: brought back if it was scrolled away, so you see where
         // the stack went.
         model.setBarCollapsed(false)
