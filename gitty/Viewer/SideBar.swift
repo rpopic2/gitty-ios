@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 struct SideBarView: View {
     /// The open project's id, or "" for none.
     let selectedID: String
-    /// Code: the project's, over the sidebar.
-    let onShowCode: @MainActor () -> Void
+    /// Code: the project's, over the sidebar (`nil`: no file to show).
+    let onShowCode: (@MainActor () -> Void)?
     let onSelect: @MainActor (String) -> Void
     let onDelete: @MainActor (String) -> Void
     let onSettings: @MainActor () -> Void
@@ -20,7 +20,7 @@ struct SideBarView: View {
 
     // An explicit init (not the memberwise one) so passing in an existing `@MainActor` closure
     // doesn't warn about converting it to `@Sendable`.
-    init(selectedID: String, onShowCode: @escaping @MainActor () -> Void,
+    init(selectedID: String, onShowCode: (@MainActor () -> Void)?,
          onSelect: @escaping @MainActor (String) -> Void,
          onDelete: @escaping @MainActor (String) -> Void,
          onSettings: @escaping @MainActor () -> Void) {
@@ -42,7 +42,6 @@ struct SideBarView: View {
                 Section {
                     ProjectHeaderRow(project: nil) { isChoosingProject = true }
                 }
-                CodeSection(action: onShowCode)
             }
         }
         .listStyle(.insetGrouped)
@@ -93,7 +92,7 @@ final class ProjectRefresh {
 /// A swipe from the right edge, as Safari's forward: `action` as it starts (it doesn't follow the
 /// finger). The list's scrolling and its rows' swipes wait for it, and it fails at once anywhere else.
 private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
-    let action: @MainActor () -> Void
+    let action: (@MainActor () -> Void)?
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
@@ -105,7 +104,7 @@ private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ swipe: UIScreenEdgePanGestureRecognizer, context: Context) {
-        if swipe.state == .began { action() }
+        if swipe.state == .began { action?() }
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
@@ -267,10 +266,6 @@ private struct ProjectsSheet: View {
                         Button("Add Local Folder", systemImage: "folder.badge.plus") { isPickingFolder = true }
                     } label: {
                         Label("Add Project", systemImage: "plus")
-                    }
-                } footer: {
-                    if projects.isEmpty {
-                        Text("A project is a repository on GitHub or Codeberg, a folder of one on GitHub, or a folder on this device.")
                     }
                 }
             }

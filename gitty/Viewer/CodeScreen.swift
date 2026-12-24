@@ -73,10 +73,6 @@ struct CodeScreen: View {
     let pagerNamespace: Namespace.ID
     /// The Code level is open over the sidebar, under the stack's pages.
     @Binding var isCodeShown: Bool
-    /// Tapping the bar edits the address; the editor covers the screen while it's open.
-    @Binding var isEditingAddress: Bool
-    /// A shared link that couldn't be opened: the editor starts with it and says why.
-    let rejectedAddress: String?
     let onOpen: @MainActor (URL) -> Void
     /// A file that couldn't be read, closed (see `BrowserView.closeFile`).
     let onCloseFile: @MainActor () -> Void
@@ -558,10 +554,9 @@ struct CodeScreen: View {
     /// a cloned project's branch (any the remote has, downloaded or not), or a commit's hash (or
     /// the start of one) that the clone has, or GitHub for a Web project.
     private func exactMatch(_ text: String) async -> ExactMatch? {
-        // An address: Return opens it, as the bar's editor does (a repository or one of its files).
+        // An address: Return opens it (a repository or one of its files).
         if ["https://", "http://"].contains(where: { text.lowercased().hasPrefix($0) }) {
-            if case .url(let url) = AddressParser.parse(text) { return .url(url) }
-            return nil
+            return AddressParser.url(from: text).map { .url($0) }
         }
         guard let projectID = model.symbolsProjectID else { return nil }
         if CloneIndex.shared.record(forProject: projectID)?.remoteRefs?.branches.contains(text) == true {
@@ -1054,37 +1049,23 @@ struct CodeScreen: View {
             .background(Color(uiColor: .systemGroupedBackground))
     }
 
-    /// The address editor while editing, otherwise the bar. At the
-    /// symbol levels, tapping the bar opens a search (a results page) instead of editing the
-    /// address.
-    @ViewBuilder
     private var bottom: some View {
-        if isEditingAddress {
-            AddressEditor(
-                initialText: rejectedAddress ?? barAddress,
-                showsInitialError: rejectedAddress != nil,
-                onOpen: onOpen,
-                onCancel: { isEditingAddress = false }
-            )
-            .id(rejectedAddress)  // a new rejected share restarts the editor with it
-        } else {
-            // One capsule, as every page of the stack has: tap to search, hold for Branches, History
-            // and the stacks set aside (a flick up opens the latest). Scrolling down hides it, as a
-            // results page's.
-            StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: barTitle,
-                         actions: nil, ownItems: newItems, stacks: setAsideItems,
-                         isMenuOpen: $state.areStacksFanned,
-                         onTap: { searchInStack(for: "", from: nil, startsEditing: true) }) {
-                if model.isFetching { ProgressView().controlSize(.small) }  // downloading
-                if newItems.contains(where: \.isNew) { NewDot() }
-            }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 8)
-            .frame(maxWidth: .infinity)
-            .offset(y: model.isBarCollapsed ? 120 : 0)
-            .opacity(model.isBarCollapsed ? 0 : 1)
-            .allowsHitTesting(!model.isBarCollapsed)
+        // One capsule, as every page of the stack has: tap to search, hold for Branches, History
+        // and the stacks set aside (a flick up opens the latest). Scrolling down hides it, as a
+        // results page's.
+        StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: barTitle,
+                     actions: nil, ownItems: newItems, stacks: setAsideItems,
+                     isMenuOpen: $state.areStacksFanned,
+                     onTap: { searchInStack(for: "", from: nil, startsEditing: true) }) {
+            if model.isFetching { ProgressView().controlSize(.small) }  // downloading
+            if newItems.contains(where: \.isNew) { NewDot() }
         }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .offset(y: model.isBarCollapsed ? 120 : 0)
+        .opacity(model.isBarCollapsed ? 0 : 1)
+        .allowsHitTesting(!model.isBarCollapsed)
     }
 
     /// The Code level capsule's fan, nearest it: Branches and History, new pages of the stack, for a
@@ -1122,11 +1103,6 @@ struct CodeScreen: View {
     private var barTitle: String {
         model.symbolsProjectTitle ?? model.fileName
     }
-
-    private var barAddress: String {
-        model.url.absoluteString
-    }
-
 
     /// Search in the text menu: what to search for, for any selection.
     private func symbolSearchTerm(forSelection selection: String) -> String? {

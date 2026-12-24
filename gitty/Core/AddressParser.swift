@@ -1,24 +1,13 @@
 import Foundation
 
-/// Turns what was typed into the address bar into the URL to load.
+/// Turns an address, shared or typed in search, into the URL to load.
 nonisolated enum AddressParser {
-    enum Parsed: Equatable, Sendable {
-        case url(URL)
-        /// Not something we can open. The message says why.
-        case invalid(String)
-    }
-
-    static let notAURL = "Enter a URL that starts with https://"
-    static let notSecure = "Only https:// links can be opened."
-
-    static func parse(_ input: String) -> Parsed {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: text),
-              let scheme = url.scheme?.lowercased(),
-              let host = url.host(), !host.isEmpty
-        else { return .invalid(notAURL) }
-        guard scheme == "https" else { return .invalid(scheme == "http" ? notSecure : notAURL) }
-        return .url(rawGitHubURL(for: url) ?? url)
+    /// `nil` for anything but an https link.
+    static func url(from input: String) -> URL? {
+        guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme?.lowercased() == "https", let host = url.host(), !host.isEmpty
+        else { return nil }
+        return rawGitHubURL(for: url) ?? url
     }
 
     /// The app's link scheme. The share extension opens `gitty://open?url=<address>`.

@@ -14,7 +14,7 @@ struct ProjectSection: View {
     let project: ProjectInfo?
     /// Set to this section's (the list around it is what's pulled down).
     let pulledDown: ProjectRefresh
-    let onShowCode: @MainActor () -> Void
+    let onShowCode: (@MainActor () -> Void)?
     let onChooseProject: @MainActor () -> Void
     /// The project's review, in progress and last shared.
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
@@ -63,7 +63,7 @@ struct ProjectSection: View {
             presentations(on: filterOrStateRow)
         }
         .environment(\.defaultMinListRowHeight, 53)  // a fifth taller than a list's usual rows
-        CodeSection(action: onShowCode)
+        if let onShowCode { CodeSection(action: onShowCode) }
         if case .loaded(let project, _) = state {
             Section("Review") {
                 reviewRows(project: project)

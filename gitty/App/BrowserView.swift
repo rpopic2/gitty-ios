@@ -13,16 +13,11 @@ struct BrowserView: View {
     /// The file just opened (from the search, the bar or a link), which starts at its own entry
     /// in the Code level. The file shown at launch comes back where it was left instead.
     @State private var openedURL: URL?
-    /// The open project, for the capsule while no file is open.
-    @State private var openProject: ProjectInfo?
-    @State private var isEditingAddress = false
-    /// A shared or pasted address that isn't a URL we can open: shown in the editor with the reason.
-    @State private var rejectedAddress: String?
-    /// An address that's neither one of your projects' files nor on GitHub: refused, with Open
-    /// in Browser.
-    @State private var refusedURL: URL?
+    /// An address that's neither one of your projects' files nor a repository: refused, with Open
+    /// in Browser if it's a link at all.
+    @State private var refusedAddress: String?
     @Environment(\.openURL) private var openURL
-    /// The Code level (or, with no file, the start page) is open over the sidebar.
+    /// The Code level is open over the sidebar (once there's a file).
     @State private var isCodeShown = true
     /// What the open file's screens share.
     @State private var code: CodeScreenState?
@@ -74,7 +69,6 @@ struct BrowserView: View {
             // Again when a download ends: a project just cloned has its files.
             .task(id: [openProjectID, currentURLString, "\(GitDownloads.shared.finished[openProjectID] ?? 0)"]) {
                 let current = currentURL
-                openProject = openProjectID.isEmpty ? nil : await ProjectStore.shared.project(id: openProjectID)
                 // No file open: the project's.
                 guard current == nil,
                       let start = await ProjectStartFile.find(projectID: openProjectID, current: current),
@@ -82,36 +76,34 @@ struct BrowserView: View {
                 else { return }
                 show(start)
             }
-            .onChange(of: isEditingAddress) { _, isEditing in
-                if !isEditing { rejectedAddress = nil }
-            }
-            .alert("gitty Opens Repositories", isPresented: Binding(get: { refusedURL != nil },
-                                                                         set: { if !$0 { refusedURL = nil } }),
-                   presenting: refusedURL) { url in
-                Button("Open in Browser") { openURL(url) }
+            .alert("gitty Opens Repositories", isPresented: Binding(get: { refusedAddress != nil },
+                                                                    set: { if !$0 { refusedAddress = nil } }),
+                   presenting: refusedAddress) { address in
+                if let url = AddressParser.url(from: address) {
+                    Button("Open in Browser") { openURL(url) }
+                }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("This link isn’t a repository on GitHub or Codeberg, or one of its files. Folders on this device are added from the sidebar.")
+                Text("This isn’t a link to a repository on GitHub or Codeberg, or one of its files. Folders on this device are added from the sidebar.")
             }
     }
 
     /// The sidebar and what's over it, with what its views share.
     private var screen: some View {
-        let project: ProjectInfo? = openProject  // read here, so the start page follows it
-        return NavigationStack(path: screens) {
+        NavigationStack(path: screens) {
             SideBarView(
                 selectedID: openProjectID,
-                onShowCode: { isCodeShown = true },
+                onShowCode: currentURL == nil ? nil : { isCodeShown = true },
                 onSelect: showProject,
-                onDelete: { id in if id == openProjectID { openProjectID = "" } },
+                onDelete: { id in
+                    guard id == openProjectID else { return }
+                    openProjectID = ""
+                    currentURLString = ""
+                },
                 onSettings: { isShowingSettings = true }
             )
             .navigationDestination(for: Screen.self) { shown in
-                if let code {
-                    codeScreen(shown, code)
-                } else if currentURL == nil {
-                    startPage(of: project)
-                }
+                if let code { codeScreen(shown, code) }
             }
         }
         // Like Mail's compose window: swiping it down sets the review aside, docked above the bar.
@@ -124,9 +116,9 @@ struct BrowserView: View {
         .environment(diffRequests)
     }
 
-    /// What's open over the sidebar: the Code level, then the stack's pages.
+    /// What's open over the sidebar: the Code level, then the stack's pages. No file, no Code level.
     private var screens: Binding<[Screen]> {
-        Binding(get: { (isCodeShown ? [Screen.code] : []) + cardPath.map { Screen.page($0) } },
+        Binding(get: { (isCodeShown && currentURL != nil ? [Screen.code] : []) + cardPath.map { Screen.page($0) } },
                 set: { screens in
                     isCodeShown = screens.contains(.code)
                     cardPath = screens.compactMap { if case .page(let page) = $0 { page } else { nil } }
@@ -135,37 +127,8 @@ struct BrowserView: View {
 
     private func codeScreen(_ screen: Screen?, _ code: CodeScreenState) -> CodeScreen {
         CodeScreen(screen: screen, state: code, pagerNamespace: pagerNamespace, isCodeShown: $isCodeShown,
-                   isEditingAddress: $isEditingAddress, rejectedAddress: rejectedAddress,
                    onOpen: open, onCloseFile: closeFile,
                    projectID: openProjectID, cardPath: $cardPath)
-    }
-
-    /// No file open. A project opens at its file (see the task on `currentURLString`): this is only
-    /// for no project yet, or one with no files (not cloned yet: Clone is in its section of the
-    /// sidebar), with its name in a capsule ("Enter URL" with none); tap it to paste a link.
-    private func startPage(of project: ProjectInfo?) -> some View {
-        ZStack(alignment: .bottom) {
-            NoFileView(hasProject: !openProjectID.isEmpty, onShowProject: showSideBar)
-            if isEditingAddress {
-                AddressEditor(initialText: rejectedAddress ?? "", showsInitialError: rejectedAddress != nil,
-                              onOpen: open, onCancel: { isEditingAddress = false })
-                    .id(rejectedAddress)  // a new rejected share restarts the editor with it
-            } else {
-                Button { isEditingAddress = true } label: {
-                    Text(project?.title ?? String(localized: "Enter URL"))
-                        .lineLimit(1)
-                        .foregroundStyle(project == nil ? .secondary : .primary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: FieldMetrics.height)
-                        .contentShape(Rectangle())
-                        .modifier(FieldBackground())
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 8)
-            }
-        }
-        .codeLevelBack { showSideBar() }
     }
 
     private func showSideBar() {
@@ -197,19 +160,8 @@ struct BrowserView: View {
 
     private func openShared(_ link: URL) {
         guard let address = AddressParser.sharedAddress(in: link) else { return }
-        openAddress(address)
-    }
-
-    /// Same as typing the address into the bar and tapping Go.
-    private func openAddress(_ address: String) {
-        switch AddressParser.parse(address) {
-        case .url(let url):
-            open(url)
-        case .invalid:
-            rejectedAddress = address
-            isEditingAddress = true
-            isCodeShown = true
-        }
+        guard let url = AddressParser.url(from: address) else { return refusedAddress = address }
+        open(url)
     }
 
     /// Opening a file shows its code, from its own entry.
@@ -222,7 +174,6 @@ struct BrowserView: View {
     /// added, and the file opens once its files are listed (if it's on the project's branch).
     /// Anything else is refused.
     private func openFile(_ url: URL) {
-        isEditingAddress = false
         if let repository = RepoLink(url) {
             openProject(repository)
             return
@@ -239,7 +190,7 @@ struct BrowserView: View {
                     show(url)
                 }
             } else {
-                refusedURL = url
+                refusedAddress = url.absoluteString
             }
         }
     }
@@ -275,7 +226,6 @@ struct BrowserView: View {
     /// there: Code shows it.
     private func showProject(_ projectID: String) {
         openProjectID = projectID
-        isEditingAddress = false
         let current = currentURL
         Task {
             let start = await ProjectStartFile.find(projectID: projectID, current: current)
@@ -325,35 +275,5 @@ private struct FollowsProject: ViewModifier {
         if branches.refs == nil { await branches.load() }
         guard branches.clone.map({ CloneIndex.shared.isRepository($0) }) ?? (project.webLink != nil) else { return }
         branches.updateAutomatically()
-    }
-}
-
-/// No file open: before any project, how to get one; a project with nothing to read yet (not
-/// cloned), where Clone is.
-private struct NoFileView: View {
-    let hasProject: Bool
-    let onShowProject: @MainActor () -> Void
-
-    var body: some View {
-        Group {
-            if hasProject {
-                ContentUnavailableView {
-                    Label("Nothing to Read Yet", systemImage: "arrow.down.circle")
-                } description: {
-                    Text("Clone the project from its section in the sidebar to read its files.")
-                } actions: {
-                    Button("Show Project", action: onShowProject)
-                        .buttonStyle(.borderedProminent)
-                }
-            } else {
-                ContentUnavailableView(
-                    "Start with a Repository",
-                    systemImage: "folder.badge.plus",
-                    description: Text("Paste a link to a repository on GitHub or Codeberg into the bar below to open it as a project, like https://github.com/apple/swift. Folders on this device are added from the sidebar.")
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemGroupedBackground))
     }
 }
