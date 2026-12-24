@@ -41,6 +41,9 @@ struct ProjectSection: View {
     /// Diffs' rows: the unread branches and those read since they were last listed, without the one
     /// checked out.
     @State private var diffBranches: [String] = []
+    /// How many of them show: Show More adds `diffsStep`.
+    @State private var shownDiffs = Self.diffsStep
+    private static let diffsStep = 5
     /// The rows read since the branches were last listed: gone at the next listing.
     @State private var readDiffs: Set<String> = []
     /// Viewed's rows: the last diffs opened that aren't among those, newest first.
@@ -716,7 +719,12 @@ struct ProjectSection: View {
             Text("No Unread Diffs")
                 .foregroundStyle(.secondary)
         }
-        ForEach(diffBranches, id: \.self) { diffRow($0) }
+        ForEach(diffBranches.prefix(shownDiffs), id: \.self) { diffRow($0) }
+        if diffBranches.count > shownDiffs {
+            Button { withAnimation { shownDiffs += Self.diffsStep } } label: {
+                gitLabel("Show More", systemImage: "chevron.down", detail: "\(diffBranches.count - shownDiffs)")
+            }
+        }
         if !viewedBranches.isEmpty {
             DisclosureGroup {
                 ForEach(viewedBranches, id: \.self) { diffRow($0) }
@@ -842,7 +850,7 @@ struct ProjectSection: View {
     /// The first 5 in Diffs, so they open at once.
     private func downloadDiffs() async {
         guard clone != nil, await AutoUpdate.isAllowed(AutoUpdate.downloadKey) else { return }
-        let missing = diffBranches.prefix(5).filter { !fetchedRefs.contains($0) }
+        let missing = diffBranches.prefix(Self.diffsStep).filter { !fetchedRefs.contains($0) }
         guard !missing.isEmpty else { return }
         for name in missing where !Task.isCancelled {
             downloadingBranch = name
