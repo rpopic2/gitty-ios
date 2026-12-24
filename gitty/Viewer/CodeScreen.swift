@@ -26,7 +26,8 @@ struct CodeScreen: View {
     /// The cards and search results pushed over the Code level (`CardRoute`).
     @Binding var cardPath: [CardRoute]
     /// `cardPath`, and after it the pages gone back from, to go forward to again in the stack's
-    /// sheet: until another page opens in their place, as a browser's history (read `stackPages`).
+    /// sheet: until another page opens in their place, as a browser's history, or the stack is
+    /// closed (back at the Code level). Read `stackPages`.
     @State private var keptPages: [CardRoute] = []
     /// The cards in `cardPath`. Ones no longer in it are dropped when the next card opens (not
     /// when they close: they're still on screen while they zoom away).
@@ -140,6 +141,7 @@ struct CodeScreen: View {
     private func events<Content: View>(on screen: Content) -> some View {
         screen
         .onChange(of: cardPath) {
+            guard !cardPath.isEmpty else { return keptPages = [] }
             // A search closed before anything was typed isn't one to go forward to.
             keptPages = stackPages.enumerated().filter { index, page in
                 guard index >= cardPath.count, case .results(let id) = page else { return true }
@@ -563,10 +565,7 @@ struct CodeScreen: View {
             show: { isShowingStack = true },
             setAside: { setAsideStack() },
             // Every page closes, back to the Code level (nothing kept).
-            close: {
-                keptPages = []
-                cardPath = []
-            },
+            close: { cardPath = [] },
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
             showInCodeLevel: { showInCodeLevel($0) },
             hasOtherPages: stackPages.count > 1
@@ -846,7 +845,6 @@ struct CodeScreen: View {
     /// brings it back, each card on the symbol it was on.
     private func setAsideStack() {
         guard keepStack() != nil else { return }
-        keptPages = []
         cardPath = []
         // The chip shows with the bar: brought back if it was scrolled away, so you see where
         // the stack went.
@@ -1239,17 +1237,12 @@ struct CodeScreen: View {
         }
     }
 
-    /// The Code level capsule's fan: the stack gone back from altogether (its sheet, to go
-    /// forward in it), then the stacks set aside here, the latest nearest. A flick opens the
-    /// nearest.
+    /// The Code level capsule's fan: the stacks set aside here, the latest nearest (a flick
+    /// opens it).
     private var codeLevelItems: [FanItem] {
         let stacks = SetAsideStore.shared.stacks(at: setAsidePlace)
-        let left = cardPath.isEmpty && !keptPages.isEmpty
-            ? [FanItem(id: "left", title: String(localized: "Show Stack"), symbolImage: "square.stack",
-                       isFlicked: true, action: { isShowingStack = true }, onClose: { keptPages = [] })]
-            : []
-        let latest = left.isEmpty ? stacks.last?.id : nil
-        return left + stacks.reversed().map { stack in
+        let latest = stacks.last?.id
+        return stacks.reversed().map { stack in
             FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
                     count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) },
                     onClose: { drop(stack) })
