@@ -219,12 +219,13 @@ struct HoldFan<Base: View>: View {
         return abs(point.x - baseFrame.midX) <= halfWidth ? item : nil
     }
 
-    /// A closable chip whose row the finger is on, once the finger has left it on the left, or
-    /// gone `closeReach` left of the middle, whichever comes first (a long chip's edge is far).
+    /// The closable chip the finger slid off to the left: past its edge, or `closeReach` left of the
+    /// middle, whichever comes first (a long chip's edge is far). It stays that one, however far
+    /// the finger goes up or down, until it's back to the right.
     private func closableItem(at point: CGPoint) -> FanItem? {
-        guard isOpen, let index = self.place(at: point), items[index].onClose != nil else { return nil }
-        let item = items[index]
-        let offChip = baseFrame.midX - (chipWidths[item.id] ?? 260) / 2 - Self.chipMargin
+        guard let id = closing ?? highlighted, let item = items.first(where: { $0.id == id }), item.onClose != nil
+        else { return nil }
+        let offChip = baseFrame.midX - (chipWidths[id] ?? 260) / 2 - Self.chipMargin
         let reach = baseFrame.midX - Self.closeReach
         return point.x < max(offChip, reach) ? item : nil
     }
