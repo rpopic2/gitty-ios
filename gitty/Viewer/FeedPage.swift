@@ -10,8 +10,6 @@ struct FeedPage: View {
     private static let margin: CGFloat = 12
     /// Posts made ready below the one showing, and those new in a new project.
     private static let lookahead = 5
-    /// For the commits, and for the issues, to get back to where you left off.
-    private static let maxRequests = 3
 
     let branches: ProjectBranches
     let showsBookmarks: Bool
@@ -21,7 +19,7 @@ struct FeedPage: View {
     /// `nil` if the forge has none.
     @State private var issues: PagedList<Issue>?
     @State private var hasLoadedIssues = false
-    /// The new posts are all loaded: they're listed from the oldest.
+    /// The first pages are loaded, so the new posts are known: they're listed from the oldest.
     @State private var isReady = false
     @State private var openIssue: Issue?
     @State private var diffs = FeedDiffs()
@@ -138,9 +136,9 @@ struct FeedPage: View {
         .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         .modifier(HistoryEvents(model: history))
         .task { await Task { await loadIssues() }.value }
-        .task(id: history.hasLoaded && hasLoadedIssues) {
-            guard history.hasLoaded, hasLoadedIssues, !isReady else { return }
-            await arrange()
+        .onChange(of: history.hasLoaded && hasLoadedIssues) { _, hasLoaded in
+            guard hasLoaded, !isReady else { return }
+            arrange()
             isReady = true
         }
         // A local folder's files are yours: only the button moves them.
@@ -236,16 +234,12 @@ struct FeedPage: View {
     private func refresh() async {
         await history.refresh()
         await issues?.more(fromStart: true)
-        await arrange()
+        arrange()
     }
 
-    /// Loads back to where you left off, and lists what's after it as new. What it takes more requests to
-    /// get to counts as seen.
-    private func arrange() async {
-        if let saved = place.saved {
-            for _ in 1..<Self.maxRequests where history.hasMoreHere && commitsEnd > saved { await history.showMore() }
-            for _ in 1..<Self.maxRequests where hasMoreIssues && issuesEnd > saved { await issues?.more() }
-        }
+    /// Lists what's after where you left off as new. Nothing more is loaded to get back there: what's
+    /// older than the first page of commits or issues counts as seen.
+    private func arrange() {
         let latest = known.map(\.date).sorted(by: >).dropFirst(Self.lookahead).first
         place.start = max(place.saved ?? latest ?? .distantPast, end)
     }
