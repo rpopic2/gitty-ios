@@ -28,6 +28,8 @@ struct HoldFan<Base: View>: View {
     let lineBefore: Int?
     /// Where the chips line up with the capsule.
     var edge = HorizontalAlignment.center
+    /// Instead of fanning them out: that takes a hold.
+    var onTap: (() -> Void)? = nil
     @Binding var isOpen: Bool
     @ViewBuilder let base: () -> Base
 
@@ -155,12 +157,12 @@ struct HoldFan<Base: View>: View {
                         try? await Task.sleep(for: .milliseconds(300))
                         guard !Task.isCancelled, touch?.hasMoved == false else { return }
                         touch?.isHeld = true
-                        isOpen = true
+                        open()
                     }
                 }
                 let t = value.translation
                 if abs(t.width) > 6 || abs(t.height) > 6 { touch?.hasMoved = true }
-                if !isOpen, t.height < -12 { isOpen = true }  // slid up: no need to wait for the hold
+                if !isOpen, t.height < -12 { open() }  // slid up: no need to wait for the hold
                 guard isOpen else { return }
                 lean = CGSize(width: t.width * Self.leaning, height: t.height * Self.leaning)
                 let closable = closableItem(at: value.location)?.id
@@ -192,7 +194,7 @@ struct HoldFan<Base: View>: View {
                 } else if ended.wasOpen || !baseFrame.insetBy(dx: -8, dy: -8).contains(value.location) {
                     isOpen = false  // let go off them, or a tap on the capsule while they're out
                 } else if isTap {
-                    isOpen = true
+                    if let onTap { onTap() } else { open() }
                 }
                 // Let go back on the capsule: they stay out.
             }
@@ -203,7 +205,11 @@ struct HoldFan<Base: View>: View {
         guard isOpen, let index = self.place(at: point) else { return nil }
         let item = items[index]
         let halfWidth = (chipWidths[item.id] ?? 260) / 2
-        let middle = edge == .leading ? baseFrame.minX + halfWidth : baseFrame.midX
+        let middle = switch edge {
+        case .leading: baseFrame.minX + halfWidth
+        case .trailing: baseFrame.maxX - halfWidth
+        default: baseFrame.midX
+        }
         return abs(point.x - middle) <= halfWidth + Self.chipMargin ? item : nil
     }
 
@@ -215,6 +221,10 @@ struct HoldFan<Base: View>: View {
         let offChip = baseFrame.midX - (chipWidths[id] ?? 260) / 2 - Self.chipMargin
         let reach = baseFrame.midX - Self.closeReach
         return point.x < max(offChip, reach) ? item : nil
+    }
+
+    private func open() {
+        isOpen = !items.isEmpty
     }
 
     private func choose(_ item: FanItem) {

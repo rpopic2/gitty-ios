@@ -575,6 +575,8 @@ struct StackActions {
     var close: (() -> Void)? = nil
     /// A new search, on top.
     let search: () -> Void
+    /// Holding the search button shows them.
+    let recentSearches: [FanItem]
     /// Sets the stack aside, and goes to the symbol in Code.
     var showInCodeLevel: ((CodeSymbol) -> Void)? = nil
     /// Under it, or gone back from: a card shows its icon.
@@ -598,8 +600,9 @@ struct StackCaption<Detail: View>: View {
     @Binding var isMenuOpen: Bool
     /// `nil`: `StackActions.search`.
     var onSearch: (() -> Void)? = nil
-    /// The feed's, with its own menu in the stack button's place.
-    var filter: Binding<FeedFilter>? = nil
+    var isFiltered = false
+    /// The feed filter's menu, in the stack button's place.
+    var filterItems: [FanItem] = []
     /// After the title.
     @ViewBuilder let detail: () -> Detail
 
@@ -607,8 +610,9 @@ struct StackCaption<Detail: View>: View {
     /// The same on both sides, so the name is in the middle.
     private static var sideWidth: CGFloat { 60 }
 
-    /// It's the filter's menu that's open, not the capsule's.
-    @State private var isFiltering = false
+    private enum Menu { case filter, page, search }
+    /// The one `isMenuOpen` is about.
+    @State private var openMenu = Menu.page
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
     /// What can be done here, nearest the capsule first.
@@ -648,22 +652,22 @@ struct StackCaption<Detail: View>: View {
                         }
                     }
                     .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
-                } else if let filter {
-                    HoldFan(items: FeedFilter.menu(filter), lineBefore: 1, edge: .leading, isOpen: openMenu(isFilter: true)) {
+                } else if !filterItems.isEmpty {
+                    HoldFan(items: filterItems, lineBefore: 2, edge: .leading, isOpen: isOpen(.filter)) {
                         sideLabel {
                             Image(systemName: "line.3.horizontal.decrease")
-                                .symbolVariant(filter.wrappedValue.isOn ? .circle.fill : .none)
+                                .symbolVariant(isFiltered ? .circle.fill : .none)
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("Filter")
                         .accessibilityAddTraits(.isButton)
                     }
-                    .opacity(isMenuOpen && !isFiltering ? 0 : 1)
+                    .opacity(isMenuOpen && openMenu != .filter ? 0 : 1)
                 }
             }
             .frame(width: Self.sideWidth, alignment: .leading)
             HoldFan(items: menu + stacks, lineBefore: stacks.isEmpty ? nil : menu.count,
-                    isOpen: openMenu(isFilter: false)) {
+                    isOpen: isOpen(.page)) {
                 capsule
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
@@ -672,8 +676,15 @@ struct StackCaption<Detail: View>: View {
             .frame(maxWidth: .infinity)
             ZStack {
                 if let search = onSearch ?? actions?.search {
-                    sideButton(action: search) { Image(systemName: "magnifyingglass") }
-                        .accessibilityLabel("Search")
+                    HoldFan(items: actions?.recentSearches ?? [], lineBefore: nil, edge: .trailing, onTap: search,
+                            isOpen: isOpen(.search)) {
+                        sideLabel { Image(systemName: "magnifyingglass") }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Search")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { search() }
+                    }
+                    .opacity(isMenuOpen && openMenu != .search ? 0 : 1)
                 }
             }
             .frame(width: Self.sideWidth, alignment: .trailing)
@@ -682,11 +693,11 @@ struct StackCaption<Detail: View>: View {
     }
 
     /// One at a time; the page blurs under either.
-    private func openMenu(isFilter: Bool) -> Binding<Bool> {
+    private func isOpen(_ menu: Menu) -> Binding<Bool> {
         Binding {
-            isMenuOpen && isFiltering == isFilter
+            isMenuOpen && openMenu == menu
         } set: { isOpen in
-            isFiltering = isFilter
+            openMenu = menu
             isMenuOpen = isOpen
         }
     }

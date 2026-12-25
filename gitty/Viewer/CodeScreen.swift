@@ -98,8 +98,6 @@ struct CodeScreen: View {
         } bar: { isMenuOpen in
             levelBar(FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
                              action: { levels = [.feed, .code] }),
-                     last: FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
-                                   action: { FeedPlace.of(projectID).markAllSeen() }),
                      filter: $feedFilter, isMenuOpen: isMenuOpen)
         }
         .gesture(RightEdgeSwipe { levels = [.feed, .code] })
@@ -454,6 +452,7 @@ struct CodeScreen: View {
             setAside: { setAsideStack() },
             close: { cardPath = [] },
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
+            recentSearches: recentSearches,
             showInCodeLevel: { showInCodeLevel($0) },
             hasOtherPages: stackPages.count > 1,
             stacks: setAsideItems
@@ -656,6 +655,14 @@ struct CodeScreen: View {
         let source = card.map { AnyHashable($0) } ?? Self.screenSourceID
         let search = StackSearch(query: query, source: source, startsEditing: startsEditing, model: model)
         cardPath.append(.results(search))
+    }
+
+    /// The latest nearest the button.
+    private var recentSearches: [FanItem] {
+        RecentNamesStore.searches.names(for: projectID).map { query in
+            FanItem(id: query, title: query, symbolImage: "clock",
+                    action: { searchInStack(for: query, from: cardPath.last) })
+        }
     }
 
     // MARK: Stacks set aside
@@ -962,21 +969,22 @@ struct CodeScreen: View {
     }
 
     /// - Parameter other: to the other level.
-    private func levelBar(_ other: FanItem, last: FanItem? = nil, filter: Binding<FeedFilter>? = nil,
+    private func levelBar(_ other: FanItem, filter: Binding<FeedFilter>? = nil,
                           isMenuOpen: Binding<Bool>) -> some View {
         let isNew = !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID)
         let symbolImage = ProjectInfo.symbolImage(forID: projectID)
         return StackCaption(depth: 0, showsDepth: false, symbolImage: symbolImage, title: model.title,
                             actions: StackActions(search: { searchInStack(for: "", from: nil, startsEditing: true) },
-                                                  stacks: setAsideItems),
+                                                  recentSearches: recentSearches, stacks: setAsideItems),
                             ownItems: [other,
                                        FanItem(id: "project", title: String(localized: "Project"),
                                                symbolImage: symbolImage, isNew: isNew,
                                                action: {
                                                    UnseenCommits.shared.openedProject(projectID)
                                                    showProject()
-                                               })] + (last.map { [$0] } ?? []),
-                            isMenuOpen: isMenuOpen, filter: filter) {
+                                               })],
+                            isMenuOpen: isMenuOpen, isFiltered: filter?.wrappedValue.isOn == true,
+                            filterItems: filter.map { FeedFilter.menu($0, projectID: projectID) } ?? []) {
             if isNew { NewDot() }
         }
     }

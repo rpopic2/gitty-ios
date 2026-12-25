@@ -129,6 +129,9 @@ struct FeedPage: View {
             ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, item in
                 VStack { row(item) }  // always one view: the list makes only the rows near the screen
                     .onAppear { appeared(index, in: items) }
+                    // The lines are as wide as the posts: by themselves they start at the text.
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                    .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                     .listRowInsets(EdgeInsets(top: 12, leading: Self.margin, bottom: 12, trailing: Self.margin))
             }
             if showsBookmarks {
