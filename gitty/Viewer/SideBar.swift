@@ -13,6 +13,7 @@ struct SideBarView: View {
     let onSettings: () -> Void
 
     @State private var projects: [ProjectInfo] = []
+    @State private var isChoosingSource = false
     @State private var isAddingProject = false
     @State private var newProjectAddress = ""
     @State private var isPickingFolder = false
@@ -29,20 +30,14 @@ struct SideBarView: View {
                         saveOrder()
                     }
                 // A repository's link, or a folder on this device, read where it is.
-                Menu {
-                    Button("Paste Link", systemImage: "link") {
-                        newProjectAddress = ""
-                        isAddingProject = true
+                Button("Add Project", systemImage: "plus") { isChoosingSource = true }
+                    .confirmationDialog("Add Project", isPresented: $isChoosingSource) {
+                        Button("Paste Link") {
+                            newProjectAddress = ""
+                            isAddingProject = true
+                        }
+                        Button("Add Local Folder") { isPickingFolder = true }
                     }
-                    Button("Add Local Folder", systemImage: "folder.badge.plus") { isPickingFolder = true }
-                } label: {
-                    // A menu takes taps only on its label: it fills the row, whose insets are in it.
-                    Label("Add Project", systemImage: "plus")
-                        .padding(.horizontal, 20)
-                        .frame(maxWidth: .infinity, minHeight: 53, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .listRowInsets(EdgeInsets())
             }
             .environment(\.defaultMinListRowHeight, 53)  // a fifth taller than a list's usual rows
         }
