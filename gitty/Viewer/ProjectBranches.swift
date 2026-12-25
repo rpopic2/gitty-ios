@@ -44,9 +44,9 @@ final class ProjectBranches {
     private var justRead: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(justRead), forKey: "justReadBranches:" + projectID) }
     }
-    /// In the list until the flag is taken off. The feed's other posts are here too, by their ids.
-    private(set) var flagged: Set<String> = [] {
-        didSet { UserDefaults.standard.set(Array(flagged), forKey: "flaggedBranches:" + projectID) }
+    /// In the list until its bookmark is taken off. The feed's other posts are here too, by their ids.
+    private(set) var bookmarked: Set<String> = [] {
+        didSet { UserDefaults.standard.set(Array(bookmarked), forKey: "flaggedBranches:" + projectID) }
     }
     var downloading: String? { GitDownloads.shared.branches[projectID] }
     @ObservationIgnored private var autoTask: Task<Void, Never>?
@@ -55,12 +55,12 @@ final class ProjectBranches {
     private init(projectID: String) {
         self.projectID = projectID
         justRead = Set(UserDefaults.standard.stringArray(forKey: "justReadBranches:" + projectID) ?? [])
-        flagged = Set(UserDefaults.standard.stringArray(forKey: "flaggedBranches:" + projectID) ?? [])
+        bookmarked = Set(UserDefaults.standard.stringArray(forKey: "flaggedBranches:" + projectID) ?? [])
     }
 
-    /// All, or the unread, just read and flagged ones.
+    /// All, or the unread, just read and bookmarked ones.
     func diffs(unreadOnly: Bool) -> [String] {
-        names.filter { !unreadOnly || unread.contains($0) || justRead.contains($0) || flagged.contains($0) }
+        names.filter { !unreadOnly || unread.contains($0) || justRead.contains($0) || bookmarked.contains($0) }
     }
 
     /// The remote's default one. A folder's repository doesn't say: `main` or `master`.
@@ -98,8 +98,8 @@ final class ProjectBranches {
         update()
     }
 
-    func toggleFlag(_ name: String) {
-        flagged.formSymmetricDifference([name])
+    func toggleBookmark(_ name: String) {
+        bookmarked.formSymmetricDifference([name])
     }
 
     func forgetJustRead() {

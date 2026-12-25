@@ -598,6 +598,8 @@ struct StackCaption<Detail: View>: View {
     @Binding var isMenuOpen: Bool
     /// `nil`: `StackActions.search`.
     var onSearch: (() -> Void)? = nil
+    /// The feed's: whether only bookmarks show, in the stack button's place.
+    var showsBookmarks: Binding<Bool>? = nil
     /// After the title.
     @ViewBuilder let detail: () -> Detail
 
@@ -644,6 +646,12 @@ struct StackCaption<Detail: View>: View {
                         }
                     }
                     .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
+                } else if let showsBookmarks {
+                    sideButton { showsBookmarks.wrappedValue.toggle() } icon: {
+                        Image(systemName: showsBookmarks.wrappedValue ? "bookmark.fill" : "bookmark")
+                    }
+                    .accessibilityLabel("Show Only Bookmarks")
+                    .accessibilityAddTraits(showsBookmarks.wrappedValue ? .isSelected : [])
                 }
             }
             .frame(width: Self.sideWidth, alignment: .leading)

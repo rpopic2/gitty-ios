@@ -1,30 +1,35 @@
 import SwiftUI
 
 /// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
-/// branches, issues and pull requests as one feed, the latest first, more as you scroll. Tap a commit or a
-/// branch for its diff, an issue for all of it.
+/// branches, issues and pull requests as one feed, the latest first, more as you scroll, or only the
+/// bookmarks. Tap a commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
     private static let step = 10
 
     let branches: ProjectBranches
+    let showsBookmarks: Bool
     /// The checked-out branch's.
     @State private var history: HistoryModel
-    /// `nil` for a local folder.
-    @State private var link: RepoLink?
+    @State private var project: ProjectInfo?
     /// `nil` if the forge has none.
     @State private var issues: PagedList<Issue>?
     @State private var openIssue: Issue?
+    @State private var diffs = FeedDiffs()
+    /// `nil` until they're read.
+    @State private var bookmarks: [Item]?
+    @State private var bookmarksError: String?
     /// Items listed so far.
     @State private var limit = FeedPage.step
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
-    @State private var height: CGFloat = 0
+    @State private var size = CGSize.zero
     @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(branches: ProjectBranches) {
+    init(branches: ProjectBranches, showsBookmarks: Bool) {
         self.branches = branches
+        self.showsBookmarks = showsBookmarks
         _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
     }
 
@@ -38,23 +43,32 @@ struct FeedPage: View {
     }
 
     private struct Item: Identifiable {
-        /// What it's flagged by: a branch's name (`ProjectBranches.flagged`), or with a colon, which no
+        /// What it's bookmarked by: a branch's name (`ProjectBranches.bookmarked`), or with a colon, which no
         /// branch's has.
         let id: String
         let date: Date
         let subject: Subject
     }
 
+    /// `nil` for a local folder.
+    private var link: RepoLink? { project?.link }
+
     private var hasMoreIssues: Bool { issues.map { $0.hasMore && !$0.items.isEmpty } ?? false }
 
-    /// Down to where every list with more to come has got: past it, more would be put in over what's read.
-    private var items: [Item] {
+    /// All that's known, in no order.
+    private var known: [Item] {
         var items = history.newCommits.map {
             Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0, isHere: false))
         }
         items += history.commits.map { Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0, isHere: true)) }
         items += branches.names.map { Item(id: $0, date: branches.dates[$0] ?? .distantPast, subject: .branch($0)) }
         items += (issues?.items ?? []).map { Item(id: "issue:\($0.id)", date: $0.date, subject: .issue($0)) }
+        return items
+    }
+
+    /// Down to where every list with more to come has got: past it, more would be put in over what's read.
+    private var items: [Item] {
+        var items = known
         if history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
             items.append(Item(id: "older:", date: last.date.addingTimeInterval(-1), subject: .olderCommits))
         }
@@ -66,13 +80,23 @@ struct FeedPage: View {
     private var issuesEnd: Date { hasMoreIssues ? issues?.items.last?.date ?? .distantPast : .distantPast }
 
     var body: some View {
-        let items = self.items
+        let items = showsBookmarks ? (bookmarks ?? []).filter { branches.bookmarked.contains($0.id) } : self.items
         List {
-            ForEach([history.errorMessage, issues?.errorMessage].compactMap { $0 }, id: \.self) {
+            ForEach([history.errorMessage, issues?.errorMessage, showsBookmarks ? bookmarksError : nil].compactMap { $0 },
+                    id: \.self) {
                 Text($0).foregroundStyle(.red)
             }
-            ForEach(items.prefix(limit)) { row($0) }
-            if !history.hasLoaded || items.count > limit || history.hasMoreHere || hasMoreIssues {
+            ForEach(showsBookmarks ? items[...] : items.prefix(limit)) { row($0) }
+            if showsBookmarks {
+                if bookmarks == nil {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .listRowSeparator(.hidden)
+                } else if items.isEmpty {
+                    ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
+                        .listRowSeparator(.hidden)
+                }
+            } else if !history.hasLoaded || items.count > limit || history.hasMoreHere || hasMoreIssues {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .onAppear { loadMore(isListed: items.count <= limit) }
@@ -83,24 +107,52 @@ struct FeedPage: View {
         }
         .listStyle(.plain)
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         .modifier(HistoryEvents(model: history))
         .task { await Task { await loadIssues() }.value }
+        .task(id: showsBookmarks) { if showsBookmarks { await loadBookmarks() } }
         .sheet(item: $openIssue) { issue in
-            IssueView(issue: issue, actions: actions(id: "issue:\(issue.id)", url: issue.url, issue: issue))
+            IssueView(issue: issue, actions: actions(id: "issue:\(issue.id)", issue: issue))
         }
     }
 
     // MARK: Loading
 
     private func loadIssues() async {
-        guard issues == nil, let link = await ProjectStore.shared.project(id: branches.projectID)?.link else { return }
-        self.link = link
-        guard let service = link.forge.issues(of: link) else { return }
+        guard issues == nil else { return }
+        project = await ProjectStore.shared.project(id: branches.projectID)
+        guard let link, let service = link.forge.issues(of: link) else { return }
         let list = PagedList { try await service.issues(page: $0) }
         issues = list
         await list.more()
+    }
+
+    /// All of them, however far down the feed: those not listed yet are read one by one.
+    private func loadBookmarks() async {
+        bookmarks = nil
+        bookmarksError = nil
+        let known = Dictionary(self.known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var found: [Item] = []
+        for id in branches.bookmarked {
+            do {
+                if let item = known[id] {
+                    found.append(item)
+                } else if id.hasPrefix("commit:") {
+                    let commit = try await CloneStore.shared.commit(projectID: branches.projectID,
+                                                                    id: String(id.dropFirst("commit:".count)))
+                    found.append(Item(id: id, date: commit.date, subject: .commit(commit, isHere: true)))
+                } else if id.hasPrefix("issue:"), let number = Int(id.dropFirst("issue:".count)),
+                          let link = await ProjectStore.shared.project(id: branches.projectID)?.link,
+                          let issue = try await link.forge.issues(of: link)?.issue(number) {
+                    found.append(Item(id: id, date: issue.date, subject: .issue(issue)))
+                }
+            } catch {
+                bookmarksError = error.localizedDescription
+            }
+        }
+        guard !Task.isCancelled else { return }
+        bookmarks = found.sorted { $0.date > $1.date }
     }
 
     /// - Parameter isListed: every item known is.
@@ -120,30 +172,13 @@ struct FeedPage: View {
     // MARK: Posts
 
     /// What fits on the screen with the header, the title, the buttons and the bar.
-    private var lineLimit: Int { max(4, Int((height - 240) / lineHeight)) }
+    private var lineLimit: Int { max(4, Int((size.height - 240) / lineHeight)) }
 
     @ViewBuilder
     private func row(_ item: Item) -> some View {
         switch item.subject {
         case .commit(let commit, let isHere):
-            post(item, url: link?.webURL(ofCommit: commit.id)) {
-                PostHeader(name: commit.author, detail: commit.shortID, date: commit.date, symbolImage: "plusminus") {
-                    if !isHere {
-                        Image(systemName: "icloud.and.arrow.down")
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Not downloaded")
-                    }
-                }
-                Text(verbatim: commit.summary)
-                    .font(.headline)
-                let details = commit.message.dropFirst(commit.summary.count)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !details.isEmpty {
-                    Text(verbatim: details)
-                        .font(.subheadline)
-                        .lineLimit(lineLimit)
-                }
-            } onTap: {
+            let open: () -> Void = {
                 if isHere {
                     diffRequests?.showCommit(commit)
                 } else if DownloadPrompt.asks {
@@ -152,43 +187,74 @@ struct FeedPage: View {
                     history.pull(opening: commit, in: diffRequests)
                 }
             }
+            post(item, url: link?.webURL(ofCommit: commit.id), onTap: open) {
+                PostHeader(name: commit.author, detail: commit.shortID, date: commit.date, symbolImage: "plusminus") {
+                    if !isHere {
+                        Image(systemName: "icloud.and.arrow.down")
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Not downloaded")
+                    }
+                }
+            } content: {
+                Text(verbatim: commit.summary)
+                    .font(.headline)
+                let details = commit.message.dropFirst(commit.summary.count)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !details.isEmpty {
+                    Text(verbatim: details)
+                        .font(.subheadline)
+                        .lineLimit(4)
+                }
+            } media: {
+                // Of a clone only: from GitHub, it'd be a request for each.
+                if isHere, !commit.isBoundary, branches.clone != nil, let project {
+                    FeedHunks(commit: commit.id, project: project, diffs: diffs,
+                              size: CGSize(width: size.width - 40, height: size.height - 330), onTap: open)
+                }
+            }
         case .branch(let name):
-            post(item, url: link?.webURL(ofBranch: name)) {
+            post(item, url: link?.webURL(ofBranch: name),
+                 onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
                 PostHeader(name: String(localized: "Branch"),
                            detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Updated"),
                            date: branches.dates[name], symbolImage: "arrow.triangle.branch") {}
+            } content: {
                 Text(verbatim: name)
                     .font(.headline.monospaced())
-            } onTap: {
-                diffRequests?.showComparison(branches.comparison(for: name))
-            }
+            } media: {}
         case .issue(let issue):
-            post(item, url: issue.url, issue: issue) {
+            post(item, url: issue.url, issue: issue, onTap: { openIssue = issue }) {
+                IssueHeader(issue: issue)
+            } content: {
                 IssueContent(issue: issue, lineLimit: lineLimit)
-            } onTap: {
-                openIssue = issue
-            }
+            } media: {}
         case .olderCommits:
             olderRow
         }
     }
 
-    private func post<Content: View>(_ item: Item, url: URL?, issue: Issue? = nil, @ViewBuilder content: () -> Content,
-                                     onTap: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private func post(_ item: Item, url: URL?, issue: Issue? = nil, onTap: @escaping () -> Void,
+                      @ViewBuilder header: () -> some View, @ViewBuilder content: () -> some View,
+                      @ViewBuilder media: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                header()
+                OpenOnForge(link: link, url: url)
+            }
             Button(action: onTap) {
                 VStack(alignment: .leading, spacing: 10, content: content)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            actions(id: item.id, url: url, issue: issue)
+            media()
+            actions(id: item.id, issue: issue)
         }
         .padding(.vertical, 8)
     }
 
-    private func actions(id: String, url: URL?, issue: Issue? = nil) -> PostActions {
-        PostActions(id: id, branches: branches, link: link, url: url, issue: issue)
+    private func actions(id: String, issue: Issue? = nil) -> PostActions {
+        PostActions(id: id, branches: branches, link: link, issue: issue)
     }
 
     /// Fetched by themselves only if Settings doesn't ask before downloading.

@@ -74,24 +74,29 @@ struct PostHeader<Icons: View>: View {
     }
 }
 
-/// An issue's header, title and text: in the feed, no taller than the screen.
+/// An issue's title and text: in the feed, no taller than the screen.
 struct IssueContent: View {
     let issue: Issue
     /// `nil`: all of it.
     var lineLimit: Int? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.date,
-                       symbolImage: symbolImage, color: color) {}
-            Text(verbatim: issue.title)
-                .font(.headline)
-            if !issue.text.characters.isEmpty {
-                Text(issue.text)
-                    .font(.subheadline)
-                    .lineLimit(lineLimit)
-            }
+        Text(verbatim: issue.title)
+            .font(.headline)
+        if !issue.text.characters.isEmpty {
+            Text(issue.text)
+                .font(.subheadline)
+                .lineLimit(lineLimit)
         }
+    }
+}
+
+struct IssueHeader: View {
+    let issue: Issue
+
+    var body: some View {
+        PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.date,
+                   symbolImage: symbolImage, color: color) {}
     }
 
     private var kind: String { issue.isPullRequest ? String(localized: "Pull Request") : String(localized: "Issue") }
@@ -123,19 +128,36 @@ struct IssueContent: View {
     }
 }
 
-/// Under a post: an issue's likes and comments, the flag, and its page on the forge's site.
+/// At a post's top right: its page on the forge's site. Nothing without one.
+struct OpenOnForge: View {
+    let link: RepoLink?
+    let url: URL?
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if let link, let url {
+            Button { openURL(url) } label: {
+                Image(systemName: "arrow.up.forward.square")
+                    .frame(width: 36, height: 36, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Open on \(link.forge.name)")
+        }
+    }
+}
+
+/// Under a post: an issue's likes and comments, and the bookmark.
 struct PostActions: View {
     let id: String
     let branches: ProjectBranches
     let link: RepoLink?
-    let url: URL?
     /// `nil` for a commit or a branch: they have no likes or comments.
     var issue: Issue? = nil
     @State private var isShowingComments = false
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        let isFlagged = branches.flagged.contains(id)
+        let isBookmarked = branches.bookmarked.contains(id)
         HStack(spacing: 20) {
             if let issue {
                 count(issue.likeCount, symbolImage: "heart")
@@ -143,16 +165,12 @@ struct PostActions: View {
                 Button { isShowingComments = true } label: { count(issue.commentCount, symbolImage: "bubble.right") }
                     .accessibilityLabel("\(issue.commentCount) comments")
             }
-            Button { branches.toggleFlag(id) } label: {
-                Image(systemName: isFlagged ? "flag.fill" : "flag")
-                    .foregroundStyle(isFlagged ? Color.orange : Color.primary)
-            }
-            .accessibilityLabel(isFlagged ? "Unflag" : "Flag")
             Spacer()
-            if let link, let url {
-                Button { openURL(url) } label: { Image(systemName: "arrow.up.forward.square") }
-                    .accessibilityLabel("Open on \(link.forge.name)")
+            Button { branches.toggleBookmark(id) } label: {
+                Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                    .foregroundStyle(isBookmarked ? Color.orange : Color.primary)
             }
+            .accessibilityLabel(isBookmarked ? "Remove Bookmark" : "Bookmark")
         }
         .font(.title3)
         .foregroundStyle(.primary)
@@ -226,7 +244,11 @@ struct IssueView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                IssueContent(issue: issue)
+                HStack {
+                    IssueHeader(issue: issue)
+                    OpenOnForge(link: actions.link, url: issue.url)
+                }
+                VStack(alignment: .leading, spacing: 10) { IssueContent(issue: issue) }
                     .textSelection(.enabled)
                 actions
             }

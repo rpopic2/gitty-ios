@@ -3,7 +3,7 @@ import UIKit
 
 /// The Project page: Pull (or Clone), the checked-out branch's latest commits, the branches, then
 /// the filter and the review. The branches are like an inbox: tap one for its diff with the default branch,
-/// swipe left to flag it, right to mark it read or unread, hold it to check it out. With the filter on,
+/// swipe left to bookmark it, right to mark it read or unread, hold it to check it out. With the filter on,
 /// one just read stays until the page is pulled down or filtered again.
 struct ProjectPage: View {
     /// Commits listed before All Commits.
@@ -251,7 +251,7 @@ struct ProjectPage: View {
 
     private func row(_ name: String) -> some View {
         let isUnread = branches.unread.contains(name)
-        let isFlagged = branches.flagged.contains(name)
+        let isBookmarked = branches.bookmarked.contains(name)
         let label = HStack(spacing: 3) {
             Text(verbatim: name)
                 .font(.body.monospaced())
@@ -259,11 +259,11 @@ struct ProjectPage: View {
                 .truncationMode(.middle)
             if branches.current == name { checkmark }
             Spacer(minLength: 4)
-            if isFlagged {
-                Image(systemName: "flag.fill")
+            if isBookmarked {
+                Image(systemName: "bookmark.fill")
                     .font(.footnote)
                     .foregroundStyle(.orange)
-                    .accessibilityLabel("Flagged")
+                    .accessibilityLabel("Bookmarked")
             }
             if branches.downloading == name {
                 BranchDownloadProgress(projectID: branches.projectID)
@@ -302,8 +302,8 @@ struct ProjectPage: View {
         // The dot, 8 wide, has 10 on both sides.
         .listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
         .swipeActions(edge: .trailing) {
-            Button(isFlagged ? "Unflag" : "Flag", systemImage: isFlagged ? "flag.slash" : "flag") {
-                branches.toggleFlag(name)
+            Button(isBookmarked ? "Remove Bookmark" : "Bookmark", systemImage: isBookmarked ? "bookmark.slash" : "bookmark") {
+                branches.toggleBookmark(name)
             }
             .tint(.orange)
         }

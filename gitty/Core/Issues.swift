@@ -34,6 +34,7 @@ nonisolated let issuePageSize = 30
 nonisolated protocol IssueService: Sendable {
     /// `issuePageSize` at a time, from page 1: open or not, the latest to change first.
     func issues(page: Int) async throws -> [Issue]
+    func issue(_ id: Int) async throws -> Issue
     /// The oldest first.
     func comments(on issue: Issue, page: Int) async throws -> [IssueComment]
 }
@@ -51,45 +52,52 @@ nonisolated struct GitHubIssues: IssueService {
     let link: RepoLink
 
     func issues(page: Int) async throws -> [Issue] {
-        struct Item: Decodable {
-            struct PullRequest: Decodable { let mergedAt: Date? }
-            let number: Int
-            let title: String
-            let body: String?
-            let user: User?
-            let state: String
-            let draft: Bool?
-            let updatedAt: Date
-            let comments: Int
-            let htmlUrl: URL
-            let reactions: Reactions?
-            let pullRequest: PullRequest?
-        }
-        return try await get([Item].self, "issues", query: "state=all&sort=updated&direction=desc", page: page).map { item in
-            let state: Issue.State = if item.pullRequest?.mergedAt != nil {
-                .merged
-            } else if item.state != "open" {
-                .closed
-            } else {
-                item.draft == true ? .draft : .open
-            }
-            return Issue(id: item.number, isPullRequest: item.pullRequest != nil, state: state, title: item.title,
-                         text: IssueText.styled(item.body ?? ""), author: item.user?.login ?? "ghost", date: item.updatedAt,
-                         likeCount: item.reactions?.totalCount ?? 0, commentCount: item.comments, url: item.htmlUrl)
-        }
+        try await get([Item].self, "issues", query: "state=all&sort=updated&direction=desc&" + paging(page)).map(\.issue)
+    }
+
+    func issue(_ id: Int) async throws -> Issue {
+        try await get(Item.self, "issues/\(id)").issue
     }
 
     func comments(on issue: Issue, page: Int) async throws -> [IssueComment] {
-        struct Item: Decodable {
+        struct Comment: Decodable {
             let id: Int
             let body: String?
             let user: User?
             let createdAt: Date
             let reactions: Reactions?
         }
-        return try await get([Item].self, "issues/\(issue.id)/comments", query: "", page: page).map {
+        return try await get([Comment].self, "issues/\(issue.id)/comments", query: paging(page)).map {
             IssueComment(id: $0.id, author: $0.user?.login ?? "ghost", date: $0.createdAt,
                          text: IssueText.styled($0.body ?? ""), likeCount: $0.reactions?.totalCount ?? 0)
+        }
+    }
+
+    private struct Item: Decodable {
+        struct PullRequest: Decodable { let mergedAt: Date? }
+        let number: Int
+        let title: String
+        let body: String?
+        let user: User?
+        let state: String
+        let draft: Bool?
+        let updatedAt: Date
+        let comments: Int
+        let htmlUrl: URL
+        let reactions: Reactions?
+        let pullRequest: PullRequest?
+
+        var issue: Issue {
+            let state: Issue.State = if pullRequest?.mergedAt != nil {
+                .merged
+            } else if self.state != "open" {
+                .closed
+            } else {
+                draft == true ? .draft : .open
+            }
+            return Issue(id: number, isPullRequest: pullRequest != nil, state: state, title: title,
+                         text: IssueText.styled(body ?? ""), author: user?.login ?? "ghost", date: updatedAt,
+                         likeCount: reactions?.totalCount ?? 0, commentCount: comments, url: htmlUrl)
         }
     }
 
@@ -97,9 +105,10 @@ nonisolated struct GitHubIssues: IssueService {
     private struct User: Decodable { let login: String }
     private struct Reactions: Decodable { let totalCount: Int }
 
-    private func get<Items: Decodable>(_ type: Items.Type, _ path: String, query: String, page: Int) async throws -> Items {
-        let data = try await ProjectStore.shared.api("/repos/\(link.owner)/\(link.repo)/\(path)",
-                                                     query: "\(query)&per_page=\(issuePageSize)&page=\(page)")
+    private func paging(_ page: Int) -> String { "per_page=\(issuePageSize)&page=\(page)" }
+
+    private func get<Answer: Decodable>(_ type: Answer.Type, _ path: String, query: String? = nil) async throws -> Answer {
+        let data = try await ProjectStore.shared.api("/repos/\(link.owner)/\(link.repo)/\(path)", query: query)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         decoder.dateDecodingStrategy = .iso8601
