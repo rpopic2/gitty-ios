@@ -2,7 +2,7 @@ import SwiftUI
 
 /// EXPERIMENT: what's unread in the project as one feed, newest first: the checked-out branch's commits and
 /// the branches that changed. Tap a post for its diff, swipe right to mark it read. One just read stays
-/// until the page is pulled down.
+/// until the page is pulled down. Those read before come after, if you want them, more as you scroll.
 struct FeedPage: View {
     static let symbolName = "newspaper"
 
@@ -12,6 +12,12 @@ struct FeedPage: View {
     let stackDepth: Int
     let stackActions: StackActions?
     @State private var isMenuOpen = false
+    @AppStorage("showsReadPosts") private var showsRead = false
+    /// Read posts listed so far.
+    @State private var readLimit = FeedPage.step
+    /// How many commits there were when older ones were last fetched by themselves: not again if none came.
+    @State private var fetchedAt = 0
+    private static let step = 20
     /// Commits read since the page was pulled down.
     @State private var justSeen: Set<String> = []
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
@@ -26,39 +32,66 @@ struct FeedPage: View {
         let id: String
         let date: Date
         let isUnread: Bool
+        /// Unread, just read or flagged.
+        let isOnTop: Bool
         let subject: Subject
     }
 
     private var posts: [Post] {
         let unseen = UnseenCommits.shared.ids(for: branches.projectID)
         let new = history.newCommits.map {
-            Post(id: $0.id, date: $0.date, isUnread: true, subject: .commit($0, isHere: false))
+            Post(id: $0.id, date: $0.date, isUnread: true, isOnTop: true, subject: .commit($0, isHere: false))
         }
-        let pulled = history.commits.filter { unseen.contains($0.id) || justSeen.contains($0.id) }.map {
-            Post(id: $0.id, date: $0.date, isUnread: unseen.contains($0.id), subject: .commit($0, isHere: true))
+        let pulled = history.commits.map {
+            Post(id: $0.id, date: $0.date, isUnread: unseen.contains($0.id),
+                 isOnTop: unseen.contains($0.id) || justSeen.contains($0.id), subject: .commit($0, isHere: true))
         }
-        let changed = branches.diffs(unreadOnly: true).map {
+        let topBranches = Set(branches.diffs(unreadOnly: true))
+        let changed = branches.names.map {
             Post(id: "branch:" + $0, date: branches.dates[$0] ?? .distantPast, isUnread: branches.unread.contains($0),
-                 subject: .branch($0))
+                 isOnTop: topBranches.contains($0), subject: .branch($0))
         }
         return (new + pulled + changed).sorted { $0.date > $1.date }
     }
 
+    /// Down to the oldest commit listed: with more to come, older branches would have commits put in
+    /// over them.
+    private func read(in posts: [Post]) -> [Post] {
+        let end = history.hasMoreHere || history.canFetchOlder ? history.commits.last?.date : nil
+        return posts.filter { !$0.isOnTop && $0.date >= end ?? .distantPast }
+    }
+
     var body: some View {
+        let posts = self.posts
         ZStack(alignment: .bottom) {
             List {
-                ForEach(posts) { row($0) }
+                ForEach(posts.filter(\.isOnTop)) { row($0) }
                 Group {
                     if let message = history.errorMessage {
                         Text(message).foregroundStyle(.red)
                     } else if history.hasLoaded {
-                        ContentUnavailableView("You’re All Caught Up", systemImage: "checkmark.circle",
-                                               description: Text("Pull down to look for new commits and branches."))
+                        ContentUnavailableView {
+                            Label("You’re All Caught Up", systemImage: "checkmark.circle")
+                        } description: {
+                            Text("Pull down to look for new commits and branches.")
+                        } actions: {
+                            Button(showsRead ? "Hide Read Posts" : "Show Read Posts") {
+                                showsRead.toggle()
+                                readLimit = Self.step
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     } else {
                         ProgressView().frame(maxWidth: .infinity)
                     }
                 }
                 .listRowSeparator(.hidden)
+                if showsRead, history.hasLoaded {
+                    let older = self.read(in: posts)
+                    ForEach(older.prefix(readLimit)) { row($0) }
+                    moreRow(isListed: older.count <= readLimit)
+                        .listRowSeparator(.hidden)
+                }
             }
             .listStyle(.plain)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
@@ -78,6 +111,36 @@ struct FeedPage: View {
         .animation(.smooth(duration: 0.25), value: isMenuOpen)
         .toolbar(.hidden, for: .navigationBar)
         .modifier(HistoryEvents(model: history))
+    }
+
+    /// Lists more as it comes on screen. Older commits that aren't in the clone are fetched by themselves
+    /// only if Settings doesn't ask before downloading.
+    /// - Parameter isListed: every post known is.
+    @ViewBuilder
+    private func moreRow(isListed: Bool) -> some View {
+        if !isListed || history.hasMoreHere {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .task(id: [readLimit, history.commits.count]) {
+                    if isListed {
+                        await Task { await history.showMore() }.value  // not cancelled as it's scrolled away
+                    } else {
+                        readLimit += Self.step
+                    }
+                }
+        } else if history.canFetchOlder {
+            if GitDownloads.shared.active.contains(branches.projectID) {
+                DownloadProgressRow(projectID: branches.projectID)
+            } else {
+                Button("Fetch Older", systemImage: "arrow.down.circle") { history.fetchOlder() }
+                    .frame(maxWidth: .infinity)
+                    .onAppear {
+                        guard !DownloadPrompt.asks, fetchedAt != history.commits.count else { return }
+                        fetchedAt = history.commits.count
+                        history.fetchOlder()
+                    }
+            }
+        }
     }
 
     private func refresh() async {
@@ -177,7 +240,7 @@ struct FeedPage: View {
     private func open(_ post: Post) {
         switch post.subject {
         case .commit(let commit, isHere: true):
-            justSeen.insert(commit.id)
+            if post.isUnread { justSeen.insert(commit.id) }
             diffRequests?.showCommit(commit)
         case .commit(let commit, isHere: false):
             if DownloadPrompt.asks { history.toPull = commit } else { history.pull(opening: commit, in: diffRequests) }

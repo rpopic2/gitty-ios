@@ -89,7 +89,7 @@ final class ProjectBranches {
 
     func markRead(_ names: [String]) {
         readCommits.merge(names.map { ($0, refs?.commits?[$0] ?? "") }) { $1 }
-        justRead.formUnion(names)
+        justRead.formUnion(unread.intersection(names))
         update()
     }
 
