@@ -109,16 +109,13 @@ final class BlameStore {
         if case .loaded(let blame) = states[Key(file: file, version: version)] { blame } else { nil }
     }
 
-    /// Whether a file's blame can show: it's in a GitHub project (cloned, or Clone for Blame
-    /// clones it) or in a local folder that's a Git repository. Not for a file outside projects,
-    /// or a plain folder.
-    static func isAvailable(for file: URL) async -> Bool {
-        let projects = await ProjectStore.shared.projects()
-        guard let location = ProjectFileLocation.locate(file, in: projects) else { return false }
-        if let record = await CloneStore.shared.record(forProject: location.project.id) {
+    /// Whether the project's files' blame can show: it's a repository, cloned or not (Clone for Blame
+    /// clones it), not a plain folder.
+    static func isAvailable(in projectID: String) async -> Bool {
+        if let record = CloneIndex.shared.record(forProject: projectID) {
             return CloneIndex.shared.isRepository(record)
         }
-        return location.project.link != nil
+        return await ProjectStore.shared.project(id: projectID)?.link != nil
     }
 
     /// For a block on screen, until it scrolls away (cancelled): a file only passed by isn't

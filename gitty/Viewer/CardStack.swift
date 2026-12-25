@@ -179,10 +179,10 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         let model = model
         if let target = FileLineQuery(query) {
             // A place in a file: just the files it names.
-            let all = model.listSymbols, openFile = model.url
+            let all = model.listSymbols
             task = Task { [weak self] in
                 let files = await Task.detached(priority: .userInitiated) {
-                    target.files(in: all, openFile: openFile)
+                    target.files(in: all)
                 }.value
                 guard !Task.isCancelled, let self else { return }
                 self.results = files

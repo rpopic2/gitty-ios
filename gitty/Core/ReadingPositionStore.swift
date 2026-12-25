@@ -1,24 +1,25 @@
 import Foundation
 
-/// Where the reader left off in a file's Symbols list: the card in the middle of the screen.
+/// Where the reader left off in a project's Code list: the card in the middle of the screen.
 ///
 /// Symbol ids are only positions in one version of the file, so it's stored as the symbol's name
 /// and where it starts. After a refresh it finds the same symbol even if code above it changed.
 nonisolated struct SymbolsPosition: Codable, Equatable, Sendable {
     var name: String
     var characterIndex: Int
-    /// The file the symbol is in (Symbols shows the whole project).
-    var file: URL
+    /// Its file, from where the project's files are: the same on another branch.
+    var path: String
 
-    init(_ symbol: CodeSymbol) {
+    init(_ symbol: CodeSymbol, scope: String) {
         name = symbol.name
         characterIndex = symbol.range.location
-        file = symbol.fileURL
+        path = String(symbol.fileURL.absoluteString.dropFirst(scope.count))
     }
 
     /// The symbol to bring back, from the same file: the one with this name nearest the saved
     /// place, or, if it's gone, whichever symbol starts nearest the saved place.
-    func symbolID(in symbols: [CodeSymbol]) -> Int? {
+    func symbolID(in symbols: [CodeSymbol], scope: String) -> Int? {
+        let file = URL(string: scope + path)
         let inFile = symbols.filter { $0.fileURL == file }
         let sameName = inFile.filter { $0.name == name }
         let candidates = sameName.isEmpty ? inFile : sameName
@@ -28,8 +29,8 @@ nonisolated struct SymbolsPosition: Codable, Equatable, Sendable {
     }
 }
 
-/// Saves reading positions per file URL in `UserDefaults`: a few bytes per file, cheap to
-/// write each time scrolling stops.
+/// Saves reading positions in `UserDefaults`, a file page's per file and the Code list's per
+/// project: a few bytes each, cheap to write each time scrolling stops.
 nonisolated struct ReadingPositionStore: @unchecked Sendable {
     static let standard = ReadingPositionStore(defaults: .standard)
 
@@ -49,27 +50,21 @@ nonisolated struct ReadingPositionStore: @unchecked Sendable {
         defaults.set(data, forKey: key(for: url))
     }
 
-    func symbolsPosition(for url: URL) -> SymbolsPosition? {
-        guard let data = defaults.data(forKey: symbolsKey(for: url)) else { return nil }
+    func symbolsPosition(for projectID: String) -> SymbolsPosition? {
+        guard let data = defaults.data(forKey: symbolsKey(for: projectID)) else { return nil }
         return try? JSONDecoder().decode(SymbolsPosition.self, from: data)
     }
 
-    func saveSymbolsPosition(_ position: SymbolsPosition, for url: URL) {
+    func saveSymbolsPosition(_ position: SymbolsPosition, for projectID: String) {
         guard let data = try? JSONEncoder().encode(position) else { return }
-        defaults.set(data, forKey: symbolsKey(for: url))
-    }
-
-    /// Forgets both places in the file: File's and the Symbols list's.
-    func remove(for url: URL) {
-        defaults.removeObject(forKey: key(for: url))
-        defaults.removeObject(forKey: symbolsKey(for: url))
+        defaults.set(data, forKey: symbolsKey(for: projectID))
     }
 
     private func key(for url: URL) -> String {
         "readingPosition:" + url.absoluteString
     }
 
-    private func symbolsKey(for url: URL) -> String {
-        "symbolsPosition:" + url.absoluteString
+    private func symbolsKey(for projectID: String) -> String {
+        "symbolsPosition:" + projectID
     }
 }

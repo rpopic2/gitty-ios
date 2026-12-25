@@ -61,9 +61,9 @@ struct DiffInfoView: View {
             }
         }
         .sheet(item: $choosing) { which in
-            if let comparison, let projectID = diff.projectID {
-                BranchPicker(projectID: projectID, refs: refs,
-                             recent: RecentNamesStore.refs.names(for: projectID), downloaded: fetched,
+            if let comparison {
+                BranchPicker(projectID: diff.projectID, refs: refs,
+                             recent: RecentNamesStore.refs.names(for: diff.projectID), downloaded: fetched,
                              onChoose: { side in
                                  var changed = comparison
                                  if which == .base { changed.base = side } else { changed.head = side }
@@ -77,7 +77,7 @@ struct DiffInfoView: View {
         // between, then the totals (each file's patch read).
         .task(id: diff.version) {
             await diff.loaded()
-            guard let projectID = diff.projectID else { return }
+            let projectID = diff.projectID
             totals = nil
             if case .commit(let id) = source {
                 commit = try? await CloneStore.shared.commit(projectID: projectID, id: id)
@@ -154,8 +154,8 @@ struct DiffInfoView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            if let projectID = diff.projectID, GitDownloads.shared.active.contains(projectID) {
-                DownloadProgressRow(projectID: projectID)
+            if GitDownloads.shared.active.contains(diff.projectID) {
+                DownloadProgressRow(projectID: diff.projectID)
             } else {
                 Button("Download", systemImage: "arrow.down.circle") { download(comparison) }
             }
@@ -207,7 +207,7 @@ struct DiffInfoView: View {
     // MARK: Loading
 
     private func loadRefs() async {
-        guard let projectID = diff.projectID else { return }
+        let projectID = diff.projectID
         // A clone's from the clone only; a Web project's from GitHub.
         if let clone = await CloneStore.shared.record(forProject: projectID) {
             refs = clone.remoteRefs
@@ -221,7 +221,7 @@ struct DiffInfoView: View {
     /// Download: a side that isn't downloaded is fetched (not checked out), and older history
     /// until where they split; then the page reads the diff again.
     private func download(_ comparison: GitComparison) {
-        guard let projectID = diff.projectID else { return }
+        let projectID = diff.projectID
         Task {
             do {
                 try await GitDownloads.shared.run(projectID: projectID, title: String(localized: "Downloading…")) {

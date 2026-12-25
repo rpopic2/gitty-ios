@@ -72,7 +72,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         }
     }
 
-    var projectID: String? { model.symbolsProjectID }
+    var projectID: String { model.projectID }
 
     /// The files shown (each one's entry), in its order.
     var files: [CodeSymbol] { results.filter { $0.kind == .file } }
@@ -98,7 +98,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
             var total = 0
             var failure: (any Error)?
             var contents: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
-            if let project = await model.findProject() {  // perhaps not known yet, as the app opens
+            if let project = await model.findProject() {
                 do {
                     let (sides, changes, all) = try await DiffContents.changes(spec, project: project)
                     total = all

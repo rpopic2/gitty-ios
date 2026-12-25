@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 struct SideBarView: View {
     /// The open project's id, or "" for none.
     let selectedID: String
-    /// Code: the project's, over the sidebar (`nil`: no file to show).
+    /// Code: the project's, over the sidebar (`nil`: no project).
     let onShowCode: (@MainActor () -> Void)?
     let onSelect: @MainActor (String) -> Void
     let onDelete: @MainActor (String) -> Void

@@ -4,10 +4,10 @@ import Observation
 /// Search by file name: for the Code level's search, matching files come with all their
 /// symbols.
 /// A search for a place in a file, as compilers and stack traces print it: `SomeFile.c:980`,
-/// `src/net/SomeFile.c:980`, `SomeFile.c:980:12` (the column is left out), or `:980` for the
-/// open file. Its results are the files it names; tapping one's title opens it at the line.
+/// `src/net/SomeFile.c:980`, `SomeFile.c:980:12` (the column is left out).
+/// Its results are the files it names; tapping one's title opens it at the line.
 nonisolated struct FileLineQuery: Equatable, Sendable {
-    /// The file's name or the end of its path, as typed; empty for the open file.
+    /// The file's name or the end of its path, as typed.
     let file: String
     /// 1-based.
     let line: Int
@@ -26,15 +26,14 @@ nonisolated struct FileLineQuery: Equatable, Sendable {
         guard parts.count >= 2, let last = parts.last, last.allSatisfy(\.isASCII), let line = Int(last), line > 0
         else { return nil }
         let file = parts.dropLast().joined(separator: ":")
-        guard !file.contains(where: \.isWhitespace) else { return nil }
+        guard !file.isEmpty, !file.contains(where: \.isWhitespace) else { return nil }
         self.file = file
         self.line = line
     }
 
-    /// The files it names, each with its entry and symbols (the open file alone for `:980`).
+    /// The files it names, each with its entry and symbols.
     /// A path's end must match the file's path; a name alone matches as file search does.
-    func files(in symbols: [CodeSymbol], openFile: URL) -> [CodeSymbol] {
-        guard !file.isEmpty else { return symbols.filter { $0.fileURL == openFile } }
+    func files(in symbols: [CodeSymbol]) -> [CodeSymbol] {
         let name = String(file.split(separator: "/").last ?? "")
         guard !name.isEmpty else { return [] }
         let named = FileNameSearch.symbols(inFilesNamed: name, in: symbols, maxRank: 5)
@@ -186,8 +185,7 @@ nonisolated struct FolderTree: Sendable {
 /// was changed from that is kept. The Code level's is saved in `UserDefaults`; each title and block
 /// only checks the sets.
 ///
-/// `scope` is where the list's files are: a project's address (it ends with `/`), or, outside
-/// projects, the open file's own.
+/// `scope` is where the list's files are: the project's address (it ends with `/`).
 @MainActor @Observable
 final class CollapsedCodeStore {
     static let shared = CollapsedCodeStore(defaults: .standard)

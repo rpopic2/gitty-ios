@@ -77,19 +77,19 @@ actor ProjectSymbolIndex {
     // MARK: Listing and indexing
 
     /// Every downloaded file in `project` that may be text, in path order, only files the project's
-    /// filter lets through (and `opened`, whatever it is): with its symbols when they're known,
+    /// filter lets through: with its symbols when they're known,
     /// otherwise just its title (`isIndexed` false). Reads no file.
     /// A cloned project's come in Git's order, as they are (sorting tens of thousands took
     /// seconds); the files downloaded one by one, a few, are sorted.
     /// - Returns: also the files whose saved copy changed since they were indexed (a pull
     ///   changes a clone's): their old symbols show until `index` reads them again.
-    func listing(in project: ProjectInfo, matching filter: FileFilter, orOpened opened: URL) async
+    func listing(in project: ProjectInfo, matching filter: FileFilter) async
         -> (files: [FileSymbols], stale: Set<URL>) {
         guard let prefix = Self.prefix(of: project) else { return ([], []) }
         func passes(_ metadata: DocumentMetadata) -> Bool {
             let address = metadata.url.absoluteString
             guard address.hasPrefix(prefix), !Self.isNeverText(address) else { return false }
-            guard !filter.isEmpty, metadata.url != opened else { return true }
+            guard !filter.isEmpty else { return true }
             let relative = String(address.dropFirst(prefix.count))
             return filter.matches(relative.removingPercentEncoding ?? relative)
         }

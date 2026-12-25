@@ -7,14 +7,11 @@ enum Screen: Hashable {
     case page(CardRoute)
 }
 
-/// What the Code level and the stack's pages share, for one open file. Each of them is a
+/// What the Code level and the stack's pages share, for the open project. Each of them is a
 /// `CodeScreen` of its own, gone once it's swiped away; this stays.
 @MainActor @Observable
 final class CodeScreenState {
     let model: CodeDocumentModel
-    /// Just opened: the list starts at the file's own entry, not where it was left (once).
-    @ObservationIgnored fileprivate var startsAtFile: Bool
-
     /// `cardPath`, and after it the pages gone back from, to go forward to again in the stack's
     /// sheet: until another page opens in their place, as a browser's history, or the stack is
     /// closed (back at the Code level). Read `stackPages`.
@@ -39,7 +36,10 @@ final class CodeScreenState {
         var id: ObjectIdentifier { ObjectIdentifier(diff) }
     }
 
-    /// Brings a symbol into view in the Code list (the open file's entry, chosen in Project).
+    /// A file just opened (from a link, or its address): the Code list goes to its entry once it's
+    /// listed, downloading it if it isn't.
+    var fileToShow: URL?
+    /// Brings a symbol into view in the Code list.
     fileprivate var listScrollRequest: SymbolScrollRequest?
     /// The stacks set aside while the app runs, as they were (`SetAsideStore` keeps what makes
     /// them again, for after a relaunch).
@@ -49,13 +49,12 @@ final class CodeScreenState {
     /// A stack to open again once the symbols are ready (chosen before they were).
     fileprivate var pendingReopen: SetAsideStack?
 
-    init(url: URL, opensAtFile: Bool) {
-        model = CodeDocumentModel(url: url, store: .shared)
-        startsAtFile = opensAtFile
+    init(projectID: String) {
+        model = CodeDocumentModel(projectID: projectID, store: .shared)
     }
 }
 
-/// The open file's project at the Code level: every symbol's code, with the capsule at the bottom
+/// The open project at the Code level: every symbol's code, with the capsule at the bottom
 /// (tap it to search). Cards and results pages stack over it. The project's filter, Git and review
 /// are in the sidebar (`ProjectSection`), the screen under it.
 struct CodeScreen: View {
@@ -71,10 +70,7 @@ struct CodeScreen: View {
     /// The Code level is open over the sidebar, under the stack's pages.
     @Binding var isCodeShown: Bool
     let onOpen: @MainActor (URL) -> Void
-    /// A file that couldn't be read, closed (see `BrowserView.closeFile`).
-    let onCloseFile: @MainActor () -> Void
-    /// The project chosen in the sidebar ("" for none).
-    let projectID: String
+    private var projectID: String { model.projectID }
 
     /// The cards and search results pushed over the Code level (`CardRoute`).
     @Binding var cardPath: [CardRoute]
@@ -126,7 +122,7 @@ struct CodeScreen: View {
         .animation(.smooth(duration: 0.25), value: state.areStacksFanned)
         .overlay(alignment: .top) { StatusBarBackdrop() }
         .codeLevelBack { isCodeShown = false }
-        .id(ObjectIdentifier(state))  // another file: a fresh list
+        .id(ObjectIdentifier(state))  // another project: a fresh list
     }
 
     /// What's followed whichever shows: loading, the filter, diffs asked for, and the stack's pages.
@@ -140,19 +136,28 @@ struct CodeScreen: View {
                 return !search.query.isEmpty
             }.map(\.element)
         }
-        .task { await model.load() }
+        .task { model.listFiles() }
         // The filter changed in the sidebar (once editing it ended): index again…
-        .onChange(of: CloneChanges.shared.filters[model.symbolsProjectID ?? ""]) {
+        .onChange(of: CloneChanges.shared.filters[projectID]) {
             model.listFiles()
             // …and a diff's page shows the files it lets through now.
             for case .diff(let diff) in stackPages { diff.refilter() }
         }
         // Pulled, cloned, another branch checked out in a local folder…: its files as they are now.
-        .onChange(of: CloneChanges.shared.changes[model.symbolsProjectID ?? ""]) {
-            model.projectChanged()
+        .onChange(of: CloneChanges.shared.changes[projectID]) {
+            Task { await model.projectChanged() }
         }
-        // A stack reopened before the symbols were read.
+        // Another branch: its files are elsewhere, so the stack's pages can't be read anymore, nor
+        // those set aside (made again from what's kept).
+        .onChange(of: model.collapseScope) { old, _ in
+            guard !old.isEmpty else { return }
+            state.liveStacks = [:]
+            cardPath = []
+        }
+        .onChange(of: state.fileToShow, initial: true) { showOpenedFile() }
+        // A file opened, or a stack reopened, before the files were listed.
         .onChange(of: model.symbols != nil) {
+            showOpenedFile()
             guard let stack = state.pendingReopen else { return }
             state.pendingReopen = nil
             reopen(stack)
@@ -199,24 +204,23 @@ struct CodeScreen: View {
         .matchedTransitionSource(id: Self.screenSourceID, in: pagerNamespace)
     }
 
-    /// The project's files and their symbols, or why the open file couldn't be downloaded.
+    /// The project's files and their symbols, or why they couldn't be listed.
     @ViewBuilder
     private var document: some View {
         if let message = model.loadError {
             ContentUnavailableView {
-                Label("Couldn’t Load File", systemImage: "exclamationmark.triangle")
+                Label("Couldn’t List Files", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {
-                Button("Try Again") { Task { await model.load() } }
+                Button("Try Again") { model.listFiles() }
                     .buttonStyle(.borderedProminent)
-                Button("Close File", action: onCloseFile)
             }
         } else if let symbols = model.symbols {
             if symbols.isEmpty {
                 placeholder {
                     ContentUnavailableView("No Files", systemImage: "doc",
-                                           description: Text("The project has no files here."))
+                                           description: Text("The filter leaves them out, or the project isn’t cloned yet: both are in the sidebar."))
                 }
             } else {
                 list(of: symbols)
@@ -227,21 +231,19 @@ struct CodeScreen: View {
     }
 
     private func list(of symbols: [CodeSymbol]) -> some View {
-        let file = model.url
-        return SymbolsView(
+        SymbolsView(
             symbols: symbols,
             query: "",
             scrollRequest: state.listScrollRequest,
             initialID: { savedListSymbolID() },
-            onCenteredSymbolChange: { saveListPosition($0, for: file) },
+            onCenteredSymbolChange: { saveListPosition($0) },
             isBarCollapsed: { model.isBarCollapsed },
-            openFile: model.url,
+            projectID: projectID,
             collapseScope: model.collapseScope,
-            rootFolderName: model.symbolsProjectTitle ?? model.fileName,
+            rootFolderName: model.title,
             onOpen: { openPager(at: $0, anchor: nil) },
             onOpenAt: { openPager(at: $0, anchor: $1) },
             onBarCollapsedChange: { model.setBarCollapsed($0) },
-            isInProject: model.symbolsProjectID != nil,
             onShowHistory: { showHistory(.file($0)) },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
@@ -257,6 +259,7 @@ struct CodeScreen: View {
         )
         // The bar collapsing redraws this screen, not the list.
         .equatable()
+        .id(model.collapseScope)  // another branch: a fresh list, at the same place
     }
 
     /// The whole screen, as the zoom's source for a page opened at the lines tapped: zooming
@@ -314,7 +317,7 @@ struct CodeScreen: View {
                              noteSearched(search)
                              open(match)
                          },
-                         recentQueries: { RecentNamesStore.searches.names(for: recentSearchesKey) },
+                         recentQueries: { RecentNamesStore.searches.names(for: projectID) },
                          onSearched: {
                              noteSearched(search)
                              lookUpBranch(search.query)
@@ -348,14 +351,11 @@ struct CodeScreen: View {
         return { results in results.filter { !collapsed.isHidden($0, scope: scope) }.count }
     }
 
-    /// Recent searches are kept by project (a lone file's by its path).
-    private var recentSearchesKey: String { model.symbolsProjectID ?? model.url.path }
-
     /// A search's result opened, or Return pressed on it: its query is a recent search.
     private func noteSearched(_ search: StackSearch) {
         let query = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
-        RecentNamesStore.searches.add(query, for: recentSearchesKey)
+        RecentNamesStore.searches.add(query, for: projectID)
     }
 
     /// Return with nothing found: a branch made since the last fetch is asked of the remote (its
@@ -363,7 +363,7 @@ struct CodeScreen: View {
     /// download it.
     private func lookUpBranch(_ query: String) {
         let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let projectID = model.symbolsProjectID, !name.isEmpty,
+        guard !name.isEmpty,
               !name.contains(where: \.isWhitespace),
               CloneIndex.shared.record(forProject: projectID) != nil
         else { return }
@@ -389,13 +389,12 @@ struct CodeScreen: View {
             // Whether the capsule is hidden now: without it, the list thought it never was, so
             // scrolling up never brought it back.
             isBarCollapsed: bar.isHidden,
-            openFile: model.url,
+            projectID: projectID,
             collapseScope: model.collapseScope,
-            rootFolderName: model.symbolsProjectTitle ?? model.fileName,
+            rootFolderName: model.title,
             onOpen: { open($0, nil) },
             onOpenAt: { open($0, $1) },
             onBarCollapsedChange: bar.setHidden,
-            isInProject: model.symbolsProjectID != nil,
             onShowHistory: { showHistory(.file($0)) },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
@@ -518,7 +517,6 @@ struct CodeScreen: View {
         if ["https://", "http://"].contains(where: { text.lowercased().hasPrefix($0) }) {
             return AddressParser.url(from: text).map { .url($0) }
         }
-        guard let projectID = model.symbolsProjectID else { return nil }
         if CloneIndex.shared.record(forProject: projectID)?.remoteRefs?.branches.contains(text) == true {
             return .branch(text)
         }
@@ -533,7 +531,6 @@ struct CodeScreen: View {
     private func open(_ match: ExactMatch) {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if case .url(let url) = match { return onOpen(url) }
-        guard let projectID = model.symbolsProjectID else { return }
         switch match {
         case .branch(let name): showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
         case .commit(let commit): showCommit(commit)
@@ -575,7 +572,6 @@ struct CodeScreen: View {
         let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
         let diff = DiffModel(shown.diff, name: shown.name, source: source, model: model)
         cardPath.append(.diff(diff))
-        let projectID = diff.projectID ?? projectID
         switch shown.diff.source {
         case .commit(let id):
             UnseenCommits.shared.markSeen(id, in: projectID)
@@ -687,9 +683,9 @@ struct CodeScreen: View {
 
     // MARK: Stacks set aside
 
-    /// Where the stacks set aside belong: the project (outside projects, the open file).
+    /// Where the stacks set aside belong.
     private var setAsidePlace: String {
-        "project:" + (model.symbolsProjectID ?? model.url.absoluteString)
+        "project:" + projectID
     }
 
     /// Sets the open stack aside: it closes, back to the Code level, and the chip over the bar
@@ -707,10 +703,23 @@ struct CodeScreen: View {
     private func showInCodeLevel(_ symbol: CodeSymbol) {
         let entry = codeLevelEntry(for: symbol)
         setAsideStack()
-        guard let entry else { return }
+        if let entry { scrollList(to: entry) }
+    }
+
+    /// The file just opened: its entry in the list, downloaded if it isn't.
+    private func showOpenedFile() {
+        guard let file = state.fileToShow, model.symbols != nil else { return }
+        state.fileToShow = nil
+        // Not in it: the filter leaves it out, or it isn't on this branch.
+        guard let entry = model.listSymbols.first(where: { $0.kind == .file && $0.fileURL == file }) else { return }
+        if !entry.isDownloaded { model.download(file: file) }
+        scrollList(to: entry)
+    }
+
+    /// The Code list goes to an entry, with its folder, file and code unfolded.
+    private func scrollList(to entry: CodeSymbol) {
         // Not on screen, it starts there; on screen, it scrolls there.
-        state.startsAtFile = false
-        saveListPosition(entry, for: model.url)
+        saveListPosition(entry)
         CollapsedCodeStore.shared.reveal(entry, scope: model.collapseScope)
         // In the same update: the list makes its new rows, then scrolls (`SymbolsView`).
         state.listScrollRequest = SymbolScrollRequest(entry.id)
@@ -828,14 +837,11 @@ struct CodeScreen: View {
                 let scope: HistoryScope
                 if let file = page.file {
                     scope = .file(file)
-                } else if let projectID = model.symbolsProjectID {
-                    scope = .branch(projectID: projectID)
                 } else {
-                    continue
+                    scope = .branch(projectID: projectID)
                 }
                 route = .history(HistoryModel(scope: scope, source: source))
             case .branches:
-                guard let projectID = model.symbolsProjectID else { continue }
                 route = .branches(projectID: projectID)
             }
             path.append(route)
@@ -941,21 +947,18 @@ struct CodeScreen: View {
                                           zoomSource: AnyHashable(CardRoute.results(search)))))
     }
 
-    /// Where the list starts: the file's own entry when it was just opened, otherwise where it
-    /// was left last time this file was open.
+    /// Where the list starts: where it was left last time.
     private func savedListSymbolID() -> Int? {
-        if state.startsAtFile {
-            state.startsAtFile = false
-            return ownEntryID
-        }
-        return ReadingPositionStore.standard.symbolsPosition(for: model.url)?.symbolID(in: model.listSymbols)
+        ReadingPositionStore.standard.symbolsPosition(for: projectID)?
+            .symbolID(in: model.listSymbols, scope: model.collapseScope)
     }
 
     /// Saves the card in the middle of the Symbols list, like File saves its place. It changes
     /// only when another card reaches the middle (a few times a second at most), and the save is
     /// a few bytes. (Searches go on results pages, so this list is always the whole one.)
-    private func saveListPosition(_ symbol: CodeSymbol, for file: URL) {
-        ReadingPositionStore.standard.saveSymbolsPosition(SymbolsPosition(symbol), for: file)
+    private func saveListPosition(_ symbol: CodeSymbol) {
+        ReadingPositionStore.standard.saveSymbolsPosition(SymbolsPosition(symbol, scope: model.collapseScope),
+                                                          for: projectID)
     }
 
     /// Full-screen, opaque, so the hidden file text never shows through.
@@ -969,11 +972,10 @@ struct CodeScreen: View {
         // One capsule, as every page of the stack has: tap to search, hold for Branches, History
         // and the stacks set aside (a flick up opens the latest). Scrolling down hides it, as a
         // results page's.
-        StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: barTitle,
+        StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: model.title,
                      actions: nil, ownItems: newItems, stacks: setAsideItems,
                      isMenuOpen: $state.areStacksFanned,
                      onTap: { searchInStack(for: "", from: nil, startsEditing: true) }) {
-            if model.isFetching { ProgressView().controlSize(.small) }  // downloading
             if newItems.contains(where: \.isNew) { NewDot() }
         }
         .padding(.horizontal, 24)
@@ -987,8 +989,7 @@ struct CodeScreen: View {
     /// The Code level capsule's fan, nearest it: Branches and History, new pages of the stack, for a
     /// project with a repository.
     private var newItems: [FanItem] {
-        guard let projectID = model.symbolsProjectID,
-              CloneIndex.shared.record(forProject: projectID).map({ CloneIndex.shared.isRepository($0) }) ?? true
+        guard CloneIndex.shared.record(forProject: projectID).map({ CloneIndex.shared.isRepository($0) }) ?? true
         else { return [] }
         let unread = ProjectBranches.of(projectID).unread.count
         return [
@@ -1015,11 +1016,6 @@ struct CodeScreen: View {
         }
     }
 
-    /// The open file's project, or (outside projects) the file.
-    private var barTitle: String {
-        model.symbolsProjectTitle ?? model.fileName
-    }
-
     /// Search in the text menu: what to search for, for any selection.
     private func symbolSearchTerm(forSelection selection: String) -> String? {
         SymbolSearch.query(fromSelection: selection)
@@ -1028,7 +1024,7 @@ struct CodeScreen: View {
     /// Comment on lines of a diff's change: the file, the first line changed and its
     /// number (`ReviewDiffSelection`), at the end of the project's review.
     private func comment(onDiff selection: ReviewDiffSelection?) {
-        guard let selection, let projectID = model.symbolsProjectID else { return }
+        guard let selection else { return }
         review.add(selection, projectID: projectID)
     }
 
@@ -1074,11 +1070,6 @@ struct CodeScreen: View {
             // Each project has its review ("" for files outside projects).
             review.add(selection, projectID: project?.id ?? "")
         }
-    }
-
-    /// The open file's own entry in the list (in path order among the project's files).
-    private var ownEntryID: Int? {
-        model.listSymbols.first { $0.kind == .file && $0.fileURL == model.url }?.id
     }
 
     private var refreshAlertIsPresented: Binding<Bool> {

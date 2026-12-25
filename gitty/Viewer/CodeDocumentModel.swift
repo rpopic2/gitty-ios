@@ -1,28 +1,34 @@
 import Foundation
 import SwiftUI
 
-/// The open file's project at the Code level: every file's symbols, the pages' texts, whether the
-/// file is downloading, and the bottom bar.
+/// The open project at the Code level: every file's symbols, the pages' texts and the bottom bar.
 @MainActor @Observable
 final class CodeDocumentModel {
-    let url: URL
-    var fileName: String { url.displayFileName }
+    let projectID: String
+    /// The project's name, for the top folder and the capsule.
+    private(set) var title = ""
 
     /// The project's files, in path order: each one's entry, then its symbols (`nil` until they're
     /// listed). Those whose symbols aren't known yet are just their titles, until they're read.
     private(set) var symbols: [CodeSymbol]?
-    /// Why the open file couldn't be downloaded.
+    /// Why there's nothing to list (a Web project's file list couldn't be downloaded).
     private(set) var loadError: String?
-    /// The project the open file is in (once the project's symbols are loaded). `nil` for a
-    /// file that isn't in a project.
-    private(set) var symbolsProjectID: String?
-    /// When that project's files were checked out, as shown (`nil`: it isn't cloned).
-    private var checkedOutAt: Date?
-    /// That project's name, for its top folder at the Code level.
-    private(set) var symbolsProjectTitle: String?
-    /// Where the list's files are, for what's collapsed at the Code level (`CollapsedCodeStore`):
-    /// the project's raw address prefix, or the open file's address outside projects.
-    private(set) var collapseScope: String
+    /// Where the project's files are (its raw address prefix, with a GitHub project's branch in it),
+    /// for what's collapsed at the Code level (`CollapsedCodeStore`). Changes with the list.
+    private(set) var collapseScope = ""
+    /// What's listed: another branch's files are elsewhere, a pull's checked out later.
+    @ObservationIgnored private var checkout: Checkout?
+
+    private struct Checkout: Equatable {
+        let prefix: String?
+        let date: Date?
+
+        init(_ project: ProjectInfo) {
+            prefix = ProjectSymbolIndex.prefix(of: project)
+            date = CloneIndex.shared.record(forProject: project.id)?.checkedOutAt
+        }
+    }
+
     /// Pages' text: a file's (for its symbols' pages), or a file's whole diff. Loaded when a page
     /// needs it; the last few are kept.
     private var pageTexts: [PageKey: PageText] = [:]
@@ -43,9 +49,6 @@ final class CodeDocumentModel {
     }
 
     private(set) var isBarCollapsed = false
-
-    /// The file is being downloaded.
-    private(set) var isFetching = false
 
     /// Set when a pull-to-refresh fails while text is on screen.
     var refreshError: String?
@@ -84,32 +87,12 @@ final class CodeDocumentModel {
     @ObservationIgnored private var searchIndex: SymbolSearch.Index?
     @ObservationIgnored private var indexTask: Task<Void, Never>?
 
-    init(url: URL, store: DocumentStore) {
-        self.url = url
+    init(projectID: String, store: DocumentStore) {
+        self.projectID = projectID
         self.store = store
-        collapseScope = url.absoluteString
     }
 
     // MARK: - Loading
-
-    /// Lists the project's files, the open one downloaded first if it isn't saved.
-    func load() async {
-        loadError = nil
-        await findProject()  // first: the bar and the sidebar follow it even if the file can't be read
-        if await store.cached(url) == nil {
-            guard !isFetching else { return }
-            isFetching = true
-            defer { isFetching = false }
-            do {
-                _ = try await store.fetch(url)
-                ProjectSizes.shared.invalidate(symbolsProjectID)
-            } catch {
-                loadError = error.localizedDescription
-                return
-            }
-        }
-        listFiles()
-    }
 
     /// For a file in a clone: pulls the clone (the branch's latest commit) and, if that changed
     /// anything, lists the project's files again. `nil` for other files.
@@ -119,8 +102,7 @@ final class CodeDocumentModel {
         do {
             let isMoved = try await CloneStore.shared.pull(projectID: projectID)
             if isMoved { _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true) }
-            CloneChanges.shared.didChange(projectID)
-            projectChanged()
+            CloneChanges.shared.didChange(projectID)  // the files are listed again (`projectChanged`)
             return isMoved
         } catch {
             refreshError = error.localizedDescription
@@ -128,16 +110,10 @@ final class CodeDocumentModel {
         }
     }
 
-    /// The project changed. If other files are checked out than those shown (or it was cloned, or
-    /// its clone deleted): listed again, and those that changed read again.
-    func projectChanged() {
-        guard let projectID = symbolsProjectID else { return }
-        let record = CloneIndex.shared.record(forProject: projectID)
-        let rawPrefix = record?.rawPrefix ?? collapseScope
-        // At another branch's addresses, the open file moves there (`BrowserView`), on a new screen.
-        guard record?.checkedOutAt != checkedOutAt, url.absoluteString.hasPrefix(rawPrefix) else { return }
-        checkedOutAt = record?.checkedOutAt
-        loadError = nil  // it may be here now
+    /// The project changed. If other files are checked out than those listed (a pull, another
+    /// branch, a clone made or deleted): listed again, and those that changed read again.
+    func projectChanged() async {
+        guard let project = await findProject(), Checkout(project) != checkout else { return }
         forgetPageTexts()
         listFiles()
     }
@@ -153,7 +129,7 @@ final class CodeDocumentModel {
         guard await pullIfCloned(file) == nil else { return }
         do {
             _ = try await store.fetch(file)
-            ProjectSizes.shared.invalidate(symbolsProjectID)
+            ProjectSizes.shared.invalidate(projectID)
             forgetPageTexts()
             listFiles()  // only the changed one is read again
         } catch {
@@ -161,20 +137,9 @@ final class CodeDocumentModel {
         }
     }
 
-    /// The open file's project: `symbolsProjectID`, its title and its files' scope.
-    @discardableResult
+    /// The project as it is now.
     func findProject() async -> ProjectInfo? {
-        let projects = await ProjectStore.shared.projects()
-        let project = ProjectSymbolIndex.project(containing: url, in: projects)
-        if let project, let prefix = ProjectSymbolIndex.prefix(of: project), collapseScope != prefix {
-            collapseScope = prefix
-        }
-        if let project, symbolsProjectID != project.id {
-            symbolsProjectID = project.id
-            symbolsProjectTitle = project.title
-            checkedOutAt = CloneIndex.shared.record(forProject: project.id)?.checkedOutAt
-        }
-        return project
+        await ProjectStore.shared.project(id: projectID)
     }
 
     /// Lists the project's files that its filter lets through, each with its symbols if they're
@@ -183,23 +148,33 @@ final class CodeDocumentModel {
     func listFiles() {
         listingTask?.cancel()
         listingTask = Task {
-            let project = await findProject()
-            var listed: [ProjectSymbolIndex.FileSymbols] = []
-            var stale: Set<URL> = []
-            if let project {
-                let filter = ProjectFilterStore.standard.filter(for: project.id)
-                let listing = await ProjectSymbolIndex.shared.listing(in: project, matching: filter, orOpened: url)
-                stale = listing.stale
-                // A clone has every file: none to add from the file list (and its order stays Git's).
-                let isCloned = CloneIndex.shared.record(forProject: project.id) != nil
-                let tree = isCloned ? nil : (try? await ProjectStore.shared.tree(for: project.id))?.1
-                listed = await Task.detached(priority: .userInitiated) {
-                    Self.merging(listing.files, notDownloadedFrom: tree, of: project, matching: filter)
-                }.value
+            guard var project = await findProject() else { return }
+            title = project.title
+            // A clone has every file: none to add from the file list (and its order stays Git's).
+            // A project just added learns its branch, so where its files are, with its list.
+            let isCloned = CloneIndex.shared.record(forProject: projectID) != nil
+            var tree: ProjectTree?
+            var failure: String?
+            if !isCloned || ProjectSymbolIndex.prefix(of: project) == nil {
+                do {
+                    let found = try await ProjectStore.shared.tree(for: projectID)
+                    project = found.0
+                    if !isCloned { tree = found.1 }
+                } catch {
+                    failure = error.localizedDescription
+                }
             }
+            let checkout = Checkout(project)
+            let filter = ProjectFilterStore.standard.filter(for: projectID)
+            let (saved, stale) = await ProjectSymbolIndex.shared.listing(in: project, matching: filter)
+            let listed = await Task.detached(priority: .userInitiated) { [project, tree] in
+                Self.merging(saved, notDownloadedFrom: tree, of: project, matching: filter)
+            }.value
             guard !Task.isCancelled else { return }
             indexingTask?.cancel()  // it reads for the old list
             indexingTask = nil
+            self.checkout = checkout
+            loadError = listed.isEmpty ? failure : nil
             files = listed
             filePlaces = Dictionary(files.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
             notTextFiles = []
@@ -208,12 +183,6 @@ final class CodeDocumentModel {
             nextPending = 0
             priorityFiles = []
             indexingProject = project
-            // The open one is read before the list shows: it starts there, or where it was left.
-            if let project, pendingSet.contains(url) {
-                let results = await ProjectSymbolIndex.shared.index([url], in: project)
-                guard !Task.isCancelled else { return }
-                take(results, of: [url])
-            }
             let published = publishSymbols()
             // The folders first: reading the files' symbols waits a moment (not for files on screen).
             startIndexing(after: .seconds(1.5))
@@ -346,7 +315,7 @@ final class CodeDocumentModel {
         Task {
             do {
                 _ = try await store.fetch(file)
-                ProjectSizes.shared.invalidate(symbolsProjectID)
+                ProjectSizes.shared.invalidate(projectID)
             } catch {
                 refreshError = error.localizedDescription
             }
@@ -363,7 +332,7 @@ final class CodeDocumentModel {
     @discardableResult
     private func publishSymbols() -> Task<Void, Never> {
         let files = files, notText = notTextFiles
-        let scope = collapseScope
+        let scope = checkout?.prefix ?? ""
         publishVersion += 1
         let version = publishVersion
         return Task {
@@ -375,15 +344,16 @@ final class CodeDocumentModel {
             // Not while the list scrolls: a new list redraws the whole list, which made scrolling
             // stutter while the project's symbols were read.
             if isListScrolling {
-                heldList = (combined, groups)
+                heldList = (combined, groups, scope)
             } else {
-                show(combined, groups: groups)
+                show(combined, groups: groups, scope: scope)
             }
         }
     }
 
-    private func show(_ combined: [CodeSymbol], groups: [FolderGroup]) {
+    private func show(_ combined: [CodeSymbol], groups: [FolderGroup], scope: String) {
         heldList = nil
+        if scope != collapseScope { collapseScope = scope }
         symbols = combined
         folderGroups = groups
         // Building the search index takes a while for a big project: while its files are
@@ -397,12 +367,12 @@ final class CodeDocumentModel {
     /// The Code level's list is scrolling (dragged, coasting or moved): new lists wait until it
     /// stops, then the latest shows.
     @ObservationIgnored private var isListScrolling = false
-    @ObservationIgnored private var heldList: (symbols: [CodeSymbol], groups: [FolderGroup])?
+    @ObservationIgnored private var heldList: (symbols: [CodeSymbol], groups: [FolderGroup], scope: String)?
 
     func setListScrolling(_ scrolling: Bool) {
         guard scrolling != isListScrolling else { return }
         isListScrolling = scrolling
-        if !scrolling, let heldList { show(heldList.symbols, groups: heldList.groups) }
+        if !scrolling, let heldList { show(heldList.symbols, groups: heldList.groups, scope: heldList.scope) }
     }
 
     /// Each file's entry, then its symbols. A file without symbols (a README, a web page, another
@@ -431,7 +401,6 @@ final class CodeDocumentModel {
     /// A diff's cards of the files the project's filter lets through, like the list's files (by
     /// their path in the project).
     func filtered(diffCards: [CodeSymbol]) -> [CodeSymbol] {
-        guard let projectID = symbolsProjectID else { return diffCards }
         let filter = ProjectFilterStore.standard.filter(for: projectID)
         guard !filter.isEmpty else { return diffCards }
         let scope = collapseScope
@@ -463,7 +432,7 @@ final class CodeDocumentModel {
     /// A diff page's text: its file's whole diff, every line with the changes in it (`nil`
     /// until it's loaded; then the page shows it).
     private func diffText(of part: DiffPart) -> NSAttributedString? {
-        guard let sides = part.sides, let projectID = symbolsProjectID else { return nil }
+        guard let sides = part.sides else { return nil }
         let path = part.path
         return pageText(.diff(path, sides)) {
             guard let patch = try? await DiffContents.patch(of: path, sides: sides, projectID: projectID,

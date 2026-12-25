@@ -1,25 +1,20 @@
 import SwiftUI
 import UIKit
 
-/// The root: the sidebar (projects, Settings), with the file at the URL the reader entered over it,
-/// or the start page before any (it opens there; going back shows the sidebar). The last opened URL and the open project are
-/// remembered across launches. Links shared from Safari arrive as `gitty://open?url=…` (see the
+/// The root: the sidebar (projects, Settings), with the open project's code over it. The open project
+/// is remembered across launches. Links shared from Safari arrive as `gitty://open?url=…` (see the
 /// gittyShare extension). Only projects' files open: a GitHub link opens its repository as a
 /// project (added if it's new); any other address is refused, with Open in Browser.
 struct BrowserView: View {
-    @AppStorage("currentURL") private var currentURLString = ""
-    /// The project chosen in the sidebar (its section there); "" for none yet.
+    /// The open project; "" for none yet.
     @AppStorage("openProjectID") private var openProjectID = ""
-    /// The file just opened (from the search, the bar or a link), which starts at its own entry
-    /// in the Code level. The file shown at launch comes back where it was left instead.
-    @State private var openedURL: URL?
     /// An address that's neither one of your projects' files nor a repository: refused, with Open
     /// in Browser if it's a link at all.
     @State private var refusedAddress: String?
     @Environment(\.openURL) private var openURL
-    /// The Code level is open over the sidebar (once there's a file).
+    /// The Code level is open over the sidebar (once there's a project).
     @State private var isCodeShown = true
-    /// What the open file's screens share.
+    /// What the open project's screens share.
     @State private var code: CodeScreenState?
     @Namespace private var pagerNamespace
     @State private var isShowingSettings = false
@@ -34,48 +29,20 @@ struct BrowserView: View {
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
 
-    /// The cards and search results stacked over the open file's Code level.
+    /// The cards and search results stacked over the Code level.
     @State private var cardPath: [CardRoute] = []
 
     private var codeTextStyle: CodeTextStyle {
         CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme)
     }
 
-    private var currentURL: URL? {
-        currentURLString.isEmpty ? nil : URL(string: currentURLString)
-    }
-
     // In parts: as one chain of modifiers it was too much for the compiler to type-check.
     var body: some View {
-        followsSwitches(on: screen)
+        followsProject(on: screen)
             .environment(\.codeTextStyle, codeTextStyle)
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
             .onOpenURL(perform: openShared)
-            // The file left open last time, held to the rule any opened file is: one of no
-            // project of yours (from before only projects' files opened, or a project since
-            // removed) isn't opened again.
-            .task {
-                guard let url = currentURL else { return }
-                if ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) == nil,
-                   currentURL == url {
-                    currentURLString = ""
-                }
-            }
-            // Another file: its own Code level, with nothing stacked on it.
-            .onChange(of: currentURLString, initial: true) {
-                cardPath = []
-                code = currentURL.map { CodeScreenState(url: $0, opensAtFile: $0 == openedURL) }
-            }
-            // Again when the project changes: one just cloned has its files.
-            .task(id: [openProjectID, currentURLString, "\(CloneChanges.shared.changes[openProjectID] ?? 0)"]) {
-                let current = currentURL
-                // No file open: the project's.
-                guard current == nil,
-                      let start = await ProjectStartFile.find(projectID: openProjectID, current: current),
-                      currentURL == nil
-                else { return }
-                show(start)
-            }
+            .onAppear { if code == nil { open(projectID: openProjectID) } }  // the one left open last time
             .alert("gitty Opens Repositories", isPresented: Binding(get: { refusedAddress != nil },
                                                                     set: { if !$0 { refusedAddress = nil } }),
                    presenting: refusedAddress) { address in
@@ -93,13 +60,9 @@ struct BrowserView: View {
         NavigationStack(path: screens) {
             SideBarView(
                 selectedID: openProjectID,
-                onShowCode: currentURL == nil ? nil : { isCodeShown = true },
-                onSelect: showProject,
-                onDelete: { id in
-                    guard id == openProjectID else { return }
-                    openProjectID = ""
-                    currentURLString = ""
-                },
+                onShowCode: openProjectID.isEmpty ? nil : { isCodeShown = true },
+                onSelect: open(projectID:),
+                onDelete: { if $0 == openProjectID { open(projectID: "") } },
                 onSettings: { isShowingSettings = true }
             )
             .navigationDestination(for: Screen.self) { shown in
@@ -116,9 +79,9 @@ struct BrowserView: View {
         .environment(diffRequests)
     }
 
-    /// What's open over the sidebar: the Code level, then the stack's pages. No file, no Code level.
+    /// What's open over the sidebar: the Code level, then the stack's pages. No project, no Code level.
     private var screens: Binding<[Screen]> {
-        Binding(get: { (isCodeShown && currentURL != nil ? [Screen.code] : []) + cardPath.map { Screen.page($0) } },
+        Binding(get: { (isCodeShown && !openProjectID.isEmpty ? [Screen.code] : []) + cardPath.map { Screen.page($0) } },
                 set: { screens in
                     isCodeShown = screens.contains(.code)
                     cardPath = screens.compactMap { if case .page(let page) = $0 { page } else { nil } }
@@ -127,8 +90,7 @@ struct BrowserView: View {
 
     private func codeScreen(_ screen: Screen?, _ code: CodeScreenState) -> CodeScreen {
         CodeScreen(screen: screen, state: code, pagerNamespace: pagerNamespace, isCodeShown: $isCodeShown,
-                   onOpen: open, onCloseFile: closeFile,
-                   projectID: openProjectID, cardPath: $cardPath)
+                   onOpen: open(_:), cardPath: $cardPath)
     }
 
     private func showSideBar() {
@@ -136,26 +98,10 @@ struct BrowserView: View {
         isCodeShown = false
     }
 
-    private func followsSwitches<Content: View>(on content: Content) -> some View {
+    private func followsProject<Content: View>(on content: Content) -> some View {
         content
-            // The open project moved to another branch or tag: the open file too, at its address
-            // there (a GitHub project's has the branch in it; a local folder's doesn't change, and
-            // its Code level reads the new files itself).
-            .onChange(of: CloneChanges.shared.switches[openProjectID]) { _, change in
-                followSwitch(change)
-            }
             .onChange(of: diffRequests.sideBarCount) { showSideBar() }
             .modifier(FollowsProject(projectID: openProjectID))
-    }
-
-    private func followSwitch(_ change: CloneChanges.RefSwitch?) {
-        guard let change, change.oldPrefix != change.newPrefix,
-              currentURLString.hasPrefix(change.oldPrefix),
-              URL(string: change.newPrefix + currentURLString.dropFirst(change.oldPrefix.count)) != nil
-        else { return }
-        let moved = change.newPrefix + currentURLString.dropFirst(change.oldPrefix.count)
-        if openedURL?.absoluteString == currentURLString { openedURL = URL(string: moved) }
-        currentURLString = moved  // a fresh screen, at the new branch
     }
 
     private func openShared(_ link: URL) {
@@ -164,84 +110,31 @@ struct BrowserView: View {
         open(url)
     }
 
-    /// Opening a file shows its code, from its own entry.
-    private func open(_ url: URL) {
-        isCodeShown = true
-        openFile(url)
-    }
-
-    /// Only a project's file opens. A GitHub file of no project of yours: its repository is
-    /// added, and the file opens once its files are listed (if it's on the project's branch).
-    /// Anything else is refused.
-    private func openFile(_ url: URL) {
-        if let repository = RepoLink(url) {
-            openProject(repository)
-            return
-        }
-        Task {
-            if ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) != nil {
-                show(url)
-            } else if let repository = RepoLink(rawFile: url) {
-                let project = await ProjectStore.shared.add(repository)
-                ProjectListVersion.shared.bump()
-                showProject(project.id)
-                if let listed = try? await ProjectStore.shared.tree(for: project.id).0,
-                   ProjectSymbolIndex.project(containing: url, in: [listed]) != nil {
-                    show(url)
-                }
-            } else {
-                refusedAddress = url.absoluteString
-            }
-        }
-    }
-
-    /// Forgets a file that couldn't be read (so its project doesn't open at it again) and its
-    /// saved copy (never a clone's file). With no file open, the project's next one opens.
-    private func closeFile() {
-        guard let url = currentURL else { return }
-        Task {
-            await OpenHistory.shared.remove(url)
-            await DocumentStore.shared.delete(url)
-            if currentURL == url { currentURLString = "" }
-        }
-    }
-
-    private func show(_ url: URL) {
-        Task { await OpenHistory.shared.recordOpen(url) }  // for the file a project opens at
-        openedURL = url
-        currentURLString = url.absoluteString  // the same URL keeps its screen: no reload
-    }
-
-    /// A repository (or folder) link: add it to the projects and show its files.
-    private func openProject(_ repository: RepoLink) {
-        Task {
-            let project = await ProjectStore.shared.add(repository)
-            ProjectListVersion.shared.bump()
-            showProject(project.id)
-        }
-    }
-
-    /// Makes a project the open one, with its file it opens at (the last one opened, see
-    /// `ProjectStartFile`), unless the open file is already in it. Chosen in the sidebar, it stays
-    /// there: Code shows it.
-    private func showProject(_ projectID: String) {
+    /// Makes a project the open one, on fresh screens. Chosen in the sidebar, it stays there: Code
+    /// shows it.
+    private func open(projectID: String) {
+        guard projectID != openProjectID || code == nil else { return }
         openProjectID = projectID
-        let current = currentURL
+        cardPath = []
+        code = projectID.isEmpty ? nil : CodeScreenState(projectID: projectID)
+    }
+
+    /// A repository's link opens it (added to your projects if it's new), a file's its project, with
+    /// the Code level at the file. A GitHub file of no project of yours: its repository is added
+    /// (the file shows if it's on the project's branch). Anything else is refused.
+    private func open(_ url: URL) {
         Task {
-            let start = await ProjectStartFile.find(projectID: projectID, current: current)
-            // Another project chosen, or a file opened, meanwhile: that wins.
-            guard openProjectID == projectID, currentURL == current else { return }
-            if let start {
-                openFile(start)
-            } else if let current, ProjectSymbolIndex.project(containing: current,
-                                                              in: await ProjectStore.shared.projects())?.id == projectID {
-                return  // the open file is in it
+            if let project = ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) {
+                open(projectID: project.id)
+                code?.fileToShow = url
+            } else if let repository = RepoLink(url) ?? RepoLink(rawFile: url) {
+                open(projectID: await ProjectStore.shared.add(repository).id)
+                if RepoLink(url) == nil { code?.fileToShow = url }
             } else {
-                // Nothing of it to open yet (not cloned): no other project's file, and its section
-                // in the sidebar, with Clone.
-                currentURLString = ""
-                showSideBar()
+                return refusedAddress = url.absoluteString
             }
+            cardPath = []
+            isCodeShown = true
         }
     }
 }

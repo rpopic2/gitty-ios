@@ -164,14 +164,13 @@ final class ProjectBranches {
     }
 
     /// Checks out a branch: in the clone (or your folder), downloading its latest commit first if
-    /// it isn't in; a Web project's files are listed at it instead. The open file follows
-    /// (`BrowserView`). Cancelled, it throws `CancellationError`.
+    /// it isn't in; a Web project's files are listed at it instead. The Code
+    /// level follows (`CodeDocumentModel.projectChanged`). Cancelled, it throws `CancellationError`.
     func checkOut(_ name: String) async throws {
         guard let old = await ProjectStore.shared.project(id: projectID), old.ref != name else { return }
         var moved = old
         moved.ref = name
-        guard let oldPrefix = old.rawURL(for: "")?.absoluteString, let prefix = moved.rawURL(for: "")?.absoluteString
-        else { return }
+        guard let prefix = moved.rawURL(for: "")?.absoluteString else { return }
         let id = projectID, isCloned = clone != nil, isHere = fetched.contains(name)
         try await GitDownloads.shared.run(projectID: id, title: String(localized: "Checking Out \(name)…"), branch: name) { progress in
             if isCloned {
@@ -184,10 +183,7 @@ final class ProjectBranches {
                 _ = try await ProjectStore.shared.setRef(name, for: id)
             }
             RecentNamesStore.refs.add(name, for: id)
-            guard let new = await ProjectStore.shared.project(id: id), let newPrefix = new.rawURL(for: "")?.absoluteString
-            else { return }
-            self.current = new.ref
-            CloneChanges.shared.didSwitch(id, from: oldPrefix, to: newPrefix)
+            self.current = await ProjectStore.shared.project(id: id)?.ref ?? self.current
         }
     }
 

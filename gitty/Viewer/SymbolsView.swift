@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The Code level: every top-level definition of the open file and its project, under its
+/// The Code level: every top-level definition of the open project, under its
 /// folders' headers (the whole project's list) and its files' title lines. Each symbol has a
 /// title with its declaration, which sticks to the top while you read its code, edge to edge in
 /// the raw-text style under it. Tap a title or header to fold or unfold it; hold it for Collapse
@@ -28,8 +28,8 @@ struct SymbolsView: View, Equatable {
     /// Whether the bar is collapsed now. Read as the list scrolls rather than passed in, so the
     /// bar changing doesn't redraw the list.
     let isBarCollapsed: @MainActor () -> Bool
-    /// The open file: whether its project has a blame.
-    let openFile: URL
+    /// The project: whether it has a blame.
+    let projectID: String
     /// Where the list's files are, for what's collapsed (see `CollapsedCodeStore`).
     let collapseScope: String
     /// The top folder's name, in the grouped view (the project's).
@@ -38,8 +38,6 @@ struct SymbolsView: View, Equatable {
     /// A tap on a symbol's code: open its page with the tapped line where it was on screen.
     let onOpenAt: @MainActor (CodeSymbol, PageAnchor) -> Void
     let onBarCollapsedChange: @MainActor (Bool) -> Void
-    /// The file is in a project: its long-press menus have Show History.
-    let isInProject: Bool
     /// The long-press menu's Show History: the file's commits, a page of the stack.
     let onShowHistory: @MainActor (URL) -> Void
     /// A not-downloaded file's title was tapped: download it (its symbols then show).
@@ -99,8 +97,8 @@ struct SymbolsView: View, Equatable {
     nonisolated static func == (lhs: SymbolsView, rhs: SymbolsView) -> Bool {
         lhs.symbols == rhs.symbols && lhs.query == rhs.query
             && lhs.scrollRequest == rhs.scrollRequest
-            && lhs.openFile == rhs.openFile && lhs.collapseScope == rhs.collapseScope
-            && lhs.rootFolderName == rhs.rootFolderName && lhs.isInProject == rhs.isInProject
+            && lhs.projectID == rhs.projectID && lhs.collapseScope == rhs.collapseScope
+            && lhs.rootFolderName == rhs.rootFolderName
             && lhs.downloadingFiles == rhs.downloadingFiles && lhs.collapsed === rhs.collapsed
             && lhs.folders?.count == rhs.folders?.count
     }
@@ -115,10 +113,9 @@ struct SymbolsView: View, Equatable {
                 guard let request else { return }
                 tableScroll = CodeTableScrollRequest(request.id)
             }
-            // No blame for this list's files (outside projects, a plain folder): the peek stops
-            // at the line numbers.
-            .task(id: openFile) {
-                peek.isBlameAvailable = await BlameStore.isAvailable(for: openFile)
+            // No blame for this list's files (a plain folder): the peek stops at the line numbers.
+            .task(id: projectID) {
+                peek.isBlameAvailable = await BlameStore.isAvailable(in: projectID)
             }
     }
 
@@ -485,7 +482,7 @@ struct SymbolsView: View, Equatable {
             // Not downloaded: open the file itself, which downloads it.
             if !symbol.isDownloaded, let onOpenURL { onOpenURL(symbol.fileURL) } else { onOpen(symbol) }
         }
-        return CodeMenu(symbol: symbol, part: part, isInProject: isInProject,
+        return CodeMenu(symbol: symbol, part: part,
                         onOpen: open,
                         onShowInCodeLevel: onShowInCodeLevel,
                         onShowHistory: onShowHistory,
@@ -498,7 +495,7 @@ struct SymbolsView: View, Equatable {
 
     /// Clone for Blame: the sidebar, where Clone is.
     private var cloneForBlame: (@MainActor () -> Void)? {
-        guard isInProject, let diffRequests else { return nil }
+        guard let diffRequests else { return nil }
         return { diffRequests.showSideBar() }
     }
 
@@ -1335,8 +1332,6 @@ private struct CodeMenu {
 
     let symbol: CodeSymbol
     let part: Part
-    /// In a project: Show History.
-    let isInProject: Bool
     let onOpen: @MainActor (CodeSymbol) -> Void
     /// A results page's: the Code level at it (see `SymbolsView.onShowInCodeLevel`).
     let onShowInCodeLevel: (@MainActor (CodeSymbol) -> Void)?
@@ -1355,7 +1350,7 @@ private struct CodeMenu {
         if let onShowInCodeLevel {
             first.append(action("Show in Code Level", "list.bullet.indent") { onShowInCodeLevel(symbol) })
         }
-        if isInProject, let onShowHistory {
+        if let onShowHistory {
             first.append(action("Show History", "clock.arrow.circlepath") {
                 onShowHistory(file)
             })

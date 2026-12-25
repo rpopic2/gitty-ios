@@ -124,16 +124,6 @@ actor DocumentStore {
     /// `savedDocuments()`, once read. Cleared whenever a saved copy changes.
     private var savedList: [DocumentMetadata]?
 
-    /// Deletes the saved copy of `url`, if there is one. Opening it again downloads it. A
-    /// cloned file stays: only deleting the clone removes it.
-    func delete(_ url: URL) {
-        guard clones?.location(of: url) == nil else { return }
-        savedList = nil
-        let paths = paths(for: url)
-        try? FileManager.default.removeItem(at: paths.metadata)
-        try? FileManager.default.removeItem(at: paths.data)
-    }
-
     /// The space the files downloaded one by one under `prefix` (a project's) take; not a
     /// clone's files.
     func downloadedBytes(under prefix: String) -> Int64 {
