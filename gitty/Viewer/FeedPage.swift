@@ -12,7 +12,7 @@ struct FeedPage: View {
     let stackDepth: Int
     let stackActions: StackActions?
     @State private var isMenuOpen = false
-    @AppStorage("showsReadPosts") private var showsRead = false
+    @AppStorage("showsReadPosts") private var showsRead = true
     /// Read posts listed so far.
     @State private var readLimit = FeedPage.step
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
