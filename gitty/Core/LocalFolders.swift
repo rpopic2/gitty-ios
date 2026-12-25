@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A folder on this device that's a project (Add Local Folder in the sidebar: picked in Files, or
@@ -131,11 +132,9 @@ nonisolated enum LocalFiles {
 
     /// Changes whenever any file is added, removed or changed: whether a refresh found anything.
     static func signature(of items: [Item]) -> String {
-        var hasher = Hasher()
-        for item in items {
-            hasher.combine(item.path)
-            hasher.combine(stamp(of: item))
-        }
-        return "\(items.count)-\(hasher.finalize())"
+        // Not `Hasher`: it's saved, and that one's different in each launch.
+        var hash = SHA256()
+        for item in items { hash.update(data: Data("\(item.path)\n\(stamp(of: item))\n".utf8)) }
+        return Data(hash.finalize()).base64EncodedString()
     }
 }

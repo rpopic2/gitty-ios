@@ -383,15 +383,6 @@ actor CloneStore {
         return true
     }
 
-    /// Every local folder read again (coming back to the app): the ones that changed.
-    func refreshLocalFolders() async -> [String] {
-        var changed: [String] = []
-        for record in index.allRecords() where record.isLocal {
-            if (try? await refreshLocal(projectID: record.projectID)) == true { changed.append(record.projectID) }
-        }
-        return changed
-    }
-
     /// A local folder's file list as it is now.
     private func localTree(_ record: CloneRecord) async throws -> ProjectTree {
         let root = index.folder(of: record)

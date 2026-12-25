@@ -7,17 +7,6 @@ import Foundation
 /// and "regable read" finds them too, a little lower. Each typed word must start a word of the
 /// name, where names split at `_`, `.`, other punctuation and camelCase.
 nonisolated enum SymbolSearch {
-    /// The symbols that match `query`, best first. Equally good matches keep file order.
-    /// An empty query matches everything, in file order. (Synchronous; the app uses `stream`.)
-    static func matches(_ query: String, in symbols: [CodeSymbol]) -> [CodeSymbol] {
-        let query = Query(query)
-        guard !query.text.isEmpty else { return symbols }
-        let index = Index(symbols)
-        var found: [Ranked] = []
-        collect(query, in: index, index.entries.indices, into: &found)
-        return snapshot(found)
-    }
-
     // MARK: - Searching in the background
 
     /// The names of a list of symbols, prepared once for searching: lowercased, with their
@@ -189,11 +178,6 @@ nonisolated enum SymbolSearch {
         return nil
     }
 
-    /// `rank` for one query (lowercased, without spaces) and one name.
-    static func rank(_ query: String, _ name: String) -> Int? {
-        rank(Query(query), Index.Entry(name))
-    }
-
     /// The words of a name, lowercased: split at anything that isn't a letter or digit and at
     /// camelCase boundaries. `readRegable` → read, regable; `HTTPServer` → http, server;
     /// `List.ICollection<T>.IsReadOnly` → list, i, collection, t, is, read, only.
@@ -256,16 +240,6 @@ nonisolated enum SymbolSearch {
         let words = selection.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return nil }
         return String(words.joined(separator: " ").prefix(100))
-    }
-
-    /// The symbol a selected name refers to: a symbol whose full name is
-    /// the name (`Circle` the type) first, otherwise the first one in file order whose own name is
-    /// (`Circle.draw` for `draw`, `struct point` for `point`, `Pi, Tau` for `Tau`). Surrounding
-    /// punctuation is ignored; text with spaces or no letters isn't a name.
-    static func definition(named selection: String, in symbols: [CodeSymbol]) -> CodeSymbol? {
-        guard let name = searchTerm(fromSelection: selection) else { return nil }
-        if let exact = symbols.first(where: { $0.name == name }) { return exact }
-        return symbols.first { definedNames(in: $0.name).contains(name) }
     }
 
     /// The name in a text selection: punctuation around it trimmed

@@ -13,17 +13,8 @@ struct GittyApp: App {
         WindowGroup {
             BrowserView()  // has its own NavigationStack (project folders, symbol pages)
                 // What's been read of a project's symbols, before the app may be closed.
-                .onChange(of: scenePhase) { old, phase in
+                .onChange(of: scenePhase) { _, phase in
                     if phase == .background { Task { await ProjectSymbolIndex.shared.saveIndex() } }
-                    // Back in the app: local folders read again (edited elsewhere meanwhile), and
-                    // the Code level follows the ones that changed.
-                    if phase == .active, old != .active {  // on a Mac, often just inactive
-                        Task {
-                            for projectID in await CloneStore.shared.refreshLocalFolders() {
-                                CloneChanges.shared.didChange(projectID)
-                            }
-                        }
-                    }
                 }
         }
     }

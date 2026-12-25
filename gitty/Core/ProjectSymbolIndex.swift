@@ -133,6 +133,8 @@ actor ProjectSymbolIndex {
                 metadata[document.url] = document
             }
         }
+        // By its path in the project: the same file on another branch is known by it.
+        func path(_ url: URL) -> String { String(url.absoluteString.dropFirst(prefix.count)) }
         var results: [Result] = []
         // A folder's files at a time, with that folder's saved index.
         var byFolder: [String: [URL]] = [:]
@@ -144,14 +146,14 @@ actor ProjectSymbolIndex {
         }
         for folder in order {
             guard !Task.isCancelled else { break }
-            let shardURL = Self.shardURL(projectID: project.id, prefix: prefix, folder: folder)
+            let shardURL = Self.shardURL(projectID: project.id, folder: folder)
             var shard = openShard(shardURL)
             var changed = 0
             var toParse: [(url: URL, key: String)] = []
             for url in byFolder[folder] ?? [] {
                 guard let meta = metadata[url] else { continue }  // deleted meanwhile
                 let key = Self.freshnessKey(meta)
-                if let cached = shard[url.absoluteString], cached.key == key {
+                if let cached = shard[path(url)], cached.key == key {
                     let result = cached.result(for: url)
                     cache[url] = Entry(fetchedAt: meta.fetchedAt, result: result)
                     results.append(result)
@@ -167,7 +169,7 @@ actor ProjectSymbolIndex {
                     result = .indexed(file)
                 }
                 cache[item.url] = Entry(fetchedAt: meta.fetchedAt, result: result)
-                shard[item.url.absoluteString] = SavedFile(key: item.key, result: result)
+                shard[path(item.url)] = SavedFile(key: item.key, result: result)
                 changed += 1
                 results.append(result)
             }
@@ -261,8 +263,9 @@ actor ProjectSymbolIndex {
     // MARK: Saved index
 
     /// Up when what the indexer finds changes, so older saved indexes aren't used. 2: Rust,
-    /// Python and Zig files have symbols. 3: JavaScript, HTML and CSS. 4: TypeScript.
-    private static let version = 4
+    /// Python and Zig files have symbols. 3: JavaScript, HTML and CSS. 4: TypeScript. 5: by path, whichever
+    /// branch.
+    private static let version = 5
 
     nonisolated static let directory = URL.applicationSupportDirectory
         .appending(path: "SymbolIndex/v\(version)", directoryHint: .isDirectory)
@@ -271,14 +274,14 @@ actor ProjectSymbolIndex {
         SHA256.hash(data: Data(string.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// A project's saved index: one file per folder of each branch or tag it was on (their files
-    /// are at different addresses).
+    /// A project's saved index: one file per folder, whichever branch it's on (an unchanged
+    /// file isn't read again on another one).
     nonisolated static func folder(projectID: String) -> URL {
         directory.appending(path: hash(projectID), directoryHint: .isDirectory)
     }
 
-    nonisolated private static func shardURL(projectID: String, prefix: String, folder: String) -> URL {
-        Self.folder(projectID: projectID).appending(path: hash(prefix + "\n" + folder) + ".plist")
+    nonisolated private static func shardURL(projectID: String, folder: String) -> URL {
+        Self.folder(projectID: projectID).appending(path: hash(folder) + ".plist")
     }
 
     /// The space a project's saved index takes (counted in its size, in Project).

@@ -701,9 +701,12 @@ struct CodeScreen: View {
     /// Show in Code Level (a result's hold menu, a card's caption): the stack set aside, and the
     /// Code level scrolled to the symbol, with its folder, file and code unfolded (nothing else).
     private func showInCodeLevel(_ symbol: CodeSymbol) {
-        let entry = codeLevelEntry(for: symbol)
-        setAsideStack()
-        if let entry { scrollList(to: entry) }
+        Task {
+            await model.read([symbol.fileURL])
+            let entry = codeLevelEntry(for: symbol)
+            setAsideStack()
+            if let entry { scrollList(to: entry) }
+        }
     }
 
     /// The file just opened: its entry in the list, downloaded if it isn't.
@@ -782,12 +785,17 @@ struct CodeScreen: View {
     /// A stack set aside opens again, as it was (after a relaunch, made again from what was
     /// kept: each card on its symbol, the searches searching again).
     private func reopen(_ stack: SetAsideStack) {
-        guard let path = state.liveStacks[stack.id] ?? remade(stack) else {
-            // The files aren't listed yet: once they are. (None of its files here: it stays, for the
-            // branch it's from.)
-            if model.symbols == nil { state.pendingReopen = stack }
-            return
+        if let path = state.liveStacks[stack.id] { return open(stack, as: path) }
+        // The files aren't listed yet: once they are.
+        guard model.symbols != nil else { return state.pendingReopen = stack }
+        Task {
+            await model.read(stack.pages.compactMap { $0.path.flatMap { URL(string: model.collapseScope + $0) } })
+            // None of its files here: it stays, for the branch it's from.
+            if let path = remade(stack) { open(stack, as: path) }
         }
+    }
+
+    private func open(_ stack: SetAsideStack, as path: [CardRoute]) {
         state.liveStacks[stack.id] = nil
         SetAsideStore.shared.remove(stack.id, at: setAsidePlace)
         for page in path {

@@ -116,6 +116,7 @@ struct BrowserView: View {
         guard projectID != openProjectID || code == nil else { return }
         openProjectID = projectID
         cardPath = []
+        code?.model.close()
         code = projectID.isEmpty ? nil : CodeScreenState(projectID: projectID)
     }
 
@@ -139,8 +140,9 @@ struct BrowserView: View {
     }
 }
 
-/// Keeps the open project's branches as they are now, whatever shows: listed as the app opens or is
-/// come back to, and read again each time it changes.
+/// Keeps the open project as it is now, whatever shows: as the app opens or is come back to, a local
+/// folder is read again (edited elsewhere meanwhile) and the branches are listed; they're read again
+/// each time it changes.
 private struct FollowsProject: ViewModifier {
     let projectID: String
 
@@ -159,6 +161,10 @@ private struct FollowsProject: ViewModifier {
     }
 
     private func update() async {
+        if CloneIndex.shared.record(forProject: projectID)?.isLocal == true,
+           (try? await CloneStore.shared.refreshLocal(projectID: projectID)) == true {
+            CloneChanges.shared.didChange(projectID)
+        }
         guard let project = await ProjectStore.shared.project(id: projectID) else { return }
         let branches = ProjectBranches.of(projectID)
         branches.current = project.ref

@@ -61,20 +61,23 @@ final class CodeDocumentModel {
     @ObservationIgnored private var notTextFiles: Set<URL> = []
     /// Listing the project's files (again: the last one asked for wins).
     @ObservationIgnored private var listingTask: Task<Void, Never>?
-    /// The project's files whose symbols aren't known yet, in path order (`nextPending` goes
-    /// through them), and those asked for first (their titles came on screen).
-    @ObservationIgnored private var pendingFiles: [URL] = []
+    /// The project's files whose symbols aren't known yet (or were read from an older text).
     @ObservationIgnored private var pendingSet: Set<URL> = []
+    /// Those to read, in path order (`nextPending` goes through them): the changed ones, or all
+    /// once something was searched (`readsAll`).
+    @ObservationIgnored private var pendingFiles: [URL] = []
     @ObservationIgnored private var nextPending = 0
+    @ObservationIgnored private var readsAll = false
+    /// Those read first: their titles came on screen (`askedFiles`: all that ever did).
     @ObservationIgnored private var priorityFiles: [URL] = []
+    @ObservationIgnored private var askedFiles: Set<URL> = []
     @ObservationIgnored private var indexingTask: Task<Void, Never>?
     @ObservationIgnored private var indexingProject: ProjectInfo?
-    @ObservationIgnored private var lastSearchPrepare = ContinuousClock.now - .seconds(60)
-    /// Symbols kept for the whole project at most, read in the background: past it, only the
+    /// Symbols kept for the whole project at most, read for a search: past it, only the
     /// files that show are read (a project as big as Linux has millions).
     static let backgroundSymbolLimit = 400_000
 
-    /// How far reading the project's symbols has got, while it goes on (or has stopped at
+    /// How far reading all the project's symbols has got, while it goes on (or has stopped at
     /// `backgroundSymbolLimit`): for search, which finds only what's been read.
     struct IndexingProgress: Equatable {
         let done: Int
@@ -83,9 +86,10 @@ final class CodeDocumentModel {
         let isPaused: Bool
     }
     private(set) var indexingProgress: IndexingProgress?
-    /// The symbols' names, prepared for searching (built in the background for each new list).
-    @ObservationIgnored private var searchIndex: SymbolSearch.Index?
-    @ObservationIgnored private var indexTask: Task<Void, Never>?
+    /// The latest list, shown or held (`heldList`), and its names prepared for searching, made when
+    /// it's searched.
+    @ObservationIgnored private var latest: (version: Int, symbols: [CodeSymbol])?
+    @ObservationIgnored private var searchIndex: (version: Int, task: Task<SymbolSearch.Index, Never>)?
 
     init(projectID: String, store: DocumentStore) {
         self.projectID = projectID
@@ -143,8 +147,8 @@ final class CodeDocumentModel {
     }
 
     /// Lists the project's files that its filter lets through, each with its symbols if they're
-    /// known, then reads the rest (`startIndexing`). In a Web project, those not downloaded come in
-    /// too, from its file list, as titles that download them.
+    /// known. The others' are read as their titles show, or for a search (`startIndexing`). In a Web
+    /// project, those not downloaded come in too, from its file list, as titles that download them.
     func listFiles() {
         listingTask?.cancel()
         listingTask = Task {
@@ -178,14 +182,12 @@ final class CodeDocumentModel {
             files = listed
             filePlaces = Dictionary(files.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
             notTextFiles = []
-            pendingFiles = files.filter { !$0.file.isIndexed || stale.contains($0.url) }.map(\.url)
-            pendingSet = Set(pendingFiles)
-            nextPending = 0
-            priorityFiles = []
+            pendingSet = Set(files.lazy.filter { !$0.file.isIndexed || stale.contains($0.url) }.map(\.url))
+            queuePending(stale: stale)
+            priorityFiles = Array(askedFiles.intersection(pendingSet))
             indexingProject = project
             let published = publishSymbols()
-            // The folders first: reading the files' symbols waits a moment (not for files on screen).
-            startIndexing(after: .seconds(1.5))
+            startIndexing()
             await published.value  // for a search waiting for the list
         }
     }
@@ -205,72 +207,92 @@ final class CodeDocumentModel {
 
     /// A file's title came on screen before its symbols were known: read it next.
     func needsSymbols(of file: URL) {
+        askedFiles.insert(file)
         guard pendingSet.contains(file), !priorityFiles.contains(file) else { return }
         priorityFiles.append(file)
-        if indexingTask == nil { startIndexing() }
+        startIndexing()
     }
 
-    /// Reads the files whose symbols aren't known, a batch at a time: those on screen first,
-    /// then the rest in path order (up to `backgroundSymbolLimit`). The list is published
-    /// again now and then, not for every batch (each time builds the whole list).
-    /// - Parameter delay: before reading files that aren't on screen.
-    private func startIndexing(after delay: Duration = .zero) {
+    /// These files' symbols, read now if they aren't known, are in the list once it returns.
+    func read(_ urls: [URL]) async {
+        let urls = urls.filter(pendingSet.contains)
+        guard !urls.isEmpty, let project = indexingProject else { return }
+        take(await ProjectSymbolIndex.shared.index(urls, in: project), of: urls)
+        await publishSymbols().value
+    }
+
+    /// Something's searched: from now on, every file's symbols are read.
+    func readAll() {
+        guard !readsAll else { return }
+        readsAll = true
+        queuePending()
+        startIndexing()
+    }
+
+    private func queuePending(stale: Set<URL> = []) {
+        pendingFiles = files.map(\.url).filter { readsAll ? pendingSet.contains($0) : stale.contains($0) }
+        nextPending = 0
+    }
+
+    /// Another project was opened: nothing more is read of this one.
+    func close() {
+        listingTask?.cancel()
         indexingTask?.cancel()
         indexingTask = nil
-        guard let project = indexingProject, !pendingSet.isEmpty else {
-            indexingProgress = nil
-            return
-        }
+    }
+
+    /// Reads the files asked for, a batch at a time: those on screen first, then `pendingFiles` (up
+    /// to `backgroundSymbolLimit`). The list is published again now and then, not for every batch
+    /// (each time builds the whole list).
+    private func startIndexing() {
+        guard indexingTask == nil, let project = indexingProject else { return }
         indexingTask = Task {
-            let start = ContinuousClock.now
-            while ContinuousClock.now - start < delay, priorityFiles.isEmpty, !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
             var lastPublish = ContinuousClock.now
             var symbolCount = files.reduce(0) { $0 + $1.symbols.count }
-            var paused = false
+            var hasNew = false
             while !Task.isCancelled {
                 let isPriority = !priorityFiles.isEmpty
-                let batch: [URL]
-                if isPriority {
-                    batch = Array(priorityFiles.prefix(24))
-                    priorityFiles.removeFirst(batch.count)
-                } else if symbolCount < Self.backgroundSymbolLimit {
-                    batch = takePending(48)
-                } else {
-                    paused = true
+                let batch = nextBatch(symbolCount: symbolCount)
+                if !batch.isEmpty {
+                    let results = await ProjectSymbolIndex.shared.index(batch, in: project)
+                    guard !Task.isCancelled else { return }
+                    take(results, of: batch)
+                    for case .indexed(let file) in results { symbolCount += file.symbols.count }
+                    updateIndexingProgress(paused: false)
+                    hasNew = true
+                } else if !hasNew {
                     break
                 }
-                guard !batch.isEmpty else { break }
-                let results = await ProjectSymbolIndex.shared.index(batch, in: project)
-                guard !Task.isCancelled else {
-                    await ProjectSymbolIndex.shared.saveIndex()
-                    return
-                }
-                take(results, of: batch)
-                for case .indexed(let file) in results { symbolCount += file.symbols.count }
-                updateIndexingProgress(paused: false)
-                // Files on screen soon after they show; the rest every few seconds (each new list
-                // is built again whole).
-                let interval: Duration = isPriority ? .milliseconds(300) : .seconds(3)
-                if ContinuousClock.now - lastPublish > interval {
-                    publishSymbols()
+                // Files on screen, and the last ones, soon; the rest every few seconds.
+                let interval: Duration = isPriority || batch.isEmpty ? .milliseconds(300) : .seconds(3)
+                let wait = interval - (ContinuousClock.now - lastPublish)
+                if wait <= .zero {
+                    await publishSymbols().value
+                    hasNew = false
                     lastPublish = .now
+                } else if batch.isEmpty {
+                    try? await Task.sleep(for: wait)
                 }
             }
-            await ProjectSymbolIndex.shared.saveIndex()
-            ProjectSizes.shared.invalidate(project.id)  // its saved symbols
             guard !Task.isCancelled else { return }
             indexingTask = nil
-            publishSymbols()
-            updateIndexingProgress(paused: paused)
+            updateIndexingProgress(paused: true)
+            if readsAll {
+                await ProjectSymbolIndex.shared.saveIndex()  // otherwise as the app is left
+                ProjectSizes.shared.invalidate(project.id)
+            }
         }
     }
 
-    /// The next files in path order whose symbols still aren't known.
-    private func takePending(_ count: Int) -> [URL] {
+    /// The next files to read: those on screen, else the next pending ones. Empty: none for now.
+    private func nextBatch(symbolCount: Int) -> [URL] {
+        guard priorityFiles.isEmpty else {
+            let batch = Array(priorityFiles.prefix(24))
+            priorityFiles.removeFirst(batch.count)
+            return batch
+        }
         var batch: [URL] = []
-        while batch.count < count, nextPending < pendingFiles.count {
+        while symbolCount < Self.backgroundSymbolLimit, batch.count < 48, nextPending < pendingFiles.count {
             let file = pendingFiles[nextPending]
             nextPending += 1
             if pendingSet.contains(file) { batch.append(file) }
@@ -280,7 +302,7 @@ final class CodeDocumentModel {
 
     private func updateIndexingProgress(paused: Bool) {
         let total = files.count - notTextFiles.count
-        let progress = pendingSet.isEmpty ? nil
+        let progress = pendingSet.isEmpty || !readsAll ? nil
             : IndexingProgress(done: max(0, total - pendingSet.count), total: total, isPaused: paused)
         if progress != indexingProgress { indexingProgress = progress }
     }
@@ -320,6 +342,7 @@ final class CodeDocumentModel {
                 refreshError = error.localizedDescription
             }
             downloadingFiles.remove(file)
+            askedFiles.insert(file)
             listFiles()
         }
     }
@@ -335,12 +358,16 @@ final class CodeDocumentModel {
         let scope = checkout?.prefix ?? ""
         publishVersion += 1
         let version = publishVersion
-        return Task {
+        let task = Task {
             let (combined, groups) = await Task.detached(priority: .userInitiated) {
                 let combined = Self.combine(files, leavingOut: notText)
                 return (combined, FolderGroup.groups(of: combined, scope: scope))
             }.value
-            guard version == publishVersion else { return }  // a newer list is on its way
+            guard version == publishVersion else {  // a newer list is on its way
+                await publishing?.value
+                return
+            }
+            latest = (version, combined)
             // Not while the list scrolls: a new list redraws the whole list, which made scrolling
             // stutter while the project's symbols were read.
             if isListScrolling {
@@ -349,6 +376,8 @@ final class CodeDocumentModel {
                 show(combined, groups: groups, scope: scope)
             }
         }
+        publishing = task
+        return task
     }
 
     private func show(_ combined: [CodeSymbol], groups: [FolderGroup], scope: String) {
@@ -356,12 +385,6 @@ final class CodeDocumentModel {
         if scope != collapseScope { collapseScope = scope }
         symbols = combined
         folderGroups = groups
-        // Building the search index takes a while for a big project: while its files are
-        // being read, not for every new list.
-        if indexingTask == nil || ContinuousClock.now - lastSearchPrepare > .seconds(6) {
-            lastSearchPrepare = .now
-            prepareSearch(for: combined)
-        }
     }
 
     /// The Code level's list is scrolling (dragged, coasting or moved): new lists wait until it
@@ -395,6 +418,7 @@ final class CodeDocumentModel {
     /// instead of grouping the list itself.
     private(set) var folderGroups: [FolderGroup] = []
     @ObservationIgnored private var publishVersion = 0
+    @ObservationIgnored private var publishing: Task<Void, Never>?
 
     // MARK: - Diffs
 
@@ -453,25 +477,20 @@ final class CodeDocumentModel {
 
     // MARK: - Symbol search
 
-    /// A symbol search (`StackSearch` runs them, on results pages): matches, best first, as
-    /// they're found. Waits for the files being listed, and for the search index while it's being
-    /// built; `nil` if there's still none (no symbols).
-    func searchStream(_ query: String) async -> AsyncStream<[CodeSymbol]>? {
-        if searchIndex == nil {
-            await listingTask?.value
-            await indexTask?.value
+    /// The project's symbols, prepared for searching (`StackSearch`); then, given the `version` got
+    /// last, again each time more of them have been read. `nil` once there are no more.
+    func nextIndex(after version: Int?) async -> (version: Int, index: SymbolSearch.Index)? {
+        readAll()
+        await listingTask?.value
+        while latest?.version == version, indexingTask != nil, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(300))
         }
-        return searchIndex.map { SymbolSearch.stream(query, in: $0) }
-    }
-
-    /// Builds the search index for a new list of symbols, away from the main thread.
-    private func prepareSearch(for symbols: [CodeSymbol]) {
-        indexTask?.cancel()
-        indexTask = Task {
-            let index = await Task.detached(priority: .userInitiated) { SymbolSearch.Index(symbols) }.value
-            guard !Task.isCancelled else { return }
-            searchIndex = index
+        guard let latest, latest.version != version, !Task.isCancelled else { return nil }
+        if searchIndex?.version != latest.version {
+            searchIndex = (latest.version, Task.detached(priority: .userInitiated) { SymbolSearch.Index(latest.symbols) })
         }
+        guard let searchIndex else { return nil }
+        return (searchIndex.version, await searchIndex.task.value)
     }
 
     /// The text of one symbol, styled like the file. `nil` while another file's text is loading.

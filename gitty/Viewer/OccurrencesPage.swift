@@ -145,7 +145,9 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         guard !batch.isEmpty else { return }
         var entries = entries
         for (file, found) in batch {
-            entries.append(file.entry.moved(to: takeEntryID()))
+            var title = file.entry.moved(to: takeEntryID())
+            title.isIndexed = true  // `find` read it
+            entries.append(title)
             for occurrence in found {
                 let pageID = takePageID()
                 pages.append(occurrence.page.moved(to: pageID))
@@ -184,7 +186,8 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         guard !ranges.isEmpty else { return [] }
         let text = string as NSString
         let starts = LineEntries.lineStarts(of: text)
-        let symbols = file.symbols.filter { $0.kind != .file }
+        // Its symbols aren't read yet: read here, only for a file with occurrences.
+        let symbols = file.entry.isIndexed ? file.symbols.filter { $0.kind != .file } : SymbolIndexer.index(string, of: file.url)
         var found: [Found] = []
         var lastLine = -1
         for range in ranges {

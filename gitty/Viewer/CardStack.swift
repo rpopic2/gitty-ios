@@ -134,6 +134,7 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         self.query = query
         self.source = source
         self.model = model
+        model.readAll()  // before anything's typed
         start()
     }
 
@@ -179,11 +180,13 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         let model = model
         if let target = FileLineQuery(query) {
             // A place in a file: just the files it names.
-            let all = model.listSymbols
             task = Task { [weak self] in
-                let files = await Task.detached(priority: .userInitiated) {
-                    target.files(in: all)
-                }.value
+                @MainActor func named() async -> [CodeSymbol] {
+                    let all = model.listSymbols
+                    return await Task.detached(priority: .userInitiated) { target.files(in: all) }.value
+                }
+                await model.read(await named().filter { $0.kind == .file }.map(\.fileURL))
+                let files = await named()
                 guard !Task.isCancelled, let self else { return }
                 self.results = files
                 self.resultsQuery = query
@@ -193,31 +196,27 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
             return
         }
         task = Task { [weak self] in
-            // The symbols may still be getting ready (a search right after opening a file).
-            guard let stream = await model.searchStream(query), !Task.isCancelled else {
-                // No symbols to search: nothing found (not still looking).
-                guard let self, !Task.isCancelled else { return }
-                self.resultsQuery = query
-                self.version += 1
-                self.isSearching = false
-                return
-            }
-            let all = model.listSymbols
-            let files = await Task.detached(priority: .userInitiated) {
-                FileNameSearch.symbols(inFilesNamed: query, in: all, maxRank: 5)
-            }.value
-            var listed: [CodeSymbol] = []
-            var listedIDs: Set<Int> = []
-            for await matches in stream {
-                guard !Task.isCancelled, let self else { return }
-                // Rows already showing keep their places; matches found since go after them, best
-                // first (each batch is ranked again, so a better one would push the others down).
-                for symbol in files + matches where listedIDs.insert(symbol.id).inserted {
-                    listed.append(symbol)
+            // The matches in the order they were found: rows already showing keep their places, those
+            // found since go after them, best first (each batch is ranked again, so a better one
+            // would push the others down). Each as last read.
+            var order: [Int] = []
+            var matched: [Int: CodeSymbol] = [:]
+            var version: Int?
+            while let next = await model.nextIndex(after: version) {
+                version = next.version
+                let files = await Task.detached(priority: .userInitiated) {
+                    FileNameSearch.symbols(inFilesNamed: query, in: next.index.symbols, maxRank: 5)
+                }.value
+                let fileIDs = Set(files.map(\.id))
+                for await matches in SymbolSearch.stream(query, in: next.index) {
+                    guard !Task.isCancelled, let self else { return }
+                    for symbol in matches where matched.updateValue(symbol, forKey: symbol.id) == nil {
+                        order.append(symbol.id)
+                    }
+                    self.results = files + order.filter { !fileIDs.contains($0) }.compactMap { matched[$0] }
+                    self.resultsQuery = query
+                    self.version += 1
                 }
-                self.results = listed
-                self.resultsQuery = query
-                self.version += 1
             }
             guard !Task.isCancelled, let self else { return }
             if self.results.isEmpty, self.resultsQuery != query {  // nothing came at all
