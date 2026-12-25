@@ -9,6 +9,9 @@ struct SideBarView: View {
     /// `nil`: no project.
     let onShowCode: (() -> Void)?
     let onSelect: (String) -> Void
+    /// Looking for the repository.
+    let isAdding: Bool
+    let onAdd: (RepoLink) -> Void
     let onDelete: (String) -> Void
     let onSettings: () -> Void
 
@@ -31,7 +34,14 @@ struct SideBarView: View {
                         saveOrder()
                     }
                 // A repository's link, or a folder on this device, read where it is.
-                Button("Add Project", systemImage: "plus") { isChoosingSource = true }
+                Button { isChoosingSource = true } label: {
+                    HStack {
+                        Label("Add Project", systemImage: "plus")
+                        Spacer()
+                        if isAdding { ProgressView() }
+                    }
+                }
+                    .disabled(isAdding)
                     .confirmationDialog("Add Project", isPresented: $isChoosingSource) {
                         Button("Link") {
                             newProjectAddress = ""
@@ -141,10 +151,7 @@ struct SideBarView: View {
     }
 
     private func addProject() {
-        guard let link = RepoLink.typed(newProjectAddress) else { return }
-        Task {
-            _ = await ProjectStore.shared.add(link)
-        }
+        if let link = RepoLink.typed(newProjectAddress) { onAdd(link) }
     }
 
     /// Read where it is, edits included.

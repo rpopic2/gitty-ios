@@ -23,8 +23,6 @@ struct ProjectPage: View {
     /// The repository's files' size, roughly what Clone downloads (compressed, less). `nil` until the
     /// files are listed.
     @State private var repositoryBytes: Int64?
-    @State private var loadError: (any Error)?
-    @State private var isSignedIn = false
     @State private var downloads = DownloadGuard()
 
     /// In every project.
@@ -39,14 +37,11 @@ struct ProjectPage: View {
         var checksOut = false
     }
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         ZStack(alignment: .bottom) {
             List {
-                Section {
-                    if let loadError { failureRow(loadError) }
-                } header: {
+                Section {} header: {
                     header
                 }
                 if hasBranches {
@@ -77,10 +72,6 @@ struct ProjectPage: View {
         // Not cancelled when a screen covers it right away.
         .task { await Task { await load(refresh: false) }.value }
         .onChange(of: CloneChanges.shared.changes[projectID]) { Task { await load(refresh: false) } }
-        // Signed in, or not.
-        .onChange(of: history.isSigningIn) { _, isSigningIn in
-            if !isSigningIn, loadError != nil { Task { await load(refresh: true) } }
-        }
         .onDisappear { opening = nil }
         .downloadConfirmation(downloads)
         .confirmationDialog(toDownload.map { String(localized: "“\($0.checksOut ? $0.name : branches.missing(for: $0.name) ?? $0.name)”’s latest commit isn’t downloaded") } ?? "",
@@ -100,7 +91,7 @@ struct ProjectPage: View {
 
     /// Not a folder without Git, nor a Codeberg project not cloned yet.
     private var hasBranches: Bool {
-        clone.map { CloneIndex.shared.isRepository($0) } ?? (project?.webLink != nil && loadError == nil)
+        clone.map { CloneIndex.shared.isRepository($0) } ?? (project?.webLink != nil)
     }
 
     /// Pull or Clone going on; a branch's download shows on its row.
@@ -128,7 +119,7 @@ struct ProjectPage: View {
             Spacer()
             if isPulling {
                 CancelDownloadButton(font: .title2) { GitDownloads.shared.cancel(projectID: projectID) }
-            } else if loadError == nil {
+            } else {
                 gitButton
                     .font(.subheadline.weight(.semibold))
                     .buttonStyle(.bordered)
@@ -169,61 +160,13 @@ struct ProjectPage: View {
         })
     }
 
-    // MARK: Failure
-
-    private func failureRow(_ error: any Error) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Couldn’t Load Project", systemImage: "exclamationmark.triangle")
-                .font(.headline)
-            Text(failureMessage(for: error))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 16) {
-                failureActions(for: error)
-            }
-            .buttonStyle(.borderless)  // each button, not the whole row
-        }
-        .padding(.vertical, 4)
-    }
-
-    /// A repository GitHub can't find may be private: say how to get in.
-    private func failureMessage(for error: any Error) -> String {
-        let message = error.localizedDescription
-        guard error as? ProjectError == .notFound else { return message }
-        return message + (isSignedIn
-            ? " If it’s private, check that gitty’s GitHub app can read it."
-            : " If it’s a private repository, sign in to GitHub.")
-    }
-
-    @ViewBuilder
-    private func failureActions(for error: any Error) -> some View {
-        if error as? ProjectError == .notFound {
-            if isSignedIn {
-                Button("Choose Repositories") { openURL(GitHubAppConfig.installURL) }
-                    .buttonStyle(.borderedProminent)
-            } else {
-                Button("Sign In to GitHub") { history.isSigningIn = true }
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-        Button("Try Again") { Task { await load(refresh: true) } }
-    }
-
     // MARK: Loading
 
     private func load(refresh: Bool) async {
         project = await ProjectStore.shared.project(id: projectID)
         if let project { branches.current = project.ref }
-        do {
-            let (_, tree) = try await ProjectStore.shared.tree(for: projectID, refresh: refresh)
+        if let tree = try? await ProjectStore.shared.tree(for: projectID, refresh: refresh).1 {
             repositoryBytes = tree.entries.reduce(0) { $0 + Int64($1.size ?? 0) }
-            guard loadError != nil else { return }
-            loadError = nil
-            CloneChanges.shared.didChange(projectID)  // the Code level couldn't list them either
-        } catch {
-            guard repositoryBytes == nil else { return }  // keep what's listed
-            isSignedIn = await GitHubAuth.shared.isSignedIn
-            loadError = error
         }
     }
 

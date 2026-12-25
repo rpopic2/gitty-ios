@@ -52,7 +52,7 @@ nonisolated enum Forge: String, Codable, Sendable, CaseIterable {
 /// A repository link that opens as a project: `github.com/owner/repo`, optionally with
 /// `/tree/<ref>/<folder>`. GitHub's file links and other pages aren't. Another forge's link opens its
 /// repository, whatever page it's of.
-nonisolated struct RepoLink: Hashable, Codable, Sendable {
+nonisolated struct RepoLink: Hashable, Codable, Sendable, Identifiable {
     let forge: Forge
     let owner: String
     let repo: String
@@ -345,9 +345,9 @@ nonisolated enum ProjectError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .notFound: "GitHub couldn't find this repository, branch or folder."
+        case .notFound: "This repository, branch or folder couldn't be found."
         case .rateLimited: "GitHub's limit on requests was reached. Try again in a while."
-        case .badStatus(let code): "GitHub responded with status \(code)."
+        case .badStatus(let code): "The server responded with status \(code)."
         case .unknownProject: "This project is no longer in the list."
         }
     }
@@ -405,13 +405,21 @@ actor ProjectStore {
         loadIndex().first { $0.id == id }
     }
 
-    @discardableResult
-    func add(_ link: RepoLink) -> ProjectInfo {
-        var index = loadIndex()
-        if let existing = index.first(where: { $0.id == link.id }) { return existing }
-        let project = ProjectInfo(link: link, ref: nil, folder: nil, addedAt: .now)
-        index.append(project)
-        saveIndex(index)
+    /// Only once it's found: a Web project with its file list, another as Git answers.
+    func add(_ link: RepoLink) async throws -> ProjectInfo {
+        if let existing = project(id: link.id) { return existing }
+        var project = ProjectInfo(link: link, ref: nil, folder: nil, addedAt: .now)
+        if link.forge.hasWebAPI {
+            let (ref, folder, tree) = try await firstTree(of: link)
+            project.ref = ref
+            project.folder = folder
+            saveTree(tree, for: link.id)
+        } else if let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo) {
+            let refs = remote.appending(path: "info/refs")
+                .appending(queryItems: [URLQueryItem(name: "service", value: "git-upload-pack")])
+            try check(try await session.data(from: refs).1)
+        }
+        saveIndex(loadIndex().filter { $0.id != link.id } + [project])
         return project
     }
 
@@ -454,7 +462,7 @@ actor ProjectStore {
             return (project, tree)
         }
         let saved = savedTree(for: id)
-        if let saved, !refresh, project.ref != nil { return (project, saved) }
+        if let saved, !refresh { return (project, saved) }
 
         if let clone = await CloneStore.shared.record(forProject: id) {
             let tree = try await CloneStore.shared.tree(projectID: id)
@@ -464,28 +472,23 @@ actor ProjectStore {
             return (project, tree)
         }
 
-        if let ref = project.ref {
-            // `nil`: unchanged (304), only when there's a saved tree.
-            guard let tree = try await fetchTree(link, ref: ref, etag: saved?.etag) ?? saved else {
-                throw ProjectError.notFound
-            }
-            saveTree(tree, for: id)
-            return (project, tree)
+        // `nil`: unchanged (304), only when there's a saved tree.
+        guard let ref = project.ref, let tree = try await fetchTree(link, ref: ref, etag: saved?.etag) ?? saved else {
+            throw ProjectError.notFound
         }
+        saveTree(tree, for: id)
+        return (project, tree)
+    }
 
-        // First fetch: work out the ref (refs can contain slashes) and the folder.
-        let candidates = try await refCandidates(for: link)
-        for (ref, folder) in candidates {
+    /// With the ref (they can contain slashes) and the folder its link means.
+    private func firstTree(of link: RepoLink) async throws -> (ref: String, folder: String, tree: ProjectTree) {
+        for (ref, folder) in try await refCandidates(for: link) {
             do {
                 guard let tree = try await fetchTree(link, ref: ref, etag: nil) else { continue }
                 if !folder.isEmpty, !tree.entries.contains(where: { $0.path == folder && $0.kind == .folder }) {
                     continue  // that split didn't name a real folder
                 }
-                project.ref = ref
-                project.folder = folder
-                update(project)
-                saveTree(tree, for: id)
-                return (project, tree)
+                return (ref, folder, tree)
             } catch ProjectError.notFound {
                 continue  // try the next way of splitting ref and folder
             }
@@ -628,7 +631,7 @@ actor ProjectStore {
         guard let http = response as? HTTPURLResponse else { throw ProjectError.badStatus(0) }
         switch http.statusCode {
         case 200: return
-        case 404, 409, 422: throw ProjectError.notFound  // 409: empty repository
+        case 401, 404, 409, 422: throw ProjectError.notFound  // 409: empty repository
         case 429: throw ProjectError.rateLimited
         case 403 where http.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0":
             throw ProjectError.rateLimited

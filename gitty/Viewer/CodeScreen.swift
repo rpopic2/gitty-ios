@@ -202,8 +202,6 @@ struct CodeScreen: View {
             } actions: {
                 Button("Try Again") { model.listFiles() }
                     .buttonStyle(.borderedProminent)
-                // Signing in is there.
-                Button("Show Project") { showProject() }
             }
         } else if let symbols = model.symbols {
             if symbols.isEmpty {
