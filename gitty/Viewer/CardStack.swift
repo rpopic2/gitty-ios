@@ -114,7 +114,6 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         self.query = query
         self.source = source
         self.model = model
-        model.readAll()  // before anything's typed
         start()
     }
 
@@ -175,23 +174,19 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
             return
         }
         task = Task { [weak self] in
-            // In the order found: rows already showing keep their places, new ones go after them, best
-            // first. Each as last read.
-            var order: [Int] = []
-            var matched: [Int: CodeSymbol] = [:]
-            var version: Int?
-            while let next = await model.nextIndex(after: version) {
-                version = next.version
+            if let index = await model.index(), !Task.isCancelled {
                 let files = await Task.detached(priority: .userInitiated) {
-                    FileNameSearch.symbols(inFilesNamed: query, in: next.index.symbols, maxRank: 5)
+                    FileNameSearch.symbols(inFilesNamed: query, in: index.symbols, maxRank: 5)
                 }.value
-                let fileIDs = Set(files.map(\.id))
-                for await matches in SymbolSearch.stream(query, in: next.index) {
+                var listed: [CodeSymbol] = []
+                var listedIDs: Set<Int> = []
+                for await matches in SymbolSearch.stream(query, in: index) {
                     guard !Task.isCancelled, let self else { return }
-                    for symbol in matches where matched.updateValue(symbol, forKey: symbol.id) == nil {
-                        order.append(symbol.id)
+                    // Rows already showing keep their places, new ones go after them, best first.
+                    for symbol in files + matches where listedIDs.insert(symbol.id).inserted {
+                        listed.append(symbol)
                     }
-                    self.results = files + order.filter { !fileIDs.contains($0) }.compactMap { matched[$0] }
+                    self.results = listed
                     self.resultsQuery = query
                     self.version += 1
                 }

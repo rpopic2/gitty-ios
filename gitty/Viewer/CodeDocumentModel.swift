@@ -57,10 +57,9 @@ final class CodeDocumentModel {
     @ObservationIgnored private var listingTask: Task<Void, Never>?
     /// The files whose symbols aren't known, or are from an older text.
     @ObservationIgnored private var pendingSet: Set<URL> = []
-    /// Those to read, in path order: the changed ones, or all once something was searched (`readsAll`).
+    /// The same, in path order.
     @ObservationIgnored private var pendingFiles: [URL] = []
     @ObservationIgnored private var nextPending = 0
-    @ObservationIgnored private var readsAll = false
     /// Read first: their titles came on screen (`askedFiles`: all that ever did).
     @ObservationIgnored private var priorityFiles: [URL] = []
     @ObservationIgnored private var askedFiles: Set<URL> = []
@@ -78,7 +77,7 @@ final class CodeDocumentModel {
         let isPaused: Bool
     }
     private(set) var indexingProgress: IndexingProgress?
-    /// The latest list, shown or held, and its names prepared when it's searched.
+    /// The latest list, shown or held, and its names prepared for searching.
     @ObservationIgnored private var latest: (version: Int, symbols: [CodeSymbol])?
     @ObservationIgnored private var searchIndex: (version: Int, task: Task<SymbolSearch.Index, Never>)?
 
@@ -133,9 +132,8 @@ final class CodeDocumentModel {
         await ProjectStore.shared.project(id: projectID)
     }
 
-    /// Lists the files the filter lets through, with the symbols known. Others are read as their titles
-    /// show, or for a search. A Web project's files not downloaded come in as titles that download
-    /// them.
+    /// Lists the files the filter lets through, with the symbols known, then reads the others. A Web
+    /// project's files not downloaded come in as titles that download them.
     func listFiles() {
         listingTask?.cancel()
         listingTask = Task {
@@ -168,13 +166,14 @@ final class CodeDocumentModel {
             files = listed
             filePlaces = Dictionary(files.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
             notTextFiles = []
-            pendingSet = Set(files.lazy.filter { !$0.file.isIndexed || stale.contains($0.url) }.map(\.url))
-            queuePending(stale: stale)
+            pendingFiles = files.filter { !$0.file.isIndexed || stale.contains($0.url) }.map(\.url)
+            pendingSet = Set(pendingFiles)
+            nextPending = 0
             priorityFiles = Array(askedFiles.intersection(pendingSet))
             indexingProject = project
-            let published = publishSymbols()
+            await publishSymbols().value  // the list first
+            guard !Task.isCancelled else { return }
             startIndexing()
-            await published.value  // for a search waiting for the list
         }
     }
 
@@ -207,19 +206,6 @@ final class CodeDocumentModel {
         await publishSymbols().value
     }
 
-    /// Something's searched: from now on, every file is read.
-    func readAll() {
-        guard !readsAll else { return }
-        readsAll = true
-        queuePending()
-        startIndexing()
-    }
-
-    private func queuePending(stale: Set<URL> = []) {
-        pendingFiles = files.map(\.url).filter { readsAll ? pendingSet.contains($0) : stale.contains($0) }
-        nextPending = 0
-    }
-
     /// Another project was opened.
     func close() {
         listingTask?.cancel()
@@ -227,14 +213,15 @@ final class CodeDocumentModel {
         indexingTask = nil
     }
 
-    /// Reads the files asked for: those on screen first, then `pendingFiles`. The list is published
-    /// only now and then: each time builds it whole.
+    /// Reads the files whose symbols aren't known, those on screen first, so that a search is ready.
+    /// The list is published only now and then: each time builds it whole.
     private func startIndexing() {
         guard indexingTask == nil, let project = indexingProject else { return }
         indexingTask = Task {
             var lastPublish = ContinuousClock.now
             var symbolCount = files.reduce(0) { $0 + $1.symbols.count }
             var hasNew = false
+            let hadPending = !pendingSet.isEmpty
             while !Task.isCancelled {
                 let isPriority = !priorityFiles.isEmpty
                 let batch = nextBatch(symbolCount: symbolCount)
@@ -262,8 +249,9 @@ final class CodeDocumentModel {
             guard !Task.isCancelled else { return }
             indexingTask = nil
             updateIndexingProgress(paused: true)
-            if readsAll {
-                await ProjectSymbolIndex.shared.saveIndex()  // otherwise as the app is left
+            prepareSearch()
+            if hadPending {
+                await ProjectSymbolIndex.shared.saveIndex()
                 ProjectSizes.shared.invalidate(project.id)
             }
         }
@@ -287,7 +275,7 @@ final class CodeDocumentModel {
 
     private func updateIndexingProgress(paused: Bool) {
         let total = files.count - notTextFiles.count
-        let progress = pendingSet.isEmpty || !readsAll ? nil
+        let progress = pendingSet.isEmpty ? nil
             : IndexingProgress(done: max(0, total - pendingSet.count), total: total, isPaused: paused)
         if progress != indexingProgress { indexingProgress = progress }
     }
@@ -448,20 +436,19 @@ final class CodeDocumentModel {
 
     // MARK: - Symbol search
 
-    /// The project's symbols prepared for searching; given the last `version`, again each time more
-    /// have been read. `nil`: no more.
-    func nextIndex(after version: Int?) async -> (version: Int, index: SymbolSearch.Index)? {
-        readAll()
+    /// The symbols read so far, prepared for searching. `nil` if the files couldn't be listed.
+    func index() async -> SymbolSearch.Index? {
         await listingTask?.value
-        while latest?.version == version, indexingTask != nil, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(300))
-        }
-        guard let latest, latest.version != version, !Task.isCancelled else { return nil }
-        if searchIndex?.version != latest.version {
+        return await prepareSearch()?.value
+    }
+
+    /// Once everything's read, or when searching before that.
+    @discardableResult
+    private func prepareSearch() -> Task<SymbolSearch.Index, Never>? {
+        if let latest, searchIndex?.version != latest.version {
             searchIndex = (latest.version, Task.detached(priority: .userInitiated) { SymbolSearch.Index(latest.symbols) })
         }
-        guard let searchIndex else { return nil }
-        return (searchIndex.version, await searchIndex.task.value)
+        return searchIndex?.task
     }
 
     /// Styled like the file. `nil` while it's loading. A file's entry gets the file's own text object.
