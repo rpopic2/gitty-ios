@@ -276,10 +276,7 @@ struct ProjectPage: View {
                 HStack {
                     Text("All Commits")
                     Spacer()
-                    Image(systemName: "chevron.forward")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
+                    NavigationChevron()
                 }
                 .contentShape(Rectangle())
             }

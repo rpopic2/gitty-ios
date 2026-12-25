@@ -224,6 +224,16 @@ private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
     }
 }
 
+/// At the end of a button's row that goes to another screen, as a navigation link has.
+struct NavigationChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.forward")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
+            .accessibilityHidden(true)
+    }
+}
+
 /// Its icon, its name over whose it is, and the space it takes on this device, measured again only once
 /// it's changed. Its own view, so only it redraws as they change.
 private struct SideBarProjectRow: View {
@@ -260,6 +270,7 @@ private struct SideBarProjectRow: View {
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("\(bytes.formatted(.byteCount(style: .file))) on this device")
             }
+            NavigationChevron()
         }
         .task(id: ProjectSizes.shared.needsMeasuring(project.id)) {
             await ProjectSizes.shared.measure(project)

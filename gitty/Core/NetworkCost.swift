@@ -34,7 +34,7 @@ nonisolated final class NetworkCost: @unchecked Sendable {
 
 /// When a download asks first (Settings). Pull, Fetch Older and Download never do.
 nonisolated enum DownloadPrompt: String, CaseIterable, Sendable {
-    case onMobile, always, never
+    case always, onMobile, never  // the default first, as Settings lists them
 
     static let key = "downloadPrompt"
 

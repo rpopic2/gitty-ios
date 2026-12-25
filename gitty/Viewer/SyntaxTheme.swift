@@ -3,7 +3,7 @@ import UIKit
 
 /// `none` is plain raw text, as Safari shows it. Backgrounds stay the app's.
 nonisolated enum SyntaxTheme: String, CaseIterable, Sendable {
-    case none, github, xcode, subtle, solarized
+    case github, xcode, subtle, solarized, none
 
     static let `default` = SyntaxTheme.github
 

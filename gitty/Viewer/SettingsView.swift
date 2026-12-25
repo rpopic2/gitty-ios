@@ -3,7 +3,6 @@ import UIKit
 
 /// From the bottom of the sidebar.
 struct SettingsView: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     @State private var account: Account = .loading
@@ -17,6 +16,9 @@ struct SettingsView: View {
 
     @AppStorage(DownloadPrompt.key) private var downloadPrompt: DownloadPrompt = .always
     @AppStorage(AutoUpdate.refreshKey) private var autoRefresh: AutoUpdate = .off
+
+    /// A line of text's, so rows with a control (which may reach past it) are as tall as the others.
+    @ScaledMetric(relativeTo: .body) private var lineHeight = 22
 
     private enum Account {
         case loading
@@ -36,12 +38,8 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
         }
+        .presentationDragIndicator(.visible)
         .task { await reload() }
         .sheet(isPresented: $isSigningIn) {
             GitHubSignInView {
@@ -55,54 +53,52 @@ struct SettingsView: View {
 
     private var codeSection: some View {
         Section("Code") {
-            Picker("Font", selection: $codeFont) {
-                ForEach(CodeFont.allCases, id: \.self) { font in
-                    Text(font.title).tag(font)
+            Group {
+                Picker("Font", selection: $codeFont) {
+                    ForEach(CodeFont.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Stepper(value: $codeFontSize, in: CodeTextStyle.sizes, step: 1) {
+                    LabeledContent("Size") {
+                        Text("\(Int(codeFontSize)) pt").monospacedDigit()
+                    }
+                }
+                Picker("Colors", selection: $syntaxTheme) {
+                    ForEach(SyntaxTheme.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
             }
-            Stepper(value: $codeFontSize, in: CodeTextStyle.sizes, step: 1) {
-                LabeledContent("Size") {
-                    Text("\(Int(codeFontSize)) pt").monospacedDigit()
-                }
-            }
-            Picker("Colors", selection: $syntaxTheme) {
-                ForEach(SyntaxTheme.allCases, id: \.self) { theme in
-                    Text(theme.title).tag(theme)
-                }
-            }
+            .frame(height: lineHeight)
             CodePreviewLine(font: codeFont, size: codeFontSize, theme: syntaxTheme)
+                .frame(height: lineHeight * 3)
         }
     }
 
     private var optionsSection: some View {
         Section {
             Toggle("Same Kind Occurrences", isOn: $occurrencesSameKind)
+                .frame(height: lineHeight)
         } header: {
             Text("Options")
         } footer: {
-            Text(optionsFooter)
+            Text("Leaves out comments, strings and names of another kind.")
         }
     }
 
     private var branchesSection: some View {
         Section {
-            Picker("Refresh Automatically", selection: $autoRefresh) {
-                ForEach(AutoUpdate.allCases, id: \.self) { Text($0.title).tag($0) }
+            Group {
+                Picker("Refresh Automatically", selection: $autoRefresh) {
+                    ForEach(AutoUpdate.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Picker("Ask Before Downloading", selection: $downloadPrompt) {
+                    ForEach(DownloadPrompt.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
             }
-            Picker("Ask Before Downloading", selection: $downloadPrompt) {
-                ForEach(DownloadPrompt.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
+            .frame(height: lineHeight)
         } header: {
             Text("Branches and Downloads")
         } footer: {
-            Text("Refresh Automatically lists the open project’s branches as you open the app or come back to it. Wi-Fi Only leaves out hotspots and Low Data Mode. Ask Before Downloading is for cloning, and for opening a branch or a diff that isn’t downloaded.")
+            Text("Refreshing checks for new branches and commits when you open the app.")
         }
-    }
-
-    private var optionsFooter: String {
-        occurrencesSameKind
-            ? String(localized: "Occurrences finds only names of the same kind (a field, a type…), not in comments or strings; slower on big projects.")
-            : String(localized: "Occurrences finds the word anywhere.")
     }
 
     // MARK: GitHub
@@ -130,7 +126,7 @@ struct SettingsView: View {
         } header: {
             Text("GitHub")
         } footer: {
-            Text("Signing in opens private repositories. gitty can only read the repositories you choose for its GitHub app.")
+            Text("For private repositories. gitty can only read the ones you choose.")
         }
     }
 
