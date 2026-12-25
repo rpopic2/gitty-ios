@@ -240,8 +240,13 @@ private struct ProjectsSheet: View {
                         }
                         Button("Add Local Folder", systemImage: "folder.badge.plus") { isPickingFolder = true }
                     } label: {
+                        // A menu takes taps only on its label: it fills the row, whose insets are in it.
                         Label("Add Project", systemImage: "plus")
+                            .padding(.horizontal, 20)
+                            .frame(maxWidth: .infinity, minHeight: 53, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
+                    .listRowInsets(EdgeInsets())
                 }
             }
             .listStyle(.insetGrouped)
