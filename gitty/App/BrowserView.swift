@@ -58,8 +58,6 @@ struct BrowserView: View {
     private var screen: some View {
         NavigationStack(path: screens) {
             SideBarView(
-                selectedID: openProjectID,
-                onShowProject: openProjectID.isEmpty ? nil : { levels = [.feed] },
                 onSelect: {
                     open(projectID: $0)
                     levels = [.feed]
