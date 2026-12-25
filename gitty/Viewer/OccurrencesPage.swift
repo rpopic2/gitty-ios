@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// A file to look through for occurrences: its URL, its `fileURL` in the list (`nil` for the
-/// open file), its entry and its symbols (for the symbol each occurrence is in).
+/// A file to look through for occurrences: its URL, its entry and its
+/// symbols (for the symbol each occurrence is in).
 nonisolated struct OccurrenceFile: Sendable {
     let url: URL
-    let fileURL: URL?
     let entry: CodeSymbol
     let symbols: [CodeSymbol]
     /// Only these parts of it; `nil`: all of it.
@@ -209,13 +208,13 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         guard !batch.isEmpty else { return }
         var entries = entries
         for (file, found) in batch {
-            entries.append(file.entry.moved(to: takeEntryID(), file: file.fileURL))
+            entries.append(file.entry.moved(to: takeEntryID()))
             for occurrence in found {
                 let pageID = takePageID()
-                pages.append(occurrence.page.moved(to: pageID, file: file.fileURL))
+                pages.append(occurrence.page.moved(to: pageID))
                 pageLines[pageID] = occurrence.lineInPage
                 let entryID = takeEntryID()
-                entries.append(occurrence.line.moved(to: entryID, file: file.fileURL))
+                entries.append(occurrence.line.moved(to: entryID))
                 places[entryID] = Place(page: pageID, line: occurrence.lineInPage)
                 count += 1
             }
@@ -259,14 +258,14 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
             guard line != lastLine else { continue }  // one entry per line
             lastLine = line
             guard let entry = LineEntries.entry(for: LineRange(file: file.url, start: line + 1, end: line + 3),
-                                                  in: text, lineStarts: starts, id: 0, fileURL: file.fileURL)
+                                                  in: text, lineStarts: starts, id: 0)
             else { continue }
             let inside = symbols
                 .filter { NSLocationInRange(range.location, $0.range) && NSMaxRange($0.range) <= text.length }
                 .min { $0.range.length < $1.range.length }
             let page = inside ?? LineEntries.entry(
                 for: LineRange(file: file.url, start: max(1, line + 1 - 10), end: line + 1 + 10),
-                in: text, lineStarts: starts, id: 0, fileURL: file.fileURL) ?? entry
+                in: text, lineStarts: starts, id: 0) ?? entry
             let pageStart = Occurrences.line(of: page.range.location, lineStarts: starts)
             found.append(Found(line: entry, page: page, lineInPage: line - pageStart))
         }

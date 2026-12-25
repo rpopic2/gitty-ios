@@ -30,7 +30,7 @@ struct SymbolsView: View, Equatable {
     /// Whether the bar is collapsed now. Read as the list scrolls rather than passed in, so the
     /// bar changing doesn't redraw the list.
     let isBarCollapsed: @MainActor () -> Bool
-    /// The open file, which symbols without a `fileURL` are in.
+    /// The open file, whose text is `ownText`.
     let openFile: URL
     /// Where the list's files are, for what's collapsed (see `CollapsedCodeStore`).
     let collapseScope: String
@@ -153,11 +153,9 @@ struct SymbolsView: View, Equatable {
         codeBlocks.ownText = ownText
         codeBlocks.use(theme: codeTextStyle.theme, openFile: openFile)
         let collapsed = collapsed
-        let openFile = openFile
         let scope = collapseScope
         codeBlocks.isShown = {
-            !collapsed.isHidden($0, openFile: openFile, scope: scope)
-                && !collapsed.isCollapsed($0, openFile: openFile)
+            !collapsed.isHidden($0, scope: scope) && !collapsed.isCollapsed($0)
         }
         codeBlocks.layoutKey = codeWidth > 0
             ? CodeLayoutKey(width: codeWidth - 2 * RawTextStyle.insets.left, style: codeTextStyle,
@@ -180,10 +178,9 @@ struct SymbolsView: View, Equatable {
     /// symbols aren't in the table at all (thousands of empty rows made scrolling lag).
     private var plainRows: [(id: Int, row: TableRow)] {
         let collapsed = collapsed
-        let openFile = openFile
         let scope = collapseScope
         var rows: [(id: Int, row: TableRow)] = []
-        for symbol in symbols where !collapsed.isHidden(symbol, openFile: openFile, scope: scope) {
+        for symbol in symbols where !collapsed.isHidden(symbol, scope: scope) {
             rows.append((id: symbol.id, row: TableRow.symbol(symbol, indent: 0)))
         }
         return rows
@@ -194,12 +191,11 @@ struct SymbolsView: View, Equatable {
     private func groupedRows(_ groups: [FolderGroup]) -> [(id: Int, row: TableRow)] {
         let collapsed = collapsed
         let scope = collapseScope
-        let openFile = openFile
         let tree = folderTrees.tree(of: groups)
         let layout = FolderRows(groups: groups, tree: tree,
                                 isGroupOpen: { collapsed.isGroupOpen($0, scope: scope) },
                                 isFolded: { collapsed.isFolderFolded($0.path, scope: scope) },
-                                isShown: { !collapsed.isHidden($0, openFile: openFile, scope: scope) })
+                                isShown: { !collapsed.isHidden($0, scope: scope) })
         var rows: [(id: Int, row: TableRow)] = []
         for item in layout.items {
             switch item.content {
@@ -316,9 +312,9 @@ struct SymbolsView: View, Equatable {
     /// Whether a symbol's code (or a whole file's text) shows now: not collapsed or folded.
     private func isCodeShown(_ symbol: CodeSymbol) -> Bool {
         if symbol.kind == .file {
-            return isWholeFile(symbol) && !collapsed.isFileCollapsed(symbol.fileURL ?? openFile, scope: collapseScope)
+            return isWholeFile(symbol) && !collapsed.isFileCollapsed(symbol.fileURL, scope: collapseScope)
         }
-        return !collapsed.isCollapsed(symbol, openFile: openFile)
+        return !collapsed.isCollapsed(symbol)
     }
 
     /// A title or row for a table cell: with this list's environment (the cells don't get the
@@ -429,7 +425,7 @@ struct SymbolsView: View, Equatable {
             let menu = contextMenu(for: symbol, part: part == .title ? .title : .code)
             let style = codeTextStyle
             // A file's: where it is, not the start of its text.
-            let path = symbol.kind == .file ? pathInProject(symbol.fileURL ?? openFile) : nil
+            let path = symbol.kind == .file ? pathInProject(symbol.fileURL) : nil
             // Tapping the preview opens the card, as Open does.
             return CodeTableMenu(menu: menu.menu(),
                                  preview: { path.map { FilePathPreview.controller(name: symbol.name, path: $0) }
@@ -458,17 +454,16 @@ struct SymbolsView: View, Equatable {
             && symbol.isIndexed
             && fileCounts.count(of: symbol, in: symbols) == 0
         return SymbolCode(symbol: symbol, isWholeFile: isWholeFile, store: codeBlocks, peek: peek, blames: blames,
-                   collapsed: collapsed, openFile: openFile,
-                   scope: collapseScope, onTap: { onOpen(symbol) },
+                   collapsed: collapsed, scope: collapseScope, onTap: { onOpen(symbol) },
                    onTapAt: { onOpenAt(symbol, $0) })
     }
 
     /// - Parameter indent: steps in, one step in from its folder's header inside a group.
     private func header(for symbol: CodeSymbol, indent: Int = 0) -> some View {
-        CodeHeader(symbol: symbol, collapsed: collapsed, blocks: codeBlocks, peek: peek, openFile: openFile,
+        CodeHeader(symbol: symbol, collapsed: collapsed, blocks: codeBlocks, peek: peek,
                    scope: collapseScope, indent: indent,
                    symbolCount: symbol.kind == .file ? fileCounts.count(of: symbol, in: symbols) : 0,
-                   isDownloading: symbol.fileURL.map(downloadingFiles.contains) ?? false,
+                   isDownloading: downloadingFiles.contains(symbol.fileURL),
                    onDownload: onDownloadFile,
                    onNeedsSymbols: onNeedsSymbols)
     }
@@ -482,17 +477,17 @@ struct SymbolsView: View, Equatable {
         // A file's title: one level under it, its symbols' code.
         var levelAction: UIAction?
         if symbol.kind == .file, symbol.isDownloaded {
-            let collapsed = collapsed, openFile = openFile, scope = collapseScope
-            let file = symbol.fileURL ?? openFile
-            let inFile = symbols.filter { $0.kind != .file && ($0.fileURL ?? openFile) == file }
-            levelAction = Self.levelAction(isOpen: collapsed.isFileLevelOpen(file, inFile, openFile: openFile, scope: scope)) {
-                collapsed.setFileLevel(open: $0, file, inFile, openFile: openFile, scope: scope)
+            let collapsed = collapsed, scope = collapseScope
+            let file = symbol.fileURL
+            let inFile = symbols.filter { $0.kind != .file && $0.fileURL == file }
+            levelAction = Self.levelAction(isOpen: collapsed.isFileLevelOpen(file, inFile, scope: scope)) {
+                collapsed.setFileLevel(open: $0, file, inFile, scope: scope)
             }
         }
         let codeRange: @MainActor () -> NSRange = { blocks.shownRange(of: symbol) }
         let open: @MainActor (CodeSymbol) -> Void = { symbol in
             // Not downloaded: open the file itself, which downloads it.
-            if !symbol.isDownloaded, let url = symbol.fileURL, let onOpenURL { onOpenURL(url) } else { onOpen(symbol) }
+            if !symbol.isDownloaded, let onOpenURL { onOpenURL(symbol.fileURL) } else { onOpen(symbol) }
         }
         return CodeMenu(symbol: symbol, part: part, openFile: openFile, isInProject: isInProject,
                         onOpen: open,
@@ -549,7 +544,6 @@ private struct CodeHeader: View {
     let blocks: CodeBlockStore
     /// While peeking, the title's line number shows beside it, like the code's.
     let peek: CodePeek
-    let openFile: URL
     let scope: String
     /// Steps in (inside a group), for the title.
     let indent: Int
@@ -564,10 +558,10 @@ private struct CodeHeader: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !collapsed.isHidden(symbol, openFile: openFile, scope: scope) {
+            if !collapsed.isHidden(symbol, scope: scope) {
                 let isCollapsed = symbol.kind == .file
-                    ? collapsed.isFileCollapsed(symbol.fileURL ?? openFile, scope: scope)
-                    : collapsed.isCollapsed(symbol, openFile: openFile)
+                    ? collapsed.isFileCollapsed(symbol.fileURL, scope: scope)
+                    : collapsed.isCollapsed(symbol)
                 Button {
                     toggle(isCollapsed)
                 } label: {
@@ -576,14 +570,14 @@ private struct CodeHeader: View {
                                   isDownloaded: symbol.isDownloaded, isDownloading: isDownloading,
                                   isIndexed: symbol.isIndexed, indent: indent, change: symbol.diff?.change)
                             .onAppear {
-                                if !symbol.isIndexed, let url = symbol.fileURL { onNeedsSymbols?(url) }
+                                if !symbol.isIndexed { onNeedsSymbols?(symbol.fileURL) }
                             }
                     } else {
                         // Collapsed, the title has its line's number. Otherwise the code draws it,
                         // above its first line, so it scrolls away with the code instead of staying
                         // with the title pinned at the top (over the code's numbers).
                         SymbolTitle(symbol: symbol, isCollapsed: isCollapsed, canCollapse: canCollapse(isCollapsed),
-                                    fileExtension: (symbol.fileURL ?? openFile).pathExtension)
+                                    fileExtension: symbol.fileURL.pathExtension)
                             .overlay(alignment: .leading) {
                                 if isCollapsed { PeekLineNumber(peek: peek, line: symbol.line) }
                             }
@@ -597,11 +591,11 @@ private struct CodeHeader: View {
     /// Nothing to do for a one-line symbol: there's nothing under its title.
     private func toggle(_ isCollapsed: Bool) {
         if !symbol.isDownloaded {
-            if let url = symbol.fileURL { onDownload?(url) }
+            onDownload?(symbol.fileURL)
             return
         }
         guard symbol.kind == .file || canCollapse(isCollapsed) else { return }
-        collapsed.toggle(symbol, openFile: openFile)
+        collapsed.toggle(symbol)
     }
 
     /// Whether there's code under the title (not just its declaration, a one-line symbol), so
@@ -865,7 +859,7 @@ private final class FileSymbolCounts {
             self.key = key
             counts = [:]
             // One pass: a file's entry, then its symbols (the same `fileURL`).
-            var current: (id: Int, file: URL?)?
+            var current: (id: Int, file: URL)?
             for symbol in symbols {
                 if symbol.kind == .file {
                     current = (symbol.id, symbol.fileURL)
@@ -1008,7 +1002,7 @@ private final class CodeBlock {
         self.estimatedLines = estimatedLines
         self.fileExtension = fileExtension
         self.theme = theme
-        if symbol.fileURL == nil, let ownText, NSMaxRange(range) <= ownText.length {
+        if let ownText, NSMaxRange(range) <= ownText.length {
             ownCode = CodePieces.trimmingTrailingWhitespace(TabExpansion.expand(ownText.substring(with: range)))
             indent = CodePieces.indentation(before: range.location, in: ownText)
         } else {
@@ -1048,7 +1042,7 @@ private final class CodeBlock {
             if texts == nil {
                 var plain = ownCode
                 var fromPreview = false
-                if plain == nil, let file {
+                if plain == nil {
                     if let loaded = await FileTextCache.shared.code(of: range, in: file, priority: priority) {
                         plain = CodePieces.trimmingTrailingWhitespace(loaded.code)
                         firstLine = loaded.firstLine
@@ -1153,7 +1147,7 @@ private final class EmptiedBlocks {
 /// gave a row another symbol's block. This way the blocks still match, and stay ready.
 private final class CodeBlockStore {
     private struct Key: Hashable {
-        let file: URL?
+        let file: URL
         let range: NSRange
         let kind: CodeSymbol.Kind
         /// The declaration's, which a symbol's block leaves out (the title shows it).
@@ -1167,7 +1161,8 @@ private final class CodeBlockStore {
     var ownText: NSString?
     private var blocks: [Key: CodeBlock] = [:]
     private var theme = SyntaxTheme.none
-    private var openFileExtension = ""
+    /// The open file: its symbols' code comes from `ownText`.
+    private var openFile: URL?
     /// Where each symbol is in `symbols`, for loading ahead (worked out when `symbols` changes).
     private var positions: [Int: Int] = [:]
     private var positionsKey: [Int?] = []
@@ -1177,8 +1172,7 @@ private final class CodeBlockStore {
     /// Whether a symbol's code shows (not collapsed): only those are prepared ahead.
     var isShown: @MainActor (CodeSymbol) -> Bool = { _ in true }
 
-    /// The colors, and the open file (whose symbols have no `fileURL`). Another theme starts
-    /// the blocks over.
+    /// The colors, and the open file. Another theme starts the blocks over.
     func use(theme: SyntaxTheme, openFile: URL) {
         if theme != self.theme {
             blocks.removeAll()
@@ -1186,16 +1180,17 @@ private final class CodeBlockStore {
             laidOutOrder.removeAll()
         }
         self.theme = theme
-        openFileExtension = openFile.pathExtension
+        self.openFile = openFile
     }
 
     func block(for symbol: CodeSymbol) -> CodeBlock {
         let range = shownRange(of: symbol)
         let key = Key(file: symbol.fileURL, range: range, kind: symbol.kind, line: symbol.line)
         if let block = blocks[key] { return block }
-        let block = CodeBlock(symbol: symbol, range: range, ownText: ownText,
-                              ownFirstLine: symbol.fileURL == nil ? ownLine(at: range.location) : nil,
-                              fileExtension: symbol.fileURL?.pathExtension ?? openFileExtension, theme: theme,
+        let isOwn = symbol.fileURL == openFile
+        let block = CodeBlock(symbol: symbol, range: range, ownText: isOwn ? ownText : nil,
+                              ownFirstLine: isOwn ? ownLine(at: range.location) : nil,
+                              fileExtension: symbol.fileURL.pathExtension, theme: theme,
                               estimatedLines: estimatedLines(of: symbol))
         blocks[key] = block
         return block
@@ -1330,7 +1325,6 @@ private struct SymbolCode: View {
     let peek: CodePeek
     let blames: BlameStore
     let collapsed: CollapsedCodeStore
-    let openFile: URL
     let scope: String
     let onTap: @MainActor () -> Void
     let onTapAt: @MainActor (PageAnchor) -> Void
@@ -1341,7 +1335,7 @@ private struct SymbolCode: View {
         VStack(spacing: 0) {
             if isShown {
                 let block = store.block(for: symbol)
-                SymbolCodeText(block: block, peek: peek, blames: blames, file: symbol.fileURL ?? openFile,
+                SymbolCodeText(block: block, peek: peek, blames: blames, file: symbol.fileURL,
                                layoutKey: store.layoutKey, onTap: onTap, onTapAt: onTapAt)
                     .onAppear { store.appeared(symbol) }
                     // A new theme's block, while this is on screen.
@@ -1358,11 +1352,11 @@ private struct SymbolCode: View {
     /// has nothing under its title.
     private var isShown: Bool {
         if isWholeFile {
-            return !collapsed.isHidden(symbol, openFile: openFile, scope: scope)
-                && !collapsed.isFileCollapsed(symbol.fileURL ?? openFile, scope: scope)
+            return !collapsed.isHidden(symbol, scope: scope)
+                && !collapsed.isFileCollapsed(symbol.fileURL, scope: scope)
         }
-        return symbol.kind != .file && !collapsed.isHidden(symbol, openFile: openFile, scope: scope)
-            && !collapsed.isCollapsed(symbol, openFile: openFile)
+        return symbol.kind != .file && !collapsed.isHidden(symbol, scope: scope)
+            && !collapsed.isCollapsed(symbol)
     }
 }
 
@@ -1370,8 +1364,8 @@ private struct SymbolCode: View {
 struct CodeTextActions {
     let onSearch: @MainActor (String) -> Void
     let onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)?
-    /// A range of a file (`nil`: the open file), and the file's text the range is in.
-    let onComment: (@MainActor (NSRange, URL?, NSString) -> Void)?
+    /// A range of a file, and the file's text the range is in.
+    let onComment: (@MainActor (NSRange, URL, NSString) -> Void)?
     /// A whole file (a file's title) or folder (its path in the project, "" for its top): just
     /// its path.
     var onCommentOnFile: (@MainActor (URL) -> Void)? = nil
@@ -1400,7 +1394,7 @@ private struct CodeMenu {
     /// Show History: the file's commits.
     let onShowHistory: (@MainActor (URL) -> Void)?
     let textActions: CodeTextActions?
-    /// The open file's text (its symbols have no `fileURL`).
+    /// The open file's text.
     let ownText: NSString?
     /// The code's range in its file (what its block shows), worked out when an item is chosen.
     let codeRange: @MainActor () -> NSRange
@@ -1408,7 +1402,7 @@ private struct CodeMenu {
     let levelAction: UIAction?
 
     func menu() -> UIMenu {
-        let file = symbol.fileURL ?? openFile
+        let file = symbol.fileURL
         // No Open: tapping the preview opens the card.
         var first: [UIMenuElement] = []
         if let onShowInCodeLevel {
@@ -1431,7 +1425,7 @@ private struct CodeMenu {
     /// The small preview: the title and first lines (not a snapshot of what may be hundreds of
     /// lines).
     func preview(style: CodeTextStyle) -> UIViewController {
-        let file = symbol.fileURL ?? openFile
+        let file = symbol.fileURL
         let controller = UIHostingController(rootView: CodeMenuPreview(symbol: symbol, fileExtension: file.pathExtension)
             .environment(\.codeTextStyle, style))
         controller.preferredContentSize = controller.sizeThatFits(in: CGSize(width: 320, height: 600))
@@ -1453,7 +1447,7 @@ private struct CodeMenu {
             // No Definition: the title is the definition.
             if let occurrences { items.append(occurrences) }
             if symbol.kind == .file, let onCommentOnFile = textActions?.onCommentOnFile {
-                let file = symbol.fileURL ?? openFile
+                let file = symbol.fileURL
                 items.append(action("Comment", "text.bubble") { onCommentOnFile(file) })
             }
             if symbol.kind != .file, symbol.isDownloaded, let onComment = textActions?.onComment {
@@ -1530,7 +1524,8 @@ private struct CodeMenu {
     }
 
     private func withFileText(_ body: @escaping @MainActor (NSString) -> Void) {
-        guard let file = symbol.fileURL, file != openFile else {
+        let file = symbol.fileURL
+        guard file != openFile else {
             if let ownText { body(ownText) }
             return
         }

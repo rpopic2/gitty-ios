@@ -125,7 +125,7 @@ actor ProjectSymbolIndex {
     nonisolated static func unindexed(_ url: URL) -> FileSymbols {
         let entry = CodeSymbol(id: 0, name: url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent,
                                kind: .file, range: NSRange(location: 0, length: 0), line: 1, preview: "",
-                               isIndexed: false)
+                               fileURL: url, isIndexed: false)
         return FileSymbols(url: url, file: entry, symbols: [])
     }
 
@@ -247,11 +247,11 @@ actor ProjectSymbolIndex {
         guard isText(document.data) else { return .notText(url) }
         let text = RawTextDecoder.decode(document.data, contentType: document.metadata.contentType)
         var symbols: [CodeSymbol] = []
-        if case .symbols(let found) = SymbolIndexer.index(text, fileExtension: url.pathExtension) {
+        if case .symbols(let found) = SymbolIndexer.index(text, of: url) {
             symbols = found
         }
         // Listed even without symbols: the file itself is an entry.
-        let file = SymbolIndexer.fileEntry(named: url.lastPathComponent, text: text)
+        let file = SymbolIndexer.fileEntry(of: url, text: text)
         return .indexed(FileSymbols(url: url, file: file, symbols: symbols))
     }
 
@@ -348,8 +348,8 @@ nonisolated private struct SavedFile: Codable {
 
     func result(for url: URL) -> ProjectSymbolIndex.Result {
         guard let file else { return .notText(url) }
-        return .indexed(ProjectSymbolIndex.FileSymbols(url: url, file: file.symbol(id: 0),
-                                                       symbols: symbols.enumerated().map { $1.symbol(id: $0) }))
+        return .indexed(ProjectSymbolIndex.FileSymbols(url: url, file: file.symbol(id: 0, in: url),
+                                                       symbols: symbols.enumerated().map { $1.symbol(id: $0, in: url) }))
     }
 }
 
@@ -370,8 +370,9 @@ nonisolated private struct SavedSymbol: Codable {
         preview = symbol.preview
     }
 
-    func symbol(id: Int) -> CodeSymbol {
+    func symbol(id: Int, in file: URL) -> CodeSymbol {
         CodeSymbol(id: id, name: name, kind: CodeSymbol.Kind(rawValue: kind) ?? .global,
-                   range: NSRange(location: location, length: length), line: line, preview: preview)
+                   range: NSRange(location: location, length: length), line: line, preview: preview,
+                   fileURL: file)
     }
 }

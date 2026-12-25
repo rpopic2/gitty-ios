@@ -329,7 +329,6 @@ struct CodeScreen: View {
             // (to land on the symbol you were reading) took you somewhere unexpected at times.
             onPage: { _ in },
             onWillClose: { _ in },
-            openFile: model.url,
             onRefresh: { await model.refresh(file: $0) },
             symbolSearchTerm: { symbolSearchTerm(forSelection: $0) },
             onSearchSymbols: { searchInStack(for: $0, from: route) },
@@ -358,7 +357,6 @@ struct CodeScreen: View {
     /// A search's results page: like Occurrences', each one keeps its own search and results,
     /// so coming back to it is instant.
     private func resultsView(_ search: StackSearch, route: CardRoute) -> some View {
-        let openFile = model.url
         let scope = model.collapseScope
         return StackResultsView(search: search, stackDepth: stackNumber(of: route),
                                 stackActions: stackActions,
@@ -376,7 +374,7 @@ struct CodeScreen: View {
                                     lookUpBranch(search.query)
                                 },
                                 shownCount: { results in
-                                    results.filter { !search.collapsed.isHidden($0, openFile: openFile, scope: scope) }.count
+                                    results.filter { !search.collapsed.isHidden($0, scope: scope) }.count
                                 }) { symbols, query, bar in
             resultsList(search, symbols: symbols, query: query, bar: bar)
         }
@@ -464,7 +462,7 @@ struct CodeScreen: View {
             case .card(let card):
                 let symbol = card.symbol
                 return StackItem(id: route, title: symbol.name, symbolImage: symbol.kind.systemImage,
-                                 detail: symbol.kind == .file ? nil : (symbol.fileURL ?? model.url).displayFileName,
+                                 detail: symbol.kind == .file ? nil : symbol.fileURL.displayFileName,
                                  symbol: symbol)
             case .results(let search):
                 if search.diff != nil {
@@ -525,7 +523,7 @@ struct CodeScreen: View {
     }
 
     private var stackSheet: some View {
-        StackSheet(items: stackItems, openCount: cardPath.count, openFile: model.url) { page, result in
+        StackSheet(items: stackItems, openCount: cardPath.count) { page, result in
             state.stackJump = CodeScreenState.StackJump(page: page, result: result)
             state.isShowingStack = false
         }
@@ -691,8 +689,8 @@ struct CodeScreen: View {
         let files = search.results.filter { $0.kind == .file && $0.diff != nil }
         guard let entry = files.first(where: { $0.diff?.path == path || $0.diff?.oldPath == path }) else { return }
         var place = 0
-        if let line, let file = entry.fileURL, let part = entry.diff {
-            await search.hunksLoaded(of: file)
+        if let line, let part = entry.diff {
+            await search.hunksLoaded(of: entry.fileURL)
             place = search.wholeDiffLine(ofNewLine: line, path: part.path)
         }
         guard cardPath.last == .results(search) else { return }
@@ -704,8 +702,7 @@ struct CodeScreen: View {
     /// Open Whole File (a symbol's details): its file's card on top of the stack (the first, from
     /// the Code level), opened at the symbol.
     private func openWholeFile(from symbol: CodeSymbol) {
-        let file = symbol.fileURL ?? model.url
-        guard let entry = indexedSymbols.first(where: { $0.kind == .file && ($0.fileURL ?? model.url) == file })
+        guard let entry = indexedSymbols.first(where: { $0.kind == .file && $0.fileURL == symbol.fileURL })
         else { return }
         cardPath.append(.card(StackedCard(symbols: [entry], initialID: entry.id,
                                           anchor: PageAnchor(line: max(0, symbol.line - 1), screenY: 160),
@@ -747,8 +744,7 @@ struct CodeScreen: View {
         // Not on screen, it starts there; on screen, it scrolls there.
         state.startsAtFile = false
         saveListPosition(entry, for: model.url)
-        let openFile = model.url, scope = model.collapseScope
-        CollapsedCodeStore.shared.reveal(entry, openFile: openFile, scope: scope)
+        CollapsedCodeStore.shared.reveal(entry, scope: model.collapseScope)
         // In the same update: the list makes its new rows, then scrolls (`SymbolsView`).
         state.listScrollRequest = SymbolScrollRequest(entry.id)
     }
@@ -778,7 +774,7 @@ struct CodeScreen: View {
             switch route {
             case .card(let card):
                 let symbol = card.symbol
-                pages.append(SetAsidePage(kind: .card, item: CodeItem(symbol, openFile: model.url),
+                pages.append(SetAsidePage(kind: .card, item: CodeItem(symbol),
                                           anchor: card.leftAnchor))
                 top = (symbol.name, symbol.kind.systemImage)
             case .results(let search):
@@ -874,13 +870,13 @@ struct CodeScreen: View {
         return path.isEmpty ? nil : path
     }
 
-    /// The symbol a kept item is now (`LineEntries.symbol(for:in:openFile:text:)`).
+    /// The symbol a kept item is now (`LineEntries.symbol(for:in:text:)`).
     private func symbol(for item: CodeItem, in all: [CodeSymbol]) -> CodeSymbol? {
         var text: NSString?
         if case .lines(let lines) = item {
-            text = model.fullText(of: lines.file == model.url ? nil : lines.file).map { $0.string as NSString }
+            text = model.fullText(of: lines.file).map { $0.string as NSString }
         }
-        return LineEntries.symbol(for: item, in: all, openFile: model.url, text: text)
+        return LineEntries.symbol(for: item, in: all, text: text)
     }
 
     // MARK: Occurrences
@@ -910,10 +906,9 @@ struct CodeScreen: View {
             var end = start + 1
             while end < symbols.count, symbols[end].kind != .file { end += 1 }
             let entry = symbols[start]
-            let url = entry.fileURL ?? model.url
             if entry.kind == .file {
                 if entry.isDownloaded {
-                    files.append(OccurrenceFile(url: url, fileURL: entry.fileURL, entry: entry,
+                    files.append(OccurrenceFile(url: entry.fileURL, entry: entry,
                                                 symbols: Array(symbols[start..<end]), within: nil))
                 } else {
                     skipped += 1
@@ -1137,27 +1132,24 @@ struct CodeScreen: View {
     }
 
     /// Comment on a range of the file: add it to the end of the review and open the review.
-    /// - Parameter file: the file the range is in, when it isn't the open file (a symbol's page
-    ///   from elsewhere in the project).
-    private func comment(on range: NSRange, inFile file: URL?) {
+    private func comment(on range: NSRange, inFile file: URL) {
         guard let full = model.fullText(of: file) else { return }
         comment(on: range, inFile: file, text: full.string as NSString)
     }
 
     /// - Parameter text: the file's.
-    private func comment(on range: NSRange, inFile file: URL?, text: NSString) {
+    private func comment(on range: NSRange, inFile file: URL, text: NSString) {
         guard range.length > 0, NSMaxRange(range) <= text.length else { return }
         let line = ReviewText.lineNumber(at: range.location, in: text)
         let code = text.substring(with: range)
-        let url = file ?? model.url
         let review = review
         Task {
             let projects = await ProjectStore.shared.projects()
             let selection = ReviewSelection(
-                location: ReviewText.location(for: url, projects: projects),
-                startLine: line, code: code, language: ReviewText.language(for: url)
+                location: ReviewText.location(for: file, projects: projects),
+                startLine: line, code: code, language: ReviewText.language(for: file)
             )
-            let project = ProjectSymbolIndex.project(containing: url, in: projects)
+            let project = ProjectSymbolIndex.project(containing: file, in: projects)
             // Each project has its review ("" for files outside projects).
             review.add(selection, projectID: project?.id ?? "")
         }
@@ -1165,7 +1157,7 @@ struct CodeScreen: View {
 
     /// The open file's own entry in the list (in path order among the project's files).
     private var ownEntryID: Int? {
-        model.listSymbols.first { $0.kind == .file && $0.fileURL == nil }?.id
+        model.listSymbols.first { $0.kind == .file && $0.fileURL == model.url }?.id
     }
 
     private var refreshAlertIsPresented: Binding<Bool> {

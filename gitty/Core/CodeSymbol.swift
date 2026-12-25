@@ -70,8 +70,8 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
     let line: Int
     /// The first few lines of the definition, for the card.
     let preview: String
-    /// The file it's in, when that isn't the open file (Symbols shows the whole project).
-    var fileURL: URL? = nil
+    /// The file it's in.
+    let fileURL: URL
     /// Lines' last line (`lines` only).
     var endLine: Int? = nil
     /// A file's entry for a file of the project that isn't downloaded (from its file list): just
@@ -127,9 +127,9 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
         return hash
     }
 
-    /// The same symbol at another place in a combined list, from `file`.
-    func moved(to id: Int, file: URL?) -> CodeSymbol {
-        CodeSymbol(id: id, name: name, kind: kind, range: range, line: line, preview: preview, fileURL: file,
+    /// The same symbol at another place in a combined list.
+    func moved(to id: Int) -> CodeSymbol {
+        CodeSymbol(id: id, name: name, kind: kind, range: range, line: line, preview: preview, fileURL: fileURL,
                    endLine: endLine, isDownloaded: isDownloaded, isIndexed: isIndexed, diff: diff)
     }
 }

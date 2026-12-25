@@ -164,8 +164,8 @@ final class CodeDocumentModel {
 
     /// Pull to refresh on a file's page: downloads that file again. Another project file's
     /// page shows the new text once it's loaded, and its symbols are indexed again.
-    func refresh(file: URL?) async {
-        guard let file, file != url else { return await refresh() }
+    func refresh(file: URL) async {
+        guard file != url else { return await refresh() }
         guard await pullIfCloned(file) == nil else { return }
         do {
             _ = try await store.fetch(file)
@@ -221,12 +221,11 @@ final class CodeDocumentModel {
 
     /// Parses the text off the main thread once per version. A few ms for a typical file.
     private func indexSymbols(of rendered: RenderedText, version: UUID) async {
-        let fileExtension = url.pathExtension
-        let name = fileName
+        let url = url
         let (outcome, fileEntry) = await Task.detached(priority: .utility) {
             let text = rendered.attributedString.string
-            return (SymbolIndexer.index(text, fileExtension: fileExtension),
-                    SymbolIndexer.fileEntry(named: name, text: text))
+            return (SymbolIndexer.index(text, of: url),
+                    SymbolIndexer.fileEntry(of: url, text: text))
         }.value
         guard case .loaded(_, let current) = phase, current == version else { return }  // newer text arrived
         ownSymbols = outcome
@@ -452,19 +451,18 @@ final class CodeDocumentModel {
     private func publishSymbols(then done: (@MainActor () -> Void)? = nil) {
         // Until the open file's symbols are in, it waits for the list they bring.
         if let done { publishCompletions.append(done) }
-        guard let ownSymbols else { return }
-        var own: [CodeSymbol] = []
-        if case .symbols(let symbols) = ownSymbols { own = symbols }
-        let ownEntries = (ownFileEntry.map { [$0] } ?? []) + own
+        guard let ownSymbols, let ownFileEntry else { return }
+        var symbols: [CodeSymbol] = []
+        if case .symbols(let found) = ownSymbols { symbols = found }
+        let own = ProjectSymbolIndex.FileSymbols(url: url, file: ownFileEntry, symbols: symbols)
         let files = otherFiles, notText = notTextFiles, place = ownPlace
-        let openFile = url, scope = collapseScope
+        let scope = collapseScope
         publishVersion += 1
         let version = publishVersion
         Task {
             let (combined, groups) = await Task.detached(priority: .userInitiated) {
-                let combined = Self.combine(own: ownEntries, openFile: openFile, others: files,
-                                            leavingOut: notText, ownPlace: place)
-                return (combined, FolderGroup.groups(of: combined, openFile: openFile, scope: scope))
+                let combined = Self.combine(own, at: place, others: files, leavingOut: notText)
+                return (combined, FolderGroup.groups(of: combined, scope: scope))
             }.value
             // A newer list is on its way: what was waiting for this one waits for it.
             guard version == publishVersion else { return }
@@ -506,36 +504,28 @@ final class CodeDocumentModel {
 
     /// Each file's entry, then its symbols, the open file in its place. A file without symbols
     /// (a README, a web page, another language) is just its entry: its page is the whole file.
-    nonisolated private static func combine(own ownEntries: [CodeSymbol], openFile: URL,
-                                            others: [ProjectSymbolIndex.FileSymbols], leavingOut notText: Set<URL>,
-                                            ownPlace place: Int?) -> [CodeSymbol] {
-        var combined: [CodeSymbol] = []
-        combined.reserveCapacity(others.count + ownEntries.count)
-        let ownAddress = openFile.absoluteString
+    nonisolated private static func combine(_ own: ProjectSymbolIndex.FileSymbols, at place: Int?,
+                                            others: [ProjectSymbolIndex.FileSymbols],
+                                            leavingOut notText: Set<URL>) -> [CodeSymbol] {
         // The other files come in path order: the open file goes before the first that's after it
         // (in a clone's, where Git has it).
+        let ownAddress = own.url.absoluteString
         let ownPlace = min(place ?? others.firstIndex {
             ownAddress.localizedStandardCompare($0.url.absoluteString) == .orderedAscending
         } ?? others.count, others.count)
+        var files = others
+        files.insert(own, at: ownPlace)
+        var combined: [CodeSymbol] = []
+        combined.reserveCapacity(files.count + own.symbols.count)
         // Ids from each file and the place in it (`CodeSymbol.stableID`): a new list, with more
         // of the project's files read, keeps every symbol's id.
-        func appendOwn() {
-            let fileHash = CodeSymbol.fileHash(ownAddress)
-            for (place, symbol) in ownEntries.enumerated() {
-                combined.append(symbol.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: place), file: nil))
-            }
-        }
-        for (index, file) in others.enumerated() {
-            if index == ownPlace { appendOwn() }
-            if !notText.isEmpty, notText.contains(file.url) { continue }
+        for file in files where !notText.contains(file.url) {
             let fileHash = CodeSymbol.fileHash(file.url.absoluteString)
-            combined.append(file.file.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: 0), file: file.url))
+            combined.append(file.file.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: 0)))
             for (place, symbol) in file.symbols.enumerated() {
-                combined.append(symbol.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: place + 1),
-                                             file: file.url))
+                combined.append(symbol.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: place + 1)))
             }
         }
-        if ownPlace == others.count { appendOwn() }
         return combined
     }
 
@@ -560,7 +550,8 @@ final class CodeDocumentModel {
         guard !filter.isEmpty else { return diffCards }
         let scope = collapseScope
         return diffCards.filter { card in
-            guard let address = card.fileURL?.absoluteString, address.hasPrefix(scope) else { return true }
+            let address = card.fileURL.absoluteString
+            guard address.hasPrefix(scope) else { return true }
             let relative = String(address.dropFirst(scope.count))
             return filter.matches(relative.removingPercentEncoding ?? relative)
         }
@@ -684,10 +675,10 @@ final class CodeDocumentModel {
         return aligned
     }
 
-    /// The whole text of the open file (`nil` or its URL) or of another project file. Another
+    /// The whole text of the open file or of another project file. Another
     /// file's text is loaded on first use: this returns `nil` until it's ready.
-    func fullText(of file: URL?) -> NSAttributedString? {
-        guard let file, file != url else {
+    func fullText(of file: URL) -> NSAttributedString? {
+        guard file != url else {
             guard case .loaded(let rendered, _) = phase else { return nil }
             return rendered.attributedString
         }

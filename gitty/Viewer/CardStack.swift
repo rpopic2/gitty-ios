@@ -329,7 +329,7 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
                     do {
                         let (sides, changes, all) = try await DiffContents.changes(diff, project: project)
                         total = all
-                        cards = changes.map { DiffContents.entry(for: $0, project: project, sides: sides) }
+                        cards = changes.compactMap { DiffContents.entry(for: $0, project: project, sides: sides) }
                         source = (project, sides, Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
                     } catch {
                         failure = error
@@ -959,7 +959,6 @@ struct StackSheet: View {
     let items: [StackItem]
     /// How many of them are open; the rest were gone back from.
     let openCount: Int
-    let openFile: URL
     /// A row tapped, or a result in it.
     let onChoose: @MainActor (CardRoute, CodeSymbol?) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -980,7 +979,7 @@ struct StackSheet: View {
                     }
                 } else if let symbol = item.symbol, !symbol.preview.isEmpty {
                     DisclosureGroup {
-                        CodePreviewText(symbol: symbol, fileExtension: (symbol.fileURL ?? openFile).pathExtension)
+                        CodePreviewText(symbol: symbol, fileExtension: symbol.fileURL.pathExtension)
                     } label: {
                         row(for: item, isOpen: isOpen)
                     }
@@ -1031,6 +1030,6 @@ struct StackSheet: View {
     /// "main.c · Line 12"; a file's own row has its name already.
     private func place(of symbol: CodeSymbol) -> String? {
         guard symbol.kind != .file else { return nil }
-        return (symbol.fileURL ?? openFile).displayFileName + " · " + symbol.lineLabel
+        return symbol.fileURL.displayFileName + " · " + symbol.lineLabel
     }
 }

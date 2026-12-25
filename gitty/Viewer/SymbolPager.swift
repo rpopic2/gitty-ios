@@ -22,10 +22,8 @@ struct SymbolPager: View {
     let onPage: @MainActor (Int) -> Void
     /// Called with the symbol on screen when the pager starts to close (the swipe down begins).
     let onWillClose: @MainActor (Int) -> Void
-    /// The open file, which entries without a `fileURL` are in (for a file page's place).
-    let openFile: URL
-    /// Pull to refresh on a file's page: download that file (`nil`: the open file) again.
-    let onRefresh: @MainActor (URL?) async -> Void
+    /// Pull to refresh on a file's page: download that file again.
+    let onRefresh: @MainActor (URL) async -> Void
     /// Search in a page's text menu: search symbols, on a results page stacked over this one.
     let symbolSearchTerm: @MainActor (String) -> String?
     let onSearchSymbols: @MainActor (String) -> Void
@@ -68,8 +66,7 @@ struct SymbolPager: View {
          text: @escaping @MainActor (CodeSymbol) -> NSAttributedString?,
          onPage: @escaping @MainActor (Int) -> Void,
          onWillClose: @escaping @MainActor (Int) -> Void,
-         openFile: URL,
-         onRefresh: @escaping @MainActor (URL?) async -> Void,
+         onRefresh: @escaping @MainActor (URL) async -> Void,
          symbolSearchTerm: @escaping @MainActor (String) -> String?,
          onSearchSymbols: @escaping @MainActor (String) -> Void,
          onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)? = nil,
@@ -85,7 +82,6 @@ struct SymbolPager: View {
         self.text = text
         self.onPage = onPage
         self.onWillClose = onWillClose
-        self.openFile = openFile
         self.onRefresh = onRefresh
         self.symbolSearchTerm = symbolSearchTerm
         self.onSearchSymbols = onSearchSymbols
@@ -149,11 +145,11 @@ struct SymbolPager: View {
                                     onSearchSymbols: onSearchSymbols,
                                     onFindOccurrences: onFindOccurrences,
                                     onComment: pageComment,
-                                    fileExtension: (symbol.fileURL ?? openFile).pathExtension,
+                                    fileExtension: symbol.fileURL.pathExtension,
                                     growsSelectionBySyntax: !isDiffPage,
                                     highlight: highlight,
                                     onHighlight: { highlights?.current = $0 },
-                                    positionURL: isFilePage && !isDiffPage ? symbol.fileURL ?? openFile : nil,
+                                    positionURL: isFilePage && !isDiffPage ? symbol.fileURL : nil,
                                     onRefresh: refreshAction(for: symbol),
                                     onScrollDown: { isCaptionHidden = $0 },
                                     onPlace: onLeave.map { leave in
@@ -200,7 +196,7 @@ struct SymbolPager: View {
                 // The caption (a set-aside review's button beside it): hides while you scroll down.
                 VStack(spacing: 0) {
                     if let current {
-                        SymbolCaption(symbol: current, fileName: (current.fileURL ?? openFile).displayFileName,
+                        SymbolCaption(symbol: current, fileName: current.fileURL.displayFileName,
                                       diffPlace: diffPlace(of: current),
                                       stackDepth: stackDepth, stackActions: stackActions,
                                       isMenuOpen: $isCaptionMenuOpen,
@@ -237,7 +233,7 @@ struct SymbolPager: View {
 
     /// Tapping a page's caption: the info panel of its file (a diff's too).
     private func infoAction(for symbol: CodeSymbol) -> @MainActor () -> Void {
-        let url = symbol.fileURL ?? openFile
+        let url = symbol.fileURL
         let from = symbol.kind == .file ? nil : symbol
         return { infoFile = InfoFile(url: url, page: symbol, symbol: from) }
     }

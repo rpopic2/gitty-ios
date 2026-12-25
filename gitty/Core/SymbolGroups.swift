@@ -34,14 +34,14 @@ nonisolated struct FileLineQuery: Equatable, Sendable {
     /// The files it names, each with its entry and symbols (the open file alone for `:980`).
     /// A path's end must match the file's path; a name alone matches as file search does.
     func files(in symbols: [CodeSymbol], openFile: URL) -> [CodeSymbol] {
-        guard !file.isEmpty else { return symbols.filter { ($0.fileURL ?? openFile) == openFile } }
+        guard !file.isEmpty else { return symbols.filter { $0.fileURL == openFile } }
         let name = String(file.split(separator: "/").last ?? "")
         guard !name.isEmpty else { return [] }
         let named = FileNameSearch.symbols(inFilesNamed: name, in: symbols, maxRank: 5)
         guard file.contains("/") else { return named }
         let tail = "/" + file.lowercased().drop { $0 == "/" }
         return named.filter { symbol in
-            let address = (symbol.fileURL ?? openFile).absoluteString
+            let address = symbol.fileURL.absoluteString
             return (address.removingPercentEncoding ?? address).lowercased().hasSuffix(tail)
         }
     }
@@ -65,7 +65,7 @@ nonisolated enum FileNameSearch {
                 end += 1
             }
             let entry = symbols[start]
-            let name = entry.kind == .file ? entry.name : (entry.fileURL?.lastPathComponent ?? entry.name)
+            let name = entry.kind == .file ? entry.name : entry.fileURL.lastPathComponent
             if let rank = SymbolSearch.rank(search, SymbolSearch.Index.Entry(name)), rank <= (maxRank ?? .max) {
                 matches.append((start..<end, rank))
             }
@@ -95,10 +95,8 @@ nonisolated struct FolderGroup: Identifiable, Sendable {
     /// Groups the list (path order: each file's entry, then its symbols) by the files'
     /// folders, in the order each folder's first file comes, so a folder's files are together
     /// even when its subfolders' come between them in path order.
-    /// - Parameters:
-    ///   - openFile: the file that symbols without a `fileURL` are in.
-    ///   - scope: where the project's files start (their paths are after it).
-    static func groups(of symbols: [CodeSymbol], openFile: URL, scope: String) -> [FolderGroup] {
+    /// - Parameter scope: where the project's files start (their paths are after it).
+    static func groups(of symbols: [CodeSymbol], scope: String) -> [FolderGroup] {
         var order: [String] = []
         var byFolder: [String: [CodeSymbol]] = [:]
         var files: [String: [URL]] = [:]
@@ -106,7 +104,7 @@ nonisolated struct FolderGroup: Identifiable, Sendable {
         var current: URL?
         for symbol in symbols {
             // Each file's folder, worked out once.
-            let file = symbol.fileURL ?? openFile
+            let file = symbol.fileURL
             if file != current {
                 current = file
                 folder = path(of: file, scope: scope)
@@ -256,15 +254,14 @@ final class CollapsedCodeStore {
     }
 
     /// Not shown at all: in a folded file (a file's own title always shows).
-    /// - Parameter openFile: the file that symbols without a `fileURL` are in.
-    func isHidden(_ symbol: CodeSymbol, openFile: URL, scope: String) -> Bool {
-        symbol.kind != .file && isFileCollapsed(symbol.fileURL ?? openFile, scope: scope)
+    func isHidden(_ symbol: CodeSymbol, scope: String) -> Bool {
+        symbol.kind != .file && isFileCollapsed(symbol.fileURL, scope: scope)
     }
 
     // MARK: Symbols
 
-    nonisolated private static func key(for symbol: CodeSymbol, openFile: URL) -> String {
-        let key = (symbol.fileURL ?? openFile).absoluteString + "#" + symbol.kind.rawValue + "#" + symbol.name
+    nonisolated private static func key(for symbol: CodeSymbol) -> String {
+        let key = symbol.fileURL.absoluteString + "#" + symbol.kind.rawValue + "#" + symbol.name
         switch symbol.kind {
         case .hunk, .lines:
             // A diff's hunks often share their title (the code they're in), as lines can: their
@@ -286,18 +283,18 @@ final class CollapsedCodeStore {
         return declaration.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    func isCollapsed(_ symbol: CodeSymbol, openFile: URL) -> Bool {
+    func isCollapsed(_ symbol: CodeSymbol) -> Bool {
         // The key only when there's something to look up: working it out reads the declaration,
         // and the table asks for every result's estimated height.
-        !collapsed.isEmpty && collapsed.contains(Self.key(for: symbol, openFile: openFile))
+        !collapsed.isEmpty && collapsed.contains(Self.key(for: symbol))
     }
 
     /// A file's title folds the file; a symbol's, its code.
-    func toggle(_ symbol: CodeSymbol, openFile: URL) {
+    func toggle(_ symbol: CodeSymbol) {
         if symbol.kind == .file {
-            changed.formSymmetricDifference([Self.fileKey(symbol.fileURL ?? openFile)])
+            changed.formSymmetricDifference([Self.fileKey(symbol.fileURL)])
         } else {
-            collapsed.formSymmetricDifference([Self.key(for: symbol, openFile: openFile)])
+            collapsed.formSymmetricDifference([Self.key(for: symbol)])
         }
     }
 
@@ -306,15 +303,15 @@ final class CollapsedCodeStore {
     // Expand All opens it and what's one level under it; Collapse All closes both.
 
     /// A file and its symbols' code.
-    func setFileLevel(open: Bool, _ file: URL, _ symbols: [CodeSymbol], openFile: URL, scope: String) {
-        let keys = symbols.map { Self.key(for: $0, openFile: openFile) }
+    func setFileLevel(open: Bool, _ file: URL, _ symbols: [CodeSymbol], scope: String) {
+        let keys = symbols.map { Self.key(for: $0) }
         if open { collapsed.subtract(keys) } else { collapsed.formUnion(keys) }
         setFolded(!open, [Self.fileKey(file)], scope)
     }
 
-    func isFileLevelOpen(_ file: URL, _ symbols: [CodeSymbol], openFile: URL, scope: String) -> Bool {
+    func isFileLevelOpen(_ file: URL, _ symbols: [CodeSymbol], scope: String) -> Bool {
         !isFileCollapsed(file, scope: scope)
-            && (symbols.isEmpty || symbols.contains { !isCollapsed($0, openFile: openFile) })
+            && (symbols.isEmpty || symbols.contains { !isCollapsed($0) })
     }
 
     /// A folder and its files (folded to their titles, or not).
@@ -337,8 +334,8 @@ final class CollapsedCodeStore {
 
     /// Shows a symbol and its code (Show in Code Level): the groups of folders it's in opened,
     /// its folder and file unfolded, and its code expanded. Nothing else changes.
-    func reveal(_ symbol: CodeSymbol, openFile: URL, scope: String) {
-        let file = symbol.fileURL ?? openFile
+    func reveal(_ symbol: CodeSymbol, scope: String) {
+        let file = symbol.fileURL
         let folder = FolderGroup.path(of: file, scope: scope)
         var keys = [Self.folderKey(folder, scope), Self.fileKey(file)]
         // Any folder down to it may be a group (`FolderTree`): open each one.
@@ -348,6 +345,6 @@ final class CollapsedCodeStore {
             keys.append(Self.groupKey(path, scope))
         }
         setFolded(false, keys, scope)
-        collapsed.remove(Self.key(for: symbol, openFile: openFile))
+        collapsed.remove(Self.key(for: symbol))
     }
 }

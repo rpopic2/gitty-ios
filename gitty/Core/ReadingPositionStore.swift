@@ -19,17 +19,13 @@ nonisolated struct ReadingPosition: Codable, Equatable, Sendable {
 nonisolated struct SymbolsPosition: Codable, Equatable, Sendable {
     var name: String
     var characterIndex: Int
-    /// The file the symbol is in, when it isn't the open file (Symbols shows the whole project).
-    var file: URL?
-
-    init(name: String, characterIndex: Int, file: URL? = nil) {
-        self.name = name
-        self.characterIndex = characterIndex
-        self.file = file
-    }
+    /// The file the symbol is in (Symbols shows the whole project).
+    var file: URL
 
     init(_ symbol: CodeSymbol) {
-        self.init(name: symbol.name, characterIndex: symbol.range.location, file: symbol.fileURL)
+        name = symbol.name
+        characterIndex = symbol.range.location
+        file = symbol.fileURL
     }
 
     /// The symbol to bring back, from the same file: the one with this name nearest the saved

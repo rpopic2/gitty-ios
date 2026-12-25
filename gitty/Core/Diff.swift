@@ -120,9 +120,9 @@ nonisolated enum DiffContents {
 
     /// A changed file's entry, before its hunks are read: its title shows they're coming
     /// (`isIndexed` false), and showing asks for them.
-    static func entry(for change: GitChange, project: ProjectInfo, sides: DiffSides) -> CodeSymbol {
-        var entry = cards(for: change, patch: "", project: project, sides: sides)[0]
-        entry.isIndexed = false
+    static func entry(for change: GitChange, project: ProjectInfo, sides: DiffSides) -> CodeSymbol? {
+        var entry = cards(for: change, patch: "", project: project, sides: sides).first
+        entry?.isIndexed = false
         return entry
     }
 
@@ -137,7 +137,7 @@ nonisolated enum DiffContents {
 
     /// A changed file's entry, then a card for each of its hunks.
     static func cards(for change: GitChange, patch: String, project: ProjectInfo, sides: DiffSides) -> [CodeSymbol] {
-        let url = project.rawURL(for: change.path)
+        guard let url = project.rawURL(for: change.path) else { return [] }
         let fileHash = CodeSymbol.fileHash("diff:" + change.path)
         let name = (change.path as NSString).lastPathComponent
         var cards = [CodeSymbol(id: CodeSymbol.stableID(fileHash: fileHash, index: 0), name: name, kind: .file,

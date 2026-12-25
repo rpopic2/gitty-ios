@@ -20,9 +20,8 @@ nonisolated enum CodeItem: Codable, Hashable, Sendable {
 
     /// The item for an entry in the list: a file's entry is the whole file, lines are lines,
     /// anything else that symbol.
-    /// - Parameter openFile: the file that symbols without a `fileURL` are in.
-    init(_ symbol: CodeSymbol, openFile: URL) {
-        let file = symbol.fileURL ?? openFile
+    init(_ symbol: CodeSymbol) {
+        let file = symbol.fileURL
         switch symbol.kind {
         case .file:
             self = .file(file)
@@ -60,32 +59,30 @@ nonisolated enum LineEntries {
     /// The entry a kept item is now in `symbols` (each file's entry, then its symbols): a whole
     /// file's entry; the symbol of its kind and name nearest where it was (overloads share a
     /// name); or its lines, from `text` (the file's text), as an entry of their own.
-    /// - Parameter openFile: the file that symbols without a `fileURL` are in.
-    static func symbol(for item: CodeItem, in symbols: [CodeSymbol], openFile: URL, text: NSString?) -> CodeSymbol? {
+    static func symbol(for item: CodeItem, in symbols: [CodeSymbol], text: NSString?) -> CodeSymbol? {
         switch item {
         case .file(let url):
-            return symbols.first { $0.kind == .file && ($0.fileURL ?? openFile) == url }
+            return symbols.first { $0.kind == .file && $0.fileURL == url }
         case .symbol(let wanted):
             return symbols
-                .filter { ($0.fileURL ?? openFile) == wanted.file && $0.kind.rawValue == wanted.kind && $0.name == wanted.name }
+                .filter { $0.fileURL == wanted.file && $0.kind.rawValue == wanted.kind && $0.name == wanted.name }
                 .min { abs($0.range.location - wanted.location) < abs($1.range.location - wanted.location) }
         case .lines(let lines):
             guard let text,
-                  let file = symbols.first(where: { $0.kind == .file && ($0.fileURL ?? openFile) == lines.file })
+                  symbols.contains(where: { $0.kind == .file && $0.fileURL == lines.file })
             else { return nil }
             // From its file and lines, like the list's ids (`CodeSymbol.stableID`): the same each
             // time, and not one of the list's.
             let id = CodeSymbol.stableID(fileHash: CodeSymbol.fileHash("lines:" + lines.file.absoluteString),
                                          index: lines.start &* 1_000_003 &+ lines.end)
-            return entry(for: lines, in: text, lineStarts: lineStarts(of: text), id: id, fileURL: file.fileURL)
+            return entry(for: lines, in: text, lineStarts: lineStarts(of: text), id: id)
         }
     }
 
     /// An entry for some lines: from the start of the first to the end of the last (without
     /// its line break), named after its first line that isn't blank. `nil` when the file is
     /// shorter now than where the lines start.
-    static func entry(for lines: LineRange, in text: NSString, lineStarts starts: [Int], id: Int,
-                      fileURL: URL?) -> CodeSymbol? {
+    static func entry(for lines: LineRange, in text: NSString, lineStarts starts: [Int], id: Int) -> CodeSymbol? {
         let first = max(1, lines.start)
         guard first <= starts.count else { return nil }
         let last = min(max(first, lines.end), starts.count)
@@ -100,7 +97,7 @@ nonisolated enum LineEntries {
         let preview = rows.prefix(SymbolIndexer.previewLineCount).joined(separator: "\n")
             .replacingOccurrences(of: "\t", with: "    ")
         return CodeSymbol(id: id, name: title ?? String(localized: "Blank Lines"), kind: .lines, range: range,
-                          line: first, preview: preview, fileURL: fileURL, endLine: last)
+                          line: first, preview: preview, fileURL: lines.file, endLine: last)
     }
 
     /// Where each line starts (UTF-16), the first at 0.

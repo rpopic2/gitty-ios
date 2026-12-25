@@ -20,10 +20,10 @@ nonisolated enum SymbolIndexer {
 
     /// A file's own entry in the list, before its symbols: named after the file, spanning the
     /// whole text (its page is the file), with its first lines as the preview.
-    static func fileEntry(named name: String, text: String) -> CodeSymbol {
-        CodeSymbol(id: 0, name: name, kind: .file,
+    static func fileEntry(of file: URL, text: String) -> CodeSymbol {
+        CodeSymbol(id: 0, name: file.lastPathComponent, kind: .file,
                    range: NSRange(location: 0, length: (text as NSString).length),
-                   line: 1, preview: preview(of: text))
+                   line: 1, preview: preview(of: text), fileURL: file)
     }
 
     /// The first `previewLineCount` lines, tabs as four spaces.
@@ -34,8 +34,8 @@ nonisolated enum SymbolIndexer {
             .joined(separator: "\n")
     }
 
-    static func index(_ text: String, fileExtension: String) -> Outcome {
-        guard let language = SymbolLanguage.forExtension(fileExtension) else { return .unsupportedLanguage }
+    static func index(_ text: String, of file: URL) -> Outcome {
+        guard let language = SymbolLanguage.forExtension(file.pathExtension) else { return .unsupportedLanguage }
         let original = text as NSString
         let prepared = language.prepare(original)
         let parser = Parser()
@@ -48,7 +48,7 @@ nonisolated enum SymbolIndexer {
         // Resolved, so the query's predicates (`#eq?`, `#match?`) apply.
         let matches = language.query.execute(in: tree).resolve(with: .init(string: prepared))
         let definitions = collectDefinitions(matches)
-        let builder = SymbolBuilder(text: original, language: language)
+        let builder = SymbolBuilder(file: file, text: original, language: language)
         let kept = keepTopLevel(definitions, language: language, builder: builder)
         return .symbols(kept.enumerated().map { index, item in
             builder.symbol(id: index, for: item.definition, name: item.name)
@@ -163,6 +163,7 @@ nonisolated enum SymbolIndexer {
 
 /// Turns a definition into a `CodeSymbol`: name, range with the comment above it, line, preview.
 nonisolated private struct SymbolBuilder {
+    let file: URL
     let text: NSString
     let language: SymbolLanguage
 
@@ -199,7 +200,8 @@ nonisolated private struct SymbolBuilder {
             kind: definition.kind ?? .global,
             range: NSRange(location: start, length: NSMaxRange(body) - start),
             line: Int(node.pointRange.lowerBound.row) + 1,
-            preview: preview(of: body)
+            preview: preview(of: body),
+            fileURL: file
         )
     }
 
