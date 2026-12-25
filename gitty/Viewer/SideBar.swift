@@ -56,15 +56,13 @@ struct SideBarView: View {
             case .failure(let error): folderError = error.localizedDescription
             }
         }
-        // An alert: a confirmation dialog has no Cancel on iOS 26.
-        .alert(toDelete.map { String(localized: "Delete “\($0.title)”?") } ?? "",
-               isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
-               presenting: toDelete) { project in
+        .confirmationDialog(toDelete.map { String(localized: "Delete “\($0.title)”?") } ?? "",
+                            isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
+                            titleVisibility: .visible, presenting: toDelete) { project in
             if hasAppClone(project) {
                 Button("Delete Clone Only", role: .destructive) { deleteClone(of: project) }
             }
             Button("Delete Project", role: .destructive) { delete(project) }
-            Button("Cancel", role: .cancel) {}
         } message: { project in
             if CloneIndex.shared.record(forProject: project.id)?.isLocal == true {
                 Text("Its stacks, review and reading positions are deleted. The folder and its files stay on this device.")
