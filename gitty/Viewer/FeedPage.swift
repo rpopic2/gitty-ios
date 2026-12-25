@@ -56,38 +56,38 @@ struct FeedPage: View {
         return (new + pulled + changed).sorted { $0.date > $1.date }
     }
 
-    /// Down to the oldest commit listed: with more to come, older branches would have commits put in
-    /// over them.
-    private func read(in posts: [Post]) -> [Post] {
+    private enum Item: Identifiable {
+        case post(Post)
+        case caughtUp
+
+        var id: String {
+            switch self {
+            case .post(let post): post.id
+            case .caughtUp: "caughtUp"
+            }
+        }
+    }
+
+    /// Those on top, You're All Caught Up, then the read ones. These end at the oldest commit listed: with
+    /// more to come, older branches would have commits put in over them.
+    private var items: [Item] {
+        let posts = self.posts
         let end = history.hasMoreHere || history.canFetchOlder ? history.commits.last?.date : nil
-        return posts.filter { !$0.isOnTop && $0.date >= end ?? .distantPast }
+        let read = posts.filter { !$0.isOnTop && $0.date >= end ?? .distantPast }
+        return posts.filter(\.isOnTop).map { .post($0) } + [.caughtUp]
+            + (showsRead && history.hasLoaded ? read.map { .post($0) } : [])
     }
 
     var body: some View {
-        let posts = self.posts
-        let top = posts.filter(\.isOnTop)
-        let older = showsRead && history.hasLoaded ? read(in: posts) : []
+        let items = self.items
         List {
-            ForEach(top.prefix(limit)) { row($0) }
-            if top.count <= limit {
-                if let message = history.errorMessage {
-                    Text(message).foregroundStyle(.red)
-                } else if history.hasLoaded {
-                    ContentUnavailableView {
-                        Label("You’re All Caught Up", systemImage: "checkmark.circle")
-                    } description: {
-                        Text("Pull down to look for new commits and branches.")
-                    } actions: {
-                        Button(showsRead ? "Hide Read Posts" : "Show Read Posts") { showsRead.toggle() }
-                            .buttonStyle(.bordered)
-                    }
-                    .listRowSeparator(.hidden)
-                } else {
-                    ProgressView().frame(maxWidth: .infinity)
+            ForEach(items.prefix(limit)) { item in
+                switch item {
+                case .post(let post): row(post)
+                case .caughtUp: caughtUp.listRowSeparator(.hidden)
                 }
-                ForEach(older.prefix(limit - top.count)) { row($0) }
             }
-            moreRow(isListed: top.count + older.count <= limit)
+            moreRow(isListed: items.count <= limit)
                 .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
@@ -96,9 +96,27 @@ struct FeedPage: View {
         .modifier(HistoryEvents(model: history))
     }
 
+    @ViewBuilder
+    private var caughtUp: some View {
+        if let message = history.errorMessage {
+            Text(message).foregroundStyle(.red)
+        } else if history.hasLoaded {
+            ContentUnavailableView {
+                Label("You’re All Caught Up", systemImage: "checkmark.circle")
+            } description: {
+                Text("Pull down to look for new commits and branches.")
+            } actions: {
+                Button(showsRead ? "Hide Read Posts" : "Show Read Posts") { showsRead.toggle() }
+                    .buttonStyle(.bordered)
+            }
+        } else {
+            ProgressView().frame(maxWidth: .infinity)
+        }
+    }
+
     /// Lists more as it comes on screen. Older commits that aren't in the clone are fetched by themselves
     /// only if Settings doesn't ask before downloading.
-    /// - Parameter isListed: every post known is.
+    /// - Parameter isListed: every item known is.
     @ViewBuilder
     private func moreRow(isListed: Bool) -> some View {
         if !isListed || showsRead && history.hasMoreHere {
