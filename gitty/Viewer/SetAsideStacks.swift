@@ -9,16 +9,29 @@ nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
     enum Kind: String, Codable, Sendable { case card, search, occurrences, history, branches = "diffs" }
 
     var kind: Kind
-    /// A card's: the symbol it was on.
-    var item: CodeItem?
+    /// A card's or a History page's file, from where the project's files are (`collapseScope`): the
+    /// same on another branch. A branch's History has none.
+    var path: String? = nil
+    /// A card's: the symbol it was on (`nil`: the whole file).
+    var symbol: SymbolRef? = nil
+    /// A diff's card: the file's changes.
+    var part: DiffPart? = nil
     /// A search's or Occurrences' text (a diff's name).
-    var query: String?
+    var query: String? = nil
     /// A diff's page (kept as a search's, named by its query): what it compares.
     var diff: DiffSpec? = nil
     /// A card's: where its page was left.
     var anchor: PageAnchor? = nil
-    /// A History page's file (`nil`: the branch's).
-    var file: URL? = nil
+}
+
+/// A symbol, kept. Files change, so it's kept by name: it's the symbol of that kind and
+/// name in its file, the one nearest where it was when several share the name (overloads).
+nonisolated struct SymbolRef: Codable, Hashable, Sendable {
+    let name: String
+    /// `CodeSymbol.Kind`'s raw value.
+    let kind: String
+    /// Where it started in its file (UTF-16).
+    let location: Int
 }
 
 /// A card stack set aside (swiped up from a card's caption), to come

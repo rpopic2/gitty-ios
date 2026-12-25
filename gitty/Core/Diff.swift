@@ -26,7 +26,7 @@ nonisolated struct DiffSpec: Codable, Hashable, Sendable {
 }
 
 /// A diff's card (`CodeSymbol.diff`): a changed file's entry, or one of its hunks.
-nonisolated struct DiffPart: Hashable, Sendable {
+nonisolated struct DiffPart: Codable, Hashable, Sendable {
     let change: GitChange.Kind
     /// The file's path in the repository (after the change; before it, for a deleted file).
     let path: String
@@ -85,7 +85,7 @@ nonisolated struct DiffPart: Hashable, Sendable {
 }
 
 /// The commits a diff's changes are between, as the clone has them now.
-nonisolated struct DiffSides: Hashable, Sendable {
+nonisolated struct DiffSides: Codable, Hashable, Sendable {
     /// A commit's diff: its changes against its first parent (`before` isn't used).
     let commit: String?
     let before: String

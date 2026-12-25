@@ -4,8 +4,8 @@ import Foundation
 /// removed and unchanged lines with their line numbers. The `diff --git`, `index`, `---` and
 /// `+++` lines are left out: the page says which file it is.
 nonisolated struct UnifiedDiff: Equatable, Sendable {
-    nonisolated struct Line: Hashable, Sendable {
-        enum Kind: Hashable, Sendable {
+    nonisolated struct Line: Codable, Hashable, Sendable {
+        enum Kind: Codable, Hashable, Sendable {
             /// `@@ -10,7 +10,8 @@ func draw()`
             case hunk
             case added, removed, context

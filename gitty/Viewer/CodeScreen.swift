@@ -750,8 +750,7 @@ struct CodeScreen: View {
             switch route {
             case .card(let card):
                 let symbol = card.symbol
-                pages.append(SetAsidePage(kind: .card, item: CodeItem(symbol),
-                                          anchor: card.leftAnchor))
+                pages.append(page(for: symbol, at: card.leftAnchor))
                 top = (symbol.name, symbol.kind.systemImage)
             case .results(let search):
                 pages.append(SetAsidePage(kind: .search, query: search.query))
@@ -764,7 +763,7 @@ struct CodeScreen: View {
                 top = (search.query, search.symbolName)
             case .history(let history):
                 var page = SetAsidePage(kind: .history)
-                if case .file(let url) = history.scope { page.file = url }
+                if case .file(let url) = history.scope { page.path = path(of: url) }
                 pages.append(page)
                 top = (history.title, HistoryPage.symbolName)
             case .branches:
@@ -784,8 +783,9 @@ struct CodeScreen: View {
     /// kept: each card on its symbol, the searches searching again).
     private func reopen(_ stack: SetAsideStack) {
         guard let path = state.liveStacks[stack.id] ?? remade(stack) else {
-            // Its symbols aren't read yet: once they are. (Nothing left of it: gone.)
-            if model.symbols == nil { state.pendingReopen = stack } else { drop(stack) }
+            // The files aren't listed yet: once they are. (None of its files here: it stays, for the
+            // branch it's from.)
+            if model.symbols == nil { state.pendingReopen = stack }
             return
         }
         state.liveStacks[stack.id] = nil
@@ -806,23 +806,36 @@ struct CodeScreen: View {
         SetAsideStore.shared.remove(stack.id, at: setAsidePlace)
     }
 
-    /// A stack kept from before a relaunch, made again: a card for each symbol still there (it
-    /// pages through the list, if the symbol's in it), each search and Occurrences searching
-    /// again. `nil` until the symbols are read, or when none of it is left.
+    /// A card's page to keep: its symbol. Lines (around an occurrence) are their file, at them.
+    private func page(for symbol: CodeSymbol, at anchor: PageAnchor?) -> SetAsidePage {
+        var page = SetAsidePage(kind: .card, path: path(of: symbol.fileURL), part: symbol.diff, anchor: anchor)
+        switch symbol.kind {
+        case .file: break
+        case .lines: page.anchor = PageAnchor(line: symbol.line - 1 + (anchor?.line ?? 0), screenY: anchor?.screenY ?? 160)
+        default: page.symbol = SymbolRef(name: symbol.name, kind: symbol.kind.rawValue, location: symbol.range.location)
+        }
+        return page
+    }
+
+    /// A file's path from where the project's files are, as its address has it.
+    private func path(of file: URL) -> String {
+        String(file.absoluteString.dropFirst(model.collapseScope.count))
+    }
+
+    /// A stack kept from before a relaunch, or from another branch, made again: a card for each file
+    /// still there, on its symbol, each search and Occurrences searching again. `nil` until the
+    /// files are listed, or when none of its are.
     private func remade(_ stack: SetAsideStack) -> [CardRoute]? {
-        let all = model.listSymbols
-        guard !all.isEmpty else { return nil }
         let list = model.listSymbols
+        guard !list.isEmpty else { return nil }
         var path: [CardRoute] = []
         var source: AnyHashable = Self.screenSourceID
         for page in stack.pages {
             let route: CardRoute
             switch page.kind {
             case .card:
-                guard let item = page.item, let symbol = symbol(for: item, in: all) else { continue }
-                let symbols = list.contains { $0.id == symbol.id } ? list : [symbol]
-                route = .card(StackedCard(symbols: symbols, initialID: symbol.id, anchor: page.anchor,
-                                          zoomSource: source))
+                guard let card = remadeCard(page, in: list, source: source) else { continue }
+                route = .card(card)
             case .search:
                 guard let query = page.query else { continue }
                 if let diff = page.diff {
@@ -835,7 +848,7 @@ struct CodeScreen: View {
                 route = .occurrences(occurrenceSearch(for: OccurrenceTerm(text: query, identifier: nil), source: source))
             case .history:
                 let scope: HistoryScope
-                if let file = page.file {
+                if let file = page.path.flatMap({ URL(string: model.collapseScope + $0) }) {
                     scope = .file(file)
                 } else {
                     scope = .branch(projectID: projectID)
@@ -850,13 +863,24 @@ struct CodeScreen: View {
         return path.isEmpty ? nil : path
     }
 
-    /// The symbol a kept item is now (`LineEntries.symbol(for:in:text:)`).
-    private func symbol(for item: CodeItem, in all: [CodeSymbol]) -> CodeSymbol? {
-        var text: NSString?
-        if case .lines(let lines) = item {
-            text = model.fullText(of: lines.file).map { $0.string as NSString }
+    /// A kept card, paging through the list. Its symbol's gone (or not read yet): its file's. A diff's
+    /// shows that file's changes.
+    private func remadeCard(_ page: SetAsidePage, in list: [CodeSymbol], source: AnyHashable) -> StackedCard? {
+        guard let path = page.path, let file = URL(string: model.collapseScope + path) else { return nil }
+        if let part = page.part {
+            let entry = CodeSymbol(id: 0, name: file.displayFileName, kind: .file, range: NSRange(location: 0, length: 0),
+                                   line: 1, preview: "", fileURL: file, diff: part)
+            return StackedCard(symbols: [entry], initialID: entry.id, anchor: page.anchor, zoomSource: source)
         }
-        return LineEntries.symbol(for: item, in: all, text: text)
+        let inFile = list.filter { $0.fileURL == file }
+        if let kept = page.symbol,
+           let symbol = inFile.filter({ $0.kind.rawValue == kept.kind && $0.name == kept.name })
+               .min(by: { abs($0.range.location - kept.location) < abs($1.range.location - kept.location) }) {
+            return StackedCard(symbols: list, initialID: symbol.id, anchor: page.anchor, zoomSource: source)
+        }
+        guard let entry = inFile.first(where: { $0.kind == .file }) else { return nil }
+        return StackedCard(symbols: list, initialID: entry.id, anchor: page.symbol == nil ? page.anchor : nil,
+                           zoomSource: source)
     }
 
     // MARK: Occurrences

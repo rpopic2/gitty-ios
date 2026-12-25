@@ -62,7 +62,7 @@ nonisolated struct GitCommit: Identifiable, Hashable, Sendable {
 
 /// One file changed by a commit.
 nonisolated struct GitChange: Identifiable, Hashable, Sendable {
-    enum Kind: String, Sendable {
+    enum Kind: String, Codable, Sendable {
         case added, deleted, modified, renamed, copied, typeChanged
     }
 
