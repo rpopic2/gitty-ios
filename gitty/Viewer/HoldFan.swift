@@ -11,6 +11,8 @@ struct FanItem: Identifiable {
     var isDestructive = false
     /// A flick up on the capsule chooses it (one item of a fan).
     var isFlicked = false
+    /// Ticked or not: choosing it leaves the chips out (`nil`: nothing to tick).
+    var isTicked: Bool? = nil
     let action: () -> Void
     /// Slide its chip off to the left, then let go, to close it (`nil`: it can't be).
     var onClose: (() -> Void)? = nil
@@ -18,12 +20,14 @@ struct FanItem: Identifiable {
 
 /// A capsule whose chips fan out upwards, like an iOS menu: tap it, or hold it (or slide up), slide to
 /// one and let go to choose it. Let go back on the capsule and they stay out; anywhere else, they fold. A
-/// flick up chooses the flicked item, and sliding off a closable chip to the left closes it.
+/// flick up chooses the flicked item, one with a tick leaves them out, and sliding off a closable chip to the left closes it.
 struct HoldFan<Base: View>: View {
     /// Nearest the capsule first.
     let items: [FanItem]
     /// A line before this one (`nil`: none).
     let lineBefore: Int?
+    /// Where the chips line up with the capsule.
+    var edge = HorizontalAlignment.center
     @Binding var isOpen: Bool
     @ViewBuilder let base: () -> Base
 
@@ -75,8 +79,8 @@ struct HoldFan<Base: View>: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { baseFrame = $0 }
             .gesture(press)
             // While they're out, they and the capsule take the touches.
-            .overlay(alignment: .bottom) {
-                ZStack(alignment: .bottom) {
+            .overlay(alignment: Alignment(horizontal: edge, vertical: .bottom)) {
+                ZStack(alignment: Alignment(horizontal: edge, vertical: .bottom)) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { place, item in
                         chip(item, place: place)
                     }
@@ -88,7 +92,8 @@ struct HoldFan<Base: View>: View {
                             .opacity(isOpen ? 0.5 : 0)
                     }
                 }
-                .frame(width: max(baseFrame.width, 260), height: fanHeight, alignment: .bottom)
+                .frame(width: max(baseFrame.width, 260), height: fanHeight,
+                       alignment: Alignment(horizontal: edge, vertical: .bottom))
                 .contentShape(Rectangle())
                 .gesture(press)
                 .allowsHitTesting(isOpen)
@@ -103,7 +108,7 @@ struct HoldFan<Base: View>: View {
             .onChange(of: items.isEmpty) { _, empty in if empty { isOpen = false } }
             .accessibilityActions {
                 ForEach(items) { item in
-                    Button(item.title) { choose(item) }
+                    Button(item.isTicked == true ? "\(item.title), on" : item.title) { choose(item) }
                 }
             }
     }
@@ -128,10 +133,11 @@ struct HoldFan<Base: View>: View {
         let y: CGFloat = isOpen ? -(baseFrame.height + 8 + height(of: place)) : 0
         let isClosing = item.id == closing
         return FanChip(title: item.title, symbolImage: item.symbolImage, count: item.count, isNew: item.isNew,
-                       isDestructive: item.isDestructive || isClosing, isHighlighted: item.id == highlighted)
+                       isDestructive: item.isDestructive || isClosing, isTicked: item.isTicked,
+                       isHighlighted: item.id == highlighted)
             // Its own width, before the frame (which spans the fan).
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths[item.id] = $0 }
-            .frame(maxWidth: 260)
+            .frame(maxWidth: 260, alignment: Alignment(horizontal: edge, vertical: .center))
             .offset(x: isClosing ? -Self.closeShift : 0, y: y)
             .opacity(isClosing ? 0.6 : 1)
             .animation(Self.closeSlide, value: isClosing)
@@ -196,8 +202,9 @@ struct HoldFan<Base: View>: View {
     private func item(at point: CGPoint) -> FanItem? {
         guard isOpen, let index = self.place(at: point) else { return nil }
         let item = items[index]
-        let halfWidth = (chipWidths[item.id] ?? 260) / 2 + Self.chipMargin
-        return abs(point.x - baseFrame.midX) <= halfWidth ? item : nil
+        let halfWidth = (chipWidths[item.id] ?? 260) / 2
+        let middle = edge == .leading ? baseFrame.minX + halfWidth : baseFrame.midX
+        return abs(point.x - middle) <= halfWidth + Self.chipMargin ? item : nil
     }
 
     /// The chip the finger slid off to the left: past its edge, or `closeReach`. It stays that one,
@@ -211,7 +218,7 @@ struct HoldFan<Base: View>: View {
     }
 
     private func choose(_ item: FanItem) {
-        isOpen = false
+        isOpen = item.isTicked != nil
         item.action()
     }
 }
@@ -233,6 +240,7 @@ struct FanChip: View {
     var count: Int? = nil
     var isNew = false
     var isDestructive = false
+    var isTicked: Bool? = nil
     /// Under the finger.
     var isHighlighted = false
 
@@ -255,6 +263,10 @@ struct FanChip: View {
                 .foregroundStyle(.secondary)
             }
             if isNew { NewDot() }
+            if let isTicked {
+                Image(systemName: isTicked ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isTicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            }
         }
         .font(.subheadline)
         .padding(.horizontal, 14)

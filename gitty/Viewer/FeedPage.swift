@@ -12,7 +12,7 @@ struct FeedPage: View {
     private static let lookahead = 5
 
     let branches: ProjectBranches
-    let showsBookmarks: Bool
+    let filter: FeedFilter
     /// The checked-out branch's.
     @State private var history: HistoryModel
     @State private var project: ProjectInfo?
@@ -27,6 +27,8 @@ struct FeedPage: View {
     @State private var bookmarks: [Item]?
     @State private var bookmarksError: String?
     @State private var isLoadingMore = false
+    /// The last page had nothing the filter lists: the next waits for a tap, or it'd go through them all.
+    @State private var foundNothing = false
     @State private var finder = ListFinder()
     /// How far down the list was as that tap took it to the top.
     @State private var jumpedFrom: CGFloat = 0
@@ -37,9 +39,9 @@ struct FeedPage: View {
     @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(branches: ProjectBranches, showsBookmarks: Bool) {
+    init(branches: ProjectBranches, filter: FeedFilter) {
         self.branches = branches
-        self.showsBookmarks = showsBookmarks
+        self.filter = filter
         _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
     }
 
@@ -60,12 +62,32 @@ struct FeedPage: View {
         let id: String
         let date: Date
         let subject: Subject
+
+        /// `nil`: not a post.
+        var kind: FeedFilter.Kind? {
+            switch subject {
+            case .commit: .commits
+            case .branch: .branches
+            case .issue(let issue): issue.isPullRequest ? .pullRequests : .issues
+            case .toPull, .caughtUp, .olderCommits: nil
+            }
+        }
     }
 
     /// `nil` for a local folder.
     private var link: RepoLink? { project?.link }
 
-    private var hasMoreIssues: Bool { issues.map { $0.hasMore && !$0.items.isEmpty } ?? false }
+    private var showsBookmarks: Bool { filter.showsOnlyBookmarks }
+    private var showsCommits: Bool { !filter.hidden.contains(.commits) }
+    private var hasMoreCommits: Bool { showsCommits && history.hasMoreHere }
+    private var hasMoreIssues: Bool {
+        guard let issues, !filter.hidden.isSuperset(of: [.issues, .pullRequests]) else { return false }
+        return issues.hasMore && !issues.items.isEmpty
+    }
+
+    private func isListed(_ item: Item) -> Bool {
+        item.kind.map { !filter.hidden.contains($0) } ?? true
+    }
 
     /// All that's known, in no order.
     private var known: [Item] {
@@ -78,12 +100,12 @@ struct FeedPage: View {
     /// Down to where every list with more to come has got: past it, more would be put in over what's read.
     private var items: [Item] {
         guard isReady else { return [] }
-        let listed = known.filter { $0.date >= end }.sorted { $0.date > $1.date }
+        let listed = known.filter { $0.date >= end && isListed($0) }.sorted { $0.date > $1.date }
         var items = Array(listed.prefix { $0.date > place.start }.reversed())
-        if !history.newCommits.isEmpty { items.append(Item(id: "pull:", date: .now, subject: .toPull)) }
+        if showsCommits, !history.newCommits.isEmpty { items.append(Item(id: "pull:", date: .now, subject: .toPull)) }
         items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
         var seen = Array(listed.drop { $0.date > place.start })
-        if history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
+        if showsCommits, history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
             seen.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
                         at: seen.firstIndex { $0.date < last.date } ?? seen.endIndex)
         }
@@ -92,11 +114,13 @@ struct FeedPage: View {
 
     private var place: FeedPlace { FeedPlace.of(branches.projectID) }
     private var end: Date { max(commitsEnd, issuesEnd) }
-    private var commitsEnd: Date { history.hasMoreHere ? history.commits.last?.date ?? .distantPast : .distantPast }
+    private var commitsEnd: Date { hasMoreCommits ? history.commits.last?.date ?? .distantPast : .distantPast }
     private var issuesEnd: Date { hasMoreIssues ? issues?.items.last?.date ?? .distantPast : .distantPast }
 
     var body: some View {
-        let items = showsBookmarks ? (bookmarks ?? []).filter { branches.bookmarked.contains($0.id) } : self.items
+        let items = showsBookmarks
+            ? (bookmarks ?? []).filter { branches.bookmarked.contains($0.id) && isListed($0) }
+            : self.items
         List {
             ForEach([history.errorMessage, issues?.errorMessage, showsBookmarks ? bookmarksError : nil].compactMap { $0 },
                     id: \.self) {
@@ -114,7 +138,11 @@ struct FeedPage: View {
                     ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
                         .listRowSeparator(.hidden)
                 }
-            } else if !isReady || history.hasMoreHere || hasMoreIssues {
+            } else if foundNothing, hasMoreCommits || hasMoreIssues {
+                Button("Look Further Back", systemImage: "arrow.down.circle") { loadMore() }
+                    .frame(maxWidth: .infinity)
+                    .listRowSeparator(.hidden)
+            } else if !isReady || hasMoreCommits || hasMoreIssues {
                 // Seen only when what was loaded ahead had nothing to list yet, or is slow.
                 spinner
                     .onAppear { loadMore() }
@@ -166,7 +194,7 @@ struct FeedPage: View {
             else { continue }
             Task { await diffs.load(commit.id, project: project, theme: codeTextStyle.theme) }
         }
-        if !showsBookmarks, index + Self.lookahead >= items.count { loadMore() }
+        if !showsBookmarks, !foundNothing, index + Self.lookahead >= items.count { loadMore() }
     }
 
     /// `nil`: its hunks don't show. Only a clone's do: from GitHub, it'd be a request for each.
@@ -212,10 +240,13 @@ struct FeedPage: View {
     }
 
     private func loadMore() {
-        guard isReady, history.hasMoreHere || hasMoreIssues, !isLoadingMore else { return }
+        guard isReady, hasMoreCommits || hasMoreIssues, !isLoadingMore else { return }
         isLoadingMore = true
+        foundNothing = false
+        let count = items.count
         Task {
             if hasMoreIssues, issuesEnd >= commitsEnd { await issues?.more() } else { await history.showMore() }
+            foundNothing = items.count == count
             isLoadingMore = false
         }
     }
@@ -321,9 +352,10 @@ struct FeedPage: View {
             .buttonStyle(.plain)
             media()
             actions(id: item.id, issue: issue)
-                // Its end was on screen: a tall post never is whole.
+                // Its end was on screen: a tall post never is whole. Not with a filter: what it leaves out
+                // would count as seen too.
                 .onScrollVisibilityChange(threshold: 0.9) { isVisible in
-                    if isVisible, !showsBookmarks, item.date > place.start { place.seen(item.date) }
+                    if isVisible, !filter.isOn, item.date > place.start { place.seen(item.date) }
                 }
         }
     }

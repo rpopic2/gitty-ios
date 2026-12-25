@@ -61,8 +61,7 @@ struct CodeScreen: View {
     /// Under the stack's pages.
     @Binding var levels: [Screen]
     @State private var isBarHidden = false
-    /// The feed's filter.
-    @State private var showsBookmarks = false
+    @State private var feedFilter = FeedFilter()
     let onOpen: (URL) -> Void
     private var projectID: String { model.projectID }
 
@@ -95,13 +94,13 @@ struct CodeScreen: View {
 
     private var feedLevel: some View {
         BarPage(isHidden: $isBarHidden) {
-            FeedPage(branches: ProjectBranches.of(projectID), showsBookmarks: showsBookmarks)
+            FeedPage(branches: ProjectBranches.of(projectID), filter: feedFilter)
         } bar: { isMenuOpen in
             levelBar(FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
                              action: { levels = [.feed, .code] }),
                      last: FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
                                    action: { FeedPlace.of(projectID).markAllSeen() }),
-                     showsBookmarks: $showsBookmarks, isMenuOpen: isMenuOpen)
+                     filter: $feedFilter, isMenuOpen: isMenuOpen)
         }
         .gesture(RightEdgeSwipe { levels = [.feed, .code] })
         .levelBack { levels = [] }
@@ -963,7 +962,7 @@ struct CodeScreen: View {
     }
 
     /// - Parameter other: to the other level.
-    private func levelBar(_ other: FanItem, last: FanItem? = nil, showsBookmarks: Binding<Bool>? = nil,
+    private func levelBar(_ other: FanItem, last: FanItem? = nil, filter: Binding<FeedFilter>? = nil,
                           isMenuOpen: Binding<Bool>) -> some View {
         let isNew = !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID)
         let symbolImage = ProjectInfo.symbolImage(forID: projectID)
@@ -977,7 +976,7 @@ struct CodeScreen: View {
                                                    UnseenCommits.shared.openedProject(projectID)
                                                    showProject()
                                                })] + (last.map { [$0] } ?? []),
-                            isMenuOpen: isMenuOpen, showsBookmarks: showsBookmarks) {
+                            isMenuOpen: isMenuOpen, filter: filter) {
             if isNew { NewDot() }
         }
     }

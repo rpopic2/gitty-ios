@@ -598,8 +598,8 @@ struct StackCaption<Detail: View>: View {
     @Binding var isMenuOpen: Bool
     /// `nil`: `StackActions.search`.
     var onSearch: (() -> Void)? = nil
-    /// The feed's: whether only bookmarks show, in the stack button's place.
-    var showsBookmarks: Binding<Bool>? = nil
+    /// The feed's, with its own menu in the stack button's place.
+    var filter: Binding<FeedFilter>? = nil
     /// After the title.
     @ViewBuilder let detail: () -> Detail
 
@@ -607,6 +607,8 @@ struct StackCaption<Detail: View>: View {
     /// The same on both sides, so the name is in the middle.
     private static var sideWidth: CGFloat { 60 }
 
+    /// It's the filter's menu that's open, not the capsule's.
+    @State private var isFiltering = false
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
     /// What can be done here, nearest the capsule first.
@@ -646,16 +648,22 @@ struct StackCaption<Detail: View>: View {
                         }
                     }
                     .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
-                } else if let showsBookmarks {
-                    sideButton { showsBookmarks.wrappedValue.toggle() } icon: {
-                        Image(systemName: showsBookmarks.wrappedValue ? "bookmark.fill" : "bookmark")
+                } else if let filter {
+                    HoldFan(items: FeedFilter.menu(filter), lineBefore: 1, edge: .leading, isOpen: openMenu(isFilter: true)) {
+                        sideLabel {
+                            Image(systemName: "line.3.horizontal.decrease")
+                                .symbolVariant(filter.wrappedValue.isOn ? .circle.fill : .none)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Filter")
+                        .accessibilityAddTraits(.isButton)
                     }
-                    .accessibilityLabel("Show Only Bookmarks")
-                    .accessibilityAddTraits(showsBookmarks.wrappedValue ? .isSelected : [])
+                    .opacity(isMenuOpen && !isFiltering ? 0 : 1)
                 }
             }
             .frame(width: Self.sideWidth, alignment: .leading)
-            HoldFan(items: menu + stacks, lineBefore: stacks.isEmpty ? nil : menu.count, isOpen: $isMenuOpen) {
+            HoldFan(items: menu + stacks, lineBefore: stacks.isEmpty ? nil : menu.count,
+                    isOpen: openMenu(isFilter: false)) {
                 capsule
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
@@ -673,18 +681,30 @@ struct StackCaption<Detail: View>: View {
         .font(.subheadline)
     }
 
+    /// One at a time; the page blurs under either.
+    private func openMenu(isFilter: Bool) -> Binding<Bool> {
+        Binding {
+            isMenuOpen && isFiltering == isFilter
+        } set: { isOpen in
+            isFiltering = isFilter
+            isMenuOpen = isOpen
+        }
+    }
+
     /// Gone while the menu's out: its chips may reach over it.
     private func sideButton<Icon: View>(action: @escaping () -> Void, @ViewBuilder icon: () -> Icon) -> some View {
-        Button(action: action) {
-            icon()
-                .foregroundStyle(.tint)
-                .padding(.horizontal, 10)
-                .frame(minWidth: Self.height, minHeight: Self.height, maxHeight: Self.height)
-                .contentShape(Capsule())
-                .barGlass()
-        }
-        .buttonStyle(.plain)
-        .opacity(isMenuOpen ? 0 : 1)
+        Button(action: action) { sideLabel(icon: icon) }
+            .buttonStyle(.plain)
+            .opacity(isMenuOpen ? 0 : 1)
+    }
+
+    private func sideLabel<Icon: View>(@ViewBuilder icon: () -> Icon) -> some View {
+        icon()
+            .foregroundStyle(.tint)
+            .padding(.horizontal, 10)
+            .frame(minWidth: Self.height, minHeight: Self.height, maxHeight: Self.height)
+            .contentShape(Capsule())
+            .barGlass()
     }
 
     private var capsule: some View {
