@@ -5,6 +5,7 @@ import SwiftUI
 /// bookmarks. Tap a commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
+    private static let margin: CGFloat = 12
     /// Posts made ready below the one showing.
     private static let lookahead = 5
 
@@ -95,6 +96,7 @@ struct FeedPage: View {
             ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, item in
                 VStack { row(item) }  // always one view: the list makes only the rows near the screen
                     .onAppear { appeared(index, in: items) }
+                    .listRowInsets(EdgeInsets(top: 12, leading: Self.margin, bottom: 12, trailing: Self.margin))
             }
             if showsBookmarks {
                 if bookmarks == nil {
@@ -150,7 +152,7 @@ struct FeedPage: View {
 
     /// `nil`: its hunks don't show. Only a clone's do: from GitHub, it'd be a request for each.
     private func hunksProject(_ commit: GitCommit, isHere: Bool) -> ProjectInfo? {
-        isHere && !commit.isBoundary && branches.clone != nil ? project : nil
+        isHere && !commit.isBoundary && !commit.isMerge && branches.clone != nil ? project : nil
     }
 
     private func loadIssues() async {
@@ -252,7 +254,7 @@ struct FeedPage: View {
             } media: {
                 if let project = hunksProject(commit, isHere: isHere) {
                     FeedHunks(commit: commit.id, project: project, diffs: diffs,
-                              size: CGSize(width: size.width - 40, height: size.height - 330)) { hunk in
+                              size: CGSize(width: size.width - 2 * Self.margin, height: size.height - 330)) { hunk in
                         diffRequests?.showCommit(commit, path: hunk.path, line: hunk.line)
                     }
                 }
@@ -295,7 +297,6 @@ struct FeedPage: View {
             media()
             actions(id: item.id, issue: issue)
         }
-        .padding(.vertical, 8)
     }
 
     private func actions(id: String, issue: Issue? = nil) -> PostActions {
