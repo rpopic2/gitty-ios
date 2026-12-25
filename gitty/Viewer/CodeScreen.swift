@@ -83,6 +83,7 @@ struct CodeScreen: View {
                 case .occurrences(let search): occurrencesView(search, route: route)
                 case .history(let history): historyView(history, route: route)
                 case .project(let history): projectView(history, route: route)
+                case .feed(let history): feedView(history, route: route)
                 }
             }
             .id(route)  // another stack's page in the same place is a fresh one
@@ -426,6 +427,9 @@ struct CodeScreen: View {
             case .project:
                 return StackItem(id: route, title: model.title, symbolImage: ProjectInfo.symbolImage(forID: projectID),
                                  detail: String(localized: "Project"))
+            case .feed:
+                return StackItem(id: route, title: String(localized: "Feed"), symbolImage: FeedPage.symbolName,
+                                 detail: model.title)
             }
         }
     }
@@ -483,7 +487,7 @@ struct CodeScreen: View {
             case .results(let search): openStackedCard(at: result, anchor: nil, from: search)
             case .diff(let diff): openDiffCard(at: result, anchor: nil, in: diff)
             case .occurrences(let search): openOccurrence(result, anchor: nil, in: search, route: jump.page)
-            case .card, .history, .project: break  // no results
+            case .card, .history, .project, .feed: break  // no results
             }
         }
     }
@@ -590,6 +594,13 @@ struct CodeScreen: View {
     private func projectView(_ history: HistoryModel, route: CardRoute) -> some View {
         ProjectPage(branches: ProjectBranches.of(projectID), history: history, title: model.title,
                     stackDepth: stackNumber(of: route), stackActions: stackActions)
+            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
+            .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
+    }
+
+    private func feedView(_ history: HistoryModel, route: CardRoute) -> some View {
+        FeedPage(branches: ProjectBranches.of(projectID), history: history,
+                 stackDepth: stackNumber(of: route), stackActions: stackActions)
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
             .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
     }
@@ -728,7 +739,8 @@ struct CodeScreen: View {
                 if case .file(let url) = history.scope { page.path = path(of: url) }
                 pages.append(page)
                 top = (history.title, HistoryPage.symbolName)
-            case .project:
+            // After a relaunch, a feed comes back as the project's page.
+            case .project, .feed:
                 pages.append(SetAsidePage(kind: .project))
                 top = (model.title, ProjectInfo.symbolImage(forID: projectID))
             }
@@ -761,7 +773,7 @@ struct CodeScreen: View {
             switch page {
             case .card(let card): card.startWhereLeft()
             case .diff(let diff): diff.refilter()  // the filter may have changed since
-            case .results, .occurrences, .history, .project: break
+            case .results, .occurrences, .history, .project, .feed: break
             }
         }
         cardPath = path
@@ -962,6 +974,13 @@ struct CodeScreen: View {
                                                action: {
                                                    UnseenCommits.shared.openedProject(projectID)
                                                    showProject()
+                                               }),
+                                       FanItem(id: "feed", title: String(localized: "Feed"),
+                                               symbolImage: FeedPage.symbolName, isNew: isNew,
+                                               action: {
+                                                   UnseenCommits.shared.openedProject(projectID)
+                                                   cardPath.append(.feed(HistoryModel(scope: .branch(projectID: projectID),
+                                                                                      source: Self.screenSourceID)))
                                                })],
                             isMenuOpen: $state.areStacksFanned) {
             if isNew { NewDot() }
