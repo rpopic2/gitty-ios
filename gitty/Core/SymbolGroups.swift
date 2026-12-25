@@ -194,6 +194,12 @@ final class CollapsedCodeStore {
         collapsed = Set(defaults?.stringArray(forKey: Self.collapsedKey) ?? [])
     }
 
+    /// The project's gone.
+    func forget(under prefix: String) {
+        changed = changed.filter { !$0.contains(prefix) }
+        collapsed = collapsed.filter { !$0.hasPrefix(prefix) }
+    }
+
     // MARK: Groups, folders and files
 
     /// At the Code level, not on a results page.

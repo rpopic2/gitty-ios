@@ -20,6 +20,7 @@ struct SideBarView: View {
     /// Asks first.
     @State private var toDelete: ProjectInfo?
     @State private var folderError: String?
+    @Environment(ReviewDraft.self) private var review
 
     var body: some View {
         List {
@@ -55,20 +56,22 @@ struct SideBarView: View {
             case .failure(let error): folderError = error.localizedDescription
             }
         }
-        .confirmationDialog(toDelete.map { String(localized: "Delete “\($0.title)”?") } ?? "",
-                            isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
-                            titleVisibility: .visible, presenting: toDelete) { project in
+        // An alert: a confirmation dialog has no Cancel on iOS 26.
+        .alert(toDelete.map { String(localized: "Delete “\($0.title)”?") } ?? "",
+               isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
+               presenting: toDelete) { project in
             if hasAppClone(project) {
                 Button("Delete Clone Only", role: .destructive) { deleteClone(of: project) }
             }
             Button("Delete Project", role: .destructive) { delete(project) }
+            Button("Cancel", role: .cancel) {}
         } message: { project in
             if CloneIndex.shared.record(forProject: project.id)?.isLocal == true {
-                Text("The folder and its files stay on this device.")
+                Text("Its stacks, review and reading positions are deleted. The folder and its files stay on this device.")
             } else if hasAppClone(project) {
-                Text("Its files are removed from this device. Delete Clone Only keeps the project in the list.")
+                Text("Its files, stacks, review and reading positions are deleted. Delete Clone Only deletes just the files.")
             } else {
-                Text("Its files are removed from this device.")
+                Text("Its files, stacks, review and reading positions are deleted.")
             }
         }
         .alert("Couldn’t Add Folder", isPresented: Binding(get: { folderError != nil },
@@ -175,20 +178,34 @@ struct SideBarView: View {
         }
     }
 
-    /// With its clone or downloaded files, of every branch.
+    /// With all that's kept about it.
     private func delete(_ project: ProjectInfo) {
         projects.removeAll { $0.id == project.id }
         GitDownloads.shared.cancel(projectID: project.id)  // a clone going on
-        ProjectFilterStore.standard.remove(for: project.id)
         ProjectSizes.shared.forget(project.id)
         onDelete(project.id)
+        // Another project may be a folder of the same repository: what's kept by file stays for it.
+        let isShared = projects.contains { $0.filesPrefix == project.filesPrefix }
+        let prefix = isShared ? nil : project.filesPrefix
         Task {
             await CloneStore.shared.delete(projectID: project.id)
             await ProjectStore.shared.remove(id: project.id)
-            if let link = project.webLink {
-                await DocumentStore.shared.deleteDownloads(under: "https://raw.githubusercontent.com/\(link.owner)/\(link.repo)/")
+            if let prefix {
+                await DocumentStore.shared.deleteDownloads(under: prefix)
+                CollapsedCodeStore.shared.forget(under: prefix)
             }
             ProjectSymbolIndex.deleteSaved(projectID: project.id)
+            SetAsideStore.shared.removeAll(at: "project:" + project.id)
+            UnseenCommits.shared.forget(project.id)
+            review.delete(projectID: project.id)
+            review.deleteShared(projectID: project.id)
+            ProjectBranches.forget(project.id)
+            // Every setting kept by project ends with its id.
+            let defaults = UserDefaults.standard
+            for key in defaults.dictionaryRepresentation().keys
+            where key.hasSuffix(":" + project.id) || prefix.map({ key.hasPrefix("readingPosition:" + $0) }) == true {
+                defaults.removeObject(forKey: key)
+            }
         }
     }
 }

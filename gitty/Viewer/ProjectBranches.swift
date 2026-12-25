@@ -13,6 +13,10 @@ final class ProjectBranches {
         return branches
     }
 
+    static func forget(_ projectID: String) {
+        all[projectID] = nil
+    }
+
     let projectID: String
     /// A view reading it is drawn again when the project changes.
     var clone: CloneRecord? {

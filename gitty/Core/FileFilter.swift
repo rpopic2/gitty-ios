@@ -153,10 +153,6 @@ nonisolated struct ProjectFilterStore: @unchecked Sendable {
         }
     }
 
-    func remove(for projectID: String) {
-        defaults.removeObject(forKey: key(for: projectID))
-    }
-
     private func key(for projectID: String) -> String {
         "projectFilter:" + projectID
     }

@@ -41,6 +41,11 @@ final class UnseenCommits {
         commits[projectID] = left.isEmpty ? nil : left
     }
 
+    func forget(_ projectID: String) {
+        commits[projectID] = nil
+        opened.removeAll { $0 == projectID }
+    }
+
     func markAllSeen(in projectID: String) {
         commits[projectID] = nil
     }

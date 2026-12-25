@@ -226,6 +226,13 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
         }
     }
 
+    /// How its files' addresses start, on every branch.
+    var filesPrefix: String? {
+        guard let link else { return rawURL(for: "")?.absoluteString }
+        return link.forge.rawURL(owner: link.owner, repo: link.repo, ref: "", path: "")
+            .map { String($0.absoluteString.dropLast()) }  // the empty ref's slash
+    }
+
     // GitHub projects are saved as `link`, as they always were.
     private enum CodingKeys: String, CodingKey {
         case link, local, ref, folder, addedAt

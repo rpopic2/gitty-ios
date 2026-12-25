@@ -77,6 +77,11 @@ final class SetAsideStore {
         save()
     }
 
+    func removeAll(at place: String) {
+        stacks[place] = nil
+        save()
+    }
+
     private func save() {
         guard let data = try? JSONEncoder().encode(Saved(stacks: stacks)) else { return }
         defaults.set(data, forKey: Self.key)
