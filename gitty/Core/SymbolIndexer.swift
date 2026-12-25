@@ -11,11 +11,6 @@ import SwiftTreeSitter
 /// and the members of container types (C# classes), names members `Type.Member`, and adds each
 /// symbol's range (with the comment above it), line and preview.
 nonisolated enum SymbolIndexer {
-    enum Outcome: Sendable {
-        case symbols([CodeSymbol])
-        case unsupportedLanguage
-    }
-
     static let previewLineCount = 6
 
     /// A file's own entry in the list, before its symbols: named after the file, spanning the
@@ -34,8 +29,9 @@ nonisolated enum SymbolIndexer {
             .joined(separator: "\n")
     }
 
-    static func index(_ text: String, of file: URL) -> Outcome {
-        guard let language = SymbolLanguage.forExtension(file.pathExtension) else { return .unsupportedLanguage }
+    /// None for a language it doesn't know.
+    static func index(_ text: String, of file: URL) -> [CodeSymbol] {
+        guard let language = SymbolLanguage.forExtension(file.pathExtension) else { return [] }
         let original = text as NSString
         let prepared = language.prepare(original)
         let parser = Parser()
@@ -43,16 +39,16 @@ nonisolated enum SymbolIndexer {
         // `prepare` keeps the length, so ranges into the prepared text work on the original too.
         guard (try? parser.setLanguage(language.language)) != nil,
               let tree = parser.parse(prepared)
-        else { return .symbols([]) }
+        else { return [] }
 
         // Resolved, so the query's predicates (`#eq?`, `#match?`) apply.
         let matches = language.query.execute(in: tree).resolve(with: .init(string: prepared))
         let definitions = collectDefinitions(matches)
         let builder = SymbolBuilder(file: file, text: original, language: language)
         let kept = keepTopLevel(definitions, language: language, builder: builder)
-        return .symbols(kept.enumerated().map { index, item in
+        return kept.enumerated().map { index, item in
             builder.symbol(id: index, for: item.definition, name: item.name)
-        })
+        }
     }
 
     // MARK: - Matches → definitions

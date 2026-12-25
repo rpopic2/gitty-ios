@@ -12,9 +12,7 @@ enum Screen: Hashable {
 @MainActor @Observable
 final class CodeScreenState {
     let model: CodeDocumentModel
-    /// Just opened: the list starts at the file's own entry, not where it was left.
-    let opensAtFile: Bool
-    /// The list hasn't started yet: when `opensAtFile`, it starts at the file's own entry.
+    /// Just opened: the list starts at the file's own entry, not where it was left (once).
     @ObservationIgnored fileprivate var startsAtFile: Bool
 
     /// `cardPath`, and after it the pages gone back from, to go forward to again in the stack's
@@ -53,7 +51,6 @@ final class CodeScreenState {
 
     init(url: URL, opensAtFile: Bool) {
         model = CodeDocumentModel(url: url, store: .shared)
-        self.opensAtFile = opensAtFile
         startsAtFile = opensAtFile
     }
 }
@@ -146,25 +143,21 @@ struct CodeScreen: View {
         .task { await model.load() }
         // The filter changed in the sidebar (once editing it ended): index again…
         .onChange(of: CloneChanges.shared.filters[model.symbolsProjectID ?? ""]) {
-            if model.symbolIndex.isReady { model.loadProjectSymbols() }
+            model.listFiles()
             // …and a diff's page shows the files it lets through now.
             for case .diff(let diff) in stackPages { diff.refilter() }
         }
         // Pulled, cloned, another branch checked out in a local folder…: its files as they are now.
         .onChange(of: CloneChanges.shared.changes[model.symbolsProjectID ?? ""]) {
-            Task { await model.projectChanged() }
+            model.projectChanged()
         }
-        // The levels list the whole project, so its files are indexed right away.
-        .onChange(of: model.symbolIndex.isReady, initial: true) {
-            guard model.symbolIndex.isReady else { return }
-            model.loadProjectSymbols()
-            // A stack reopened before the symbols were read.
-            if let stack = state.pendingReopen {
-                state.pendingReopen = nil
-                reopen(stack)
-            }
+        // A stack reopened before the symbols were read.
+        .onChange(of: model.symbols != nil) {
+            guard let stack = state.pendingReopen else { return }
+            state.pendingReopen = nil
+            reopen(stack)
         }
-        .onChange(of: codeTextStyle) { Task { await model.restyle() } }
+        .onChange(of: codeTextStyle) { model.restyle() }
         // Show Diff, in a commit's or a comparison's files, or a branch's diff.
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
@@ -206,92 +199,64 @@ struct CodeScreen: View {
         .matchedTransitionSource(id: Self.screenSourceID, in: pagerNamespace)
     }
 
-    /// The open file's symbol levels: loading, loaded, or the reason it couldn't load.
+    /// The project's files and their symbols, or why the open file couldn't be downloaded.
     @ViewBuilder
     private var document: some View {
-        switch model.phase {
-        case .loading:
-            // A blank page while the capsule spins.
-            Color(uiColor: RawTextStyle.backgroundColor)
-                .ignoresSafeArea()
-        case .loaded:
-            symbols
-        case .failed(let message):
+        if let message = model.loadError {
             ContentUnavailableView {
                 Label("Couldn’t Load File", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {
-                Button("Try Again") { Task { await model.retry() } }
+                Button("Try Again") { Task { await model.load() } }
                     .buttonStyle(.borderedProminent)
                 Button("Close File", action: onCloseFile)
             }
+        } else if let symbols = model.symbols {
+            if symbols.isEmpty {
+                placeholder {
+                    ContentUnavailableView("No Files", systemImage: "doc",
+                                           description: Text("The project has no files here."))
+                }
+            } else {
+                list(of: symbols)
+            }
+        } else {
+            placeholder { ProgressView() }
         }
     }
 
-    @ViewBuilder
-    private var symbols: some View {
-        switch model.symbolIndex {
-        case _ where !model.projectSymbolsLoaded && !state.opensAtFile:
-            // The project's other files are being indexed, and the place to come back to may be
-            // in one of them. (A file just opened starts at its own entry: it shows right away,
-            // and the other files fill in after it.)
-            placeholder { ProgressView() }
-        case .indexing:
-            placeholder { ProgressView() }
-        case .ready(let symbols) where symbols.isEmpty:
-            placeholder {
-                ContentUnavailableView(
-                    "No Symbols",
-                    systemImage: "function",
-                    description: Text("No definitions were found in this file or the project’s downloaded files.")
-                )
-            }
-        case .ready:
-            let file = model.url
-            SymbolsView(
-                symbols: model.listSymbols,
-                query: "",
-                ownText: ownText,
-                scrollRequest: state.listScrollRequest,
-                initialID: { savedListSymbolID() },
-                onCenteredSymbolChange: { saveListPosition($0, for: file) },
-                isBarCollapsed: { model.isBarCollapsed },
-                openFile: model.url,
-                collapseScope: model.collapseScope,
-                rootFolderName: model.symbolsProjectTitle ?? model.fileName,
-                onOpen: { openPager(at: $0, anchor: nil) },
-                onOpenAt: { openPager(at: $0, anchor: $1) },
-                onBarCollapsedChange: { model.setBarCollapsed($0) },
-                isInProject: model.symbolsProjectID != nil,
-                onShowHistory: { showHistory(.file($0)) },
-                onDownloadFile: { model.download(file: $0) },
-                downloadingFiles: model.downloadingFiles,
-                folders: model.folderGroups,
-                onNeedsSymbols: { model.needsSymbols(of: $0) },
-                onOpenURL: { onOpen($0) },
-                collapsed: .shared,
-                onShowCommit: { showBlameCommit(projectID: $0, id: $1, focus: $2) },
-                showsWholeFiles: true,
-                textActions: codeTextActions(from: nil),
-                // New lists (the project's symbols being read) wait until it stops.
-                onScrollingChange: { model.setListScrolling($0) }
-            )
-            // The bar collapsing redraws this screen, not the list.
-            .equatable()
-            // A fresh list once the project's files are in, when the open file showed alone
-            // before them (the list finds its symbol by name). Searches go on results pages: this
-            // list is never filtered.
-            .id(model.projectSymbolsLoaded)
-        case .unsupportedLanguage:
-            placeholder {
-                ContentUnavailableView(
-                    "No Symbols for This File Type",
-                    systemImage: "doc.questionmark",
-                    description: Text("Symbols are available for C, C#, Swift, Rust, Python, Zig, JavaScript, TypeScript, HTML, CSS and Protocol Buffers files for now.")
-                )
-            }
-        }
+    private func list(of symbols: [CodeSymbol]) -> some View {
+        let file = model.url
+        return SymbolsView(
+            symbols: symbols,
+            query: "",
+            scrollRequest: state.listScrollRequest,
+            initialID: { savedListSymbolID() },
+            onCenteredSymbolChange: { saveListPosition($0, for: file) },
+            isBarCollapsed: { model.isBarCollapsed },
+            openFile: model.url,
+            collapseScope: model.collapseScope,
+            rootFolderName: model.symbolsProjectTitle ?? model.fileName,
+            onOpen: { openPager(at: $0, anchor: nil) },
+            onOpenAt: { openPager(at: $0, anchor: $1) },
+            onBarCollapsedChange: { model.setBarCollapsed($0) },
+            isInProject: model.symbolsProjectID != nil,
+            onShowHistory: { showHistory(.file($0)) },
+            onDownloadFile: { model.download(file: $0) },
+            downloadingFiles: model.downloadingFiles,
+            folders: model.folderGroups,
+            onNeedsSymbols: { model.needsSymbols(of: $0) },
+            onOpenURL: { onOpen($0) },
+            collapsed: .shared,
+            onShowCommit: { showBlameCommit(projectID: $0, id: $1, focus: $2) },
+            showsWholeFiles: true,
+            textActions: codeTextActions(from: nil),
+            // New lists (the project's symbols being read) wait until it stops.
+            onScrollingChange: { model.setListScrolling($0) }
+        )
+        // The bar collapsing redraws this screen, not the list.
+        .equatable()
     }
 
     /// The whole screen, as the zoom's source for a page opened at the lines tapped: zooming
@@ -419,7 +384,6 @@ struct CodeScreen: View {
         SymbolsView(
             symbols: symbols,
             query: query,
-            ownText: ownText,
             scrollRequest: nil,
             onCenteredSymbolChange: { _ in },
             // Whether the capsule is hidden now: without it, the list thought it never was, so
@@ -705,7 +669,7 @@ struct CodeScreen: View {
     /// Open Whole File (a symbol's details): its file's card on top of the stack (the first, from
     /// the Code level), opened at the symbol.
     private func openWholeFile(from symbol: CodeSymbol) {
-        guard let entry = indexedSymbols.first(where: { $0.kind == .file && $0.fileURL == symbol.fileURL })
+        guard let entry = model.listSymbols.first(where: { $0.kind == .file && $0.fileURL == symbol.fileURL })
         else { return }
         cardPath.append(.card(StackedCard(symbols: [entry], initialID: entry.id,
                                           anchor: PageAnchor(line: max(0, symbol.line - 1), screenY: 160),
@@ -812,7 +776,7 @@ struct CodeScreen: View {
     private func reopen(_ stack: SetAsideStack) {
         guard let path = state.liveStacks[stack.id] ?? remade(stack) else {
             // Its symbols aren't read yet: once they are. (Nothing left of it: gone.)
-            if !model.symbolIndex.isReady { state.pendingReopen = stack } else { drop(stack) }
+            if model.symbols == nil { state.pendingReopen = stack } else { drop(stack) }
             return
         }
         state.liveStacks[stack.id] = nil
@@ -837,7 +801,7 @@ struct CodeScreen: View {
     /// pages through the list, if the symbol's in it), each search and Occurrences searching
     /// again. `nil` until the symbols are read, or when none of it is left.
     private func remade(_ stack: SetAsideStack) -> [CardRoute]? {
-        let all = indexedSymbols
+        let all = model.listSymbols
         guard !all.isEmpty else { return nil }
         let list = model.listSymbols
         var path: [CardRoute] = []
@@ -910,7 +874,7 @@ struct CodeScreen: View {
     private func occurrenceSearch(for query: OccurrenceTerm, source: AnyHashable) -> OccurrenceSearch {
         var files: [OccurrenceFile] = []
         var skipped = 0
-        let symbols = indexedSymbols
+        let symbols = model.listSymbols
         var start = 0
         while start < symbols.count {
             var end = start + 1
@@ -977,23 +941,11 @@ struct CodeScreen: View {
                                           zoomSource: AnyHashable(CardRoute.results(search)))))
     }
 
-    /// The open file's text, for its symbols' code at the Code level (the same object until
-    /// it's refreshed).
-    private var ownText: NSString? {
-        guard case .loaded = model.phase else { return nil }
-        return model.plainText
-    }
-
-    private var indexedSymbols: [CodeSymbol] {
-        if case .ready(let symbols) = model.symbolIndex { symbols } else { [] }
-    }
-
     /// Where the list starts: the file's own entry when it was just opened, otherwise where it
     /// was left last time this file was open.
     private func savedListSymbolID() -> Int? {
         if state.startsAtFile {
-            // Until the project's files are in: the list starts again with them (see `.id`).
-            if model.projectSymbolsLoaded { state.startsAtFile = false }
+            state.startsAtFile = false
             return ownEntryID
         }
         return ReadingPositionStore.standard.symbolsPosition(for: model.url)?.symbolID(in: model.listSymbols)

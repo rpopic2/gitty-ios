@@ -17,8 +17,6 @@ struct SymbolsView: View, Equatable {
     /// list at the place from before the search. (One list kept through searches piles up the
     /// blocks it built for every set of results, and scrolling gets slower.)
     let query: String
-    /// The open file's text, for its symbols' code (ready at once).
-    let ownText: NSString?
     /// Brings a symbol into view (the pager closing on another one). Each request scrolls once,
     /// even to the same symbol as last time.
     let scrollRequest: SymbolScrollRequest?
@@ -30,7 +28,7 @@ struct SymbolsView: View, Equatable {
     /// Whether the bar is collapsed now. Read as the list scrolls rather than passed in, so the
     /// bar changing doesn't redraw the list.
     let isBarCollapsed: @MainActor () -> Bool
-    /// The open file, whose text is `ownText`.
+    /// The open file: whether its project has a blame.
     let openFile: URL
     /// Where the list's files are, for what's collapsed (see `CollapsedCodeStore`).
     let collapseScope: String
@@ -100,7 +98,7 @@ struct SymbolsView: View, Equatable {
     /// model, which stay current. (Which of them there are never changes in a list.)
     nonisolated static func == (lhs: SymbolsView, rhs: SymbolsView) -> Bool {
         lhs.symbols == rhs.symbols && lhs.query == rhs.query
-            && lhs.ownText === rhs.ownText && lhs.scrollRequest == rhs.scrollRequest
+            && lhs.scrollRequest == rhs.scrollRequest
             && lhs.openFile == rhs.openFile && lhs.collapseScope == rhs.collapseScope
             && lhs.rootFolderName == rhs.rootFolderName && lhs.isInProject == rhs.isInProject
             && lhs.downloadingFiles == rhs.downloadingFiles && lhs.collapsed === rhs.collapsed
@@ -145,13 +143,11 @@ struct SymbolsView: View, Equatable {
     /// is a collapsed or hidden symbol's code), so the lazy list can count them from their types
     /// alone. With an `if` here, it had to run this closure for every symbol of the project
     /// before showing anything, which took seconds on a big one. Nothing per symbol is made until
-    /// it scrolls in: its block is made in its view's body. The open file's code is ready at
-    /// once; other files' is prepared in the background, the symbols on screen first and the
-    /// next few ahead of time (`CodeBlockStore`).
+    /// it scrolls in: its block is made in its view's body, and prepared in the background, the
+    /// symbols on screen first and the next few ahead of time (`CodeBlockStore`).
     private var fullCode: some View {
         codeBlocks.symbols = symbols
-        codeBlocks.ownText = ownText
-        codeBlocks.use(theme: codeTextStyle.theme, openFile: openFile)
+        codeBlocks.use(theme: codeTextStyle.theme)
         let collapsed = collapsed
         let scope = collapseScope
         codeBlocks.isShown = {
@@ -489,12 +485,11 @@ struct SymbolsView: View, Equatable {
             // Not downloaded: open the file itself, which downloads it.
             if !symbol.isDownloaded, let onOpenURL { onOpenURL(symbol.fileURL) } else { onOpen(symbol) }
         }
-        return CodeMenu(symbol: symbol, part: part, openFile: openFile, isInProject: isInProject,
+        return CodeMenu(symbol: symbol, part: part, isInProject: isInProject,
                         onOpen: open,
                         onShowInCodeLevel: onShowInCodeLevel,
                         onShowHistory: onShowHistory,
                         textActions: textActions,
-                        ownText: ownText,
                         codeRange: codeRange,
                         levelAction: levelAction)
     }
@@ -983,8 +978,6 @@ private final class CodeBlock {
     @ObservationIgnored private var indent = 0
     /// The part of the file shown: the symbol, or for a type, up to its first member.
     private let range: NSRange
-    /// The open file's symbol's code, plain, ready at once.
-    private let ownCode: String?
     private let fileExtension: String
     private let theme: SyntaxTheme
     /// Read and colored, once.
@@ -995,20 +988,12 @@ private final class CodeBlock {
     /// Roughly how many lines it shows, known before its text is read (`nil`: not known).
     let estimatedLines: Int?
 
-    init(symbol: CodeSymbol, range: NSRange, ownText: NSString?, ownFirstLine: Int?, fileExtension: String,
-         theme: SyntaxTheme, estimatedLines: Int? = nil) {
+    init(symbol: CodeSymbol, range: NSRange, fileExtension: String, theme: SyntaxTheme, estimatedLines: Int? = nil) {
         self.symbol = symbol
         self.range = range
         self.estimatedLines = estimatedLines
         self.fileExtension = fileExtension
         self.theme = theme
-        if let ownText, NSMaxRange(range) <= ownText.length {
-            ownCode = CodePieces.trimmingTrailingWhitespace(TabExpansion.expand(ownText.substring(with: range)))
-            indent = CodePieces.indentation(before: range.location, in: ownText)
-        } else {
-            ownCode = nil
-        }
-        if let ownFirstLine { firstLine = ownFirstLine }
     }
 
     /// Lays the code out for `key` in the background (reading and coloring it first, the first
@@ -1022,7 +1007,6 @@ private final class CodeBlock {
         let file = symbol.fileURL
         let range = range
         let preview = symbol.preview
-        let ownCode = ownCode
         let fileExtension = fileExtension
         let highlighted = theme != .none
         // The title shows the declaration: the code leaves its line out.
@@ -1040,19 +1024,16 @@ private final class CodeBlock {
                 texts = made
             }
             if texts == nil {
-                var plain = ownCode
+                let plain: String
                 var fromPreview = false
-                if plain == nil {
-                    if let loaded = await FileTextCache.shared.code(of: range, in: file, priority: priority) {
-                        plain = CodePieces.trimmingTrailingWhitespace(loaded.code)
-                        firstLine = loaded.firstLine
-                        indent = loaded.indent
-                    } else {
-                        plain = TabExpansion.expand(preview)
-                        fromPreview = true  // starts at the declaration
-                    }
+                if let loaded = await FileTextCache.shared.code(of: range, in: file, priority: priority) {
+                    plain = CodePieces.trimmingTrailingWhitespace(loaded.code)
+                    firstLine = loaded.firstLine
+                    indent = loaded.indent
+                } else {
+                    plain = TabExpansion.expand(preview)
+                    fromPreview = true  // starts at the declaration
                 }
-                guard let plain else { return }
                 // Its line in the code: after any comment above the definition.
                 let dropped = dropsDeclaration ? (fromPreview ? 0 : max(0, declarationLine - firstLine)) : nil
                 let made = await Task.detached(priority: priority) {
@@ -1156,15 +1137,12 @@ private final class CodeBlockStore {
         let fileVersion: Int
     }
 
-    /// The list's symbols and the open file's text, set as the list is drawn.
+    /// The list's symbols, set as the list is drawn.
     var symbols: [CodeSymbol] = []
     /// Counts the blocks on screen found to have nothing in them, so the list's heights follow.
     let emptied = EmptiedBlocks()
-    var ownText: NSString?
     private var blocks: [Key: CodeBlock] = [:]
     private var theme = SyntaxTheme.none
-    /// The open file: its symbols' code comes from `ownText`.
-    private var openFile: URL?
     /// Where each symbol is in `symbols`, for loading ahead (worked out when `symbols` changes).
     private var positions: [Int: Int] = [:]
     private var positionsKey: [Int?] = []
@@ -1174,15 +1152,14 @@ private final class CodeBlockStore {
     /// Whether a symbol's code shows (not collapsed): only those are prepared ahead.
     var isShown: @MainActor (CodeSymbol) -> Bool = { _ in true }
 
-    /// The colors, and the open file. Another theme starts the blocks over.
-    func use(theme: SyntaxTheme, openFile: URL) {
+    /// The colors. Another theme starts the blocks over.
+    func use(theme: SyntaxTheme) {
         if theme != self.theme {
             blocks.removeAll()
             laidOut.removeAll()
             laidOutOrder.removeAll()
         }
         self.theme = theme
-        self.openFile = openFile
     }
 
     func block(for symbol: CodeSymbol) -> CodeBlock {
@@ -1190,10 +1167,7 @@ private final class CodeBlockStore {
         let key = Key(file: symbol.fileURL, range: range, kind: symbol.kind, line: symbol.line,
                       fileVersion: symbol.fileVersion)
         if let block = blocks[key] { return block }
-        let isOwn = symbol.fileURL == openFile
-        let block = CodeBlock(symbol: symbol, range: range, ownText: isOwn ? ownText : nil,
-                              ownFirstLine: isOwn ? ownLine(at: range.location) : nil,
-                              fileExtension: symbol.fileURL.pathExtension, theme: theme,
+        let block = CodeBlock(symbol: symbol, range: range, fileExtension: symbol.fileURL.pathExtension, theme: theme,
                               estimatedLines: estimatedLines(of: symbol))
         blocks[key] = block
         return block
@@ -1231,33 +1205,6 @@ private final class CodeBlockStore {
               next.range.location > symbol.range.location, NSMaxRange(next.range) <= NSMaxRange(symbol.range)
         else { return symbol.range }
         return NSRange(location: symbol.range.location, length: next.range.location - symbol.range.location)
-    }
-
-    /// Where each of the open file's lines starts, worked out once per text.
-    private var ownLineStarts: (text: ObjectIdentifier, starts: [Int])?
-
-    /// The open file's line at a place in its text.
-    private func ownLine(at location: Int) -> Int {
-        guard let ownText else { return 1 }
-        if ownLineStarts?.text != ObjectIdentifier(ownText) {
-            var starts = [0]
-            var index = 0
-            while index < ownText.length {
-                let found = ownText.range(of: "\n", options: .literal,
-                                          range: NSRange(location: index, length: ownText.length - index))
-                guard found.location != NSNotFound else { break }
-                index = NSMaxRange(found)
-                starts.append(index)
-            }
-            ownLineStarts = (ObjectIdentifier(ownText), starts)
-        }
-        let starts = ownLineStarts?.starts ?? [0]
-        var low = 0, high = starts.count
-        while low < high {
-            let middle = (low + high) / 2
-            if starts[middle] <= location { low = middle + 1 } else { high = middle }
-        }
-        return max(1, low)
     }
 
     /// The list's symbol with this id.
@@ -1388,7 +1335,6 @@ private struct CodeMenu {
 
     let symbol: CodeSymbol
     let part: Part
-    let openFile: URL
     /// In a project: Show History.
     let isInProject: Bool
     let onOpen: @MainActor (CodeSymbol) -> Void
@@ -1397,8 +1343,6 @@ private struct CodeMenu {
     /// Show History: the file's commits.
     let onShowHistory: (@MainActor (URL) -> Void)?
     let textActions: CodeTextActions?
-    /// The open file's text.
-    let ownText: NSString?
     /// The code's range in its file (what its block shows), worked out when an item is chosen.
     let codeRange: @MainActor () -> NSRange
     /// A file's title: Collapse All or Expand All in it.
@@ -1517,7 +1461,7 @@ private struct CodeMenu {
         return items
     }
 
-    /// The code's range and its file's text, once read (at once for the open file's).
+    /// The code's range and its file's text, once read.
     private func withCode(_ body: @escaping @MainActor (NSRange, NSString) -> Void) {
         let range = codeRange()
         withFileText { fileText in
@@ -1528,10 +1472,6 @@ private struct CodeMenu {
 
     private func withFileText(_ body: @escaping @MainActor (NSString) -> Void) {
         let file = symbol.fileURL
-        guard file != openFile else {
-            if let ownText { body(ownText) }
-            return
-        }
         Task {
             if let text = await FileTextCache.shared.text(of: file) { body(text as NSString) }
         }

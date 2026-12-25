@@ -1,37 +1,18 @@
 import Foundation
 import SwiftUI
 
-/// State for one file on screen: its text, whether it's downloading and the bottom bar.
+/// The open file's project at the Code level: every file's symbols, the pages' texts, whether the
+/// file is downloading, and the bottom bar.
 @MainActor @Observable
 final class CodeDocumentModel {
-    enum Phase {
-        case loading
-        case loaded(RenderedText, version: UUID)
-        case failed(message: String)
-    }
-
-    enum SymbolIndex {
-        case indexing
-        case ready([CodeSymbol])
-        case unsupportedLanguage
-
-        var isReady: Bool {
-            if case .ready = self { true } else { false }
-        }
-    }
-
     let url: URL
     var fileName: String { url.displayFileName }
 
-    private(set) var phase: Phase = .loading
-    /// The loaded text as plain text, for the Code level: one object per version, so views
-    /// holding it redraw only when the text changes.
-    @ObservationIgnored private(set) var plainText: NSString?
-    /// The definitions for Symbols mode and symbol search: the open file's, then (once asked for
-    /// with `loadProjectSymbols()`) those of the project's other downloaded files.
-    private(set) var symbolIndex: SymbolIndex = .indexing
-    /// The project's other files have been indexed (or the file isn't in a project).
-    private(set) var projectSymbolsLoaded = false
+    /// The project's files, in path order: each one's entry, then its symbols (`nil` until they're
+    /// listed). Those whose symbols aren't known yet are just their titles, until they're read.
+    private(set) var symbols: [CodeSymbol]?
+    /// Why the open file couldn't be downloaded.
+    private(set) var loadError: String?
     /// The project the open file is in (once the project's symbols are loaded). `nil` for a
     /// file that isn't in a project.
     private(set) var symbolsProjectID: String?
@@ -42,7 +23,7 @@ final class CodeDocumentModel {
     /// Where the list's files are, for what's collapsed at the Code level (`CollapsedCodeStore`):
     /// the project's raw address prefix, or the open file's address outside projects.
     private(set) var collapseScope: String
-    /// Pages' text: another file's (for its symbols' pages), or a file's whole diff. Loaded when a page
+    /// Pages' text: a file's (for its symbols' pages), or a file's whole diff. Loaded when a page
     /// needs it; the last few are kept.
     private var pageTexts: [PageKey: PageText] = [:]
     @ObservationIgnored private var pageOrder: [PageKey] = []
@@ -70,19 +51,13 @@ final class CodeDocumentModel {
     var refreshError: String?
 
     private let store: DocumentStore
-    @ObservationIgnored private var ownSymbols: SymbolIndexer.Outcome?
-    /// The open file's own entry in the list, before its symbols.
-    @ObservationIgnored private var ownFileEntry: CodeSymbol?
-    /// The open file's text's (`ProjectSymbolIndex.FileSymbols.version`).
-    @ObservationIgnored private var ownVersion = 0
-    @ObservationIgnored private var otherFiles: [ProjectSymbolIndex.FileSymbols] = []
-    /// Each of `otherFiles`' place, by its URL.
-    @ObservationIgnored private var otherFilePlaces: [URL: Int] = [:]
-    /// Where the open file goes among `otherFiles` in a clone (Git's order), from the listing.
-    @ObservationIgnored private var ownPlace: Int?
+    @ObservationIgnored private var files: [ProjectSymbolIndex.FileSymbols] = []
+    /// Each of `files`' place, by its URL.
+    @ObservationIgnored private var filePlaces: [URL: Int] = [:]
     /// Files found not to be text while indexing: left out of the list.
     @ObservationIgnored private var notTextFiles: Set<URL> = []
-    @ObservationIgnored private var isLoadingProjectSymbols = false
+    /// Listing the project's files (again: the last one asked for wins).
+    @ObservationIgnored private var listingTask: Task<Void, Never>?
     /// The project's files whose symbols aren't known yet, in path order (`nextPending` goes
     /// through them), and those asked for first (their titles came on screen).
     @ObservationIgnored private var pendingFiles: [URL] = []
@@ -108,8 +83,6 @@ final class CodeDocumentModel {
     /// The symbols' names, prepared for searching (built in the background for each new list).
     @ObservationIgnored private var searchIndex: SymbolSearch.Index?
     @ObservationIgnored private var indexTask: Task<Void, Never>?
-    /// The project filter the other files were indexed with.
-    @ObservationIgnored private var loadedFilter: FileFilter?
 
     init(url: URL, store: DocumentStore) {
         self.url = url
@@ -119,26 +92,27 @@ final class CodeDocumentModel {
 
     // MARK: - Loading
 
-    /// Shows the saved copy without touching the network. Downloads only if there is none.
+    /// Lists the project's files, the open one downloaded first if it isn't saved.
     func load() async {
-        guard case .loading = phase else { return }
-        await findProject()  // first: the bar and Project follow it even if the file can't be read
-        if let cached = await store.cached(url) {
-            await show(cached)
-        } else {
-            await download(isRefresh: false)
+        loadError = nil
+        await findProject()  // first: the bar and the sidebar follow it even if the file can't be read
+        if await store.cached(url) == nil {
+            guard !isFetching else { return }
+            isFetching = true
+            defer { isFetching = false }
+            do {
+                _ = try await store.fetch(url)
+                ProjectSizes.shared.invalidate(symbolsProjectID)
+            } catch {
+                loadError = error.localizedDescription
+                return
+            }
         }
-    }
-
-    /// Pull-to-refresh: the only way a saved file is ever downloaded again. A cloned file pulls
-    /// its project instead.
-    func refresh() async {
-        guard await pullIfCloned(url) == nil else { return }
-        await download(isRefresh: true)
+        listFiles()
     }
 
     /// For a file in a clone: pulls the clone (the branch's latest commit) and, if that changed
-    /// anything, shows the new text and indexes the project again. `nil` for other files.
+    /// anything, lists the project's files again. `nil` for other files.
     private func pullIfCloned(_ file: URL) async -> Bool? {
         guard let location = CloneIndex.shared.location(of: file) else { return nil }
         let projectID = location.record.projectID
@@ -146,7 +120,7 @@ final class CodeDocumentModel {
             let isMoved = try await CloneStore.shared.pull(projectID: projectID)
             if isMoved { _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true) }
             CloneChanges.shared.didChange(projectID)
-            await projectChanged()
+            projectChanged()
             return isMoved
         } catch {
             refreshError = error.localizedDescription
@@ -155,100 +129,36 @@ final class CodeDocumentModel {
     }
 
     /// The project changed. If other files are checked out than those shown (or it was cloned, or
-    /// its clone deleted): the new text of the open file, and the project's files indexed again.
-    func projectChanged() async {
+    /// its clone deleted): listed again, and those that changed read again.
+    func projectChanged() {
         guard let projectID = symbolsProjectID else { return }
         let record = CloneIndex.shared.record(forProject: projectID)
         let rawPrefix = record?.rawPrefix ?? collapseScope
         // At another branch's addresses, the open file moves there (`BrowserView`), on a new screen.
         guard record?.checkedOutAt != checkedOutAt, url.absoluteString.hasPrefix(rawPrefix) else { return }
         checkedOutAt = record?.checkedOutAt
+        loadError = nil  // it may be here now
         forgetPageTexts()
-        if let document = await store.cached(url) { await show(document) }
-        loadedFilter = nil  // index the project's files again
-        loadProjectSymbols()
+        listFiles()
     }
 
-    /// The code font changed: style the text again (the same text, so the symbols stay).
-    /// Pages' texts are styled again when next needed.
-    func restyle() async {
+    /// The code font changed: pages' texts are styled again as they show.
+    func restyle() {
         forgetPageTexts()
-        guard case .loaded = phase, let document = await store.cached(url) else { return }
-        let rendered = await Task.detached(priority: .userInitiated) {
-            RawTextStyle.render(document)
-        }.value
-        guard case .loaded = phase else { return }
-        phase = .loaded(rendered, version: UUID())
     }
 
-    /// Pull to refresh on a file's page: downloads that file again. Another project file's
-    /// page shows the new text once it's loaded, and its symbols are indexed again.
+    /// Pull to refresh on a file's page: downloads the file again (a clone's pulls instead). Its
+    /// page shows the new text once it's loaded, and its symbols are read again.
     func refresh(file: URL) async {
-        guard file != url else { return await refresh() }
         guard await pullIfCloned(file) == nil else { return }
         do {
             _ = try await store.fetch(file)
+            ProjectSizes.shared.invalidate(symbolsProjectID)
             forgetPageTexts()
-            loadedFilter = nil  // index the project's files again (only the changed one is redone)
-            loadProjectSymbols()
+            listFiles()  // only the changed one is read again
         } catch {
             refreshError = error.localizedDescription
         }
-    }
-
-    func retry() async {
-        phase = .loading
-        await download(isRefresh: false)
-    }
-
-    private func download(isRefresh: Bool) async {
-        guard !isFetching else { return }
-        isFetching = true
-        defer { isFetching = false }
-
-        do {
-            let result = try await store.fetch(url)
-            switch result {
-            case .updated(let document):
-                ProjectSizes.shared.invalidate(symbolsProjectID)  // downloaded, or a newer copy
-                await show(document)
-            case .notModified(let document):
-                // Normally the text is already on screen and nothing changes.
-                if case .loaded = phase {} else { await show(document) }
-            }
-        } catch {
-            if isRefresh, case .loaded = phase {
-                refreshError = error.localizedDescription  // keep the text on screen
-            } else {
-                phase = .failed(message: error.localizedDescription)
-            }
-        }
-    }
-
-    private func show(_ document: StoredDocument) async {
-        // Decoding and styling happen off the main thread; the text view then lays it out.
-        let rendered = await Task.detached(priority: .userInitiated) {
-            RawTextStyle.render(document)
-        }.value
-        let version = UUID()
-        plainText = rendered.attributedString.string as NSString
-        phase = .loaded(rendered, version: version)
-        await indexSymbols(of: rendered, version: version)
-    }
-
-    /// Parses the text off the main thread once per version. A few ms for a typical file.
-    private func indexSymbols(of rendered: RenderedText, version: UUID) async {
-        let url = url
-        let (outcome, fileEntry, textVersion) = await Task.detached(priority: .utility) {
-            let text = rendered.attributedString.string
-            return (SymbolIndexer.index(text, of: url),
-                    SymbolIndexer.fileEntry(of: url, text: text), text.hashValue)
-        }.value
-        guard case .loaded(_, let current) = phase, current == version else { return }  // newer text arrived
-        ownSymbols = outcome
-        ownFileEntry = fileEntry
-        ownVersion = textVersion
-        publishSymbols()
     }
 
     /// The open file's project: `symbolsProjectID`, its title and its files' scope.
@@ -267,61 +177,61 @@ final class CodeDocumentModel {
         return project
     }
 
-    /// Indexes the project's other downloaded files that its filter lets through: once per
-    /// opened file, and again if the filter has changed since. Only when Symbols or a search
-    /// needs them, so reading a file costs nothing extra. The open file is always included. The
-    /// project's other files (from its file list) come in too, as titles that download them.
-    func loadProjectSymbols() {
-        guard !isLoadingProjectSymbols else {
-            reloadsProjectSymbols = true  // again once this one is done
-            return
-        }
-        isLoadingProjectSymbols = true
-        Task {
+    /// Lists the project's files that its filter lets through, each with its symbols if they're
+    /// known, then reads the rest (`startIndexing`). In a Web project, those not downloaded come in
+    /// too, from its file list, as titles that download them.
+    func listFiles() {
+        listingTask?.cancel()
+        listingTask = Task {
             let project = await findProject()
-            let filter = project.map { ProjectFilterStore.standard.filter(for: $0.id) } ?? .none
-            if projectSymbolsLoaded, filter == loadedFilter {
-                isLoadingProjectSymbols = false
-                return
-            }
+            var listed: [ProjectSymbolIndex.FileSymbols] = []
+            var stale: Set<URL> = []
             if let project {
-                // Every file at once, its symbols if they're known: the rest are read after.
-                let listing = await ProjectSymbolIndex.shared.listing(in: project, excluding: url, matching: filter)
+                let filter = ProjectFilterStore.standard.filter(for: project.id)
+                let listing = await ProjectSymbolIndex.shared.listing(in: project, matching: filter, orOpened: url)
+                stale = listing.stale
                 // A clone has every file: none to add from the file list (and its order stays Git's).
                 let isCloned = CloneIndex.shared.record(forProject: project.id) != nil
-                let listed = isCloned ? nil : (try? await ProjectStore.shared.tree(for: project.id))?.1
-                let own = url
-                otherFiles = await Task.detached(priority: .userInitiated) {
-                    Self.merging(listing.files, notDownloadedFrom: listed, of: project, matching: filter, excluding: own)
+                let tree = isCloned ? nil : (try? await ProjectStore.shared.tree(for: project.id))?.1
+                listed = await Task.detached(priority: .userInitiated) {
+                    Self.merging(listing.files, notDownloadedFrom: tree, of: project, matching: filter)
                 }.value
-                ownPlace = isCloned ? listing.excludedPlace : nil
-                otherFilePlaces = Dictionary(otherFiles.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
-                notTextFiles = []
-                pendingFiles = otherFiles.filter { !$0.file.isIndexed || listing.stale.contains($0.url) }.map(\.url)
-                pendingSet = Set(pendingFiles)
-                nextPending = 0
-                priorityFiles = []
-                indexingProject = project
-            } else {
-                indexingProject = nil
-                ownPlace = nil
-                pendingFiles = []
-                pendingSet = []
             }
-            loadedFilter = filter
-            // Loaded once the list is showing (it's built in the background).
-            publishSymbols {
-                self.projectSymbolsLoaded = true
-                self.isLoadingProjectSymbols = false
-                if self.reloadsProjectSymbols {
-                    self.reloadsProjectSymbols = false
-                    self.loadedFilter = nil
-                    self.loadProjectSymbols()
-                }
+            guard !Task.isCancelled else { return }
+            indexingTask?.cancel()  // it reads for the old list
+            indexingTask = nil
+            files = listed
+            filePlaces = Dictionary(files.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
+            notTextFiles = []
+            pendingFiles = files.filter { !$0.file.isIndexed || stale.contains($0.url) }.map(\.url)
+            pendingSet = Set(pendingFiles)
+            nextPending = 0
+            priorityFiles = []
+            indexingProject = project
+            // The open one is read before the list shows: it starts there, or where it was left.
+            if let project, pendingSet.contains(url) {
+                let results = await ProjectSymbolIndex.shared.index([url], in: project)
+                guard !Task.isCancelled else { return }
+                take(results, of: [url])
             }
+            let published = publishSymbols()
             // The folders first: reading the files' symbols waits a moment (not for files on screen).
             startIndexing(after: .seconds(1.5))
+            await published.value  // for a search waiting for the list
         }
+    }
+
+    /// What reading some files found.
+    private func take(_ results: [ProjectSymbolIndex.Result], of batch: [URL]) {
+        for result in results {
+            switch result {
+            case .indexed(let file):
+                if let place = filePlaces[file.url] { files[place] = file }
+            case .notText(let file):
+                notTextFiles.insert(file)
+            }
+        }
+        pendingSet.subtract(batch)  // those gone, or unreadable, too
     }
 
     /// A file's title came on screen before its symbols were known: read it next.
@@ -348,7 +258,7 @@ final class CodeDocumentModel {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             var lastPublish = ContinuousClock.now
-            var symbolCount = otherFiles.reduce(0) { $0 + $1.symbols.count }
+            var symbolCount = files.reduce(0) { $0 + $1.symbols.count }
             var paused = false
             while !Task.isCancelled {
                 let isPriority = !priorityFiles.isEmpty
@@ -368,19 +278,8 @@ final class CodeDocumentModel {
                     await ProjectSymbolIndex.shared.saveIndex()
                     return
                 }
-                for result in results {
-                    switch result {
-                    case .indexed(let file):
-                        guard let place = otherFilePlaces[file.url] else { continue }
-                        otherFiles[place] = file
-                        symbolCount += file.symbols.count
-                        pendingSet.remove(file.url)
-                    case .notText(let file):
-                        notTextFiles.insert(file)
-                        pendingSet.remove(file)
-                    }
-                }
-                for file in batch { pendingSet.remove(file) }  // gone, or unreadable
+                take(results, of: batch)
+                for case .indexed(let file) in results { symbolCount += file.symbols.count }
                 updateIndexingProgress(paused: false)
                 // Files on screen soon after they show; the rest every few seconds (each new list
                 // is built again whole).
@@ -411,22 +310,18 @@ final class CodeDocumentModel {
     }
 
     private func updateIndexingProgress(paused: Bool) {
-        let total = otherFiles.count - notTextFiles.count
+        let total = files.count - notTextFiles.count
         let progress = pendingSet.isEmpty ? nil
             : IndexingProgress(done: max(0, total - pendingSet.count), total: total, isPaused: paused)
         if progress != indexingProgress { indexingProgress = progress }
     }
 
-    /// Asked for while loading: load again after.
-    @ObservationIgnored private var reloadsProjectSymbols = false
-
     /// The saved files' symbols, with the project's other files from its list (`tree`) as titles
     /// only, all in path order. Leaves out images and other files that are never text.
     nonisolated static func merging(_ saved: [ProjectSymbolIndex.FileSymbols], notDownloadedFrom tree: ProjectTree?,
-                                    of project: ProjectInfo, matching filter: FileFilter,
-                                    excluding own: URL) -> [ProjectSymbolIndex.FileSymbols] {
+                                    of project: ProjectInfo, matching filter: FileFilter) -> [ProjectSymbolIndex.FileSymbols] {
         guard let tree else { return saved }
-        let known = Set(saved.map(\.url)).union([own])
+        let known = Set(saved.map(\.url))
         let missing = tree.files(under: project.folder ?? "", matching: filter).compactMap { entry -> ProjectSymbolIndex.FileSymbols? in
             guard !ProjectSymbolIndex.isNeverText(entry.path), let url = project.rawURL(for: entry.path), !known.contains(url) else { return nil }
             let name = (entry.path as NSString).lastPathComponent
@@ -456,52 +351,41 @@ final class CodeDocumentModel {
                 refreshError = error.localizedDescription
             }
             downloadingFiles.remove(file)
-            loadedFilter = nil  // index again (only the new file is new)
-            loadProjectSymbols()
+            listFiles()
         }
     }
 
-    /// One flat list, in path order, the open file in its place among the project's: each
-    /// file's entry, then its symbols in file order. Ids come from each file and the place in it
-    /// (`CodeSymbol.stableID`), so they stay the same from one list to the next.
-    /// Builds the list, and its folders for the Code level, away from the main thread (a big
-    /// project has tens of thousands of files), then shows both at once. A newer one wins.
-    /// - Parameter then: once it's showing (the project's files being in, say).
-    private func publishSymbols(then done: (@MainActor () -> Void)? = nil) {
-        // Until the open file's symbols are in, it waits for the list they bring.
-        if let done { publishCompletions.append(done) }
-        guard let ownSymbols, let ownFileEntry else { return }
-        var symbols: [CodeSymbol] = []
-        if case .symbols(let found) = ownSymbols { symbols = found }
-        let own = ProjectSymbolIndex.FileSymbols(url: url, file: ownFileEntry, symbols: symbols, version: ownVersion)
-        let files = otherFiles, notText = notTextFiles, place = ownPlace
+    /// One flat list, in path order: each file's entry, then its symbols in file order. Ids come
+    /// from each file and the place in it (`CodeSymbol.stableID`), so they stay the same from one
+    /// list to the next. Builds the list, and its folders for the Code level, away from the main
+    /// thread (a big project has tens of thousands of files), then shows both at once. A newer one
+    /// wins.
+    @discardableResult
+    private func publishSymbols() -> Task<Void, Never> {
+        let files = files, notText = notTextFiles
         let scope = collapseScope
         publishVersion += 1
         let version = publishVersion
-        Task {
+        return Task {
             let (combined, groups) = await Task.detached(priority: .userInitiated) {
-                let combined = Self.combine(own, at: place, others: files, leavingOut: notText)
+                let combined = Self.combine(files, leavingOut: notText)
                 return (combined, FolderGroup.groups(of: combined, scope: scope))
             }.value
-            // A newer list is on its way: what was waiting for this one waits for it.
-            guard version == publishVersion else { return }
-            // Not while the list scrolls (unless something waits for it): a new list redraws the
-            // whole list, which made scrolling stutter while the project's symbols were read.
-            if isListScrolling, publishCompletions.isEmpty {
+            guard version == publishVersion else { return }  // a newer list is on its way
+            // Not while the list scrolls: a new list redraws the whole list, which made scrolling
+            // stutter while the project's symbols were read.
+            if isListScrolling {
                 heldList = (combined, groups)
-                return
+            } else {
+                show(combined, groups: groups)
             }
-            show(combined, groups: groups)
         }
     }
 
     private func show(_ combined: [CodeSymbol], groups: [FolderGroup]) {
         heldList = nil
-        symbolIndex = .ready(combined)
+        symbols = combined
         folderGroups = groups
-        let completions = publishCompletions
-        publishCompletions = []
-        for completion in completions { completion() }
         // Building the search index takes a while for a big project: while its files are
         // being read, not for every new list.
         if indexingTask == nil || ContinuousClock.now - lastSearchPrepare > .seconds(6) {
@@ -521,23 +405,12 @@ final class CodeDocumentModel {
         if !scrolling, let heldList { show(heldList.symbols, groups: heldList.groups) }
     }
 
-    /// Each file's entry, then its symbols, the open file in its place. A file without symbols
-    /// (a README, a web page, another language) is just its entry: its page is the whole file.
-    nonisolated private static func combine(_ own: ProjectSymbolIndex.FileSymbols, at place: Int?,
-                                            others: [ProjectSymbolIndex.FileSymbols],
+    /// Each file's entry, then its symbols. A file without symbols (a README, a web page, another
+    /// language) is just its entry: its page is the whole file.
+    nonisolated private static func combine(_ files: [ProjectSymbolIndex.FileSymbols],
                                             leavingOut notText: Set<URL>) -> [CodeSymbol] {
-        // The other files come in path order: the open file goes before the first that's after it
-        // (in a clone's, where Git has it).
-        let ownAddress = own.url.absoluteString
-        let ownPlace = min(place ?? others.firstIndex {
-            ownAddress.localizedStandardCompare($0.url.absoluteString) == .orderedAscending
-        } ?? others.count, others.count)
-        var files = others
-        files.insert(own, at: ownPlace)
         var combined: [CodeSymbol] = []
-        combined.reserveCapacity(files.count + own.symbols.count)
-        // Ids from each file and the place in it (`CodeSymbol.stableID`): a new list, with more
-        // of the project's files read, keeps every symbol's id.
+        combined.reserveCapacity(files.count)
         for file in files where !notText.contains(file.url) {
             let fileHash = CodeSymbol.fileHash(file.url.absoluteString)
             combined.append(file.file.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: 0), fileVersion: file.version))
@@ -552,7 +425,6 @@ final class CodeDocumentModel {
     /// instead of grouping the list itself.
     private(set) var folderGroups: [FolderGroup] = []
     @ObservationIgnored private var publishVersion = 0
-    @ObservationIgnored private var publishCompletions: [@MainActor () -> Void] = []
 
     // MARK: - Diffs
 
@@ -607,19 +479,19 @@ final class CodeDocumentModel {
         }
     }
 
-    /// The list the levels show: every symbol.
-    var listSymbols: [CodeSymbol] {
-        if case .ready(let symbols) = symbolIndex { return symbols }
-        return []
-    }
+    /// The list the Code level shows: every symbol.
+    var listSymbols: [CodeSymbol] { symbols ?? [] }
 
     // MARK: - Symbol search
 
     /// A symbol search (`StackSearch` runs them, on results pages): matches, best first, as
-    /// they're found (the open file's first, since its symbols come first). Waits for the
-    /// search index while it's being built; `nil` if there's still none (no symbols).
+    /// they're found. Waits for the files being listed, and for the search index while it's being
+    /// built; `nil` if there's still none (no symbols).
     func searchStream(_ query: String) async -> AsyncStream<[CodeSymbol]>? {
-        if searchIndex == nil { await indexTask?.value }
+        if searchIndex == nil {
+            await listingTask?.value
+            await indexTask?.value
+        }
         return searchIndex.map { SymbolSearch.stream(query, in: $0) }
     }
 
@@ -674,13 +546,8 @@ final class CodeDocumentModel {
         return aligned
     }
 
-    /// The whole text of the open file or of another project file. Another
-    /// file's text is loaded on first use: this returns `nil` until it's ready.
+    /// A file's whole text, loaded on first use: `nil` until it's ready.
     func fullText(of file: URL) -> NSAttributedString? {
-        guard file != url else {
-            guard case .loaded(let rendered, _) = phase else { return nil }
-            return rendered.attributedString
-        }
         let store = store
         return pageText(.file(file)) {
             guard let document = await store.cached(file) else { return nil }
