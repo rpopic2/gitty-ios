@@ -298,10 +298,8 @@ struct FeedPage: View {
                     .frame(maxWidth: .infinity)
             }
         case .caughtUp:
-            Label("You’re All Caught Up", systemImage: "checkmark.circle")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
+            ContentUnavailableView("You’re All Caught Up", systemImage: "checkmark.circle",
+                                   description: Text("Pull down to look for new posts."))
         case .olderCommits:
             olderRow
         }
