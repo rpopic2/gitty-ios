@@ -31,7 +31,7 @@ final class CodeScreenState {
 
     fileprivate struct DiffInfoItem: Identifiable {
         let diff: DiffModel
-        var downloadsAtOnce = false
+        var closesOnceDownloaded = false
         var id: ObjectIdentifier { ObjectIdentifier(diff) }
     }
 
@@ -174,7 +174,7 @@ struct CodeScreen: View {
             stackSheet
         }
         .sheet(item: $state.diffInfo) { item in
-            DiffInfoView(diff: item.diff, downloadsAtOnce: item.downloadsAtOnce)
+            DiffInfoView(diff: item.diff, closesOnceDownloaded: item.closesOnceDownloaded)
         }
         .alert("Couldn’t Refresh", isPresented: refreshAlertIsPresented, presenting: model.refreshError) { _ in
             Button("OK", role: .cancel) {}
@@ -560,7 +560,7 @@ struct CodeScreen: View {
             try? await Task.sleep(for: .milliseconds(450))
             if !shown.showsInfo { await diff.loaded() }
             if shown.showsInfo || diff.needsDownload, cardPath.last == .diff(diff) {
-                state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff, downloadsAtOnce: !shown.showsInfo && !DownloadPrompt.asks)
+                state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff, closesOnceDownloaded: !shown.showsInfo && !DownloadPrompt.asks)
             }
         }
     }

@@ -134,7 +134,7 @@ final class HistoryModel: StackPageContent {
     private(set) var commits: [GitCommit] = []
     /// The remote's, not pulled yet.
     private(set) var newCommits: [GitCommit] = []
-    /// A new commit tapped: asks to pull, for its diff.
+    /// A new commit tapped: asks to pull, when Settings says so.
     var toPull: GitCommit?
     /// The one whose diff opens once it's pulled, unless you've left.
     @ObservationIgnored fileprivate var opening: String?
@@ -229,6 +229,14 @@ final class HistoryModel: StackPageContent {
         }
     }
 
+    /// Then its diff opens.
+    func pull(opening commit: GitCommit, in diffRequests: DiffRequests?) {
+        opening = commit.id
+        pull {
+            if self.opening == commit.id { diffRequests?.showCommit(commit) }
+        }
+    }
+
     /// What Pull would bring, asked over Git's own protocol. Not for a file: which commits changed it
     /// takes their files.
     private func findNewCommits() async {
@@ -290,7 +298,9 @@ struct CommitRows: View {
     var body: some View {
         let new = model.newCommits.prefix(limit)
         ForEach(new) { commit in
-            Button { model.toPull = commit } label: {
+            Button {
+                if DownloadPrompt.asks { model.toPull = commit } else { model.pull(opening: commit, in: diffRequests) }
+            } label: {
                 HStack {
                     CommitRow(commit: commit)
                         .newDot(true)  // not read: it isn't here
@@ -348,12 +358,7 @@ struct HistoryEvents: ViewModifier {
             .confirmationDialog("This commit isn’t downloaded",
                                 isPresented: Binding(get: { model.toPull != nil }, set: { if !$0 { model.toPull = nil } }),
                                 titleVisibility: .visible, presenting: model.toPull) { commit in
-                Button("Pull") {
-                    model.opening = commit.id
-                    model.pull {
-                        if model.opening == commit.id { diffRequests?.showCommit(commit) }
-                    }
-                }
+                Button("Pull") { model.pull(opening: commit, in: diffRequests) }
             } message: { _ in
                 Text("Pull downloads the branch’s new commits and moves your files forward to them. Then its diff opens.")
             }

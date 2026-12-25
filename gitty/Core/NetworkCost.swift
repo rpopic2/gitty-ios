@@ -32,7 +32,7 @@ nonisolated final class NetworkCost: @unchecked Sendable {
     }
 }
 
-/// When a download asks first (Settings). Pull, Fetch Older and Download never do.
+/// When a download asks first (Settings). The Pull, Fetch Older and Download buttons never do.
 nonisolated enum DownloadPrompt: String, CaseIterable, Sendable {
     case always, onMobile, never  // the default first, as Settings lists them
 

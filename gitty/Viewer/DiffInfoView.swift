@@ -6,8 +6,10 @@ import UIKit
 /// commits in between.
 struct DiffInfoView: View {
     let diff: DiffModel
-    /// Settings says not to ask: the download starts at once, and this closes when it's done.
-    var downloadsAtOnce = false
+    /// It came up only for the download.
+    var closesOnceDownloaded = false
+    /// By itself, as Settings says not to ask: not again when it's cancelled or fails.
+    @State private var downloadedAtOnce: GitComparison?
 
     @State private var commit: GitCommit?
     @State private var hasCopiedHash = false
@@ -67,6 +69,10 @@ struct DiffInfoView: View {
         // Each time the diff's read.
         .task(id: diff.version) {
             await diff.loaded()
+            if diff.needsDownload, !DownloadPrompt.asks, let comparison, comparison != downloadedAtOnce {
+                downloadedAtOnce = comparison
+                download(comparison)
+            }
             let projectID = diff.projectID
             totals = nil
             if case .commit(let id) = source {
@@ -75,9 +81,6 @@ struct DiffInfoView: View {
                 resolved = try? await CloneStore.shared.compare(comparison, projectID: projectID)
             }
             totals = await diff.lineTotals()
-        }
-        .task {
-            if downloadsAtOnce, let comparison { download(comparison) }
         }
         .alert("Couldn’t Download", isPresented: Binding(get: { downloadError != nil }, set: { if !$0 { downloadError = nil } }),
                presenting: downloadError) { _ in
@@ -202,7 +205,7 @@ struct DiffInfoView: View {
                 try await GitDownloads.shared.run(projectID: projectID, title: String(localized: "Downloading…")) {
                     try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: $0)
                 }
-                if downloadsAtOnce { dismiss() }
+                if closesOnceDownloaded { dismiss() }
             } catch is CancellationError {
             } catch {
                 downloadError = error.localizedDescription
