@@ -598,8 +598,15 @@ struct StackActions {
     var hasOtherPages = false
 }
 
-/// A page's capsule: "▣ 3 | icon title detail". Hold it for its actions (`HoldFan`), tap its stack
-/// count for the stack's pages, anywhere else to search.
+/// The left part of the Code level's capsule.
+struct CaptionProject {
+    let symbolImage: String
+    let isNew: Bool
+    let show: () -> Void
+}
+
+/// A page's capsule: "▣ 3 | icon title detail". Tap its left part for where you are (the stack's pages;
+/// at the Code level, the project's), the rest to search. Hold it for its actions (`HoldFan`).
 struct StackCaption<Detail: View>: View {
     /// 0: none, the icon alone.
     let depth: Int
@@ -613,10 +620,11 @@ struct StackCaption<Detail: View>: View {
     /// The stacks set aside, last.
     var stacks: [FanItem] = []
     @Binding var isMenuOpen: Bool
-    /// A tap there shows the stack.
-    @State private var depthFrame: CGRect = .zero
+    @State private var leftFrame: CGRect = .zero
     /// `nil`: `StackActions.search`.
     var onTap: (() -> Void)? = nil
+    /// The Code level's left part.
+    var project: CaptionProject? = nil
     /// After the title.
     @ViewBuilder let detail: () -> Detail
 
@@ -646,25 +654,24 @@ struct StackCaption<Detail: View>: View {
     }
 
     var body: some View {
-        // Tap: search (or `onTap`). Hold: its actions.
         HoldFan(items: items, isOpen: $isMenuOpen, onTap: { point in tap(at: point) }) {
             capsule
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityHint(onTap == nil ? Text("Searches. Touch and hold for its actions.")
-                                                 : Text("Shows the project. Touch and hold for the stacks set aside."))
+                .accessibilityHint(Text("Searches. Touch and hold for its actions."))
                 .accessibilityActions {
-                    if let actions, showsDepth {
+                    if let project {
+                        Button("Show Project", action: project.show)
+                    } else if let actions, showsDepth {
                         Button("Show Stack", action: actions.show)
                     }
                 }
         }
     }
 
-    /// On the stack's icon or count: its pages. Elsewhere: the capsule's own tap.
     private func tap(at point: CGPoint) {
-        if let actions, showsDepth, depthFrame.insetBy(dx: -8, dy: -12).contains(point) {
-            actions.show()
+        if let showLeft = project?.show ?? (showsDepth ? actions?.show : nil), point.x < leftFrame.maxX + 6 {
+            showLeft()
         } else if let action = onTap ?? actions?.search {
             action()
         } else {
@@ -672,9 +679,19 @@ struct StackCaption<Detail: View>: View {
         }
     }
 
+    @ViewBuilder
     private var capsule: some View {
-        HStack(spacing: 6) {
-            if showsDepth {
+        let label = HStack(spacing: 6) {
+            if let project {
+                HStack(spacing: 4) {
+                    Image(systemName: project.symbolImage)
+                        .foregroundStyle(.tint)
+                    if project.isNew { NewDot() }
+                }
+                .frame(minWidth: 28)  // easier to tap
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { leftFrame = $0 }
+                Divider().frame(height: 14)
+            } else if showsDepth {
                 HStack(spacing: 2) {
                     Image(systemName: "square.stack")
                     // No cards under it.
@@ -684,7 +701,7 @@ struct StackCaption<Detail: View>: View {
                     }
                 }
                 .foregroundStyle(.secondary)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { depthFrame = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { leftFrame = $0 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
                 Divider().frame(height: 14)
@@ -700,18 +717,11 @@ struct StackCaption<Detail: View>: View {
         .padding(.horizontal, 16)
         .frame(height: Self.height)
         .contentShape(Capsule())
-        .barGlass(in: Capsule())
-    }
-}
 
-extension View {
-    /// A button's over the code: only the one touched reacts.
-    @ViewBuilder
-    func barGlass(in shape: some Shape) -> some View {
         if #available(iOS 26.0, *) {
-            glassEffect(.regular.interactive(), in: shape)
+            label.glassEffect(.regular.interactive(), in: Capsule())
         } else {
-            background(.bar, in: shape)
+            label.background(.bar, in: Capsule())
         }
     }
 }

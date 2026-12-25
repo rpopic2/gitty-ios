@@ -949,29 +949,16 @@ struct CodeScreen: View {
     }
 
     private var bottom: some View {
-        HStack(spacing: 8) {
-            // Tap for the project's page, hold for the stacks set aside.
-            StackCaption(depth: 0, showsDepth: false, symbolImage: ProjectInfo.symbolImage(forID: projectID),
-                         title: model.title, actions: nil, stacks: setAsideItems,
-                         isMenuOpen: $state.areStacksFanned,
-                         onTap: {
-                             UnseenCommits.shared.openedProject(projectID)
-                             showProject()
-                         }) {
-                if !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID) { NewDot() }
-            }
-            Button { searchInStack(for: "", from: nil, startsEditing: true) } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.subheadline)
-                    .foregroundStyle(.tint)
-                    .frame(width: StackCaption<EmptyView>.height, height: StackCaption<EmptyView>.height)
-                    .contentShape(Circle())
-                    .barGlass(in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Search")
-            .disabled(state.areStacksFanned)
-        }
+        StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: model.title,
+                     actions: nil, stacks: setAsideItems, isMenuOpen: $state.areStacksFanned,
+                     onTap: { searchInStack(for: "", from: nil, startsEditing: true) },
+                     project: CaptionProject(
+                        symbolImage: ProjectInfo.symbolImage(forID: projectID),
+                        isNew: !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID),
+                        show: {
+                            UnseenCommits.shared.openedProject(projectID)
+                            showProject()
+                        })) {}
         .padding(.horizontal, 24)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)

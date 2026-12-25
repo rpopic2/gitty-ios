@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The commits Pull brought whose diffs haven't been opened yet: a blue dot in History, and on the
-/// project's name until its page is opened.
+/// project's icon until its page is opened.
 @MainActor @Observable
 final class UnseenCommits {
     static let shared = UnseenCommits()
