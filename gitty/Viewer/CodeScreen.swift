@@ -75,14 +75,17 @@ struct CodeScreen: View {
         case nil: dialogs(on: events(on: Color.clear))
         case .code: codeLevel
         case .page(let route):
-            switch route {
-            case .card(let card): cardView(card, route: route)
-            case .results(let search): resultsView(search, route: route)
-            case .diff(let diff): diffView(diff, route: route)
-            case .occurrences(let search): occurrencesView(search, route: route)
-            case .history(let history): historyView(history, route: route)
-            case .project(let history): projectView(history, route: route)
+            Group {
+                switch route {
+                case .card(let card): cardView(card, route: route)
+                case .results(let search): resultsView(search, route: route)
+                case .diff(let diff): diffView(diff, route: route)
+                case .occurrences(let search): occurrencesView(search, route: route)
+                case .history(let history): historyView(history, route: route)
+                case .project(let history): projectView(history, route: route)
+                }
             }
+            .id(route)  // another stack's page in the same place is a fresh one
         }
     }
 
@@ -442,7 +445,8 @@ struct CodeScreen: View {
             close: { cardPath = [] },
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
             showInCodeLevel: { showInCodeLevel($0) },
-            hasOtherPages: stackPages.count > 1
+            hasOtherPages: stackPages.count > 1,
+            stacks: setAsideItems
         )
     }
 
@@ -650,11 +654,11 @@ struct CodeScreen: View {
         "project:" + projectID
     }
 
-    /// It closes, and the chip over the bar brings it back.
+    /// It closes, and the bar's menu brings it back.
     private func setAsideStack() {
         guard keepStack() != nil else { return }
         cardPath = []
-        // The chip shows with the bar, so you see where the stack went.
+        // The bar shows, so you see where the stack went.
         model.setBarCollapsed(false)
     }
 
@@ -754,6 +758,7 @@ struct CodeScreen: View {
     private func open(_ stack: SetAsideStack, as path: [CardRoute]) {
         state.liveStacks[stack.id] = nil
         SetAsideStore.shared.remove(stack.id, at: setAsidePlace)
+        _ = keepStack()  // the open one takes its place
         for page in path {
             switch page {
             case .card(let card): card.startWhereLeft()
@@ -949,16 +954,20 @@ struct CodeScreen: View {
     }
 
     private var bottom: some View {
-        StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: model.title,
-                     actions: nil, stacks: setAsideItems, isMenuOpen: $state.areStacksFanned,
-                     onTap: { searchInStack(for: "", from: nil, startsEditing: true) },
-                     project: CaptionProject(
-                        symbolImage: ProjectInfo.symbolImage(forID: projectID),
-                        isNew: !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID),
-                        show: {
-                            UnseenCommits.shared.openedProject(projectID)
-                            showProject()
-                        })) {}
+        let isNew = !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID)
+        let symbolImage = ProjectInfo.symbolImage(forID: projectID)
+        return StackCaption(depth: 0, showsDepth: false, symbolImage: symbolImage, title: model.title,
+                            actions: StackActions(search: { searchInStack(for: "", from: nil, startsEditing: true) },
+                                                  stacks: setAsideItems),
+                            ownItems: [FanItem(id: "project", title: String(localized: "Project"),
+                                               symbolImage: symbolImage, isNew: isNew,
+                                               action: {
+                                                   UnseenCommits.shared.openedProject(projectID)
+                                                   showProject()
+                                               })],
+                            isMenuOpen: $state.areStacksFanned) {
+            if isNew { NewDot() }
+        }
         .padding(.horizontal, 24)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)

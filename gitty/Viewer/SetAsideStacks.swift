@@ -33,7 +33,7 @@ nonisolated struct SymbolRef: Codable, Hashable, Sendable {
     let location: Int
 }
 
-/// To come back to from the chip over the bar.
+/// To come back to from the bar's menu.
 nonisolated struct SetAsideStack: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
     var pages: [SetAsidePage]

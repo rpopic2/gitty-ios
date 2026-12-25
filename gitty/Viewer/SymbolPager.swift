@@ -274,7 +274,7 @@ private struct InfoFile: Identifiable {
     var id: URL { url }
 }
 
-/// "name · file" in a capsule at the bottom: hold it for Show Info and the stack's actions.
+/// "name · file" in the bar at the bottom, with Show Info and the stack's actions.
 private struct SymbolCaption: View {
     let symbol: CodeSymbol
     /// Shown after the symbol's name.

@@ -352,7 +352,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            // A tap changes the search (a diff's starts a new one on top).
+            // Its search is changed (a diff's starts a new one on top).
             StackCaption(depth: stackDepth, showsDepth: true, symbolImage: search.symbolName, title: search.query,
                          actions: stackActions,
                          ownItems: onInfo.map { info in
@@ -360,7 +360,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                                       action: info)]
                          } ?? [],
                          isMenuOpen: $isMenuOpen,
-                         onTap: editAction) {
+                         onSearch: editAction) {
                 if search.isPending {
                     ProgressView().controlSize(.small)
                 } else {
@@ -582,31 +582,26 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
     }
 }
 
-/// What a stack page's capsule offers.
+/// What the bar at the bottom offers. The Code level's only searches and lists the stacks set aside.
 struct StackActions {
     /// The stack's pages, in a sheet.
-    let show: () -> Void
-    /// The chip over the bar brings it back.
+    var show: (() -> Void)? = nil
+    /// The bar's menu brings it back.
     var setAside: (() -> Void)? = nil
     /// Every page closes at once.
     var close: (() -> Void)? = nil
-    /// A tap on the capsule: a new search, on top.
-    var search: (() -> Void)? = nil
+    /// A new search, on top.
+    let search: () -> Void
     /// Sets the stack aside, and goes to the symbol in Code.
     var showInCodeLevel: ((CodeSymbol) -> Void)? = nil
     /// Under it, or gone back from: a card shows its icon.
     var hasOtherPages = false
+    /// The stacks set aside: choosing one sets the open one aside.
+    let stacks: [FanItem]
 }
 
-/// The left part of the Code level's capsule.
-struct CaptionProject {
-    let symbolImage: String
-    let isNew: Bool
-    let show: () -> Void
-}
-
-/// A page's capsule: "▣ 3 | icon title detail". Tap its left part for where you are (the stack's pages;
-/// at the Code level, the project's), the rest to search. Hold it for its actions (`HoldFan`).
+/// The bar at the bottom of every screen: the stack's pages on the left, search on the right, and between
+/// them the page's name, for its menu (`HoldFan`).
 struct StackCaption<Detail: View>: View {
     /// 0: none, the icon alone.
     let depth: Int
@@ -615,25 +610,22 @@ struct StackCaption<Detail: View>: View {
     let symbolImage: String
     let title: String
     let actions: StackActions?
-    /// The page's own actions, first.
+    /// The page's own actions.
     var ownItems: [FanItem] = []
-    /// The stacks set aside, last.
-    var stacks: [FanItem] = []
     @Binding var isMenuOpen: Bool
-    @State private var leftFrame: CGRect = .zero
     /// `nil`: `StackActions.search`.
-    var onTap: (() -> Void)? = nil
-    /// The Code level's left part.
-    var project: CaptionProject? = nil
+    var onSearch: (() -> Void)? = nil
     /// After the title.
     @ViewBuilder let detail: () -> Detail
 
     static var height: CGFloat { 36 }
+    /// The same on both sides, so the name is in the middle.
+    private static var sideWidth: CGFloat { 60 }
 
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
-    /// Nearest the capsule first: a flick up picks that one.
-    private var items: [FanItem] {
+    /// What can be done here, nearest the capsule first.
+    private var menu: [FanItem] {
         var items: [FanItem] = []
         if let setAside = actions?.setAside {
             items.append(FanItem(id: "aside", title: String(localized: "Set Aside"),
@@ -650,62 +642,62 @@ struct StackCaption<Detail: View>: View {
             items.append(FanItem(id: "close", title: String(localized: "Close Stack"), symbolImage: "xmark",
                                  isDestructive: true, action: close))
         }
-        return items + stacks
+        return items
     }
 
     var body: some View {
-        HoldFan(items: items, isOpen: $isMenuOpen, onTap: { point in tap(at: point) }) {
-            capsule
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint(Text("Searches. Touch and hold for its actions."))
-                .accessibilityActions {
-                    if let project {
-                        Button("Show Project", action: project.show)
-                    } else if let actions, showsDepth {
-                        Button("Show Stack", action: actions.show)
+        let menu = self.menu, stacks = actions?.stacks ?? []
+        HStack(spacing: 8) {
+            ZStack {
+                if showsDepth, let show = actions?.show {
+                    sideButton(action: show) {
+                        HStack(spacing: 2) {
+                            Image(systemName: "square.stack")
+                            // No cards under it.
+                            if depth > 0 {
+                                Text(depth, format: .number)
+                                    .monospacedDigit()
+                            }
+                        }
                     }
+                    .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
                 }
-        }
-    }
-
-    private func tap(at point: CGPoint) {
-        if let showLeft = project?.show ?? (showsDepth ? actions?.show : nil), point.x < leftFrame.maxX + 6 {
-            showLeft()
-        } else if let action = onTap ?? actions?.search {
-            action()
-        } else {
-            isMenuOpen = true
-        }
-    }
-
-    @ViewBuilder
-    private var capsule: some View {
-        let label = HStack(spacing: 6) {
-            if let project {
-                HStack(spacing: 4) {
-                    Image(systemName: project.symbolImage)
-                        .foregroundStyle(.tint)
-                    if project.isNew { NewDot() }
-                }
-                .frame(minWidth: 28)  // easier to tap
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { leftFrame = $0 }
-                Divider().frame(height: 14)
-            } else if showsDepth {
-                HStack(spacing: 2) {
-                    Image(systemName: "square.stack")
-                    // No cards under it.
-                    if depth > 0 {
-                        Text(depth, format: .number)
-                            .monospacedDigit()
-                    }
-                }
-                .foregroundStyle(.secondary)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { leftFrame = $0 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
-                Divider().frame(height: 14)
             }
+            .frame(width: Self.sideWidth, alignment: .leading)
+            HoldFan(items: menu + stacks, lineBefore: stacks.isEmpty ? nil : menu.count, isOpen: $isMenuOpen) {
+                capsule
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint(Text("Opens its menu"))
+            }
+            .frame(maxWidth: .infinity)
+            ZStack {
+                if let search = onSearch ?? actions?.search {
+                    sideButton(action: search) { Image(systemName: "magnifyingglass") }
+                        .accessibilityLabel("Search")
+                }
+            }
+            .frame(width: Self.sideWidth, alignment: .trailing)
+        }
+        .font(.subheadline)
+    }
+
+    /// Gone while the menu's out: its chips may reach over it.
+    private func sideButton<Icon: View>(action: @escaping () -> Void, @ViewBuilder icon: () -> Icon) -> some View {
+        Button(action: action) {
+            icon()
+                .foregroundStyle(.tint)
+                .padding(.horizontal, 10)
+                .frame(minWidth: Self.height, minHeight: Self.height, maxHeight: Self.height)
+                .contentShape(Capsule())
+                .barGlass()
+        }
+        .buttonStyle(.plain)
+        .opacity(isMenuOpen ? 0 : 1)
+    }
+
+    private var capsule: some View {
+        HStack(spacing: 6) {
             Image(systemName: symbolImage)
                 .foregroundStyle(.tint)
             Text(title)
@@ -713,15 +705,20 @@ struct StackCaption<Detail: View>: View {
                 .truncationMode(.middle)
             detail()
         }
-        .font(.subheadline)
         .padding(.horizontal, 16)
         .frame(height: Self.height)
         .contentShape(Capsule())
+        .barGlass()
+    }
+}
 
+private extension View {
+    @ViewBuilder
+    func barGlass() -> some View {
         if #available(iOS 26.0, *) {
-            label.glassEffect(.regular.interactive(), in: Capsule())
+            glassEffect(.regular.interactive(), in: Capsule())
         } else {
-            label.background(.bar, in: Capsule())
+            background(.bar, in: Capsule())
         }
     }
 }
