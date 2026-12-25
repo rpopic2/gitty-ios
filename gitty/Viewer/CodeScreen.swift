@@ -149,7 +149,10 @@ struct CodeScreen: View {
             // …and a diff's page shows the files it lets through now.
             for case .results(let search) in stackPages { search.refilter() }
         }
-        .modifier(FollowsCloneChanges(model: model))
+        // Pulled, cloned, another branch checked out in a local folder…: its files as they are now.
+        .onChange(of: CloneChanges.shared.changes[model.symbolsProjectID ?? ""]) {
+            Task { await model.projectChanged() }
+        }
         // The levels list the whole project, so its files are indexed right away.
         .onChange(of: model.symbolIndex.isReady, initial: true) {
             guard model.symbolIndex.isReady else { return }
@@ -193,22 +196,6 @@ struct CodeScreen: View {
             Button("OK", role: .cancel) {}
         } message: { message in
             Text(message)
-        }
-    }
-
-    /// Pulled in the sidebar: the open file and the project's files as the clone has them now.
-    private struct FollowsCloneChanges: ViewModifier {
-        let model: CodeDocumentModel
-
-        func body(content: Content) -> some View {
-            let projectID = model.symbolsProjectID ?? ""
-            content
-                .onChange(of: CloneChanges.shared.pulls[projectID]) { Task { await model.clonePulled() } }
-                // Another branch checked out in a local folder: the same addresses, new files.
-                // (A GitHub project's open file moves to the new branch's address instead.)
-                .onChange(of: CloneChanges.shared.switches[projectID]) { _, change in
-                    if let change, change.oldPrefix == change.newPrefix { Task { await model.clonePulled() } }
-                }
         }
     }
 

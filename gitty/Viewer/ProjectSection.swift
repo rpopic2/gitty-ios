@@ -23,19 +23,15 @@ struct ProjectSection: View {
     @State private var state: LoadState = .loading
     /// Its branches and clone, shared with the Branches page.
     private var branches: ProjectBranches { ProjectBranches.of(projectID) }
-    private var clone: CloneRecord? {
-        get { branches.clone }
-        nonmutating set { branches.clone = newValue }
-    }
-    /// A Git download going on (Clone, Pull, a branch), in the Pull row with Cancel.
-    /// Kept for the whole app: it goes on while another project shows.
-    private var download: GitDownloads.Download? { GitDownloads.shared.download(for: projectID) }
-    private var isBusy: Bool { download != nil }
+    private var clone: CloneRecord? { branches.clone }
+    /// A Git download going on (Clone, Pull), in the Pull row with Cancel. Kept for the whole app:
+    /// it goes on while another project shows.
+    private var isBusy: Bool { GitDownloads.shared.active.contains(projectID) }
     /// Asks before cloning, when Settings says so.
     @State private var downloads = DownloadGuard()
-    @State private var cloneError: (any Error)?
-    /// What the error alert is about (cloning, or a local folder's checkout or refresh).
-    @State private var errorTitle = String(localized: "Couldn’t Clone")
+    @State private var gitError: (any Error)?
+    /// What the error alert is about.
+    @State private var errorTitle = ""
     /// The whole repository's files' size, roughly what Clone downloads (compressed, less).
     @State private var repositoryBytes: Int64 = 0
     @State private var isSignedIn = false
@@ -100,8 +96,8 @@ struct ProjectSection: View {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
-            .alert(errorTitle, isPresented: cloneErrorIsPresented, presenting: cloneError) { _ in
-                if cloneNeedsSignIn {
+            .alert(errorTitle, isPresented: gitErrorIsPresented, presenting: gitError) { _ in
+                if gitNeedsSignIn {
                     Button("Sign In to GitHub") { isSigningIn = true }
                 }
                 Button("OK", role: .cancel) {}
@@ -109,9 +105,9 @@ struct ProjectSection: View {
                 Text(error.localizedDescription)
             }
             .downloadConfirmation(downloads)
-            // A download ended, perhaps started by this project's view before it was left: show
-            // what it did (the clone, the branch, the space taken).
-            .onChange(of: GitDownloads.shared.finished[projectID]) {
+            // Cloned, pulled, another branch…, perhaps started by this project's view before it was
+            // left: show what it did.
+            .onChange(of: CloneChanges.shared.changes[projectID]) {
                 Task { await load(refresh: false) }
             }
             // Left while typing: the filter is what was typed.
@@ -126,8 +122,7 @@ struct ProjectSection: View {
             do {
                 try await branches.refresh()
             } catch {
-                errorTitle = String(localized: "Couldn’t Refresh")
-                cloneError = error
+                await failed(String(localized: "Couldn’t Refresh"), error)
             }
         } else if clone != nil {
             await refreshLocalFolder()
@@ -319,7 +314,6 @@ struct ProjectSection: View {
     private func load(refresh: Bool) async {
         do {
             let (project, tree) = try await ProjectStore.shared.tree(for: projectID, refresh: refresh)
-            clone = await CloneStore.shared.record(forProject: projectID)
             repositoryBytes = Self.bytes(of: tree)
             if loadedProject == nil || branches.refs == nil || refresh { Task { await branches.load(refresh: refresh) } }
             if !hasLoadedFilter {  // the saved filter, once
@@ -374,15 +368,11 @@ struct ProjectSection: View {
     /// Reads a local folder again: the Code level shows its files as they are now.
     private func refreshLocalFolder() async {
         do {
-            if try await CloneStore.shared.refreshLocal(projectID: projectID) {
-                CloneChanges.shared.didPull(projectID)
-            }
-            clone = await CloneStore.shared.record(forProject: projectID)
-            await load(refresh: true)
-            await branches.load()
+            try await CloneStore.shared.refreshLocal(projectID: projectID)
+            _ = try await ProjectStore.shared.tree(for: projectID, refresh: true)
+            CloneChanges.shared.didChange(projectID)
         } catch {
-            errorTitle = String(localized: "Couldn’t Read the Folder")
-            cloneError = error
+            await failed(String(localized: "Couldn’t Read the Folder"), error)
         }
     }
 
@@ -405,18 +395,6 @@ struct ProjectSection: View {
         .contentShape(Rectangle())
     }
 
-    /// Runs a Git download, shown in its row with Cancel (`GitDownloads`: it goes on while
-    /// another project shows). Cancelling isn't an error.
-    private func startDownload(_ title: String, estimate: Int64? = nil,
-                               _ work: @escaping @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void) {
-        branches.stopUpdating()
-        GitDownloads.shared.start(projectID: projectID, title: title, estimate: estimate, work: work) { error in
-            isSignedIn = await GitHubAuth.shared.isSignedIn
-            errorTitle = String(localized: "Couldn’t Clone")
-            cloneError = error
-        }
-    }
-
     /// Clone, asking first when Settings says so.
     private func cloneTapped(_ project: ProjectInfo) {
         downloads.run(estimate: repositoryBytes > 0 ? repositoryBytes : nil) { estimate in
@@ -427,40 +405,32 @@ struct ProjectSection: View {
     /// Clones the project (the latest commit). Its files then come from the clone, and the ones
     /// downloaded one by one are deleted.
     private func startClone(_ project: ProjectInfo, estimate: Int64?) {
-        startDownload(String(localized: "Cloning…"), estimate: estimate) { progress in
+        GitDownloads.shared.start(projectID: projectID, title: String(localized: "Cloning…"), estimate: estimate) { progress in
             try await CloneStore.shared.clone(project, progress: progress)
-            clone = await CloneStore.shared.record(forProject: projectID)
-            await branches.load()  // the clone's, from now on
+        } onError: { error in
+            await failed(String(localized: "Couldn’t Clone"), error)
         }
     }
 
-    /// Pull: the branch's latest commit, checked out; the file list from the clone.
     private func pull() {
-        guard !isBusy, case .loaded(let project, _) = state, let ref = clone?.ref else { return }
-        startDownload(String(localized: "Pulling…")) { progress in
-            try await CloneStore.shared.pull(projectID: projectID, progress: progress)
-            CloneChanges.shared.didPull(projectID)  // the Code level shows the new files
-            clone = await CloneStore.shared.record(forProject: projectID)
-            if let tree = try? await CloneStore.shared.tree(projectID: projectID) {
-                let (moved, tree) = try await ProjectStore.shared.setRef(ref.name, for: project.id, tree: tree)
-                show(moved, tree)
-            }
-        }
+        GitDownloads.shared.pull(projectID: projectID, onError: { error in
+            await failed(String(localized: "Couldn’t Pull"), error)
+        })
     }
 
-    /// The project at its (new) branch, with its file list.
-    private func show(_ project: ProjectInfo, _ tree: ProjectTree) {
-        repositoryBytes = Self.bytes(of: tree)
-        state = .loaded(project, tree)
+    private func failed(_ title: String, _ error: any Error) async {
+        isSignedIn = await GitHubAuth.shared.isSignedIn
+        errorTitle = title
+        gitError = error
     }
 
-    /// Clone failed: why, and signing in when GitHub turned it away.
-    private var cloneErrorIsPresented: Binding<Bool> {
-        Binding(get: { cloneError != nil }, set: { if !$0 { cloneError = nil } })
+    /// Git failed: why, and signing in when GitHub turned it away.
+    private var gitErrorIsPresented: Binding<Bool> {
+        Binding(get: { gitError != nil }, set: { if !$0 { gitError = nil } })
     }
 
-    private var cloneNeedsSignIn: Bool {
-        (cloneError as? GitError)?.isAuthentication == true && !isSignedIn
+    private var gitNeedsSignIn: Bool {
+        (gitError as? GitError)?.isAuthentication == true && !isSignedIn
     }
 
     nonisolated private static func bytes(of tree: ProjectTree) -> Int64 {

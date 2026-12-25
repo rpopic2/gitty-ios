@@ -20,7 +20,7 @@ struct GittyApp: App {
                     if phase == .active, old != .active {  // on a Mac, often just inactive
                         Task {
                             for projectID in await CloneStore.shared.refreshLocalFolders() {
-                                CloneChanges.shared.didPull(projectID)
+                                CloneChanges.shared.didChange(projectID)
                             }
                         }
                     }

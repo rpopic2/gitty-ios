@@ -59,7 +59,7 @@ struct HistoryPage: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .toolbar(.hidden, for: .navigationBar)
         .task { await model.loadOnce() }
-        .onChange(of: CloneChanges.shared.pulls[model.projectID ?? ""]) { Task { await model.reload() } }
+        .onChange(of: CloneChanges.shared.changes[model.projectID ?? ""]) { Task { await model.reload() } }
         .onDisappear { opening = nil }
         .confirmationDialog("This commit isn’t downloaded",
                             isPresented: Binding(get: { toPull != nil }, set: { if !$0 { toPull = nil } }),
@@ -191,7 +191,7 @@ final class HistoryModel: StackPageContent {
     /// A file's path in the repository (`nil`: the branch's history, or a file outside projects).
     private(set) var filePath: String?
     private(set) var project: ProjectInfo?
-    private(set) var clone: CloneRecord?
+    var clone: CloneRecord? { projectID.flatMap { ProjectBranches.of($0).clone } }
     private(set) var commits: [GitCommit] = []
     /// The remote's, not pulled yet.
     private(set) var newCommits: [GitCommit] = []
@@ -272,21 +272,14 @@ final class HistoryModel: StackPageContent {
 
     /// Listed again, as the clone is now.
     func reload() async {
-        guard let projectID else { return }
-        clone = await CloneStore.shared.record(forProject: projectID)
         await loadLog()
         await findNewCommits()
     }
 
     /// Pull, as the sidebar's; `then` once it's done.
     func pull(then done: @escaping @MainActor () -> Void) {
-        guard let projectID, !GitDownloads.shared.active.contains(projectID) else { return }
-        ProjectBranches.of(projectID).stopUpdating()
-        GitDownloads.shared.start(projectID: projectID, title: String(localized: "Pulling…"), estimate: nil) { progress in
-            try await CloneStore.shared.pull(projectID: projectID, progress: progress)
-            CloneChanges.shared.didPull(projectID)  // this, the Code level and the sidebar follow
-            done()
-        } onError: { error in
+        guard let projectID else { return }
+        GitDownloads.shared.pull(projectID: projectID, then: done) { error in
             self.problem = Problem(title: String(localized: "Couldn’t Pull"), message: error.localizedDescription)
         }
     }

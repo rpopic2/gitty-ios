@@ -35,6 +35,8 @@ final class CodeDocumentModel {
     /// The project the open file is in (once the project's symbols are loaded). `nil` for a
     /// file that isn't in a project.
     private(set) var symbolsProjectID: String?
+    /// When that project's files were checked out, as shown (`nil`: it isn't cloned).
+    private var checkedOutAt: Date?
     /// That project's name, for its top folder at the Code level.
     private(set) var symbolsProjectTitle: String?
     /// Where the list's files are, for what's collapsed at the Code level (`CollapsedCodeStore`):
@@ -122,29 +124,32 @@ final class CodeDocumentModel {
     /// anything, shows the new text and indexes the project again. `nil` for other files.
     private func pullIfCloned(_ file: URL) async -> Bool? {
         guard let location = CloneIndex.shared.location(of: file) else { return nil }
+        let projectID = location.record.projectID
         do {
-            guard try await CloneStore.shared.pull(projectID: location.record.projectID) else { return false }
+            let isMoved = try await CloneStore.shared.pull(projectID: projectID)
+            if isMoved { _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true) }
+            CloneChanges.shared.didChange(projectID)
+            await projectChanged()
+            return isMoved
         } catch {
             refreshError = error.localizedDescription
             return false
         }
-        await reloadAfterPull(under: location.record.rawPrefix)
-        return true
     }
 
-    /// The project was pulled in Project: its checked-out files may have changed.
-    func clonePulled() async {
-        guard let projectID = symbolsProjectID, let record = CloneIndex.shared.record(forProject: projectID)
-        else { return }
-        await reloadAfterPull(under: record.rawPrefix)
-    }
-
-    /// After a pull: the new text of the open file, and the project's files indexed again.
-    private func reloadAfterPull(under rawPrefix: String) async {
+    /// The project changed. If other files are checked out than those shown (or it was cloned, or
+    /// its clone deleted): the new text of the open file, and the project's files indexed again.
+    func projectChanged() async {
+        guard let projectID = symbolsProjectID else { return }
+        let record = CloneIndex.shared.record(forProject: projectID)
+        let rawPrefix = record?.rawPrefix ?? collapseScope
+        // At another branch's addresses, the open file moves there (`BrowserView`), on a new screen.
+        guard record?.checkedOutAt != checkedOutAt, url.absoluteString.hasPrefix(rawPrefix) else { return }
+        checkedOutAt = record?.checkedOutAt
         await FileTextCache.shared.forget(under: rawPrefix)
         otherTexts.removeAll()
         textOrder.removeAll()
-        if url.absoluteString.hasPrefix(rawPrefix), let document = await store.cached(url) { await show(document) }
+        if let document = await store.cached(url) { await show(document) }
         loadedFilter = nil  // index the project's files again
         loadProjectSymbols()
     }
@@ -244,6 +249,7 @@ final class CodeDocumentModel {
         if let project, symbolsProjectID != project.id {
             symbolsProjectID = project.id
             symbolsProjectTitle = project.title
+            checkedOutAt = CloneIndex.shared.record(forProject: project.id)?.checkedOutAt
         }
         return project
     }

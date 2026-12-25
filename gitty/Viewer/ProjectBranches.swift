@@ -15,8 +15,12 @@ final class ProjectBranches {
     }
 
     let projectID: String
-    /// The project's clone, if it's cloned.
-    var clone: CloneRecord?
+    /// The project's clone, if it's cloned, as it is now: a view showing it does again when the
+    /// project changes or its branches are listed.
+    var clone: CloneRecord? {
+        _ = (CloneChanges.shared.changes[projectID], refs)
+        return CloneIndex.shared.record(forProject: projectID)
+    }
     /// Branches and tags (`nil`: not listed yet).
     private(set) var refs: ProjectRefs?
     /// A cloned project's branches and tags the clone has downloaded (the others need a pull).
@@ -121,13 +125,11 @@ final class ProjectBranches {
     /// cloning and on each pull or refresh; now, if it never was), with which ones it has
     /// downloaded; a Web project's from GitHub.
     func load(refresh: Bool = false) async {
-        clone = await CloneStore.shared.record(forProject: projectID)
         if let clone, !clone.isLocal {
             if let listed = clone.remoteRefs {
                 refs = listed
             } else if let listed = try? await CloneStore.shared.refreshRefs(projectID: projectID) {
                 refs = listed
-                self.clone = await CloneStore.shared.record(forProject: projectID)
             }
         } else if let listed = try? await ProjectStore.shared.refs(for: projectID, refresh: refresh) {
             refs = listed
@@ -148,7 +150,6 @@ final class ProjectBranches {
 
     /// Listed again from the remote (a clone's gone ones deleted), nothing downloaded.
     func refresh() async throws {
-        clone = await CloneStore.shared.record(forProject: projectID)  // a clone never asks GitHub's API
         if clone != nil {
             try await CloneStore.shared.refreshRefs(projectID: projectID)
             await load()
@@ -189,7 +190,6 @@ final class ProjectBranches {
             }
         }
         RecentNamesStore.refs.add(name, for: id)
-        clone = await CloneStore.shared.record(forProject: id)
         guard let new = await ProjectStore.shared.project(id: id), let newPrefix = new.rawURL(for: "")?.absoluteString
         else { return }
         current = new.ref

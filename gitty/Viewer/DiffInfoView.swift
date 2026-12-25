@@ -243,7 +243,7 @@ struct DiffInfoView: View {
                 if !Task.isCancelled { downloadError = error.localizedDescription }
             }
             progress = nil
-            CloneChanges.shared.didFetch(projectID)
+            CloneChanges.shared.didChange(projectID)
             await loadRefs()
             search.reload()
         }

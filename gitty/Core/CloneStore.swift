@@ -852,15 +852,15 @@ actor CloneStore {
     }
 }
 
-/// Pulls and downloads, for the views showing the project to follow: a pull changes the
-/// checked-out files, and a comparison's Download brings branches in (the sidebar's list shows
-/// it). Counted per project.
+/// Says that a project changed, for the views showing it to follow: they read what they show of it
+/// again. Counted per project.
 @MainActor @Observable
 final class CloneChanges {
     static let shared = CloneChanges()
 
-    private(set) var pulls: [String: Int] = [:]
-    private(set) var fetches: [String: Int] = [:]
+    /// Its clone or folder isn't as it was: cloned, pulled, a branch or more history downloaded,
+    /// another branch checked out, the clone deleted.
+    private(set) var changes: [String: Int] = [:]
     /// The filter changed (editing it ended with other patterns): the Code level indexes again.
     private(set) var filters: [String: Int] = [:]
     /// The last branch or tag switch, per project: its files' addresses before and after (a
@@ -874,26 +874,14 @@ final class CloneChanges {
     }
 
     func didSwitch(_ projectID: String, from oldPrefix: String, to newPrefix: String) {
-        ProjectSizes.shared.invalidate(projectID)
+        didChange(projectID)
         let count = (switches[projectID]?.count ?? 0) + 1
         switches[projectID] = RefSwitch(count: count, oldPrefix: oldPrefix, newPrefix: newPrefix)
     }
 
-    func didPull(_ projectID: String) {
+    func didChange(_ projectID: String) {
         ProjectSizes.shared.invalidate(projectID)
-        pulls[projectID, default: 0] += 1
-    }
-
-    func didFetch(_ projectID: String) {
-        fetches[projectID, default: 0] += 1
-    }
-
-    /// Delete Clone (the project's swipe in the sidebar): its section shows Clone again.
-    private(set) var deletedClones: [String: Int] = [:]
-
-    func didDeleteClone(_ projectID: String) {
-        ProjectSizes.shared.invalidate(projectID)
-        deletedClones[projectID, default: 0] += 1
+        changes[projectID, default: 0] += 1
     }
 
     func didChangeFilter(_ projectID: String) {

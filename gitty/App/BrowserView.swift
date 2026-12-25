@@ -66,8 +66,8 @@ struct BrowserView: View {
                 cardPath = []
                 code = currentURL.map { CodeScreenState(url: $0, opensAtFile: $0 == openedURL) }
             }
-            // Again when a download ends: a project just cloned has its files.
-            .task(id: [openProjectID, currentURLString, "\(GitDownloads.shared.finished[openProjectID] ?? 0)"]) {
+            // Again when the project changes: one just cloned has its files.
+            .task(id: [openProjectID, currentURLString, "\(CloneChanges.shared.changes[openProjectID] ?? 0)"]) {
                 let current = currentURL
                 // No file open: the project's.
                 guard current == nil,
@@ -247,7 +247,7 @@ struct BrowserView: View {
 }
 
 /// Keeps the open project's branches as they are now, whatever shows: listed as the app opens or is
-/// come back to, and read again after each pull or download.
+/// come back to, and read again each time it changes.
 private struct FollowsProject: ViewModifier {
     let projectID: String
 
@@ -257,10 +257,7 @@ private struct FollowsProject: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 Task { await update() }
             }
-            .onChange(of: CloneChanges.shared.pulls[projectID]) { reload() }
-            .onChange(of: CloneChanges.shared.fetches[projectID]) { reload() }
-            .onChange(of: CloneChanges.shared.deletedClones[projectID]) { reload() }
-            .onChange(of: GitDownloads.shared.finished[projectID]) { reload() }
+            .onChange(of: CloneChanges.shared.changes[projectID]) { reload() }
     }
 
     private func reload() {

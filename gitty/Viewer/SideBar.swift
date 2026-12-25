@@ -379,7 +379,7 @@ private struct ProjectsSheet: View {
         GitDownloads.shared.cancel(projectID: project.id)  // a pull going on
         Task {
             await CloneStore.shared.delete(projectID: project.id)
-            CloneChanges.shared.didDeleteClone(project.id)
+            CloneChanges.shared.didChange(project.id)
         }
     }
 

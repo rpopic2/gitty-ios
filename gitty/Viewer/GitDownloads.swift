@@ -18,9 +18,6 @@ final class GitDownloads {
     private(set) var downloads: [String: Download] = [:]
     /// The projects downloading: changes only as one starts or ends (the sidebar's marks).
     private(set) var active: Set<String> = []
-    /// Up each time one of a project's downloads ends (done, failed or cancelled), so its view
-    /// (perhaps a new one) shows what it did.
-    private(set) var finished: [String: Int] = [:]
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
 
     func download(for projectID: String) -> Download? {
@@ -28,11 +25,13 @@ final class GitDownloads {
     }
 
     /// Runs `work` (replacing the project's download, if one is going on). Its error, unless
-    /// it was cancelled, goes to `onError`.
+    /// it was cancelled, goes to `onError`. However it ends, the views showing the project (perhaps
+    /// new ones) are told, to show what it did.
     func start(projectID: String, title: String, estimate: Int64?,
                work: @escaping @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void,
                onError: @escaping @MainActor (any Error) async -> Void) {
         tasks[projectID]?.cancel()
+        ProjectBranches.of(projectID).stopUpdating()
         let shown = Download(title: title, estimate: estimate)
         downloads[projectID] = shown
         active.insert(projectID)
@@ -55,9 +54,19 @@ final class GitDownloads {
                 tasks[projectID] = nil
                 active.remove(projectID)
             }
-            finished[projectID, default: 0] += 1
-            ProjectSizes.shared.invalidate(projectID)  // cloned, fetched, pulled…
+            CloneChanges.shared.didChange(projectID)
         }
+    }
+
+    /// Pull, from the sidebar or a History page; `then` once it's done.
+    func pull(projectID: String, then done: @escaping @MainActor () -> Void = {},
+              onError: @escaping @MainActor (any Error) async -> Void) {
+        guard !active.contains(projectID) else { return }
+        start(projectID: projectID, title: String(localized: "Pulling…"), estimate: nil, work: { progress in
+            try await CloneStore.shared.pull(projectID: projectID, progress: progress)
+            _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true)  // its file list now
+            done()
+        }, onError: onError)
     }
 
     func cancel(projectID: String) {
