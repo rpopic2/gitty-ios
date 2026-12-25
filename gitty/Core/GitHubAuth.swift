@@ -1,35 +1,34 @@
 import Foundation
 import Security
 
-/// gitty's GitHub App, registered once on github.com (see the README). Neither value is a secret:
-/// the device flow needs only the app's public Client ID.
+/// gitty's GitHub App (see the README). Neither value is secret: the device flow needs only the Client
+/// ID.
 nonisolated enum GitHubAppConfig {
-    /// The app's Client ID (`Iv23…`), from its settings page on GitHub.
+    /// From its settings page on GitHub.
     static let clientID = "Iv23licuF05GySwuQ0Zt"
-    /// The app's URL name: the part after `github.com/apps/`.
+    /// After `github.com/apps/`.
     static let slug = "gitty-rpopic"
 
-    /// Where you pick which repositories the app (and so gitty) can read.
+    /// Where you pick the repositories gitty can read.
     static var installURL: URL {
         URL(string: "https://github.com/apps/\(slug)/installations/new") ?? URL(string: "https://github.com/settings/installations")!
     }
 
-    /// Where you can revoke gitty's access. Revoking from the app needs the client secret.
+    /// Revoking from the app needs the client secret.
     static let authorizationsURL = URL(string: "https://github.com/settings/apps/authorizations")!
 }
 
 /// A signed-in GitHub account's token, as saved in the Keychain.
 nonisolated struct GitHubCredential: Codable, Equatable, Sendable {
     var accessToken: String
-    /// `nil` when the app's tokens don't expire.
+    /// `nil`: it doesn't.
     var expiresAt: Date?
     var refreshToken: String?
     var refreshExpiresAt: Date?
-    /// The account name, for showing who's signed in.
     var login: String?
 }
 
-/// The code to enter on github.com/login/device, and how to wait for it.
+/// The code to enter on github.com/login/device.
 nonisolated struct DeviceCode: Equatable, Sendable {
     let deviceCode: String
     let userCode: String
@@ -59,15 +58,14 @@ nonisolated enum GitHubAuthError: LocalizedError, Equatable {
 
 // MARK: - Keychain
 
-/// Where the credential is kept. A protocol so tests can use memory instead of the Keychain.
+/// A protocol, so memory can stand in for the Keychain.
 nonisolated protocol CredentialStore: Sendable {
     func load() -> GitHubCredential?
     func save(_ credential: GitHubCredential)
     func delete()
 }
 
-/// One generic-password Keychain item, readable after the first unlock and never synced or
-/// restored to another device.
+/// Readable after the first unlock, never synced or restored to another device.
 nonisolated struct KeychainCredentialStore: CredentialStore {
     var service = "gitty.github"
 
@@ -109,24 +107,21 @@ nonisolated struct KeychainCredentialStore: CredentialStore {
 
 /// Adds the GitHub token to requests that need it. `ProjectStore` and `DocumentStore` use it.
 nonisolated protocol RequestAuthorizer: Sendable {
-    /// The `Authorization` header for `url`, or `nil` (signed out, or not a GitHub host).
+    /// `nil`: signed out, or not a GitHub host.
     func authorization(for url: URL) async -> String?
-    /// GitHub answered 401 to a request with the token: it was revoked or has expired.
+    /// GitHub answered 401 to it.
     func tokenRejected() async
 }
 
 // MARK: - Sign-in
 
-/// Sign in with GitHub through the device flow, the token in the Keychain, and the
-/// `Authorization` header for GitHub's hosts.
-///
-/// The token is only ever sent to `api.github.com` and `raw.githubusercontent.com`. It's a
-/// GitHub App token: it can read (not change) only the repositories you install the app on. The
-/// same token works as the password for `git clone` over HTTPS (`x-access-token` as the user name).
+/// Sign in with GitHub's device flow. The token (a GitHub App's: read only, for the repositories you
+/// install it on) goes only to GitHub's hosts, and works as the password for Git over HTTPS (user
+/// `x-access-token`).
 actor GitHubAuth: RequestAuthorizer {
     static let shared = GitHubAuth()
 
-    /// The hosts the token is sent to. Nothing else ever sees it.
+    /// Nothing else ever sees the token.
     nonisolated static let tokenHosts: Set<String> = ["api.github.com", "raw.githubusercontent.com"]
 
     private let store: any CredentialStore
@@ -156,18 +151,15 @@ actor GitHubAuth: RequestAuthorizer {
 
     var isSignedIn: Bool { loadCredential() != nil }
 
-    /// The signed-in account's name, if known.
     var login: String? { loadCredential()?.login }
 
-    /// A current access token, refreshed first if it has expired. `nil` when signed out, or when
-    /// it expired and couldn't be refreshed (then you're signed out). libgit2's credential
-    /// callback can use this too.
+    /// Refreshed first if it has expired. `nil` when signed out, or it couldn't be.
     func token() async -> String? {
         guard let credential = loadCredential() else { return nil }
         guard let expiresAt = credential.expiresAt, expiresAt <= now().addingTimeInterval(60) else {
             return credential.accessToken
         }
-        // Several downloads can find it expired at once: refresh only once.
+        // Several downloads can find it expired at once.
         if refreshTask == nil {
             refreshTask = Task { await self.refresh(credential) }
         }
@@ -186,14 +178,12 @@ actor GitHubAuth: RequestAuthorizer {
         signOut()
     }
 
-    /// Forgets the token. Saved files stay. (Revoking it is done on GitHub: `authorizationsURL`.)
     func signOut() {
         store.delete()
         credential = nil
         didLoad = true
     }
 
-    /// Step 1: asks GitHub for a code to show.
     func startSignIn() async throws -> DeviceCode {
         guard !clientID.isEmpty else { throw GitHubAuthError.notConfigured }
         nonisolated struct Response: Decodable {
@@ -211,8 +201,7 @@ actor GitHubAuth: RequestAuthorizer {
                           interval: response.interval ?? 5)
     }
 
-    /// Step 2: waits until the code is entered on GitHub, then saves the token. Stops when the
-    /// calling task is cancelled.
+    /// Waits until the code is entered on GitHub, then saves the token.
     func finishSignIn(_ code: DeviceCode) async throws -> GitHubCredential {
         let deadline = now().addingTimeInterval(TimeInterval(code.expiresIn))
         var interval = max(code.interval, 1)
@@ -262,7 +251,7 @@ actor GitHubAuth: RequestAuthorizer {
         didLoad = true
     }
 
-    /// Trades the refresh token for a new token. Signs out if that isn't possible.
+    /// Signs out if that isn't possible.
     private func refresh(_ old: GitHubCredential) async -> GitHubCredential? {
         guard let refreshToken = old.refreshToken,
               (old.refreshExpiresAt ?? .distantFuture) > now()
@@ -321,7 +310,7 @@ actor GitHubAuth: RequestAuthorizer {
         return try? JSONDecoder().decode(User.self, from: result.0).login
     }
 
-    /// A form POST that asks for JSON back. GitHub answers 200 even for "not yet" (in `error`).
+    /// GitHub answers 200 even for "not yet" (in `error`).
     private func post(_ address: String, _ form: [String: String]) async throws -> Data {
         var request = URLRequest(url: URL(string: address)!)
         request.httpMethod = "POST"

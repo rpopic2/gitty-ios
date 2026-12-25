@@ -1,29 +1,26 @@
 import Foundation
 
-/// A Web project's history, from GitHub's API: what `CloneStore` reads from a clone, for a
-/// project that has none. A branch's or a file's commits, a commit's files and their patches,
-/// and two sides compared. Kept for the run; pull to refresh (`forget`) asks again. Only for a
-/// project with no clone: a cloned one (or a folder on this device) reads its own, offline.
+/// A Web project's history, from GitHub's API, kept for the run (`forget` asks again). Never for a
+/// cloned one.
 actor GitHubHistory {
     static let shared = GitHubHistory()
 
     /// GitHub's page size, at most.
     private static let pageSize = 100
 
-    /// A list's commits fetched so far (by project, ref and path), and the lists that ended.
+    /// By project, ref and path; and the lists that ended.
     private var lists: [String: [GitCommit]] = [:]
     private var ended: Set<String> = []
-    /// A commit's, and a comparison's (`before..after`), files and patches.
+    /// By commit, or `before..after`.
     private var files: [String: [ChangedFile]] = [:]
     private var commits: [String: GitCommit] = [:]
 
     private nonisolated struct ChangedFile: Sendable {
         let change: GitChange
-        /// `nil`: GitHub gives none (a binary file, or a very big change).
+        /// `nil`: a binary file, or a very big change.
         let patch: String?
     }
 
-    /// Asked again next time: pull to refresh.
     func forget(projectID: String) {
         let prefix = projectID + "|"
         lists = lists.filter { !$0.key.hasPrefix(prefix) }
@@ -34,7 +31,7 @@ actor GitHubHistory {
 
     // MARK: Commits
 
-    /// The project's branch or tag's commits, newest first; with `path`, those that changed it.
+    /// Newest first; with `path`, those that changed it.
     func log(projectID: String, path: String? = nil, limit: Int) async throws -> GitFileHistory {
         let (link, ref) = try await repository(projectID)
         let key = projectID + "|" + ref + "|" + (path ?? "")
@@ -51,7 +48,7 @@ actor GitHubHistory {
                               hasMoreHere: listed.count > limit || !ended.contains(key))
     }
 
-    /// A commit (by hash, or a branch or tag's latest).
+    /// By hash, or a branch or tag's latest.
     func commit(projectID: String, id: String) async throws -> GitCommit {
         try await detail(projectID: projectID, id: id).commit
     }
@@ -80,8 +77,7 @@ actor GitHubHistory {
 
     // MARK: Comparing
 
-    /// Two sides compared on GitHub (`base...head`). The checkout
-    /// is the project's branch or tag.
+    /// `base...head`, on GitHub. The checkout is the project's branch or tag.
     func compare(_ comparison: GitComparison, projectID: String) async throws -> ResolvedComparison {
         nonisolated struct Response: Decodable {
             let merge_base_commit: Item
@@ -106,7 +102,6 @@ actor GitHubHistory {
                                   commits: listed, hasMoreCommits: response.total_commits > listed.count)
     }
 
-    /// The files that differ from one commit to another (as `compare` found them).
     func changes(projectID: String, from before: String, to after: String) async throws -> [GitChange] {
         try await compared(projectID, before, after).map(\.change)
     }
@@ -115,8 +110,7 @@ actor GitHubHistory {
         Self.patch(of: path, in: try await compared(projectID, before, after))
     }
 
-    /// `before` is where `after` split off, or a side compared directly (then `compare` has
-    /// already kept it).
+    /// `before` is where `after` split off, or a side compared directly (which `compare` has kept).
     private func compared(_ projectID: String, _ before: String, _ after: String) async throws -> [ChangedFile] {
         let key = Self.key(projectID, before, after)
         if let known = files[key] { return known }
@@ -131,7 +125,7 @@ actor GitHubHistory {
 
     // MARK: GitHub
 
-    /// A commit as GitHub lists it; with its files, for one commit.
+    /// With its files, for one commit.
     private nonisolated struct Item: Decodable {
         nonisolated struct Inner: Decodable {
             nonisolated struct Person: Decodable { let name: String?; let email: String?; let date: Date? }
@@ -161,7 +155,7 @@ actor GitHubHistory {
         }
     }
 
-    /// Its repository, and the branch or tag it's on (`HEAD`, the default branch, until known).
+    /// And the branch or tag it's on (`HEAD` until known).
     private func repository(_ projectID: String) async throws -> (RepoLink, String) {
         guard let project = await ProjectStore.shared.project(id: projectID), let link = project.webLink else {
             throw CloneError.notCloned
@@ -189,8 +183,7 @@ actor GitHubHistory {
                            patch: file.patch)
     }
 
-    /// As `git diff` gives it from its first hunk (what `UnifiedDiff` reads); a note when GitHub
-    /// has none.
+    /// From its first hunk, as `UnifiedDiff` reads it; a note when GitHub has none.
     private static func patch(of path: String, in files: [ChangedFile]) -> String {
         guard let file = files.first(where: { $0.change.path == path }) else { return "" }
         return file.patch ?? "Binary files differ, or the change is too big to show"
@@ -200,7 +193,7 @@ actor GitHubHistory {
         projectID + "|" + before + ".." + after
     }
 
-    /// A ref or hash in the path (a branch's slashes kept).
+    /// A branch's slashes are kept.
     private static func pathSegment(_ text: String) -> String {
         text.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? text
     }

@@ -1,13 +1,11 @@
 import Foundation
 
-/// What a diff shows: the changes of a commit, or between two branches,
-/// tags or commits. Made from a commit's or a comparison's list of changed files.
+/// The changes of a commit, or between two sides.
 nonisolated struct DiffSpec: Codable, Hashable, Sendable {
     enum Source: Codable, Hashable, Sendable {
-        /// A commit's changes, against its first parent: always the same.
+        /// Against its first parent.
         case commit(String)
-        /// What's between two sides as the clone has them now: a branch follows its local commit
-        /// (a pull down moves it), nothing is fetched to show it.
+        /// As the clone has them now: nothing is fetched to show it.
         case comparison(base: GitSide, head: GitSide)
     }
 
@@ -25,26 +23,22 @@ nonisolated struct DiffSpec: Codable, Hashable, Sendable {
     }
 }
 
-/// A diff's card (`CodeSymbol.diff`): a changed file's entry, or one of its hunks.
+/// A changed file's entry, or one of its hunks.
 nonisolated struct DiffPart: Codable, Hashable, Sendable {
     let change: GitChange.Kind
-    /// The file's path in the repository (after the change; before it, for a deleted file).
     let path: String
     /// Before a rename or copy.
     var oldPath: String? = nil
-    /// A hunk's lines, without its `@@` header (none for the file's entry).
+    /// Without its `@@` header.
     var lines: [UnifiedDiff.Line] = []
-    /// How many lines the file's hunks before this one add and remove: where its lines are in
-    /// the file's whole diff.
+    /// By the file's hunks before this one.
     var addedBefore = 0
     var removedBefore = 0
-    /// The commits it's between (its diff page's).
+    /// The commits it's between.
     var sides: DiffSides? = nil
 
-    /// Where a hunk's line (0-based, in `lines`) is in the file's whole diff (a `wholeFile`
-    /// patch: one hunk, every line of the file, its header first). Every change is in both,
-    /// only the unchanged lines around them differ, so it's counted from the line's own number
-    /// and the changes before it.
+    /// Where a hunk's line (0-based) is in the file's whole diff. Only the unchanged lines around the
+    /// changes differ, so it's counted from the line's own number and the changes before it.
     func wholeDiffLine(of index: Int) -> Int {
         guard !lines.isEmpty else { return 0 }
         let index = min(max(index, 0), lines.count - 1)
@@ -64,7 +58,7 @@ nonisolated struct DiffPart: Codable, Hashable, Sendable {
         return before + 1  // after the hunk's header
     }
 
-    /// A comment on the whole hunk: where it starts before and after, and its lines.
+    /// A comment on the whole hunk.
     var reviewSelection: ReviewDiffSelection {
         let text = lines.map { line in
             switch line.kind {
@@ -86,20 +80,15 @@ nonisolated struct DiffPart: Codable, Hashable, Sendable {
 
 /// The commits a diff's changes are between, as the clone has them now.
 nonisolated struct DiffSides: Codable, Hashable, Sendable {
-    /// A commit's diff: its changes against its first parent (`before` isn't used).
     let commit: String?
     let before: String
     let after: String
 }
 
-/// A diff's cards, from the clone (offline): each changed file's entry, then its hunks
-/// (each like a symbol under its file's title: its title is the code it's in, as Git finds it
-/// for the hunk's header, or its lines).
+/// A diff's cards: each changed file's entry, then its hunks.
 nonisolated enum DiffContents {
-    /// The commits it's between, and the files it changes (a project of a folder: that
-    /// folder's), without their patches: one request to Git (or GitHub).
-    /// Its sides, and the files it changes in the project's folder (`total`: in the whole
-    /// repository).
+    /// The sides, and the changed files in the project's folder (`total`: in the whole repository),
+    /// without their patches.
     static func changes(_ diff: DiffSpec, project: ProjectInfo) async throws -> (sides: DiffSides, changes: [GitChange], total: Int) {
         let store = CloneStore.shared
         let projectID = project.id
@@ -118,15 +107,13 @@ nonisolated enum DiffContents {
         return (sides, changes.filter { folder.isEmpty || $0.path.hasPrefix(folder) }, changes.count)
     }
 
-    /// A changed file's entry, before its hunks are read: its title shows they're coming
-    /// (`isIndexed` false), and showing asks for them.
+    /// Before its hunks are read (`isIndexed` false): showing it asks for them.
     static func entry(for change: GitChange, project: ProjectInfo, sides: DiffSides) -> CodeSymbol? {
         var entry = cards(for: change, patch: "", project: project, sides: sides).first
         entry?.isIndexed = false
         return entry
     }
 
-    /// A file's patch between the sides: 3 lines around each change, or the whole file.
     static func patch(of path: String, sides: DiffSides, projectID: String, wholeFile: Bool = false) async throws -> String {
         if let commit = sides.commit {
             return try await CloneStore.shared.patch(projectID: projectID, commit: commit, path: path, wholeFile: wholeFile)
@@ -135,7 +122,6 @@ nonisolated enum DiffContents {
                                                  path: path, wholeFile: wholeFile)
     }
 
-    /// A changed file's entry, then a card for each of its hunks.
     static func cards(for change: GitChange, patch: String, project: ProjectInfo, sides: DiffSides) -> [CodeSymbol] {
         guard let url = project.rawURL(for: change.path) else { return [] }
         let fileHash = CodeSymbol.fileHash("diff:" + change.path)
@@ -160,7 +146,6 @@ nonisolated enum DiffContents {
         return cards
     }
 
-    /// The hunks of a file's diff: each one's header and lines.
     static func hunks(of diff: UnifiedDiff) -> [(header: String, lines: [UnifiedDiff.Line])] {
         var hunks: [(header: String, lines: [UnifiedDiff.Line])] = []
         for line in diff.lines {
@@ -173,8 +158,7 @@ nonisolated enum DiffContents {
         return hunks.filter { !$0.lines.isEmpty }
     }
 
-    /// A hunk's title: the code it's in, from its header (`@@ -40,7 +40,9 @@ static int parse(…)`,
-    /// Git's guess at the enclosing function), or its lines ("Lines 40–48").
+    /// The code it's in, from its header (Git's guess at the enclosing function), or its lines.
     static func title(of hunk: (header: String, lines: [UnifiedDiff.Line])) -> String {
         let header = hunk.header
         if header.hasPrefix("@@"), let close = header.dropFirst(2).range(of: "@@") {
@@ -187,7 +171,7 @@ nonisolated enum DiffContents {
         return CodeSymbol.linesLabel(first, last)
     }
 
-    /// A hunk as a unified diff again: its title, then its lines with `+`, `-` or a space first.
+    /// As a unified diff again, its title first.
     static func unified(_ lines: [UnifiedDiff.Line], header: String) -> String {
         ([header] + lines.map { line in
             switch line.kind {
@@ -199,7 +183,7 @@ nonisolated enum DiffContents {
         }).joined(separator: "\n")
     }
 
-    /// The first few lines, `+`, `-` or a space first: what stands in until its code is laid out.
+    /// What stands in until its code is laid out.
     static func preview(of lines: [UnifiedDiff.Line]) -> String {
         lines.prefix(SymbolIndexer.previewLineCount).map { line in
             switch line.kind {

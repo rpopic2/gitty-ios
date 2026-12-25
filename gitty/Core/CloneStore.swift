@@ -2,35 +2,28 @@ import CryptoKit
 import Foundation
 import Observation
 
-/// A project cloned with Git (Clone, in the Project tab): which branch or tag, how much history,
-/// and where its files are on this device.
+/// A project cloned with Git, or a local folder.
 nonisolated struct CloneRecord: Codable, Equatable, Sendable {
     let projectID: String
     var ref: GitRef
-    /// The commit checked out.
     var commit: String
     /// How many commits were fetched (`nil`: all of them).
     var depth: Int?
-    /// The project's raw file address at `ref`, up to the repository's root
-    /// (`https://raw.githubusercontent.com/owner/repo/main/`). Files under it are read from the
-    /// clone instead of being downloaded.
+    /// The project's raw file address at `ref`, to the repository's root. Files under it are read from
+    /// the clone.
     var rawPrefix: String
     var checkedOutAt: Date
-    /// The clone's folder under `CloneIndex.directory`.
     let folderName: String
-    /// The remote's branches and tags, listed (not downloaded) when cloning and on each fetch:
-    /// the project's branch menu, without GitHub's API.
+    /// The remote's branches and tags, as last listed.
     var remoteRefs: ProjectRefs? = nil
-    /// A folder on this device (`ProjectSource.local`): not a clone of gitty's, but read,
-    /// switched, fetched and pulled the same way, where it is. gitty never deletes it.
+    /// A local folder (`ProjectSource.local`), used where it is. gitty never deletes it.
     var localFolder: LocalFolder? = nil
-    /// A local folder's files when it was last read (`LocalFiles.signature`): a refresh that
-    /// finds the same changes nothing.
+    /// Its files when last read (`LocalFiles.signature`), to tell whether anything changed.
     var localSignature: String? = nil
 
     var isLocal: Bool { localFolder != nil }
 
-    /// The remote's branch, as last listed, isn't at the commit checked out: Pull has something.
+    /// The remote's branch, as last listed, isn't at the commit checked out.
     var hasNewCommits: Bool {
         guard case .branch(let name) = ref, let latest = remoteRefs?.commits?[name] else { return false }
         return latest != commit
@@ -38,8 +31,7 @@ nonisolated struct CloneRecord: Codable, Equatable, Sendable {
 }
 
 extension ProjectInfo {
-    /// Its icon: a folder on this device, a clone (on this device too), or a Web project, read
-    /// file by file from GitHub.
+    /// A local folder's, a clone's or a Web project's icon.
     static func symbolImage(forID id: String) -> String {
         if id.hasPrefix("local/") { return "folder" }
         return CloneIndex.shared.record(forProject: id) != nil ? "shippingbox" : "globe"
@@ -48,8 +40,7 @@ extension ProjectInfo {
     var symbolImage: String { Self.symbolImage(forID: id) }
 }
 
-/// Which projects are cloned, and their files: read by `DocumentStore` (from any thread) so a
-/// cloned project's files come from the clone.
+/// Which projects are cloned, and their files. Read by `DocumentStore` from any thread.
 nonisolated final class CloneIndex: @unchecked Sendable {
     static let shared = CloneIndex()
 
@@ -58,7 +49,7 @@ nonisolated final class CloneIndex: @unchecked Sendable {
     let directory: URL
     private let lock = NSLock()
     private var records: [String: CloneRecord]?
-    /// Each clone's files (raw URLs), listed once per checkout.
+    /// Listed once per checkout.
     private var fileLists: [String: [DocumentMetadata]] = [:]
 
     init(directory: URL = CloneIndex.defaultDirectory) {
@@ -95,8 +86,7 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         }
     }
 
-    /// The clone's folder: its working tree, with `.git` inside. A local folder's is where it
-    /// is on this device.
+    /// The working tree, with `.git` inside.
     func folder(of record: CloneRecord) -> URL {
         if let local = record.localFolder {
             return LocalFolderAccess.shared.url(of: local)
@@ -105,7 +95,6 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         return directory.appending(path: record.folderName, directoryHint: .isDirectory)
     }
 
-    /// Whether the project has Git's history (a local folder may be a plain folder).
     func isRepository(_ record: CloneRecord) -> Bool {
         guard record.isLocal else { return true }
         return FileManager.default.fileExists(atPath: folder(of: record).appending(path: ".git").path)
@@ -115,7 +104,6 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         SHA256.hash(data: Data(projectID.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// The clone a file address is in, and the file's path inside the repository.
     func location(of url: URL) -> (record: CloneRecord, path: String)? {
         let address = url.absoluteString
         let all = lock.withLock { loaded() }
@@ -130,8 +118,7 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         return (record, path)
     }
 
-    /// A cloned file, read from the clone, as if it had been downloaded (when it was checked
-    /// out). `nil` if the address isn't in a clone, or the clone doesn't have that file.
+    /// A cloned file, as if it had been downloaded. `nil` if it isn't in a clone.
     func document(for url: URL) -> StoredDocument? {
         guard let (record, path) = location(of: url) else { return nil }
         let file = folder(of: record).appending(path: path)
@@ -139,7 +126,6 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         return StoredDocument(url: url, data: data, metadata: metadata(url, record))
     }
 
-    /// The space one clone takes: its files and Git's data. Off the main thread.
     func bytes(of record: CloneRecord) -> Int64 {
         guard !record.isLocal else { return 0 }
         var bytes: Int64 = 0
@@ -152,18 +138,16 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         return bytes
     }
 
-    /// Every file in the clones, as saved documents (for the project's symbols, and the saved
-    /// marks in the Project tab).
+    /// Every file in the clones, as saved documents.
     func allFiles() -> [DocumentMetadata] {
         allRecords().flatMap { files(of: $0) }
     }
 
-    /// A clone's files, in Git's order (`GitRepository.checkedOutFilePaths`): listed once per
-    /// checkout.
+    /// In Git's order, listed once per checkout.
     func files(of record: CloneRecord) -> [DocumentMetadata] {
         if let list = lock.withLock({ fileLists[record.projectID] }) { return list }
         let root = folder(of: record)
-        // A local folder: what's there now (not just what's committed), less what Git ignores.
+        // What's there now, not just what's committed.
         let paths = record.isLocal
             ? LocalFiles.list(at: root, repository: try? GitRepository(at: root)).map(\.path)
             : (try? GitRepository(at: root).checkedOutFilePaths()) ?? walk(root)
@@ -180,7 +164,7 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         return list
     }
 
-    /// The files in a clone's folder, if Git couldn't say (in no particular order).
+    /// If Git couldn't say.
     private func walk(_ root: URL) -> [String] {
         let rootPath = root.standardizedFileURL.path + "/"
         var paths: [String] = []
@@ -225,14 +209,13 @@ nonisolated final class CloneIndex: @unchecked Sendable {
 }
 
 nonisolated enum CloneError: LocalizedError, Equatable {
-    /// The project is at a commit, not a branch or tag.
     case notABranchOrTag(String)
     case notCloned
-    /// The clone hasn't downloaded this branch or tag: pull it first.
+    /// Not downloaded: pull it first.
     case notFetched(String)
-    /// The downloaded history doesn't go back far enough (to where two branches split).
+    /// Not back to where two branches split.
     case historyTooShort
-    /// The branch or tag checked out isn't on GitHub any more (what was downloaded stays).
+    /// The one checked out; what was downloaded stays.
     case deletedOnRemote(String)
 
     var errorDescription: String? {
@@ -251,23 +234,17 @@ nonisolated enum CloneError: LocalizedError, Equatable {
     }
 }
 
-/// Clones projects (shallow: just the latest commit), switches them between branches and tags,
-/// and reads their history. Git work runs off the main thread, one operation per project at a
-/// time.
 actor CloneStore {
     static let shared = CloneStore()
 
-    /// The first clone: the latest commit only.
     static let initialDepth = 1
-    /// How many more commits a comparison's Load More History fetches.
+    /// For a comparison.
     static let deepenStep = 100
-    /// How many older commits a history's Fetch Older fetches: few, so it's quick (each one
-    /// brings the files it changed).
+    /// Few, so it's quick: each one brings the files it changed.
     static let historyStep = 10
 
     private let index: CloneIndex
     private let documents: DocumentStore
-    /// Projects with an operation running (each one's operations wait for the one before).
     private var running: [String: Task<Void, Never>] = [:]
 
     init(index: CloneIndex = .shared, documents: DocumentStore = .shared) {
@@ -279,10 +256,8 @@ actor CloneStore {
         index.record(forProject: projectID)
     }
 
-    /// Clones the project at its branch or tag (with none yet, the default branch), the latest
-    /// commit only, then reads its files from the clone: the files downloaded one by one are
-    /// deleted.
-    /// - Parameter progress: how far the download has got.
+    /// Clones the project's branch or tag (or the default branch), the latest commit only. Its files
+    /// downloaded one by one are deleted.
     func clone(_ project: ProjectInfo, progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         guard let link = project.link, let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo) else {
             throw CloneError.notABranchOrTag(project.ref ?? "")
@@ -292,8 +267,7 @@ actor CloneStore {
         let folder = index.directory.appending(path: folderName, directoryHint: .isDirectory)
         let depth = Self.initialDepth
 
-        // The remote's branches and tags, from Git itself: whether the project's is a branch
-        // or a tag, and the branch menu from now on.
+        // From Git, not GitHub's API.
         let (ref, refs, commit) = try await serially(project.id) { () throws -> (GitRef, ProjectRefs, String) in
             try? FileManager.default.removeItem(at: folder)  // a clone that didn't finish
             do {
@@ -327,8 +301,7 @@ actor CloneStore {
         await documents.clonesChanged()
     }
 
-    /// Deletes the clone. The project's files download one by one again when opened. A local
-    /// folder is only forgotten: it's yours, and stays where it is.
+    /// A local folder is only forgotten: its files stay.
     func delete(projectID: String) async {
         guard let record = index.record(forProject: projectID) else { return }
         if !record.isLocal {
@@ -341,7 +314,6 @@ actor CloneStore {
 
     // MARK: Local folders
 
-    /// A local folder just added as a project: read from where it is, from now on.
     func addLocal(_ project: ProjectInfo) async throws {
         guard let local = project.localFolder, let rawPrefix = project.rawURL(for: "")?.absoluteString else { return }
         guard let root = LocalFolderAccess.shared.url(of: local) else { throw LocalFolderError.unreachable(local.name) }
@@ -357,8 +329,7 @@ actor CloneStore {
         await documents.clonesChanged()
     }
 
-    /// Reads a local folder again (pull down, Refresh, or coming back to the app): its files, its
-    /// branch and its branches. Returns whether anything changed.
+    /// Reads a local folder again. Returns whether anything changed.
     @discardableResult
     func refreshLocal(projectID: String) async throws -> Bool {
         guard var record = index.record(forProject: projectID), let local = record.localFolder else { return false }
@@ -383,7 +354,6 @@ actor CloneStore {
         return true
     }
 
-    /// A local folder's file list as it is now.
     private func localTree(_ record: CloneRecord) async throws -> ProjectTree {
         let root = index.folder(of: record)
         guard FileManager.default.fileExists(atPath: root.path) else {
@@ -394,11 +364,8 @@ actor CloneStore {
         }
     }
 
-    /// Switches the clone to another branch or tag, and returns its file list (from the clone).
-    /// One it has downloaded before is just checked out, offline, as it was fetched then; one it
-    /// hasn't is downloaded only when `pulling` (its latest commits), otherwise it throws
-    /// `CloneError.notFetched`.
-    /// - Parameter rawPrefix: the project's raw file address at the new ref.
+    /// Checks out another branch or tag, and returns its file list. Downloads it only when `pulling`;
+    /// otherwise throws `CloneError.notFetched` if it isn't here.
     @discardableResult
     func switchTo(_ ref: GitRef, projectID: String, rawPrefix: String, pulling: Bool = false,
                   progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws -> ProjectTree {
@@ -407,8 +374,7 @@ actor CloneStore {
         let token = pulling ? await GitHubAuth.shared.token() : nil
         let depth = record.depth
         let isClone = !record.isLocal && ref != record.ref
-        // Checked out like `git checkout`, a clone and your folder alike (refused when an
-        // uncommitted change would be overwritten).
+        // Refused when an uncommitted change would be overwritten.
         let (branch, commit, fetched) = try await serially(projectID) { () throws -> (String?, String, Bool) in
             let repository = try GitRepository(at: folder)
             var fetched = false
@@ -417,8 +383,8 @@ actor CloneStore {
                 try repository.fetch(ref, depth: depth, token: token, progress: progress, isCancelled: { Task.isCancelled })
                 fetched = true
             }
-            // A clone's own branch from the last time it was here is where it was then: made
-            // again from the one fetched since (it never has commits of its own).
+            // A clone's own branch may be old: made again from the fetched one (it never has commits of
+            // its own).
             if isClone { repository.forgetBranch(ref) }
             let (branch, commit) = try repository.switchWorkingTree(to: ref, progress: fetched ? Self.checkingOut(progress) : nil)
             return (branch, commit, fetched)
@@ -434,7 +400,6 @@ actor CloneStore {
         return try await tree(projectID: projectID)
     }
 
-    /// The file list at the clone's branch or tag, from the clone.
     func tree(projectID: String) async throws -> ProjectTree {
         guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         if record.isLocal { return try await localTree(record) }
@@ -443,9 +408,8 @@ actor CloneStore {
         return try await serially(projectID) { try GitRepository(at: folder).tree(of: ref) }
     }
 
-    /// The branches and tags the clone has downloaded (by name), for the branch menu, but not a
-    /// branch the remote has newer commits on (as last listed): from the clone's own refs, so a
-    /// clone made before the list was kept has them too.
+    /// The branches and tags the clone has, less the branches the remote has newer commits on (as last
+    /// listed).
     func fetchedRefs(projectID: String) async -> Set<String> {
         guard let record = index.record(forProject: projectID) else { return [] }
         // A local folder has every branch it lists: none to pull.
@@ -458,7 +422,7 @@ actor CloneStore {
         }) ?? []
     }
 
-    /// When each downloaded branch's latest commit was made, for the most recent ones first.
+    /// The downloaded branches' latest commits' dates.
     func branchDates(projectID: String) async -> [String: Date] {
         guard let record = index.record(forProject: projectID), let refs = record.remoteRefs else { return [:] }
         let fetched = await fetchedRefs(projectID: projectID)
@@ -476,8 +440,8 @@ actor CloneStore {
         }) ?? [:]
     }
 
-    /// Which of these branches, all downloaded, are merged into `base`: their commits or, in a
-    /// clone, their changes (squashed) are in it. One with nothing of its own yet isn't.
+    /// Which of these downloaded branches are in `base`: their commits or, in a clone, their changes
+    /// (squashed). One with nothing of its own yet isn't.
     func merged(_ names: [String], into base: String, projectID: String) async -> Set<String> {
         guard let record = index.record(forProject: projectID) else { return [] }
         let folder = index.folder(of: record)
@@ -496,8 +460,7 @@ actor CloneStore {
         }) ?? []
     }
 
-    /// Branches just fetched: the remote's list has the commits they're at now (it may have been
-    /// listed before they moved there).
+    /// The remote's list may be older than what was just fetched: it gets those commits.
     private func noteFetched(_ refs: [GitRef], projectID: String) async {
         guard let record = index.record(forProject: projectID), !record.isLocal else { return }
         let folder = index.folder(of: record)
@@ -512,9 +475,8 @@ actor CloneStore {
         index.save(latest)
     }
 
-    /// Branches or the sidebar pulled down: the remote's branches and tags listed again, and the
-    /// downloaded ones it doesn't have any more deleted (except the one checked out). Nothing
-    /// is downloaded.
+    /// Lists the remote's branches and tags again, and deletes the downloaded ones it doesn't have
+    /// (except the one checked out). Nothing is downloaded.
     @discardableResult
     func refreshRefs(projectID: String) async throws -> ProjectRefs {
         guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
@@ -531,8 +493,7 @@ actor CloneStore {
         return index.record(forProject: projectID)?.remoteRefs ?? refs
     }
 
-    /// The branch menu's list after asking the remote: a clone's is the remote's; your folder's,
-    /// its own branches and those fetched (`git branch -a`), read again from it.
+    /// A clone's list is the remote's; a local folder's, its own branches (`git branch -a`).
     private func keepRefs(_ refs: ProjectRefs?, projectID: String) async throws {
         guard var latest = index.record(forProject: projectID) else { return }
         if latest.isLocal {
@@ -543,14 +504,9 @@ actor CloneStore {
         }
     }
 
-    /// Pull, like `git pull --prune --ff-only`, in a clone and your folder alike: lists the
-    /// remote's branches and tags again (the downloaded ones it doesn't have any more go), fetches
-    /// the branch's latest commits, and moves the branch forward to them, checked out safely. The
-    /// new commits are marked (`UnseenCommits`). Refused (by libgit2) over an uncommitted change
-    /// it would overwrite, and when the branch has commits of its own. Returns whether anything
-    /// changed.
-    /// - Throws: `CloneError.deletedOnRemote` when the one checked out is gone from the remote
-    ///   (nothing to fetch; the remote's list is saved all the same).
+    /// `git pull --prune --ff-only`, in a clone or a local folder. The new commits are marked
+    /// (`UnseenCommits`). Refused over an uncommitted change it would overwrite, or commits of the
+    /// branch's own. Returns whether anything changed.
     @discardableResult
     func pull(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws -> Bool {
         guard let before = index.record(forProject: projectID) else { throw CloneError.notCloned }
@@ -596,12 +552,12 @@ actor CloneStore {
                 return (commit, depth, try repository.commits(from: old, to: commit, limit: 500).commits.map(\.id))
             }
         } catch {
-            // Your folder is read again all the same (its edits), offline or refused.
+            // Read again all the same (its edits).
             if before.isLocal { _ = try? await refreshLocal(projectID: projectID) }
             throw error
         }
         await UnseenCommits.shared.add(new, for: projectID)
-        // Your folder: read again, its edits too.
+        // Its edits too.
         if before.isLocal { return try await refreshLocal(projectID: projectID) || commit != before.commit }
         guard var record = index.record(forProject: projectID) else { return false }
         record.depth = depth
@@ -622,10 +578,8 @@ actor CloneStore {
     }
 
     // MARK: History
-    // A project that isn't cloned (a Web project) has its history from GitHub's API instead:
-    // `GitHubHistory`.
+    // A Web project's history is `GitHubHistory`'s.
 
-    /// The commits that changed a file (its path in the repository), newest first.
     func history(projectID: String, path: String, limit: Int = 500) async throws -> GitFileHistory {
         guard let record = index.record(forProject: projectID) else {
             return try await GitHubHistory.shared.log(projectID: projectID, path: path, limit: limit)
@@ -636,7 +590,6 @@ actor CloneStore {
         }
     }
 
-    /// The checked-out branch or tag's commits, newest first.
     func log(projectID: String, limit: Int) async throws -> GitFileHistory {
         guard let record = index.record(forProject: projectID) else {
             return try await GitHubHistory.shared.log(projectID: projectID, limit: limit)
@@ -647,8 +600,7 @@ actor CloneStore {
         }
     }
 
-    /// Fetches `historyStep` older commits of the checked-out branch or tag (only when asked:
-    /// the history shows what's in the clone, offline). Cancelled with its task.
+    /// Fetches `historyStep` older commits of the checked-out branch or tag.
     func loadMoreHistory(projectID: String,
                          progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws {
         guard var record = index.record(forProject: projectID), let depth = record.depth else { return }
@@ -667,9 +619,8 @@ actor CloneStore {
 
     // MARK: Comparing
 
-    /// Works out a comparison in the clone, offline: both sides' commits, where they split
-    /// and the commits in between. Throws `CloneError.notFetched` for a side
-    /// it doesn't have, and `.historyTooShort` when where they split isn't downloaded.
+    /// Works out a comparison in the clone, offline. Throws `.notFetched` for a side it doesn't have,
+    /// `.historyTooShort` when where they split isn't downloaded.
     func compare(_ comparison: GitComparison, projectID: String) async throws -> ResolvedComparison {
         guard let record = index.record(forProject: projectID) else {
             return try await GitHubHistory.shared.compare(comparison, projectID: projectID)
@@ -700,7 +651,6 @@ actor CloneStore {
         }
     }
 
-    /// The files that differ from one commit to another.
     func changes(projectID: String, from before: String, to after: String) async throws -> [GitChange] {
         guard let record = index.record(forProject: projectID) else {
             return try await GitHubHistory.shared.changes(projectID: projectID, from: before, to: after)
@@ -709,11 +659,10 @@ actor CloneStore {
         return try await serially(projectID) { try GitRepository(at: folder).changes(from: before, to: after) }
     }
 
-    /// - Parameter wholeFile: every line of the file around the changes, not just 3.
     func patch(projectID: String, from before: String, to after: String, path: String,
                wholeFile: Bool = false) async throws -> String {
         guard let record = index.record(forProject: projectID) else {
-            // GitHub's patches have 3 lines around each change, whatever `wholeFile` asks.
+            // GitHub's patches always have 3 lines around each change.
             return try await GitHubHistory.shared.patch(projectID: projectID, from: before, to: after, path: path)
         }
         let folder = index.folder(of: record)
@@ -722,8 +671,7 @@ actor CloneStore {
         }
     }
 
-    /// Downloads a branch or tag into the clone (its latest commits, as many as the clone is
-    /// deep), without checking it out: a comparison's side that wasn't there.
+    /// Downloads a branch or tag without checking it out.
     func fetchRef(_ ref: GitRef, projectID: String,
                   progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
@@ -737,9 +685,7 @@ actor CloneStore {
         await noteFetched([ref], projectID: projectID)
     }
 
-    /// Everything a comparison needs that the clone doesn't have, in one go: each side's branch
-    /// or tag (its latest commit), then older history a step at a time until where they split is
-    /// in (or the whole history is). Cancelled with its task.
+    /// Downloads what a comparison needs: each side, then older history until where they split is in.
     func download(for comparison: GitComparison, projectID: String,
                   progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         let refs = [comparison.base, comparison.head].compactMap(\.ref)
@@ -764,8 +710,7 @@ actor CloneStore {
         }
     }
 
-    /// More history for a comparison's branches and tags (and the checked-out one), so where
-    /// they split can be found.
+    /// More history, so where a comparison's sides split can be found.
     func loadMoreHistory(for refs: [GitRef], projectID: String,
                          progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         guard var record = index.record(forProject: projectID) else { return }
@@ -786,8 +731,7 @@ actor CloneStore {
         await noteFetched(all, projectID: projectID)
     }
 
-    /// Who last changed each run of a file's lines (its path in the repository), at the
-    /// checked-out commit. Cancelled before its turn, it isn't worked out.
+    /// At the checked-out commit.
     func blame(projectID: String, path: String) async throws -> [GitBlameHunk] {
         guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
@@ -813,7 +757,6 @@ actor CloneStore {
         return try await serially(projectID) { try GitRepository(at: folder).changes(in: commit) }
     }
 
-    /// - Parameter wholeFile: every line of the file around the changes, not just 3.
     func patch(projectID: String, commit: String, path: String, wholeFile: Bool = false) async throws -> String {
         guard let record = index.record(forProject: projectID) else {
             return try await GitHubHistory.shared.patch(projectID: projectID, commit: commit, path: path)
@@ -826,7 +769,7 @@ actor CloneStore {
 
     // MARK: Running
 
-    /// Runs `work` off the main thread after the project's previous operation has finished.
+    /// Off the main thread, after the project's previous operation.
     private func serially<Result: Sendable>(_ projectID: String,
                                             _ work: @escaping @Sendable () throws -> Result) async throws -> Result {
         let previous = running[projectID]
@@ -843,14 +786,12 @@ actor CloneStore {
     }
 }
 
-/// Says that a project changed, for the views showing it to follow: they read what they show of it
-/// again. Counted per project.
+/// Counts each project's changes, for the views showing it to follow.
 @MainActor @Observable
 final class CloneChanges {
     static let shared = CloneChanges()
 
-    /// Its clone or folder isn't as it was: cloned, pulled, a branch or more history downloaded,
-    /// another branch checked out, the clone deleted.
+    /// Cloned, pulled, something downloaded, another branch checked out, or the clone deleted.
     private(set) var changes: [String: Int] = [:]
     /// The filter changed (editing it ended with other patterns): the Code level indexes again.
     private(set) var filters: [String: Int] = [:]

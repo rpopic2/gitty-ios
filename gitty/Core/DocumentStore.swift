@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 
-/// A downloaded file and what the server told us about it.
 nonisolated struct StoredDocument: Sendable {
     let url: URL
     let data: Data
@@ -17,16 +16,15 @@ nonisolated struct DocumentMetadata: Codable, Sendable, Equatable {
 }
 
 nonisolated enum FetchResult: Sendable {
-    /// The server sent new bytes; they are saved and returned.
     case updated(StoredDocument)
-    /// The server said the saved copy is still current (HTTP 304).
+    /// HTTP 304.
     case notModified(StoredDocument)
 }
 
 nonisolated enum DocumentStoreError: LocalizedError, Equatable {
     case notHTTP
     case badStatus(Int)
-    /// A clone's or a folder's file that isn't there: read from disk only, never downloaded.
+    /// A clone's or folder's file that isn't there: never downloaded.
     case notInProject
 
     var errorDescription: String? {
@@ -41,13 +39,8 @@ nonisolated enum DocumentStoreError: LocalizedError, Equatable {
     }
 }
 
-/// Keeps downloaded files forever and only goes to the network when asked.
-///
-/// - Files live in Application Support, which iOS never purges (unlike Caches/tmp).
-/// - Nothing here refreshes on its own: no timers, no launch checks, no HTTP cache.
-/// - `fetch` is a conditional GET when a copy exists, so an unchanged file costs a 304.
-/// - A cloned project's files (`CloneIndex`) come from its clone instead: they count as
-///   saved, opening one never downloads it, and they can't be deleted one by one.
+/// Keeps downloaded files (in Application Support, which iOS never purges) and only goes to the network
+/// when asked. A cloned project's come from its clone (`CloneIndex`).
 actor DocumentStore {
     static let shared = DocumentStore()
 
@@ -56,7 +49,7 @@ actor DocumentStore {
 
     private let directory: URL
     private let session: URLSession
-    /// Adds the GitHub token to files from private repositories. It decides which hosts get it.
+    /// For private repositories. It decides which hosts get the token.
     private let authorizer: (any RequestAuthorizer)?
     private let clones: CloneIndex?
     private var directoryReady = false
@@ -68,14 +61,14 @@ actor DocumentStore {
         self.directory = directory
         self.authorizer = authorizer
         self.clones = clones
-        // Our saved copy is the only cache. Never let URLSession keep (or consult) another one.
+        // Our saved copy is the only cache.
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 30
         self.session = URLSession(configuration: configuration)
     }
 
-    /// The saved copy (or the cloned file), read from disk only. Never touches the network.
+    /// Never touches the network.
     func cached(_ url: URL) -> StoredDocument? {
         if let cloned = clones?.document(for: url) { return cloned }
         let paths = paths(for: url)
@@ -86,8 +79,7 @@ actor DocumentStore {
         return StoredDocument(url: url, data: data, metadata: metadata)
     }
 
-    /// What's saved on the device, newest download first. Reads the small metadata files the
-    /// first time, then answers from memory: this store is the only thing that changes them.
+    /// Newest download first. Answered from memory after the first time.
     func savedDocuments() -> [DocumentMetadata] {
         if let savedList { return savedList }
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
@@ -99,15 +91,13 @@ actor DocumentStore {
         return list
     }
 
-    /// A project was cloned, pulled, switched or its clone deleted, or a folder's files were read
-    /// again: they changed.
+    /// A clone's or folder's files changed.
     func clonesChanged() async {
         savedList = nil
         await FileTextCache.shared.forget()
     }
 
-    /// Deletes the files downloaded one by one under `prefix` (a project just cloned: its files
-    /// come from the clone now; or one deleted).
+    /// The files downloaded one by one under `prefix`.
     func deleteDownloads(under prefix: String) {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.pathExtension == "json" {
@@ -121,11 +111,9 @@ actor DocumentStore {
         savedList = nil
     }
 
-    /// `savedDocuments()`, once read. Cleared whenever a saved copy changes.
     private var savedList: [DocumentMetadata]?
 
-    /// The space the files downloaded one by one under `prefix` (a project's) take; not a
-    /// clone's files.
+    /// Not a clone's files.
     func downloadedBytes(under prefix: String) -> Int64 {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         var bytes: Int64 = 0
@@ -140,11 +128,9 @@ actor DocumentStore {
         return bytes
     }
 
-    /// Downloads `url`. If a copy exists, asks the server whether it changed first.
-    /// On any failure the saved copy is left untouched.
+    /// Asks the server first whether a saved copy changed. On failure that copy is left as it is.
     func fetch(_ url: URL) async throws -> FetchResult {
-        // A cloned file is current as of the clone's checkout. One under a clone's (or a folder's)
-        // address that isn't there is gone from the project: nothing to download it from.
+        // A cloned file is as current as its checkout. One that isn't there is gone from the project.
         if let cloned = clones?.document(for: url) { return .notModified(cloned) }
         if clones?.location(of: url) != nil { throw DocumentStoreError.notInProject }
         let existing = cached(url)
@@ -162,7 +148,7 @@ actor DocumentStore {
         let authorization = await authorizer?.authorization(for: url)
         var (data, response) = try await send(request, authorization: authorization)
         if authorization != nil, (response as? HTTPURLResponse)?.statusCode == 401 {
-            // The token was revoked or expired: forget it and try once without it.
+            // Revoked or expired: forget it and try once without it.
             await authorizer?.tokenRejected()
             (data, response) = try await send(request, authorization: nil)
         }
@@ -207,8 +193,7 @@ actor DocumentStore {
     private func ensureDirectory() throws {
         guard !directoryReady else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // Files can be downloaded again, so keep them out of iCloud backups (Apple's guideline).
-        // This does not make them purgeable.
+        // They can be downloaded again: not in iCloud backups (Apple's guideline).
         var directory = directory
         var values = URLResourceValues()
         values.isExcludedFromBackup = true

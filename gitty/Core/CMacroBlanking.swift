@@ -2,15 +2,12 @@ import Foundation
 
 /// A C-only pass that runs before parsing (see `SymbolLanguage.c`).
 nonisolated enum CMacroBlanking {
-    /// tree-sitter can't expand macros. A top-level macro call without a semicolon, such as
-    /// `OPT_GENERIC(i64)`, reads as a function's return type, and everything after it becomes one
-    /// giant function. Like ctags, replace such calls with spaces before parsing. Every other
-    /// character stays where it was, so ranges and line numbers don't move.
-    ///
-    /// A call is a line that starts at column 0 with `NAME(` and, after the matching `)` (which may
-    /// be on a later line), has nothing but an optional `;`. It is left alone when `{` follows (an
-    /// old-style function definition), or when the line before doesn't end a statement, as in GNU
-    /// style `static int` / `foo(int x);`, where it's the second half of a declaration.
+    /// tree-sitter can't expand macros: a top-level call without a semicolon (`OPT_GENERIC(i64)`) reads
+    /// as a return type, and everything after it becomes one giant function. Such calls are replaced
+    /// with spaces, so ranges don't move. A call is a line starting at column 0 with `NAME(` with
+    /// nothing after its `)` but an optional `;`. Left alone: one followed by `{` (an old-style
+    /// definition), or after a line that doesn't end a statement (GNU style `static int` / `foo(int
+    /// x);`).
     static func blankingTopLevelMacroCalls(in text: NSString) -> String {
         let count = text.length
         var units = [unichar](repeating: 0, count: count)
@@ -63,7 +60,6 @@ nonisolated enum CMacroBlanking {
             while i < count, isBlank(units[i]) { i += 1 }
             guard i < count, units[i] == open else { continue }
 
-            // Find the matching `)`, skipping string and character literals.
             var depth = 0
             while i < count {
                 let c = units[i]
@@ -82,7 +78,6 @@ nonisolated enum CMacroBlanking {
             }
             guard depth == 0, i < count else { continue }
 
-            // Only blanks and an optional `;` may follow on that line.
             var rest = i + 1
             while rest < count, isBlank(units[rest]) { rest += 1 }
             if rest < count, units[rest] == semicolon { rest += 1 }

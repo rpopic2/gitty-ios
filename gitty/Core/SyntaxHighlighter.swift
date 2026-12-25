@@ -1,14 +1,13 @@
 import Foundation
 import SwiftTreeSitter
 
-/// What a piece of code is, for its color. Each theme gives each one a color (or none).
+/// What a piece of code is, for its color.
 nonisolated enum SyntaxCategory: UInt8, CaseIterable, Sendable {
     case keyword, string, comment, number, constant, type, function, property, attribute, preprocessor
-    /// HTML and JSX tags, CSS type selectors.
+    /// And JSX tags, CSS type selectors.
     case tag
 
-    /// The category for a highlights query capture (`@keyword.function`, `@string.escape`…);
-    /// `nil` for plain text (`@variable`, `@operator`, `@punctuation.bracket`…).
+    /// From a highlights query capture; `nil` for plain text (`@variable`, `@operator`…).
     init?(capture: String) {
         func isOrUnder(_ name: String) -> Bool { capture == name || capture.hasPrefix(name + ".") }
         if isOrUnder("comment") { self = .comment }
@@ -27,18 +26,14 @@ nonisolated enum SyntaxCategory: UInt8, CaseIterable, Sendable {
     }
 }
 
-/// Syntax highlighting with each grammar's own highlights query: the code split into runs, each
-/// with its category (`nil`: plain). Safe to use off the main thread.
+/// Colors code with each grammar's own highlights query. Safe off the main thread.
 nonisolated enum SyntaxHighlighter {
-    /// One stretch of text and what it is.
     nonisolated struct Run: Equatable, Sendable {
         let range: NSRange
         let category: SyntaxCategory?
     }
 
-    /// The text as runs that cover it end to end, or `nil` for a file type without a grammar.
-    /// Works on part of a file too (one symbol's code, a card's first lines): tree-sitter makes
-    /// what it can of it.
+    /// Runs covering the text end to end; `nil` without a grammar. Works on part of a file too.
     static func runs(in text: String, fileExtension: String) -> [Run]? {
         guard let language = SymbolLanguage.forExtension(fileExtension) else { return nil }
         let original = text as NSString
@@ -50,9 +45,8 @@ nonisolated enum SyntaxHighlighter {
             return [Run(range: NSRange(location: 0, length: length), category: nil)]
         }
 
-        // Every capture, then painted in order: bigger nodes first, so what's inside them wins
-        // (an escape in a string); for the same node, later patterns win, as these queries are
-        // written (`(identifier) @variable` first, the more specific ones after).
+        // Painted in order: bigger nodes first, so what's inside them wins (an escape in a string); for
+        // the same node, later patterns win.
         struct Capture { let range: NSRange; let pattern: Int; let category: SyntaxCategory? }
         var captures: [Capture] = []
         let matches = language.highlightsQuery.execute(in: tree).resolve(with: .init(string: prepared))

@@ -1,33 +1,32 @@
 import SwiftUI
 import UIKit
 
-/// A screen over the sidebar: the Code level, or a page of the stack.
+/// The Code level, or a page of the stack.
 enum Screen: Hashable {
     case code
     case page(CardRoute)
 }
 
-/// What the Code level and the stack's pages share, for the open project. Each of them is a
-/// `CodeScreen` of its own, gone once it's swiped away; this stays.
+/// What the open project's screens share. Each screen is a `CodeScreen`, gone once it's swiped away;
+/// this stays.
 @MainActor @Observable
 final class CodeScreenState {
     let model: CodeDocumentModel
-    /// `cardPath`, and after it the pages gone back from, to go forward to again in the stack's
-    /// sheet: until another page opens in their place, as a browser's history, or the stack is
-    /// closed (back at the Code level). Read `stackPages`.
+    /// `cardPath`, then the pages gone back from, until another opens in their place or the stack is
+    /// closed. Read `stackPages`.
     fileprivate var keptPages: [CardRoute] = []
-    /// The stack's pages, in a sheet (tap a page's stack icon).
+    /// The stack's pages, in a sheet.
     fileprivate var isShowingStack = false
-    /// The page to go back to once that sheet has gone (tapped in it).
+    /// Where to go once that sheet has closed.
     fileprivate var stackJump: StackJump?
 
     fileprivate struct StackJump {
         let page: CardRoute
-        /// A result tapped under the page's chevron: its card opens on the page.
+        /// Its card opens on the page.
         let result: CodeSymbol?
     }
 
-    /// A diff page's Show Info: the diff's commit (or comparison) and totals.
+    /// A diff page's Show Info.
     fileprivate var diffInfo: DiffInfoItem?
 
     fileprivate struct DiffInfoItem: Identifiable {
@@ -36,17 +35,13 @@ final class CodeScreenState {
         var id: ObjectIdentifier { ObjectIdentifier(diff) }
     }
 
-    /// A file just opened (from a link, or its address): the Code list goes to its entry once it's
-    /// listed, downloading it if it isn't.
+    /// A file just opened: the Code list goes to it once it's listed.
     var fileToShow: URL?
-    /// Brings a symbol into view in the Code list.
     fileprivate var listScrollRequest: SymbolScrollRequest?
-    /// The stacks set aside while the app runs, as they were (`SetAsideStore` keeps what makes
-    /// them again, for after a relaunch).
+    /// As they were. (`SetAsideStore` keeps what makes them again after a relaunch.)
     fileprivate var liveStacks: [UUID: [CardRoute]] = [:]
-    /// The stacks set aside are fanned out over the bar (the screen blurs behind them).
     fileprivate var areStacksFanned = false
-    /// A stack to open again once the symbols are ready (chosen before they were).
+    /// Chosen before the files were listed.
     fileprivate var pendingReopen: SetAsideStack?
 
     init(projectID: String) {
@@ -54,31 +49,24 @@ final class CodeScreenState {
     }
 }
 
-/// The open project at the Code level: every symbol's code, with the capsule at the bottom
-/// (tap it to search). Cards and results pages stack over it. The project's filter, Git and review
-/// are in the sidebar (`ProjectSection`), the screen under it.
+/// One screen of the open project: the Code level with its capsule, or a page of the stack.
 struct CodeScreen: View {
-    /// Which it is. `nil`: none, just what goes on whichever shows (following the clone and what's
-    /// asked for in the sidebar, the sheets).
+    /// `nil`: none, just what goes on whichever shows (events and dialogs).
     let screen: Screen?
     @Bindable var state: CodeScreenState
     private var model: CodeDocumentModel { state.model }
-    /// For the pager's zoom transition, which closes it with a pinch or a swipe down. No view in
-    /// the list is marked as its source (that tracking cost scrolling), so it zooms from the
-    /// middle of the screen.
+    /// No view in the list is marked as the zoom's source (that tracking cost scrolling), so it zooms
+    /// from the middle of the screen.
     let pagerNamespace: Namespace.ID
-    /// The Code level is open over the sidebar, under the stack's pages.
+    /// Under the stack's pages.
     @Binding var isCodeShown: Bool
     let onOpen: @MainActor (URL) -> Void
     private var projectID: String { model.projectID }
 
-    /// The cards and search results pushed over the Code level (`CardRoute`).
+    /// The stack's pages.
     @Binding var cardPath: [CardRoute]
-    /// The identifier highlighted on pages: Occurrences highlights what it looks for.
     @Environment(HighlightState.self) private var highlights: HighlightState?
-    /// The review that Comment adds to.
     @Environment(ReviewDraft.self) private var review
-    /// The code font: when it changes, the pages' text is styled again.
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
@@ -98,15 +86,13 @@ struct CodeScreen: View {
         }
     }
 
-    /// The code and the bar.
     private var codeLevel: some View {
         ZStack(alignment: .bottom) {
             // Behind the code as it slides aside with the bar.
             Color(uiColor: RawTextStyle.backgroundColor)
                 .ignoresSafeArea()
             content
-            // The stacks set aside fanned out over the bar: the rest blurs, as under a menu. A tap
-            // on it folds them.
+            // The rest blurs, as under a menu.
             if state.areStacksFanned {
                 Rectangle()
                     .fill(.ultraThinMaterial)
@@ -114,8 +100,7 @@ struct CodeScreen: View {
                     .onTapGesture { state.areStacksFanned = false }
                     .transition(.opacity)
             }
-            // Only the bar animates when it collapses or expands: the list keeps
-            // scrolling undisturbed.
+            // Only the bar animates: the list keeps scrolling undisturbed.
             bottom
                 .animation(.smooth(duration: 0.3), value: model.isBarCollapsed)
         }
@@ -125,7 +110,7 @@ struct CodeScreen: View {
         .id(ObjectIdentifier(state))  // another project: a fresh list
     }
 
-    /// What's followed whichever shows: loading, the filter, diffs asked for, and the stack's pages.
+    /// What's followed whichever screen shows.
     private func events<Content: View>(on screen: Content) -> some View {
         screen
         .onChange(of: cardPath) {
@@ -137,18 +122,17 @@ struct CodeScreen: View {
             }.map(\.element)
         }
         .task { model.listFiles() }
-        // The filter changed in the sidebar (once editing it ended): index again…
+        // Editing the filter ended.
         .onChange(of: CloneChanges.shared.filters[projectID]) {
             model.listFiles()
-            // …and a diff's page shows the files it lets through now.
+            // A diff's page follows the filter too.
             for case .diff(let diff) in stackPages { diff.refilter() }
         }
-        // Pulled, cloned, another branch checked out in a local folder…: its files as they are now.
+        // Pulled, cloned, another branch checked out…
         .onChange(of: CloneChanges.shared.changes[projectID]) {
             Task { await model.projectChanged() }
         }
-        // Another branch: its files are elsewhere, so the stack's pages can't be read anymore, nor
-        // those set aside (made again from what's kept).
+        // Another branch: its files are elsewhere, so the open pages can't be read anymore.
         .onChange(of: model.collapseScope) { old, _ in
             guard !old.isEmpty else { return }
             state.liveStacks = [:]
@@ -163,13 +147,13 @@ struct CodeScreen: View {
             reopen(stack)
         }
         .onChange(of: codeTextStyle) { model.restyle() }
-        // Show Diff, in a commit's or a comparison's files, or a branch's diff.
+        // From History, Branches or a diff's info.
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
             showDiff(shown)
             diffRequests?.didShowDiff()
         }
-        // A file's history, in its info.
+        // From a file's info.
         .onChange(of: diffRequests?.historyToShow?.id) {
             guard let shown = diffRequests?.historyToShow else { return }
             showHistory(shown.scope)
@@ -177,7 +161,7 @@ struct CodeScreen: View {
         }
     }
 
-    /// The sheets, the confirmation and the alerts over it.
+    /// The sheets and alerts.
     private func dialogs<Content: View>(on screen: Content) -> some View {
         screen
         .sheet(isPresented: $state.isShowingStack, onDismiss: {
@@ -200,11 +184,10 @@ struct CodeScreen: View {
 
     private var content: some View {
         document
-        // The source for pages opened at the lines tapped (see `screenSourceID`).
+        // For pages opened at the lines tapped (see `screenSourceID`).
         .matchedTransitionSource(id: Self.screenSourceID, in: pagerNamespace)
     }
 
-    /// The project's files and their symbols, or why they couldn't be listed.
     @ViewBuilder
     private var document: some View {
         if let message = model.loadError {
@@ -254,7 +237,7 @@ struct CodeScreen: View {
             onShowCommit: { showBlameCommit(projectID: $0, id: $1, focus: $2) },
             showsWholeFiles: true,
             textActions: codeTextActions(from: nil),
-            // New lists (the project's symbols being read) wait until it stops.
+            // New lists wait until it stops.
             onScrollingChange: { model.setListScrolling($0) }
         )
         // The bar collapsing redraws this screen, not the list.
@@ -262,18 +245,16 @@ struct CodeScreen: View {
         .id(model.collapseScope)  // another branch: a fresh list, at the same place
     }
 
-    /// The whole screen, as the zoom's source for a page opened at the lines tapped: zooming
-    /// from a frame the size of the page looks like a quick fade.
     private static let screenSourceID = AnyHashable("codeScreen")
 
     private func openPager(at symbol: CodeSymbol, anchor: PageAnchor?) {
-        // Where its code was tapped, the page opens at those lines and fades in over them
-        // (zooming from the whole screen) instead of zooming from the middle.
+        // Where its code was tapped, the page fades in over those lines instead of zooming from the
+        // middle.
         cardPath = [.card(StackedCard(symbols: model.listSymbols, initialID: symbol.id, anchor: anchor,
                                       zoomSource: anchor == nil ? AnyHashable(symbol.id) : Self.screenSourceID))]
     }
 
-    /// A card in the stack: the one opened from the list, or one opened from search results.
+    /// Opened from the list, or from results.
     private func cardView(_ card: StackedCard, route: CardRoute) -> some View {
         SymbolPager(
             symbols: card.symbols,
@@ -288,7 +269,7 @@ struct CodeScreen: View {
             onOpenWholeFile: { openWholeFile(from: $0) },
             pageAnchors: card.pageAnchors,
             onLeave: { card.leftAnchors[$0] = $1 },
-            // The page shows the symbol's own text, which starts where the symbol does.
+            // The page's text starts where the symbol does.
             onComment: { symbol, range in
                 // A diff page's text is the diff: the comment is on its lines.
                 if symbol.diff != nil {
@@ -306,8 +287,7 @@ struct CodeScreen: View {
         .navigationTransition(.zoom(sourceID: card.zoomSource, in: pagerNamespace))
     }
 
-    /// A search's results page: like Occurrences', each one keeps its own search and results,
-    /// so coming back to it is instant.
+    /// Each keeps its own search and results, so coming back to it is instant.
     private func resultsView(_ search: StackSearch, route: CardRoute) -> some View {
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
                          stackDepth: stackNumber(of: route),
@@ -327,12 +307,11 @@ struct CodeScreen: View {
                         onNeedsSymbols: { model.needsSymbols(of: $0) },
                         onOpen: { openStackedCard(at: $0, anchor: $1, from: search) })
         }
-        // Its cards zoom out of it; it zooms out of (and back into) its card.
+        // Its cards zoom out of it, and it out of its card.
         .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
         .navigationTransition(.zoom(sourceID: search.source, in: pagerNamespace))
     }
 
-    /// A diff's page: its files, each with its hunks, on a page like a search's.
     private func diffView(_ diff: DiffModel, route: CardRoute) -> some View {
         StackResultsView(search: diff, stackDepth: stackNumber(of: route), stackActions: stackActions,
                          onInfo: { state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff) },
@@ -345,22 +324,20 @@ struct CodeScreen: View {
         .navigationTransition(.zoom(sourceID: diff.source, in: pagerNamespace))
     }
 
-    /// How many of a page's results aren't folded away.
     private func shownCount(in collapsed: CollapsedCodeStore) -> @MainActor ([CodeSymbol]) -> Int {
         let scope = model.collapseScope
         return { results in results.filter { !collapsed.isHidden($0, scope: scope) }.count }
     }
 
-    /// A search's result opened, or Return pressed on it: its query is a recent search.
+    /// Its query is a recent search.
     private func noteSearched(_ search: StackSearch) {
         let query = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
         RecentNamesStore.searches.add(query, for: projectID)
     }
 
-    /// Return with nothing found: a branch made since the last fetch is asked of the remote (its
-    /// branch list, nothing downloaded). Found, its diff with the checkout opens, offering to
-    /// download it.
+    /// Return with nothing found: the remote is asked for a branch made since the last fetch. Its diff
+    /// opens, offering to download it.
     private func lookUpBranch(_ query: String) {
         let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty,
@@ -375,8 +352,7 @@ struct CodeScreen: View {
         }
     }
 
-    /// A page's results (a search's, occurrences or a diff's) as code blocks, like the Code level's:
-    /// tap one for its card.
+    /// As code blocks, like the Code level's.
     private func resultsList(_ symbols: [CodeSymbol], query: String, bar: ResultsBar, route: CardRoute,
                              collapsed: CollapsedCodeStore,
                              onNeedsSymbols: @escaping @MainActor (URL) -> Void,
@@ -386,8 +362,7 @@ struct CodeScreen: View {
             query: query,
             scrollRequest: nil,
             onCenteredSymbolChange: { _ in },
-            // Whether the capsule is hidden now: without it, the list thought it never was, so
-            // scrolling up never brought it back.
+            // Without it, scrolling up never brought the capsule back.
             isBarCollapsed: bar.isHidden,
             projectID: projectID,
             collapseScope: model.collapseScope,
@@ -411,13 +386,11 @@ struct CodeScreen: View {
 
     // MARK: The stack's sheet
 
-    /// The open pages, then the ones gone back from (`keptPages`).
+    /// The open pages, then the ones gone back from.
     private var stackPages: [CardRoute] {
         state.keptPages.starts(with: cardPath) ? state.keptPages : cardPath
     }
 
-    /// The stack's pages for its sheet, the bottom one first: each card's symbol as it is now,
-    /// each search, Occurrences or diff with what it found, each history.
     private var stackItems: [StackItem] {
         stackPages.map { route in
             switch route {
@@ -434,7 +407,7 @@ struct CodeScreen: View {
                 return StackItem(id: route, title: diff.query, symbolImage: diff.symbolName,
                                  detail: String(localized: "Diff · \(diff.files.count)"), results: diff.files)
             case .occurrences(let search):
-                // Each line names its file: no rows for the files themselves.
+                // No rows for the files: each line names its own.
                 return StackItem(id: route, title: search.query, symbolImage: search.symbolName,
                                  detail: String(localized: "Occurrences · \(search.count)"),
                                  results: search.results.filter { $0.kind != .file })
@@ -448,19 +421,16 @@ struct CodeScreen: View {
         }
     }
 
-    /// A page's number in the stack: the cards up to it (searches and Occurrences pages don't
-    /// count). A results page's is the cards under it.
+    /// The cards up to it: results pages don't count.
     private func stackNumber(of route: CardRoute) -> Int {
         let index = cardPath.firstIndex(of: route) ?? cardPath.count - 1
         return cardPath.prefix(index + 1).filter { if case .card = $0 { true } else { false } }.count
     }
 
-    /// A page's capsule's stack actions: the stack's sheet, Set Aside, Close Stack, search.
     private var stackActions: StackActions {
         StackActions(
             show: { state.isShowingStack = true },
             setAside: { setAsideStack() },
-            // Every page closes, back to the Code level (nothing kept).
             close: { cardPath = [] },
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
             showInCodeLevel: { showInCodeLevel($0) },
@@ -468,8 +438,7 @@ struct CodeScreen: View {
         )
     }
 
-    /// A symbol's hold menu (`SymbolsView.textActions`): its Search and Occurrences pages go on
-    /// top of the page it's on (`nil`: the Code level, the first page).
+    /// From a symbol's hold menu; the pages go on top of `page` (`nil`: the Code level).
     private func codeTextActions(from page: CardRoute?) -> CodeTextActions {
         CodeTextActions(onSearch: { searchInStack(for: $0, from: page) },
                         onFindOccurrences: { findOccurrences(of: $0, from: page) },
@@ -491,13 +460,13 @@ struct CodeScreen: View {
         .presentationDragIndicator(.visible)
     }
 
-    /// Chosen in the stack's sheet: back (or forward) to the page, then the result's card on top of it.
+    /// Chosen in the stack's sheet: to the page, then the result's card on top of it.
     private func follow(_ jump: CodeScreenState.StackJump) {
         let isOnTop = cardPath.last == jump.page
         go(to: jump.page)
         guard let result = jump.result else { return }
         Task {
-            // Once it's there: a card pushed as the others close wouldn't zoom out of it.
+            // A card pushed as the others close wouldn't zoom out of it.
             if !isOnTop { try? await Task.sleep(for: .milliseconds(450)) }
             guard cardPath.last == jump.page else { return }
             switch jump.page {
@@ -509,11 +478,10 @@ struct CodeScreen: View {
         }
     }
 
-    /// What's typed (pasted, like a pull request's branch or a commit from a log) is exactly:
-    /// a cloned project's branch (any the remote has, downloaded or not), or a commit's hash (or
-    /// the start of one) that the clone has, or GitHub for a Web project.
+    /// What's typed is exactly a branch the remote has (downloaded or not), an address, or a commit the
+    /// clone (or GitHub, for a Web project) has.
     private func exactMatch(_ text: String) async -> ExactMatch? {
-        // An address: Return opens it (a repository or one of its files).
+        // Return opens it.
         if ["https://", "http://"].contains(where: { text.lowercased().hasPrefix($0) }) {
             return AddressParser.url(from: text).map { .url($0) }
         }
@@ -526,8 +494,7 @@ struct CodeScreen: View {
         return .commit(commit)
     }
 
-    /// A results page's branch or commit row, or Return on it: the checkout compared with the
-    /// branch, or the commit's diff.
+    /// The checkout compared with the branch, or the commit's diff.
     private func open(_ match: ExactMatch) {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if case .url(let url) = match { return onOpen(url) }
@@ -538,8 +505,7 @@ struct CodeScreen: View {
         }
     }
 
-    /// A commit tapped in the blame: looked up in the clone, then its diff, the blamed file's
-    /// card on top at the line.
+    /// The commit's diff, with the blamed file's card on top at the line.
     private func showBlameCommit(projectID: String, id: String, focus: BlameFocus?) {
         Task {
             guard let commit = try? await CloneStore.shared.commit(projectID: projectID, id: id) else { return }
@@ -547,15 +513,14 @@ struct CodeScreen: View {
         }
     }
 
-    /// A commit's diff, as a page of the stack (a file's card on top, at a line, if given).
+    /// With `path`, that file's card on top.
     private func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil) {
         let source = DiffSpec.Source.commit(commit.id)
         showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source, commitSummary: commit.summary),
                                         diff: DiffSpec(source: source), path: path, line: line))
     }
 
-    /// To a page of the stack: back, everything above it closing, or forward, to one gone back
-    /// from, with the pages before it.
+    /// Back, or forward to one gone back from.
     private func go(to page: CardRoute) {
         let pages = stackPages
         guard page != cardPath.last, let index = pages.firstIndex(of: page) else { return }
@@ -563,11 +528,9 @@ struct CodeScreen: View {
         cardPath = Array(pages.prefix(through: index))
     }
 
-    /// A diff (a commit, a comparison, Changes): a page of the stack, on top of what's stacked
-    /// (from the Code level, the first), its hunks folded by file. Searches and cards go on top
-    /// of it, as on any page. With a file: its card on top, once the diff's files are listed.
+    /// A diff, on top of the stack. With a file: its card on top, once the diff's files are listed.
     private func showDiff(_ shown: DiffRequests.DiffToShow) {
-        // The sheet it was chosen in (a diff's info) closes.
+        // The sheet it was chosen in closes.
         state.diffInfo = nil
         let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
         let diff = DiffModel(shown.diff, name: shown.name, source: source, model: model)
@@ -585,7 +548,7 @@ struct CodeScreen: View {
             Task { await openDiffCard(path: path, line: shown.line, in: diff) }
         }
         Task {
-            // Once the page has come in: a sheet presented while it's pushed didn't show.
+            // A sheet presented while the page is pushed didn't show.
             try? await Task.sleep(for: .milliseconds(450))
             if !shown.showsInfo { await diff.loaded() }
             if shown.showsInfo || diff.needsDownload, cardPath.last == .diff(diff) {
@@ -594,26 +557,24 @@ struct CodeScreen: View {
         }
     }
 
-    /// A comparison's diff, its info up (to change the sides there).
+    /// With its info up, to change the sides there.
     private func showComparison(_ comparison: GitComparison) {
         let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head)
         showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source), diff: DiffSpec(source: source),
                                         showsInfo: true))
     }
 
-    /// The branch's or a file's commits: a page of the stack, on top of what's stacked (from the
-    /// Code level, the first). A commit tapped there opens on top of it.
+    /// The branch's or a file's commits, on top of the stack.
     private func showHistory(_ scope: HistoryScope) {
         let history = HistoryModel(scope: scope, source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)
         cardPath.append(.history(history))
     }
 
-    /// The project's other branches: a page of the stack (one at most). A diff tapped there opens
-    /// on top of it.
+    /// A page of the stack, one at most.
     private func showBranches(of projectID: String) {
         let route = CardRoute.branches(projectID: projectID)
         guard !cardPath.contains(route) else { return go(to: route) }
-        // Gone back from, it's the same page again, with those after it (`keptPages`).
+        // Gone back from, it's the same page again, with those after it.
         cardPath.append(route)
     }
 
@@ -627,15 +588,15 @@ struct CodeScreen: View {
 
     private func historyView(_ history: HistoryModel, route: CardRoute) -> some View {
         HistoryPage(model: history, stackDepth: stackNumber(of: route), stackActions: stackActions)
-            // The diffs opened from it zoom out of it; it zooms out of (and back into) its card.
+            // Its diffs zoom out of it, and it out of its card.
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
             .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
     }
 
-    /// A file's whole diff, on top of its diff's page (`showDiff`), at a line of its newer version.
+    /// On top of its diff's page, at a line of its newer version.
     private func openDiffCard(path: String, line: Int?, in diff: DiffModel) async {
         await diff.loaded()
-        // Left meanwhile, or the file isn't shown (the project's filter leaves it out).
+        // Left meanwhile, or the filter leaves the file out.
         guard cardPath.last == .diff(diff),
               let entry = diff.files.first(where: { $0.diff?.path == path || $0.diff?.oldPath == path })
         else { return }
@@ -648,22 +609,19 @@ struct CodeScreen: View {
         openDiffCard(of: entry, anchor: PageAnchor(line: place, screenY: 160), in: diff)
     }
 
-    /// A hunk's (or file's) tapped: its file's whole diff, at the hunk (at the line tapped, where it
-    /// was on screen).
+    /// The file's whole diff, at the hunk tapped, that line staying where it was on screen.
     private func openDiffCard(at symbol: CodeSymbol, anchor: PageAnchor?, in diff: DiffModel) {
         guard let part = symbol.diff, let entry = diff.files.first(where: { $0.diff?.path == part.path }) else { return }
         let line = symbol.kind == .hunk ? part.wholeDiffLine(of: anchor?.line ?? part.firstChange) : 0
         openDiffCard(of: entry, anchor: PageAnchor(line: line, screenY: anchor?.screenY ?? 160), in: diff)
     }
 
-    /// A changed file's card, paging through the diff's other files.
     private func openDiffCard(of entry: CodeSymbol, anchor: PageAnchor, in diff: DiffModel) {
         cardPath.append(.card(StackedCard(symbols: diff.files, initialID: entry.id, anchor: anchor,
                                           zoomSource: AnyHashable(CardRoute.diff(diff)))))
     }
 
-    /// Open Whole File (a symbol's details): its file's card on top of the stack (the first, from
-    /// the Code level), opened at the symbol.
+    /// The symbol's file's card, on top of the stack, opened at the symbol.
     private func openWholeFile(from symbol: CodeSymbol) {
         guard let entry = model.listSymbols.first(where: { $0.kind == .file && $0.fileURL == symbol.fileURL })
         else { return }
@@ -672,9 +630,8 @@ struct CodeScreen: View {
                                           zoomSource: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)))
     }
 
-    /// Search on a card: its results go on top of it. Older results pages stay where they are.
-    /// - Parameter card: `nil`: from the Code level (a symbol's hold menu), the first page.
-    /// - Parameter startsEditing: its field focused (a tap on a capsule: a new search, empty).
+    /// A search's results, on top of `card` (`nil`: the Code level).
+    /// - Parameter startsEditing: a new, empty search, its field focused.
     private func searchInStack(for query: String, from card: CardRoute?, startsEditing: Bool = false) {
         let source = card.map { AnyHashable($0) } ?? Self.screenSourceID
         let search = StackSearch(query: query, source: source, startsEditing: startsEditing, model: model)
@@ -683,23 +640,19 @@ struct CodeScreen: View {
 
     // MARK: Stacks set aside
 
-    /// Where the stacks set aside belong.
     private var setAsidePlace: String {
         "project:" + projectID
     }
 
-    /// Sets the open stack aside: it closes, back to the Code level, and the chip over the bar
-    /// brings it back, each card on the symbol it was on.
+    /// It closes, and the chip over the bar brings it back.
     private func setAsideStack() {
         guard keepStack() != nil else { return }
         cardPath = []
-        // The chip shows with the bar: brought back if it was scrolled away, so you see where
-        // the stack went.
+        // The chip shows with the bar, so you see where the stack went.
         model.setBarCollapsed(false)
     }
 
-    /// Show in Code Level (a result's hold menu, a card's caption): the stack set aside, and the
-    /// Code level scrolled to the symbol, with its folder, file and code unfolded (nothing else).
+    /// Sets the stack aside and scrolls the Code level to the symbol, unfolded.
     private func showInCodeLevel(_ symbol: CodeSymbol) {
         Task {
             await model.read([symbol.fileURL])
@@ -709,28 +662,26 @@ struct CodeScreen: View {
         }
     }
 
-    /// The file just opened: its entry in the list, downloaded if it isn't.
+    /// Goes to the file just opened, downloading it if it isn't.
     private func showOpenedFile() {
         guard let file = state.fileToShow, model.symbols != nil else { return }
         state.fileToShow = nil
-        // Not in it: the filter leaves it out, or it isn't on this branch.
+        // The filter leaves it out, or it isn't on this branch.
         guard let entry = model.listSymbols.first(where: { $0.kind == .file && $0.fileURL == file }) else { return }
         if !entry.isDownloaded { model.download(file: file) }
         scrollList(to: entry)
     }
 
-    /// The Code list goes to an entry, with its folder, file and code unfolded.
+    /// With its folder, file and code unfolded.
     private func scrollList(to entry: CodeSymbol) {
         // Not on screen, it starts there; on screen, it scrolls there.
         saveListPosition(entry)
         CollapsedCodeStore.shared.reveal(entry, scope: model.collapseScope)
-        // In the same update: the list makes its new rows, then scrolls (`SymbolsView`).
         state.listScrollRequest = SymbolScrollRequest(entry.id)
     }
 
-    /// The Code level's entry for a page's or result's symbol: the same one (by its id, or for
-    /// an Occurrences page's, which has ids of its own, by its place in the file), else the
-    /// innermost one around it (an occurrence's lines), else its file's title.
+    /// The same symbol (by its id, or its place in the file), else the innermost one around it, else
+    /// its file's title.
     private func codeLevelEntry(for symbol: CodeSymbol) -> CodeSymbol? {
         let list = model.listSymbols
         if let same = list.first(where: { $0.id == symbol.id && $0.fileURL == symbol.fileURL && $0.range == symbol.range }) {
@@ -744,7 +695,7 @@ struct CodeScreen: View {
         return around ?? inFile.first { $0.kind == .file }
     }
 
-    /// Keeps the open stack, as it is and as what makes it again, with this place's stacks.
+    /// Keeps the open stack, as it is and as what makes it again.
     private func keepStack() -> SetAsideStack? {
         guard !cardPath.isEmpty else { return nil }
         var pages: [SetAsidePage] = []
@@ -782,8 +733,7 @@ struct CodeScreen: View {
         return stack
     }
 
-    /// A stack set aside opens again, as it was (after a relaunch, made again from what was
-    /// kept: each card on its symbol, the searches searching again).
+    /// As it was, or after a relaunch made again from what was kept.
     private func reopen(_ stack: SetAsideStack) {
         if let path = state.liveStacks[stack.id] { return open(stack, as: path) }
         // The files aren't listed yet: once they are.
@@ -808,13 +758,13 @@ struct CodeScreen: View {
         cardPath = path
     }
 
-    /// A stack set aside, thrown away (its chip slid off to the left in the fan).
+    /// Its chip was slid off to the left.
     private func drop(_ stack: SetAsideStack) {
         state.liveStacks[stack.id] = nil
         SetAsideStore.shared.remove(stack.id, at: setAsidePlace)
     }
 
-    /// A card's page to keep: its symbol. Lines (around an occurrence) are their file, at them.
+    /// A card's page to keep. Lines (around an occurrence) are their file, at them.
     private func page(for symbol: CodeSymbol, at anchor: PageAnchor?) -> SetAsidePage {
         var page = SetAsidePage(kind: .card, path: path(of: symbol.fileURL), part: symbol.diff, anchor: anchor)
         switch symbol.kind {
@@ -825,14 +775,13 @@ struct CodeScreen: View {
         return page
     }
 
-    /// A file's path from where the project's files are, as its address has it.
+    /// As its address has it, from where the project's files are.
     private func path(of file: URL) -> String {
         String(file.absoluteString.dropFirst(model.collapseScope.count))
     }
 
-    /// A stack kept from before a relaunch, or from another branch, made again: a card for each file
-    /// still there, on its symbol, each search and Occurrences searching again. `nil` until the
-    /// files are listed, or when none of its are.
+    /// A kept stack made again: a card for each file still there, each search searching again. `nil`
+    /// when none of its files are.
     private func remade(_ stack: SetAsideStack) -> [CardRoute]? {
         let list = model.listSymbols
         guard !list.isEmpty else { return nil }
@@ -871,8 +820,7 @@ struct CodeScreen: View {
         return path.isEmpty ? nil : path
     }
 
-    /// A kept card, paging through the list. Its symbol's gone (or not read yet): its file's. A diff's
-    /// shows that file's changes.
+    /// If its symbol's gone: its file's card. A diff's shows that file's changes.
     private func remadeCard(_ page: SetAsidePage, in list: [CodeSymbol], source: AnyHashable) -> StackedCard? {
         guard let path = page.path, let file = URL(string: model.collapseScope + path) else { return nil }
         if let part = page.part {
@@ -893,12 +841,11 @@ struct CodeScreen: View {
 
     // MARK: Occurrences
 
-    /// Occurrences on a card: where the selection is used, as a whole word, in the project's
-    /// downloaded files that pass its filter, on a page over the card. The pages highlight it.
-    /// - Parameter card: `nil`: from the Code level (a symbol's hold menu), the first page.
+    /// Where a word is used in the project's downloaded files that pass its filter, on top of `card`
+    /// (`nil`: the Code level). The pages highlight it.
     private func findOccurrences(of query: OccurrenceTerm, from card: CardRoute?) {
         let search = occurrenceSearch(for: query, source: card.map { AnyHashable($0) } ?? Self.screenSourceID)
-        // The pages highlight it: of its kind, with Same Kind; any identifier of the name otherwise.
+        // Of its kind, with Same Kind; any identifier of the name otherwise.
         let term = query.text
         if let identifier = query.identifier {
             highlights?.current = identifier
@@ -908,7 +855,7 @@ struct CodeScreen: View {
         cardPath.append(.occurrences(search))
     }
 
-    /// Occurrences of `query` in the project's downloaded files (see `findOccurrences`).
+    /// See `findOccurrences`.
     private func occurrenceSearch(for query: OccurrenceTerm, source: AnyHashable) -> OccurrenceSearch {
         var files: [OccurrenceFile] = []
         var skipped = 0
@@ -932,7 +879,7 @@ struct CodeScreen: View {
     }
 
     private func occurrencesView(_ search: OccurrenceSearch, route: CardRoute) -> some View {
-        // The same page as a search's: the word in the capsule, edited there to look again.
+        // The same page as a search's.
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
                          stackDepth: stackNumber(of: route),
                          stackActions: stackActions,
@@ -942,13 +889,13 @@ struct CodeScreen: View {
                         onOpen: { openOccurrence($0, anchor: $1, in: search, route: route) })
             .environment(\.codeMark, query)  // what it found, marked
         }
-        // Its cards zoom out of it; it zooms out of (and back into) its card.
+        // Its cards zoom out of it, and it out of its card.
         .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
         .navigationTransition(.zoom(sourceID: search.source, in: pagerNamespace))
     }
 
-    /// An occurrence's card: the symbol it's in (or the lines around it), at its line, paging
-    /// through the other occurrences, each at its own line. A file's title opens the file.
+    /// The symbol an occurrence is in (or the lines around it), at its line, paging through the others.
+    /// A file's title opens the file.
     private func openOccurrence(_ symbol: CodeSymbol, anchor: PageAnchor?, in search: OccurrenceSearch,
                                 route: CardRoute) {
         guard let place = search.places[symbol.id] else {
@@ -957,8 +904,7 @@ struct CodeScreen: View {
                                               zoomSource: AnyHashable(route))))
             return
         }
-        // Tapped on its code: that line stays where it was on screen. Otherwise, a little way
-        // down, like each of the other pages.
+        // A line tapped stays where it was on screen; otherwise it's a little way down.
         let screenY: CGFloat = 220
         let first = anchor.map { PageAnchor(line: place.line + $0.line, screenY: $0.screenY) }
             ?? PageAnchor(line: place.line, screenY: screenY)
@@ -967,7 +913,6 @@ struct CodeScreen: View {
                                           zoomSource: AnyHashable(route), pageAnchors: others)))
     }
 
-    /// A result's card, on top of the results, paging through them.
     private func openStackedCard(at symbol: CodeSymbol, anchor: PageAnchor?, from search: StackSearch) {
         noteSearched(search)
         guard !search.results.isEmpty else { return }  // its text was cleared as it was tapped
@@ -979,21 +924,18 @@ struct CodeScreen: View {
                                           zoomSource: AnyHashable(CardRoute.results(search)))))
     }
 
-    /// Where the list starts: where it was left last time.
     private func savedListSymbolID() -> Int? {
         ReadingPositionStore.standard.symbolsPosition(for: projectID)?
             .symbolID(in: model.listSymbols, scope: model.collapseScope)
     }
 
-    /// Saves the card in the middle of the Symbols list, like File saves its place. It changes
-    /// only when another card reaches the middle (a few times a second at most), and the save is
-    /// a few bytes. (Searches go on results pages, so this list is always the whole one.)
+    /// The symbol in the middle of the Code list, to come back to.
     private func saveListPosition(_ symbol: CodeSymbol) {
         ReadingPositionStore.standard.saveSymbolsPosition(SymbolsPosition(symbol, scope: model.collapseScope),
                                                           for: projectID)
     }
 
-    /// Full-screen, opaque, so the hidden file text never shows through.
+    /// Full-screen and opaque.
     private func placeholder<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1001,9 +943,8 @@ struct CodeScreen: View {
     }
 
     private var bottom: some View {
-        // One capsule, as every page of the stack has: tap to search, hold for Branches, History
-        // and the stacks set aside (a flick up opens the latest). Scrolling down hides it, as a
-        // results page's.
+        // One capsule, as every page of the stack has: tap to search, hold for Branches, History and
+        // the stacks set aside.
         StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: model.title,
                      actions: nil, ownItems: newItems, stacks: setAsideItems,
                      isMenuOpen: $state.areStacksFanned,
@@ -1018,8 +959,7 @@ struct CodeScreen: View {
         .allowsHitTesting(!model.isBarCollapsed)
     }
 
-    /// The Code level capsule's fan, nearest it: Branches and History, new pages of the stack, for a
-    /// project with a repository.
+    /// Branches and History, for a project with a repository.
     private var newItems: [FanItem] {
         guard CloneIndex.shared.record(forProject: projectID).map({ CloneIndex.shared.isRepository($0) }) ?? true
         else { return [] }
@@ -1037,7 +977,7 @@ struct CodeScreen: View {
         ]
     }
 
-    /// Over them, the stacks set aside here, growing up: the latest on top (a flick opens it).
+    /// The latest on top (a flick opens it).
     private var setAsideItems: [FanItem] {
         let stacks = SetAsideStore.shared.stacks(at: setAsidePlace)
         let latest = stacks.last?.id
@@ -1048,23 +988,20 @@ struct CodeScreen: View {
         }
     }
 
-    /// Search in the text menu: what to search for, for any selection.
     private func symbolSearchTerm(forSelection selection: String) -> String? {
         SymbolSearch.query(fromSelection: selection)
     }
 
-    /// Comment on lines of a diff's change: the file, the first line changed and its
-    /// number (`ReviewDiffSelection`), at the end of the project's review.
+    /// Added at the end of the project's review.
     private func comment(onDiff selection: ReviewDiffSelection?) {
         guard let selection else { return }
         review.add(selection, projectID: projectID)
     }
 
-    /// Comment on a whole file or folder: its path (as the review names files) at the end of the
-    /// review, without its code, and open the review.
+    /// A whole file or folder: its path is added to the review, without code.
     /// - Parameters:
     ///   - url: the file; for a folder, where the project's files start.
-    ///   - folder: the folder's path from there ("" for the top), or `nil` for the file.
+    ///   - folder: the folder's path from there, or `nil` for the file.
     private func comment(onPathOf url: URL, folder: String?) {
         let review = review
         Task {
@@ -1080,7 +1017,7 @@ struct CodeScreen: View {
         }
     }
 
-    /// Comment on a range of the file: add it to the end of the review and open the review.
+    /// Added at the end of the review, which opens.
     private func comment(on range: NSRange, inFile file: URL) {
         guard let full = model.fullText(of: file) else { return }
         comment(on: range, inFile: file, text: full.string as NSString)
@@ -1099,7 +1036,7 @@ struct CodeScreen: View {
                 startLine: line, code: code, language: ReviewText.language(for: file)
             )
             let project = ProjectSymbolIndex.project(containing: file, in: projects)
-            // Each project has its review ("" for files outside projects).
+            // "" for files outside projects.
             review.add(selection, projectID: project?.id ?? "")
         }
     }
@@ -1112,8 +1049,8 @@ struct CodeScreen: View {
     }
 }
 
-/// iOS 18 Safari tints the status bar area with bar material. iOS 26 uses the scroll views'
-/// edge effect instead.
+/// iOS 18 Safari tints the status bar area with bar material; iOS 26 uses the scroll views' edge
+/// effect.
 private struct StatusBarBackdrop: View {
     var body: some View {
         if #available(iOS 26.0, *) {
@@ -1127,8 +1064,7 @@ private struct StatusBarBackdrop: View {
 }
 
 extension View {
-    /// The ways back to the sidebar from the screen over it, which has no navigation bar: a swipe from
-    /// the left edge, and VoiceOver's.
+    /// Back to the sidebar without a navigation bar: a swipe from the left edge, and VoiceOver's.
     func codeLevelBack(_ back: @escaping @MainActor () -> Void) -> some View {
         background { CodeLevelBackSwipe() }
             .accessibilityAction(named: "Show Projects", back)
@@ -1136,9 +1072,8 @@ extension View {
     }
 }
 
-/// Swiping from the left edge goes back from the Code level, to the sidebar: UIKit turns that off
-/// where the navigation bar is hidden. On only while the Code level is on top (the pages over it
-/// have their zoom transition's own).
+/// UIKit turns the edge swipe off where the navigation bar is hidden: this turns it on while the Code
+/// level is on top.
 private struct CodeLevelBackSwipe: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) {}

@@ -1,8 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Where a repository is hosted. GitHub's are read on the web too (Web projects, through its
-/// API, signed in with gitty's GitHub App); the others only from a clone, with Git.
+/// Where a repository is hosted. Only GitHub's are read without a clone (Web projects).
 nonisolated enum Forge: String, Codable, Sendable, CaseIterable {
     case github, codeberg
 
@@ -13,7 +12,6 @@ nonisolated enum Forge: String, Codable, Sendable, CaseIterable {
         }
     }
 
-    /// "GitHub", for "Open on GitHub".
     var name: String {
         switch self {
         case .github: "GitHub"
@@ -21,23 +19,21 @@ nonisolated enum Forge: String, Codable, Sendable, CaseIterable {
         }
     }
 
-    /// Its API lists and reads a project without a clone (a Web project).
+    /// Its projects can be read without a clone.
     var hasWebAPI: Bool { self == .github }
 
-    /// The forge at `host` (`www.` or not).
+    /// `www.` or not.
     static func at(host: String) -> Forge? {
         let host = host.lowercased()
         let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         return allCases.first { $0.host == bare }
     }
 
-    /// What Git clones.
     func cloneURL(owner: String, repo: String) -> URL? {
         URL(string: "https://\(host)/\(owner)/\(repo).git")
     }
 
-    /// A file's raw address at a ref: its address in gitty (saved files, positions), and
-    /// for a Web project where it downloads from.
+    /// A file's address in gitty, and for a Web project where it downloads from.
     func rawURL(owner: String, repo: String, ref: String, path: String) -> URL? {
         var components = URLComponents()
         components.scheme = "https"
@@ -53,20 +49,18 @@ nonisolated enum Forge: String, Codable, Sendable, CaseIterable {
     }
 }
 
-/// A repository link that opens as a project: `github.com/owner/repo` (or `codeberg.org/…`),
-/// optionally with GitHub's `/tree/<ref>/<folder>`. GitHub's file links (`/blob/`, `/raw/`) and
-/// other pages (issues, pulls…) aren't. Another forge's link opens its repository, whatever page
-/// it's of: it's read from a clone, at its default branch.
+/// A repository link that opens as a project: `github.com/owner/repo`, optionally with
+/// `/tree/<ref>/<folder>`. GitHub's file links and other pages aren't. Another forge's link opens its
+/// repository, whatever page it's of.
 nonisolated struct RepoLink: Hashable, Codable, Sendable {
     let forge: Forge
     let owner: String
     let repo: String
-    /// What came after `/tree/`: a ref, possibly followed by a folder. A ref can contain slashes
-    /// (`feature/x`), so it's split into ref and folder only when the tree is fetched.
+    /// After `/tree/`: a ref, possibly followed by a folder. Refs can contain slashes, so it's split
+    /// only when the tree is fetched.
     let treePath: [String]
 
-    /// Identifies the project: `owner/repo` plus anything after `/tree/`, after the forge's host
-    /// (GitHub's without it, as before there were others).
+    /// `owner/repo` plus anything after `/tree/`, after the forge's host (GitHub's without it).
     var id: String {
         forge == .github ? path : forge.host + "/" + path
     }
@@ -75,7 +69,7 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         ([owner, repo] + (treePath.isEmpty ? [] : ["tree"] + treePath)).joined(separator: "/")
     }
 
-    /// The repository (or folder) on its forge: `https://github.com/owner/repo/tree/…`.
+    /// The repository (or folder) on its forge.
     var webURL: URL? {
         var components = URLComponents()
         components.scheme = "https"
@@ -95,7 +89,7 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         case forge, owner, repo, treePath
     }
 
-    /// Saved before there were other forges: GitHub's.
+    /// Without a forge: GitHub's.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         forge = try container.decodeIfPresent(Forge.self, forKey: .forge) ?? .github
@@ -104,8 +98,7 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         treePath = try container.decode([String].self, forKey: .treePath)
     }
 
-    /// What was typed to add a project: `owner/repo`, `github.com/owner/repo`, or a whole link
-    /// (to a folder too, with `/tree/…`). `nil` for anything else.
+    /// `owner/repo`, `github.com/owner/repo`, or a whole link. `nil` for anything else.
     static func typed(_ text: String) -> RepoLink? {
         var address = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowered = address.lowercased()
@@ -120,8 +113,7 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         return URL(string: address).flatMap { RepoLink($0) }
     }
 
-    /// The repository a raw file link (`raw.githubusercontent.com/owner/repo/<ref>/<path>`, what
-    /// a `/blob/` link becomes) is in. `nil` for anything else.
+    /// The repository a raw file link is in.
     init?(rawFile url: URL) {
         guard url.host()?.lowercased() == "raw.githubusercontent.com" else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }  // owner, repo, ref…, path…
@@ -149,21 +141,18 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
     }
 }
 
-/// Where a project's files come from: a repository (or a folder of one) on a forge, or a folder
-/// on this device.
+/// A repository (or a folder of one) on a forge, or a folder on this device.
 nonisolated enum ProjectSource: Hashable, Sendable {
     case repository(RepoLink)
     case local(LocalFolder)
 }
 
-/// A project: a repository (or a folder of one) at a ref, or a folder on this device, as shown
-/// in the Project view.
+/// A project, at a ref.
 nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
     let source: ProjectSource
-    /// Known once the tree has been fetched: the branch, tag or commit (a local folder's: the
-    /// branch checked out, if it's a repository)…
+    /// The branch, tag or commit, known once the tree has been fetched.
     var ref: String?
-    /// …and the folder the project starts at ("" for the whole repository).
+    /// The folder the project starts at ("" for the whole repository).
     var folder: String?
     let addedAt: Date
 
@@ -178,18 +167,16 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
         self.addedAt = addedAt
     }
 
-    /// A repository's (`nil` for a local folder).
+    /// `nil` for a local folder.
     var link: RepoLink? {
         if case .repository(let link) = source { link } else { nil }
     }
 
-    /// A repository read through its forge's API when it isn't cloned (a Web project): GitHub's.
-    /// The others only have a clone.
+    /// `nil` when it can only be read from a clone.
     var webLink: RepoLink? {
         link.flatMap { $0.forge.hasWebAPI ? $0 : nil }
     }
 
-    /// A local folder's (`nil` for a GitHub project).
     var localFolder: LocalFolder? {
         if case .local(let folder) = source { folder } else { nil }
     }
@@ -201,7 +188,7 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
         }
     }
 
-    /// `allang`, or `allang/alc` for a folder; a local folder's name.
+    /// `allang`, or `allang/alc` for a folder.
     var title: String {
         switch source {
         case .local(let local):
@@ -212,7 +199,7 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
         }
     }
 
-    /// Under the title: the repository's owner, or that it's on this device, and its branch.
+    /// The owner, or that it's on this device, and the branch.
     var subtitle: String {
         let place = switch source {
         case .repository(let link): link.owner
@@ -221,11 +208,10 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
         return [place, ref].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// The project on its forge (`nil` for a local folder).
     var webURL: URL? { link?.webURL }
 
-    /// The address of a file, by its path in the repository: a GitHub project's raw file URL at
-    /// its ref (needs `ref`); a local folder's `gitty-local://` one, whatever is checked out.
+    /// A file's address, by its path in the repository. A repository's needs `ref`; a local folder's is
+    /// a `gitty-local://` one.
     func rawURL(for path: String) -> URL? {
         switch source {
         case .local(let local):
@@ -240,8 +226,7 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
         }
     }
 
-    // Saved as before for GitHub projects (`link`), so the projects saved by earlier versions
-    // still read.
+    // GitHub projects are saved as `link`, as they always were.
     private enum CodingKeys: String, CodingKey {
         case link, local, ref, folder, addedAt
     }
@@ -270,7 +255,7 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
     }
 }
 
-/// A repository's files, from GitHub's trees API.
+/// A repository's files.
 nonisolated struct ProjectTree: Codable, Sendable {
     nonisolated struct Entry: Codable, Sendable, Hashable {
         enum Kind: String, Codable, Sendable {
@@ -278,7 +263,7 @@ nonisolated struct ProjectTree: Codable, Sendable {
         }
         let path: String
         let kind: Kind
-        /// Git's hash of the file, which changes whenever the file does.
+        /// Git's hash of the file.
         let sha: String
         let size: Int?
 
@@ -291,20 +276,16 @@ nonisolated struct ProjectTree: Codable, Sendable {
     let etag: String?
     let fetchedAt: Date
 
-    /// Files in one directory of a project, for a section of the Project tab.
     nonisolated struct Directory: Sendable, Identifiable {
-        /// Relative to the project's folder; "" for the files directly in it.
+        /// Relative to the project's folder.
         let path: String
         let files: [Entry]
 
         var id: String { path }
     }
 
-    /// Every file inside `folder` ("" for the whole repository), grouped by directory: the top
-    /// first, then directories in path order (`Sources` before `Sources/Inner` before `Tests`).
-    /// In each directory, code files (those with symbols) come first, then other files, A–Z.
-    /// With a filter, only the files it lets through (paths inside `folder`), and only the
-    /// directories that still have some.
+    /// The files inside `folder` that the filter lets through, by directory: the top first, then in
+    /// path order. In each, files with symbols come first, then the others, A–Z.
     func directories(under folder: String, matching filter: FileFilter = .none) -> [Directory] {
         let prefix = folder.isEmpty ? "" : folder + "/"
         var groups: [String: [Entry]] = [:]
@@ -319,7 +300,7 @@ nonisolated struct ProjectTree: Codable, Sendable {
         }
     }
 
-    /// Every file inside `folder`, at any depth, that the filter lets through.
+    /// At any depth.
     func files(under folder: String, matching filter: FileFilter = .none) -> [Entry] {
         let prefix = folder.isEmpty ? "" : folder + "/"
         return entries.filter {
@@ -333,7 +314,7 @@ nonisolated struct ProjectTree: Codable, Sendable {
         return SymbolLanguage.extensionHasSymbols(ext)
     }
 
-    /// Compares path components, so a directory's subdirectories follow it directly.
+    /// By path components, so subdirectories follow their directory directly.
     private static func isDirectoryBefore(_ lhs: String, _ rhs: String) -> Bool {
         let left = lhs.split(separator: "/"), right = rhs.split(separator: "/")
         for (a, b) in zip(left, right) where a != b {
@@ -365,20 +346,17 @@ nonisolated enum ProjectError: LocalizedError, Equatable {
     }
 }
 
-/// A repository's branch and tag names.
 nonisolated struct ProjectRefs: Codable, Equatable, Sendable {
     let branches: [String]
     let tags: [String]
-    /// Its default branch, when Git listed them (the remote's `HEAD`): what a clone of a project
-    /// with no ref yet checks out.
+    /// The remote's `HEAD`, when Git listed them.
     var defaultBranch: String? = nil
-    /// The commit each branch is at, when the remote listed them.
+    /// When the remote listed them.
     var commits: [String: String]? = nil
 }
 
-/// Projects and their file lists. The list is fetched when a project is added and again only on
-/// pull-to-refresh (as a conditional request, so an unchanged repository costs a 304). Files are
-/// downloaded separately, through `DocumentStore`, when they're opened.
+/// Projects and their file lists. A list is fetched when a project is added, and again only when asked
+/// (a conditional request).
 actor ProjectStore {
     static let shared = ProjectStore()
 
@@ -387,7 +365,7 @@ actor ProjectStore {
 
     private let directory: URL
     private let session: URLSession
-    /// Adds the GitHub token, for private repositories (and a higher request limit).
+    /// For private repositories, and a higher request limit.
     private let authorizer: (any RequestAuthorizer)?
 
     init(directory: URL = ProjectStore.defaultDirectory,
@@ -403,13 +381,12 @@ actor ProjectStore {
 
     // MARK: Projects
 
-    /// In the sidebar's order: as they were dragged, each new one last.
+    /// In the sidebar's order.
     func projects() -> [ProjectInfo] {
         loadIndex()
     }
 
-    /// Puts the projects in this order (the sidebar's, after a drag). Any not in `ids` (added
-    /// meanwhile) stay last.
+    /// Any not in `ids` (added meanwhile) stay last.
     func setOrder(_ ids: [String]) {
         let index = loadIndex()
         let byID = Dictionary(index.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -421,7 +398,6 @@ actor ProjectStore {
         loadIndex().first { $0.id == id }
     }
 
-    /// Adds the project if it's new. Returns it either way.
     @discardableResult
     func add(_ link: RepoLink) -> ProjectInfo {
         var index = loadIndex()
@@ -432,7 +408,6 @@ actor ProjectStore {
         return project
     }
 
-    /// Adds a folder on this device (just picked) as a project, last in the list.
     func add(local folder: LocalFolder) -> ProjectInfo {
         var index = loadIndex()
         let project = ProjectInfo(source: .local(folder), ref: nil, folder: "", addedAt: .now)
@@ -450,19 +425,18 @@ actor ProjectStore {
 
     // MARK: Trees
 
-    /// The project's saved file list, fetching it only if there's none yet (or `refresh`).
+    /// Fetched only if there's none saved (or `refresh`).
     func tree(for id: String, refresh: Bool = false) async throws -> (ProjectInfo, ProjectTree) {
         guard var project = project(id: id) else { throw ProjectError.unknownProject }
-        // A folder on this device, or a repository with no Web API: listed from the folder or
-        // the clone as it is now (not saved: it's there).
+        // A local folder, or no Web API: listed as it is now, not saved.
         guard let link = project.webLink else {
             if !refresh, let tree = trees[id] { return (project, tree) }
-            // A repository that isn't cloned yet: no files until it is (its Clone row).
+            // Not cloned yet: no files until it is.
             if project.link != nil, await CloneStore.shared.record(forProject: id) == nil {
                 return (project, ProjectTree(entries: [], truncated: false, etag: nil, fetchedAt: .now))
             }
             let tree = try await CloneStore.shared.tree(projectID: id)
-            // The branch checked out now (none for a plain folder, or HEAD detached).
+            // `nil` for a plain folder, or HEAD detached.
             let branch = await CloneStore.shared.record(forProject: id)?.ref.name
             let shown = branch?.isEmpty == false ? branch : nil
             if project.ref != shown {
@@ -475,7 +449,6 @@ actor ProjectStore {
         let saved = savedTree(for: id)
         if let saved, !refresh, project.ref != nil { return (project, saved) }
 
-        // A clone's, from the clone: GitHub's could have files it hasn't pulled yet.
         if let clone = await CloneStore.shared.record(forProject: id) {
             let tree = try await CloneStore.shared.tree(projectID: id)
             project.ref = clone.ref.name
@@ -485,7 +458,7 @@ actor ProjectStore {
         }
 
         if let ref = project.ref {
-            // `nil` means unchanged (304), which only happens when there's a saved tree.
+            // `nil`: unchanged (304), only when there's a saved tree.
             guard let tree = try await fetchTree(link, ref: ref, etag: saved?.etag) ?? saved else {
                 throw ProjectError.notFound
             }
@@ -493,8 +466,7 @@ actor ProjectStore {
             return (project, tree)
         }
 
-        // First fetch: work out the ref (the default branch, or which part of `/tree/…` is the
-        // ref, since refs can contain slashes) and the folder.
+        // First fetch: work out the ref (refs can contain slashes) and the folder.
         let candidates = try await refCandidates(for: link)
         for (ref, folder) in candidates {
             do {
@@ -516,14 +488,11 @@ actor ProjectStore {
 
     // MARK: Branches and tags
 
-    /// The repository's branches and tags, from GitHub's API: fetched once per run (or on
-    /// `refresh`), for Branches and for Clone.
+    /// Fetched once per run (or on `refresh`).
     func refs(for id: String, refresh: Bool = false) async throws -> ProjectRefs {
         guard let project = project(id: id) else { throw ProjectError.unknownProject }
         if !refresh, let known = refsCache[id] { return known }
-        // A folder on this device: its repository's own (`git branch -a`), read again from it
-        // (pulling Branches down asks the remote). A clone with no Web API: as Git listed
-        // them.
+        // A local folder's own, read again; a clone's as Git listed them.
         guard let link = project.webLink else {
             try await CloneStore.shared.refreshLocal(projectID: id)
             return await CloneStore.shared.record(forProject: id)?.remoteRefs ?? ProjectRefs(branches: [], tags: [])
@@ -539,14 +508,12 @@ actor ProjectStore {
 
     private var refsCache: [String: ProjectRefs] = [:]
 
-    /// A branch or tag, as GitHub lists it.
     private nonisolated struct ListedRef: Decodable {
         nonisolated struct Commit: Decodable { let sha: String }
         let name: String
         let commit: Commit
     }
 
-    /// Every branch or tag in a paged list (up to 1,000).
     private func refs(at path: String) async throws -> [ListedRef] {
         var refs: [ListedRef] = []
         for page in 1...10 {
@@ -559,8 +526,7 @@ actor ProjectStore {
         return refs
     }
 
-    /// Moves the project to another branch or tag (same folder): its file list is fetched for
-    /// it, and its files' addresses change with it.
+    /// Moves the project to another branch or tag: its files' addresses change with it.
     func setRef(_ ref: String, for id: String) async throws -> (ProjectInfo, ProjectTree) {
         guard var project = project(id: id) else { throw ProjectError.unknownProject }
         guard let link = project.webLink else { throw ProjectError.notFound }  // a clone checks out instead
@@ -571,8 +537,7 @@ actor ProjectStore {
         return (project, tree)
     }
 
-    /// Moves the project to another branch or tag with its file list from the clone: no
-    /// network.
+    /// With its file list from the clone: no network.
     func setRef(_ ref: String, for id: String, tree: ProjectTree) throws -> (ProjectInfo, ProjectTree) {
         guard var project = project(id: id) else { throw ProjectError.unknownProject }
         project.ref = ref
@@ -581,7 +546,7 @@ actor ProjectStore {
         return (project, tree)
     }
 
-    /// (ref, folder) pairs to try, most likely first.
+    /// (ref, folder) pairs, most likely first.
     private func refCandidates(for link: RepoLink) async throws -> [(String, String)] {
         guard !link.treePath.isEmpty else {
             return [(try await defaultBranch(of: link), "")]
@@ -599,7 +564,7 @@ actor ProjectStore {
         return try JSONDecoder().decode(Repository.self, from: data).default_branch
     }
 
-    /// `nil` when the server says it hasn't changed (HTTP 304).
+    /// `nil`: unchanged (HTTP 304).
     private func fetchTree(_ link: RepoLink, ref: String, etag: String?) async throws -> ProjectTree? {
         nonisolated struct Response: Decodable {
             nonisolated struct Item: Decodable { let path: String; let type: String; let sha: String; let size: Int? }
@@ -622,7 +587,7 @@ actor ProjectStore {
                            fetchedAt: .now)
     }
 
-    /// A GET from GitHub's API (signed in, if you are), checked: for `GitHubHistory`.
+    /// For `GitHubHistory`.
     func api(_ path: String, query: String? = nil) async throws -> Data {
         let (data, response) = try await get(path: path, query: query, etag: nil)
         try check(response)
@@ -647,8 +612,7 @@ actor ProjectStore {
         signedIn.setValue(authorization, forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: signedIn)
         guard (response as? HTTPURLResponse)?.statusCode == 401 else { return (data, response) }
-        // The token was revoked or expired: forget it and ask again without it (public
-        // repositories still work; private ones then ask you to sign in).
+        // Revoked or expired: ask again without it (public repositories still work).
         await authorizer?.tokenRejected()
         return try await session.data(for: request)
     }
@@ -667,9 +631,8 @@ actor ProjectStore {
 
     // MARK: Disk
 
-    /// The projects in the sidebar's order.
     private var indexURL: URL { directory.appending(path: "project-list.json") }
-    /// From before projects could be reordered: oldest first (shown newest first).
+    /// From before projects could be reordered: oldest first.
     private var oldIndexURL: URL { directory.appending(path: "projects.json") }
 
     private func treeURL(for id: String) -> URL {
@@ -700,7 +663,7 @@ actor ProjectStore {
         saveIndex(loadIndex().map { $0.id == project.id ? project : $0 })
     }
 
-    /// Trees already read from disk (a big repository's takes a moment to decode).
+    /// A big one takes a moment to decode.
     private var trees: [String: ProjectTree] = [:]
 
     private func savedTree(for id: String) -> ProjectTree? {
@@ -728,8 +691,7 @@ actor ProjectStore {
     }
 }
 
-/// Goes up each time the project list is saved (a project added, removed, reordered, or on
-/// another branch), so the sidebar reads the list again only then, not each time it opens.
+/// Goes up each time the project list is saved, so the sidebar reads it again only then.
 @MainActor @Observable
 final class ProjectListVersion {
     static let shared = ProjectListVersion()

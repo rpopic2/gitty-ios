@@ -1,11 +1,9 @@
 import Foundation
 
-/// The code token around a character, for long press on a page: `view` in `self.view`, `->` in
-/// `a->b`, `1.25` as a whole, `(` on its own. Word selection would take `self.view` (or `a:b`)
-/// as one word. It reads only the token and one character on each side.
+/// The code token around a character, for long press: `view` in `self.view`, `->` in `a->b`. (Word
+/// selection would take `self.view`.)
 nonisolated enum CodeToken {
-    /// `nil` on white space, so the text view's own selection stays.
-    /// - Parameter text: pass the text storage's `mutableString`: `string` copies the whole text.
+    /// `nil` on white space. Pass the text storage's `mutableString`: `string` copies the whole text.
     static func range(at index: Int, in text: NSString) -> NSRange? {
         let length = text.length
         guard index >= 0, index < length else { return nil }
@@ -47,7 +45,7 @@ nonisolated enum CodeToken {
 
         private static func isDigit(_ c: unichar) -> Bool { c >= 48 && c <= 57 }
 
-        /// What each ASCII character is, looked up rather than worked out.
+        /// Looked up rather than worked out.
         private static let ascii: [Kind] = (0..<128).map { (c: Int) -> Kind in
             switch c {
             case 9...13, 32: .space

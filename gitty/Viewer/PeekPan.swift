@@ -1,15 +1,14 @@
 import UIKit
 
-/// The line-number peek's drag on a list, with a finger or two on a trackpad. Scrolling and going
-/// back wait to see that a drag isn't one, which its first move tells.
+/// The line-number peek's drag, with a finger or two on a trackpad. Scrolling and going back wait for
+/// its first move to tell that a drag isn't one.
 @MainActor
 final class PeekPan: NSObject, UIGestureRecognizerDelegate {
     let recognizer = UIPanGestureRecognizer()
-    /// Whether to start, from where in the window the drag started and which way it's going.
+    /// From where in the window the drag started and which way it's going.
     var shouldBegin: @MainActor (_ startX: CGFloat, _ velocity: CGPoint) -> Bool = { _, _ in false }
-    /// How far it has moved right (left: below 0).
+    /// Left is below 0.
     var onChange: @MainActor (CGFloat) -> Void = { _ in }
-    /// Let go (or cancelled).
     var onEnd: @MainActor () -> Void = {}
 
     override init() {

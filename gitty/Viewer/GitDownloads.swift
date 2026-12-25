@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// The Git downloads going on (Clone, Pull, a branch, a comparison, older commits), for the whole
-/// app: one at a time for each project, shown the same wherever it shows. Switching to another
-/// project doesn't stop one, and coming back shows how far it's got.
+/// The Git downloads going on, for the whole app: one at a time for each project. Switching to another
+/// project doesn't stop one.
 @MainActor @Observable
 final class GitDownloads {
     static let shared = GitDownloads()
@@ -12,16 +11,15 @@ final class GitDownloads {
     struct Download {
         let id = UUID()
         let title: String
-        /// Roughly how much it downloads, when known.
         let estimate: Int64?
         var progress = FetchProgress.start
     }
 
-    /// Changes ten times a second while one goes on: read it only where its progress shows.
+    /// Changes ten times a second: read it only where its progress shows.
     private(set) var downloads: [String: Download] = [:]
-    /// The projects downloading: changes only as one starts or ends (the sidebar's marks).
+    /// Changes only as one starts or ends.
     private(set) var active: Set<String> = []
-    /// The branch being downloaded for its diff, or checked out, by project.
+    /// Being downloaded for its diff, or checked out, by project.
     private(set) var branches: [String: String] = [:]
     @ObservationIgnored private var tasks: [String: Task<Void, any Error>] = [:]
 
@@ -29,15 +27,13 @@ final class GitDownloads {
         downloads[projectID]
     }
 
-    /// Whether a branch can be downloaded now: nothing is, or another branch, whose place it takes.
+    /// Nothing is going on, or another branch, whose place it takes.
     func canStartBranch(in projectID: String) -> Bool {
         !active.contains(projectID) || branches[projectID] != nil
     }
 
-    /// Runs `work`, unless something else is going on (see `canStartBranch`). Cancelled, or not
-    /// run, it throws `CancellationError`. However it ends, the views showing the project are told,
-    /// to show what it did.
-    /// - Parameter branch: the branch it's for, if it's a branch's.
+    /// Runs `work`, unless something else is going on (see `canStartBranch`): then, or cancelled, it
+    /// throws `CancellationError`. However it ends, the views showing the project are told.
     func run(projectID: String, title: String, estimate: Int64? = nil, branch: String? = nil,
              _ work: @escaping Work) async throws {
         guard !active.contains(projectID) || (branch != nil && canStartBranch(in: projectID))
@@ -50,7 +46,7 @@ final class GitDownloads {
         branches[projectID] = branch
         let (updates, continuation) = AsyncStream.makeStream(of: FetchProgress.self, bufferingPolicy: .bufferingNewest(1))
         Task {
-            // Not after it's finished (a last update can arrive late).
+            // A last update can arrive late.
             for await update in updates where downloads[projectID]?.id == shown.id {
                 downloads[projectID]?.progress = update
             }
@@ -69,7 +65,6 @@ final class GitDownloads {
         do { try result.get() } catch { throw task.isCancelled ? CancellationError() as any Error : error }
     }
 
-    /// `run`, on its own. Its error, unless it was cancelled, goes to `onError`.
     func start(projectID: String, title: String, estimate: Int64? = nil, work: @escaping Work,
                onError: @escaping @MainActor (any Error) async -> Void) {
         Task {
@@ -82,7 +77,7 @@ final class GitDownloads {
         }
     }
 
-    /// Pull, from the sidebar or a History page; `then` once it's done.
+    /// `then` once it's done.
     func pull(projectID: String, then done: @escaping @MainActor () -> Void = {},
               onError: @escaping @MainActor (any Error) async -> Void) {
         start(projectID: projectID, title: String(localized: "Pulling…"), work: { progress in

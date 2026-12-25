@@ -13,35 +13,27 @@ import TreeSitterTSX
 import TreeSitterTypeScript
 import TreeSitterZig
 
-/// What Symbols mode and syntax highlighting need to know about one language. Adding a language
-/// means adding its tree-sitter grammar package, a `symbols-<name>.scm` query and its
-/// `highlights-<name>.scm` in `gitty/Languages/`, and an entry in `all`.
+/// What symbols and highlighting need to know about a language. To add one, see the README.
 nonisolated struct SymbolLanguage: Sendable {
     let name: String
     let fileExtensions: Set<String>
     let language: Language
-    /// Definitions found inside these nodes aren't top-level (function bodies, struct fields,
-    /// parameters), so they're dropped.
+    /// Definitions inside these aren't top-level, so they're dropped.
     let bodyNodeTypes: Set<String>
-    /// Definitions that keep their members as symbols too (C# classes). Members are named
-    /// `Container.Member`. Any other definition swallows what's inside it.
+    /// Their members are symbols too, named `Container.Member`.
     let containerNodeTypes: Set<String>
-    /// Nodes just above a definition that belong to it, like the comment above it: its card starts
-    /// with them (Rust's `#[derive(Debug)]`).
+    /// Just above a definition, and part of it (Rust's `#[derive(Debug)]`).
     let leadingNodeTypes: Set<String>
-    /// Nodes around a definition that belong to it: its card starts with them (Python's
-    /// `decorated_definition`, with the decorators).
+    /// Around a definition, and part of it (Python's `decorated_definition`).
     let wrapperNodeTypes: Set<String>
-    /// Whether members are named after their container (`Type.member`). HTML's aren't: an
-    /// element with an id inside another is just `section#about`.
+    /// `Type.member`. HTML's aren't: just `section#about`.
     let qualifiesMembers: Bool
-    /// Goes between a name's prefix and the name instead of the usual space (HTML's `#`).
+    /// Instead of the usual space (HTML's `#`).
     let prefixSeparator: String?
-    /// Runs on the text before parsing. The result must have the same UTF-16 length.
     let prepare: @Sendable (NSString) -> String
-    /// The compiled symbols query (`symbols-<name>.scm`, tags.scm conventions).
+    /// `symbols-<name>.scm`.
     let query: Query
-    /// The grammar's own highlights query (`highlights-<name>.scm`), for syntax highlighting.
+    /// `highlights-<name>.scm`.
     let highlightsQuery: Query
 
     init(
@@ -72,7 +64,7 @@ nonisolated struct SymbolLanguage: Sendable {
         highlightsQuery = Self.load(highlightsResource, for: language)
     }
 
-    /// A missing or broken query file is a bug in the app, not something to recover from.
+    /// A missing or broken query is a bug in the app.
     private static func load(_ resource: String, for language: Language) -> Query {
         guard let url = Bundle.main.url(forResource: resource, withExtension: "scm") else {
             fatalError("\(resource).scm is missing from the app bundle")
@@ -123,10 +115,9 @@ nonisolated struct SymbolLanguage: Sendable {
         language: Language(tree_sitter_proto()),
         queryResource: "symbols-proto",
         highlightsResource: "highlights-proto",
-        // Nothing inside these defines anything (an rpc's options, a field's).
+        // Options.
         bodyNodeTypes: ["field_options", "enum_value_option"],
-        // Their members get cards too: `Person.name`, `People.Get`, `Status.STATUS_OK`. A oneof
-        // isn't one: its fields are the message's.
+        // Not a oneof: its fields are the message's.
         containerNodeTypes: ["message", "group", "enum", "service", "extend"]
     )
 
@@ -138,8 +129,7 @@ nonisolated struct SymbolLanguage: Sendable {
         highlightsResource: "highlights-rust",
         // Function bodies, closures, `unsafe { }` and const blocks.
         bodyNodeTypes: ["block"],
-        // Their members get cards too: `Point.x`, `Shape.Circle`, `Draw.draw`, `Point.new` (from
-        // `impl Point`), `tests.it_works` (from `mod tests { … }`).
+        // `Point.new` from `impl Point`, `tests.it_works` from `mod tests { … }`.
         containerNodeTypes: ["struct_item", "union_item", "enum_item", "trait_item", "impl_item", "mod_item"],
         leadingNodeTypes: ["attribute_item"]
     )
@@ -150,8 +140,8 @@ nonisolated struct SymbolLanguage: Sendable {
         language: Language(tree_sitter_python()),
         queryResource: "symbols-python",
         highlightsResource: "highlights-python",
-        // A function's body is a `block`, like a class's: what's inside a function is dropped
-        // because the function isn't a container.
+        // A function's body is a `block`, like a class's: its inside is dropped because it isn't a
+        // container.
         bodyNodeTypes: ["lambda"],
         containerNodeTypes: ["class_definition"],
         wrapperNodeTypes: ["decorated_definition"]
@@ -163,10 +153,9 @@ nonisolated struct SymbolLanguage: Sendable {
         language: Language(tree_sitter_zig()),
         queryResource: "symbols-zig",
         highlightsResource: "highlights-zig",
-        // Function bodies, and the blocks of `comptime { }` and tests.
+        // Also `comptime { }`'s and tests'.
         bodyNodeTypes: ["block"],
-        // `const Point = struct { … };`: its fields, functions and declarations get cards too,
-        // `Point.init`. (Other constants have nothing inside them that's captured.)
+        // `const Point = struct { … };`. Other constants have nothing inside that's captured.
         containerNodeTypes: ["variable_declaration"]
     )
 
@@ -178,7 +167,7 @@ nonisolated struct SymbolLanguage: Sendable {
         highlightsResource: "highlights-javascript",
         // Function and method bodies, and other blocks.
         bodyNodeTypes: ["statement_block"],
-        // Their methods and fields get cards too: `Shape.draw`.
+        // `Shape.draw`.
         containerNodeTypes: ["class_declaration"],
         wrapperNodeTypes: ["export_statement"]
     )
@@ -189,17 +178,17 @@ nonisolated struct SymbolLanguage: Sendable {
         language: Language(tree_sitter_typescript()),
         queryResource: "symbols-typescript",
         highlightsResource: "highlights-typescript",
-        // What's inside a function or method is dropped because they aren't containers. (Not
-        // `statement_block`: a namespace's body is one too.)
+        // Not `statement_block`: a namespace's body is one too. Functions aren't containers, so their
+        // inside is dropped.
         bodyNodeTypes: [],
-        // Their members get cards too: `Circle.draw`, `Shape.area`, `Color.Red`, `Geometry.area`.
+        // `Color.Red`, `Geometry.area`.
         containerNodeTypes: ["class_declaration", "abstract_class_declaration", "interface_declaration",
                              "enum_declaration", "internal_module", "module"],
-        // `export`, `declare`, and the statement a `namespace` is.
+        // The last is what a `namespace` is.
         wrapperNodeTypes: ["export_statement", "ambient_declaration", "expression_statement"]
     )
 
-    /// TypeScript with JSX: its own grammar, the same symbols query.
+    /// Its own grammar, the same symbols query.
     static let tsx = SymbolLanguage(
         name: "TSX",
         fileExtensions: ["tsx"],
@@ -237,7 +226,7 @@ nonisolated struct SymbolLanguage: Sendable {
     static let all: [SymbolLanguage] = [.c, .cSharp, .swift, .proto, .rust, .python, .zig,
                                         .javaScript, .typeScript, .tsx, .html, .css]
 
-    /// Every file extension that has symbols (for the project tree's code icon).
+    /// For the project tree's code icon.
     static let symbolFileExtensions: Set<String> = Set(all.flatMap(\.fileExtensions))
 
     static func extensionHasSymbols(_ fileExtension: String) -> Bool {

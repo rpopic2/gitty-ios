@@ -1,20 +1,10 @@
 import Foundation
 
-/// A project's file filter, such as `Scripts`, `*.cs *.md` or `src/*.swift !*Tests.cs`:
-/// space-separated words and globs. A file passes if its path contains every word, matches any
-/// glob (or there are none), and nothing after a `!`.
-///
-/// - A word (no `*`, `?` or `/`) is found anywhere in the path inside the project, as the
-///   headers show it: `Scripts` keeps `Assets/Scripts/Player.cs` and `ScriptRunner.cs`. Several
-///   words narrow it further: `Scripts Editor`. `!Generated` leaves out every path with it.
-/// - A pattern with `*` or `?` and no `/` matches the file name: `*.cs`, `README*`.
-/// - A pattern with `/` matches the path inside the project, as the Project tab's headers show
-///   it: `src/*.swift`. A pattern ending in `/` matches everything in that directory: `!Tests/`.
-/// - `*` is any run of characters within one name, `**` crosses directories (`src/**/*.c` also
-///   matches `src/a.c`), and `?` is one character.
-/// - Case doesn't matter: `*.cs` matches `Main.CS`.
+/// A project's file filter: space-separated words and globs, such as `src/*.swift !*Tests.cs`. A file
+/// passes if its path contains every word, matches any glob (or there are none), and nothing after a
+/// `!`. A glob without `/` matches the file name, one with it the path; ending in `/`, everything in
+/// that folder. `**` crosses folders. Case doesn't matter.
 nonisolated struct FileFilter: Equatable, Sendable {
-    /// What was typed.
     let text: String
     /// Each must be in the path (lowercased).
     private let words: [String]
@@ -49,10 +39,9 @@ nonisolated struct FileFilter: Equatable, Sendable {
 
     static let none = FileFilter("")
 
-    /// Lets every file through.
     var isEmpty: Bool { words.isEmpty && includes.isEmpty && excludedWords.isEmpty && excludes.isEmpty }
 
-    /// - Parameter path: the file's path inside the project, without a leading `/`.
+    /// - Parameter path: inside the project, without a leading `/`.
     func matches(_ path: String) -> Bool {
         guard !isEmpty else { return true }
         let lowered = path.lowercased()
@@ -68,7 +57,7 @@ nonisolated struct FileFilter: Equatable, Sendable {
     private nonisolated struct Pattern: Equatable, Sendable {
         let glob: [Character]
         let isPath: Bool
-        /// `*.cs` and the like, the usual case: just the end of the name, without the matcher.
+        /// `*.cs` and the like, the usual case: just the name's end.
         let suffix: [Character]?
 
         init?(_ token: Substring) {
@@ -92,8 +81,7 @@ nonisolated struct FileFilter: Equatable, Sendable {
     }
 }
 
-/// `*`, `**` and `?` against one string, remembering each (pattern, text) position it has
-/// tried, so no pattern takes more than pattern × text steps.
+/// Remembers each (pattern, text) position tried, so it takes at most pattern × text steps.
 private nonisolated struct GlobMatcher {
     let pattern: [Character]
     let text: [Character]
@@ -121,7 +109,6 @@ private nonisolated struct GlobMatcher {
         switch pattern[p] {
         case "*" where p + 1 < pattern.count && pattern[p + 1] == "*":
             let next = p + 2
-            // `**/` can also stand for no directories at all.
             if next < pattern.count, pattern[next] == "/", match(next + 1, t) { return true }
             for end in t...text.count where match(next, end) { return true }
             return false
@@ -140,7 +127,6 @@ private nonisolated struct GlobMatcher {
     }
 }
 
-/// Each project's filter text, saved in `UserDefaults` on this device.
 nonisolated struct ProjectFilterStore: @unchecked Sendable {
     static let standard = ProjectFilterStore(defaults: .standard)
 

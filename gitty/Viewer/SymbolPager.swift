@@ -1,61 +1,52 @@
 import SwiftUI
 import UIKit
 
-/// One symbol at a time, full screen, like a photo opened in Photos.
-/// Swipe left/right for the previous/next symbol. Pinch or swipe down to close it, back to the
-/// list at the symbol on screen (the zoom navigation transition provides those gestures).
-///
-/// A file's own page is the whole file, where File used to be: select text for Comment and
-/// Search, pull to refresh it, and it comes back where you left off. Tap the caption for the
-/// file's info and history.
+/// One symbol at a time, full screen, like a photo in Photos: swipe left/right for the previous/next,
+/// pinch or swipe down to close (the zoom transition's gestures). A file's own page is the whole file:
+/// pull to refresh it, and it comes back where you left off.
 struct SymbolPager: View {
     let symbols: [CodeSymbol]
-    /// The symbol that was tapped. The pager opens on it.
+    /// The pager opens on it.
     let initialID: Int
-    /// Where its code was tapped at the Code level: its page opens with that line where it was
-    /// on screen (`nil`: at the top, or where a file's page was left).
+    /// Its page opens with the line tapped where it was on screen (`nil`: at the top, or where a file's
+    /// page was left).
     let initialAnchor: PageAnchor?
-    /// The symbol on screen. Reported only after the pager has opened on `initialID`.
+    /// Reported only after the pager has opened on `initialID`.
     @Binding var currentID: Int?
     let text: @MainActor (CodeSymbol) -> NSAttributedString?
-    /// Pull to refresh on a file's page: download that file again.
+    /// On a file's page: download that file again.
     let onRefresh: @MainActor (URL) async -> Void
-    /// Search in a page's text menu: search symbols, on a results page stacked over this one.
+    /// What to search for, for a selection.
     let symbolSearchTerm: @MainActor (String) -> String?
     let onSearchSymbols: @MainActor (String) -> Void
-    /// Occurrences in a page's text menu: where the selection is used, on a page stacked over
-    /// this one.
+    /// On a page stacked over this one.
     let onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)?
-    /// Open Whole File in a page's details: the symbol's file, stacked, at the symbol.
+    /// The symbol's file, stacked, at the symbol.
     let onOpenWholeFile: (@MainActor (CodeSymbol) -> Void)?
-    /// Where pages other than the first open (a symbol's id: the line, and where it goes on
-    /// screen), like `initialAnchor` for the first: an occurrence's line.
+    /// Where pages other than the first open, by symbol id: an occurrence's line.
     let pageAnchors: [Int: PageAnchor]
-    /// A page's place, each time its scrolling stops (`PageAnchor`, as `pageAnchors` take it).
+    /// A page's place, each time its scrolling stops.
     let onLeave: (@MainActor (Int, PageAnchor) -> Void)?
-    /// Comment in a page's text menu, with the range in the symbol's text.
+    /// With the range in the symbol's text.
     let onComment: @MainActor (CodeSymbol, NSRange) -> Void
-    /// Where this pager is in the stack (1 at the bottom, results pages counting too): the
-    /// caption shows it once there's anything under this one.
+    /// 1 at the bottom, results pages counting too.
     let stackDepth: Int
-    /// The stack's actions, in the caption's fan.
+    /// In the caption's fan.
     let stackActions: StackActions?
 
     @State private var scrolledID: Int?
     @State private var isPositioned = false
-    /// The file whose info panel is open.
     @State private var infoFile: InfoFile?
     /// Scrolling down a page hides the caption; scrolling up shows it.
     @State private var isCaptionHidden = false
-    /// The caption's actions are fanned out over it (the page blurs behind them).
+    /// The page blurs behind them.
     @State private var isCaptionMenuOpen = false
-    /// The identifier highlighted on every page (Highlight in the text menu).
+    /// Highlighted on every page.
     @Environment(HighlightState.self) private var highlights: HighlightState?
     /// A page takes its text again when the code font changes.
     @Environment(\.codeTextStyle) private var codeTextStyle
 
-    // An explicit init (not the memberwise one) so passing in an existing `@MainActor` closure
-    // doesn't warn about converting it to `@Sendable`.
+    // Not the memberwise one, which warns about converting a `@MainActor` closure to `@Sendable`.
     init(symbols: [CodeSymbol], initialID: Int, initialAnchor: PageAnchor? = nil, currentID: Binding<Int?>,
          text: @escaping @MainActor (CodeSymbol) -> NSAttributedString?,
          onRefresh: @escaping @MainActor (URL) async -> Void,
@@ -86,10 +77,9 @@ struct SymbolPager: View {
 
     private var visibleID: Int { scrolledID ?? initialID }
 
-    /// The pages: the symbols of the tapped symbol's file, not the whole list. Given a whole
-    /// project (tens of thousands of symbols), the pager made a page for each of them, each
-    /// watching the texts being loaded, and a text coming in froze the app for seconds (iOS 18).
-    /// A diff's pages are its changed files, one each: all of them.
+    /// The symbols of the tapped symbol's file, not the whole list: with a page for each of a project's
+    /// tens of thousands, a text coming in froze the app for seconds (iOS 18). A diff's pages are its
+    /// changed files.
     private static func pages(of symbols: [CodeSymbol], around id: Int) -> [CodeSymbol] {
         guard let tapped = symbols.first(where: { $0.id == id }), tapped.diff == nil else { return symbols }
         return symbols.filter { $0.fileURL == tapped.fileURL && $0.diff == nil }
@@ -100,30 +90,28 @@ struct SymbolPager: View {
     }
 
     var body: some View {
-        // Pages sit inside a scroll view, where UIKit gives them no safe-area insets. Read the
-        // screen's safe area here and hand it to each page.
+        // Inside a scroll view UIKit gives the pages no safe-area insets: read here and handed to each.
         GeometryReader { proxy in
             let safeArea = proxy.safeAreaInsets
-            // The top is kept out of the page instead (see below), so no inset there.
+            // The top is kept out of the page instead (see below).
             let pageInsets = EdgeInsets(
                 top: 0,
                 leading: safeArea.leading,
                 bottom: safeArea.bottom + SymbolCaption.reservedHeight,
                 trailing: safeArea.trailing
             )
-            // Read once here, not by each page: each page watching it made a change run through
-            // every one of them.
+            // Read once here: each page watching it made a change run through every one of them.
             let highlight = highlights?.current
             ZStack(alignment: .bottom) {
                 ScrollViewReader { reader in
                     ScrollView(.horizontal) {
                         LazyHStack(spacing: 0) {
                             ForEach(symbols) { symbol in
-                                // Another file's text may still be loading: the page fills in
-                                // once it's there (a different id makes the view take the text).
+                                // Another file's text may still be loading: a different id makes the
+                                // view take it once it's there.
                                 let pageText = text(symbol)
                                 let isFilePage = symbol.kind == .file
-                                // A diff's page: its file's whole diff, numbered from it.
+                                // Its file's whole diff, numbered from it.
                                 let isDiffPage = symbol.diff != nil
                                 let pageComment = commentAction(for: symbol)
                                 ReadOnlyTextView(
@@ -151,8 +139,7 @@ struct SymbolPager: View {
                                     startAnchor: (symbol.id == initialID ? initialAnchor : pageAnchors[symbol.id])
                                         .map { PageAnchor(line: $0.line, screenY: $0.screenY - safeArea.top) }
                                 )
-                                // The text starts below the status bar and never scrolls under
-                                // it: just the page's background shows there.
+                                // The text never scrolls under the status bar.
                                 .padding(.top, safeArea.top)
                                 .containerRelativeFrame([.horizontal, .vertical])
                             }
@@ -163,8 +150,7 @@ struct SymbolPager: View {
                     .scrollPosition(id: $scrolledID)
                     .scrollIndicators(.hidden)
                     .background(Color(uiColor: RawTextStyle.backgroundColor))
-                    // The caption's actions fanned out: the page blurs, as under a menu (all of
-                    // it: on the page, which fills the screen). A tap folds them.
+                    // The caption's fan is out: the page blurs, as under a menu. A tap folds it.
                     .overlay {
                         if isCaptionMenuOpen {
                             Rectangle()
@@ -175,15 +161,14 @@ struct SymbolPager: View {
                     }
                     .ignoresSafeArea()
                     .onAppear {
-                        // `scrollPosition(id:)` ignores a starting value during the first layout and
-                        // opens on the first page. Move to the tapped symbol explicitly.
+                        // `scrollPosition(id:)` ignores a starting value during the first layout.
                         reader.scrollTo(initialID, anchor: .leading)
                         scrolledID = initialID
                         isPositioned = true
                     }
                 }
 
-                // The caption (a set-aside review's button beside it): hides while you scroll down.
+                // Hides while you scroll down.
                 VStack(spacing: 0) {
                     if let current {
                         SymbolCaption(symbol: current, fileName: current.fileURL.displayFileName,
@@ -211,21 +196,20 @@ struct SymbolPager: View {
                          onShowInCodeLevel: stackActions?.showInCodeLevel.map { show in { show(file.page) } })
         }
         .onChange(of: scrolledID) { _, id in
-            // Until the pager is on the tapped symbol, don't let the first layout overwrite it.
+            // The first layout would overwrite it.
             guard isPositioned, let id else { return }
             currentID = id
             isCaptionHidden = false  // each page starts with it
         }
     }
 
-    /// Tapping a page's caption: the info panel of its file (a diff's too).
     private func infoAction(for symbol: CodeSymbol) -> @MainActor () -> Void {
         let url = symbol.fileURL
         let from = symbol.kind == .file ? nil : symbol
         return { infoFile = InfoFile(url: url, page: symbol, symbol: from) }
     }
 
-    /// A diff's file among the diff's changed files ("3 of 7"); `nil` for anything else.
+    /// "3 of 7"; `nil` for anything but a diff's file.
     private func diffPlace(of symbol: CodeSymbol) -> String? {
         guard symbol.diff != nil, symbols.count > 1,
               let index = symbols.firstIndex(where: { $0.id == symbol.id })
@@ -233,13 +217,13 @@ struct SymbolPager: View {
         return String(localized: "\(index + 1) of \(symbols.count)")
     }
 
-    /// Comment on a selection (on a diff page, on the diff's lines: see `CodeScreen`).
+    /// On a diff page, on the diff's lines (see `CodeScreen`).
     private func commentAction(for symbol: CodeSymbol) -> (@MainActor (NSRange) -> Void)? {
         let onComment = onComment
         return { onComment(symbol, $0) }
     }
 
-    /// Pull to refresh, on a file's page only.
+    /// On a file's page only.
     private func refreshAction(for symbol: CodeSymbol) -> (@MainActor () async -> Void)? {
         guard symbol.kind == .file, symbol.diff == nil else { return nil }
         let refresh = onRefresh
@@ -247,8 +231,7 @@ struct SymbolPager: View {
         return { await refresh(file) }
     }
 
-    /// When a page takes new text: once another file's text has loaded, and for a file's page
-    /// each time the file is refreshed (its text is then a new object).
+    /// Changes when a page takes new text: once it has loaded, and each time a file is refreshed.
     private func pageID(for symbol: CodeSymbol, text: NSAttributedString?) -> Int {
         guard let text else { return -1 - symbol.id }
         guard symbol.kind != .file else { return ObjectIdentifier(text).hashValue }  // new object when restyled
@@ -259,11 +242,11 @@ struct SymbolPager: View {
     }
 }
 
-/// A page's text view, clipped to the page (see `shift`).
+/// Clipped to the page (see `shift`).
 final class PageTextView: UIView {
     let textView: UITextView
-    /// How far left the text sits (`CodeDocumentModel.aligned`): the text view is that much
-    /// wider, out past the page's left edge (which clips it).
+    /// How far left the text sits (`CodeDocumentModel.aligned`): the text view is that much wider, out
+    /// past the page's left edge.
     var shift: CGFloat = 0 {
         didSet { if shift != oldValue { setNeedsLayout() } }
     }
@@ -284,36 +267,32 @@ final class PageTextView: UIView {
     }
 }
 
-/// A file whose info panel is open.
 private struct InfoFile: Identifiable {
     let url: URL
-    /// The page's symbol (Show in Code Level).
     let page: CodeSymbol
     /// The symbol it was opened from (`nil`: a file's own page), for Whole File.
     let symbol: CodeSymbol?
     var id: URL { url }
 }
 
-/// "name · file" in a small capsule at the bottom, in place of the bar and selector
-/// (`StackCaption`): hold it for Show Info (the file's info and history, Show in Code Level)
-/// and the stack's actions.
+/// "name · file" in a capsule at the bottom: hold it for Show Info and the stack's actions.
 private struct SymbolCaption: View {
     let symbol: CodeSymbol
-    /// The symbol's file's name, after its name.
+    /// Shown after the symbol's name.
     let fileName: String
-    /// A diff's file: its place among the diff's files ("3 of 7"), after its name.
+    /// "3 of 7", after a diff's file's name.
     let diffPlace: String?
-    /// The card's place in the stack: shown before the symbol from 2 up.
+    /// Shown from 2 up.
     let stackDepth: Int
     let stackActions: StackActions?
     @Binding var isMenuOpen: Bool
     let onInfo: @MainActor () -> Void
 
     static var height: CGFloat { StackCaption<EmptyView>.height }
-    /// Space kept free under the text so its end isn't hidden behind the caption.
+    /// So the text's end isn't hidden behind the caption.
     static var reservedHeight: CGFloat { height + 16 }
 
-    /// Show Info (the file's info and history; Show in Code Level is there).
+    /// Show in Code Level is in the info.
     private var ownItems: [FanItem] {
         [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle", action: onInfo)]
     }
@@ -330,13 +309,12 @@ private struct SymbolCaption: View {
     }
 
     var body: some View {
-        // A diff's file: what happened to it (added, modified…) in place of the file's icon.
+        // A diff's file: what happened to it, in place of the file's icon.
         StackCaption(depth: stackDepth, showsDepth: stackActions?.hasOtherPages == true,
                      symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
                      title: symbol.name, actions: stackActions, ownItems: ownItems,
                      isMenuOpen: $isMenuOpen) {
-            // Its file's name. A file's own page needs nothing more
-            // than its name; a diff's file, its place among the diff's.
+            // A file's own page needs nothing more than its name.
             if let diffPlace {
                 Text(verbatim: "· " + diffPlace)
                     .monospacedDigit()
@@ -353,51 +331,47 @@ private struct SymbolCaption: View {
     }
 }
 
-/// A read-only raw-text view for one symbol: the same Safari style as the file.
+/// The same Safari style for a symbol as for a file.
 struct ReadOnlyTextView: UIViewRepresentable {
     let text: NSAttributedString
     /// Text is replaced only when this changes.
     let textID: Int
-    /// Safe area (plus room for the caption at the bottom) to keep the text clear of. The page
-    /// itself starts below the status bar, so `top` is normally 0.
+    /// The page itself starts below the status bar, so `top` is normally 0.
     let insets: EdgeInsets
     /// Only the page on screen answers a tap on the status bar.
     let isCurrent: Bool
-    /// Search in the text menu: the search for a selection (`nil` hides the item)…
+    /// The search for a selection (`nil` hides the item)…
     var symbolSearchTerm: (@MainActor (String) -> String?)? = nil
     /// …and searching symbols for it.
     var onSearchSymbols: (@MainActor (String) -> Void)? = nil
-    /// Occurrences in the text menu: where the selection is used in the project.
+    /// In the text menu.
     var onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)? = nil
-    /// Comment in the text menu: adds a comment on the selected range to the review.
+    /// With the selected range.
     var onComment: (@MainActor (NSRange) -> Void)? = nil
-    /// Highlight in the text menu: the file's extension, for its tree-sitter grammar…
+    /// For Highlight: the file's extension, for its tree-sitter grammar…
     var fileExtension = ""
-    /// Double tapping a selection grows it by the code's syntax (not a diff's page: its text
-    /// is the diff).
+    /// Off for a diff's page: its text is the diff.
     var growsSelectionBySyntax = true
     /// …the identifier highlighted on every page…
     var highlight: IdentifierHighlight? = nil
     /// …and choosing it (`nil`: Remove Highlight). `nil` hides the item.
     var onHighlight: (@MainActor (IdentifierHighlight?) -> Void)? = nil
-    /// A file's page: the file whose reading position it keeps (saved when scrolling stops,
-    /// restored when the page takes its text).
+    /// A file's page: the file whose reading position it keeps.
     var positionURL: URL? = nil
     /// A file's page: pull to refresh.
     var onRefresh: (@MainActor () async -> Void)? = nil
-    /// The reader scrolled down (`true`: hide what covers the text) or back up.
+    /// Scrolled down (`true`: hide what covers the text) or back up.
     var onScrollDown: (@MainActor (Bool) -> Void)? = nil
-    /// Where the page is, each time its scrolling stops: its top line and where it is on screen.
+    /// Each time its scrolling stops.
     var onPlace: (@MainActor (PageAnchor) -> Void)? = nil
-    /// Opens with this line's top this far below the text view's top (`screenY`), once its
-    /// text is there: so a page opened from the Code level shows the lines that were on screen.
-    /// Never past either end, so a page that fits doesn't scroll.
+    /// Opens with this line's top this far below the text view's top, so a page opened from the Code
+    /// level shows the lines that were on screen. Never past either end.
     var startAnchor: PageAnchor? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> PageTextView {
-        // TextKit 1, with a layout manager that also draws whole-line backgrounds (a diff's).
+        // Its layout manager also draws whole-line backgrounds (a diff's).
         let storage = NSTextStorage()
         let layoutManager = LineBackgroundLayoutManager()
         storage.addLayoutManager(layoutManager)
@@ -418,8 +392,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
             textView.refreshControl = refreshControl
         }
         let page = PageTextView(textView: textView)
-        // Hold an identifier to highlight it (or remove its highlight). Holding never selects:
-        // a double tap does.
+        // Hold an identifier to highlight it (or remove its highlight). Holding never selects: a double
+        // tap does.
         let highlightPress = UILongPressGestureRecognizer(target: context.coordinator,
                                                           action: #selector(Coordinator.handleHighlightPress(_:)))
         highlightPress.minimumPressDuration = 0.35  // before the text view's own long press selects
@@ -427,8 +401,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
         highlightPress.delegate = context.coordinator
         textView.addGestureRecognizer(highlightPress)
         context.coordinator.highlightPress = highlightPress
-        // Double tap selects a code token (`view` of `self.view`) rather than a word: this only
-        // notes where the taps are, alongside the text view's own double tap.
+        // Double tap selects a code token rather than a word: this only notes where the taps are,
+        // alongside the text view's own double tap.
         let tokenTap = UITapGestureRecognizer(target: context.coordinator,
                                               action: #selector(Coordinator.handleTokenTap(_:)))
         tokenTap.numberOfTapsRequired = 2
@@ -462,8 +436,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
             textView.contentInset = contentInset
             textView.verticalScrollIndicatorInsets = contentInset
         }
-        // Sideways, keep the text clear of the notch in landscape. A symbol's text sits left by its
-        // first line's indent (`CodeDocumentModel.aligned`): its own level at the edge.
+        // Clear of the notch in landscape. A symbol's text sits left by its first line's indent
+        // (`CodeDocumentModel.aligned`).
         let base = RawTextStyle.insets
         page.shift = text.length > 0
             ? (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.firstLineHeadIndent ?? 0
@@ -478,8 +452,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
             coordinator.updateHighlight(in: textView)
             return
         }
-        // Refreshed text keeps the place on screen. First text goes to the place to open at (Open
-        // Whole File opens the file at the symbol it came from), or a file's saved one.
+        // Refreshed text keeps the place on screen. First text goes to the place to open at, or a
+        // file's saved one.
         let place = coordinator.currentAnchor(in: textView) ?? startAnchor
             ?? positionURL.flatMap { ReadingPositionStore.standard.position(for: $0) }
         coordinator.textID = textID
@@ -509,16 +483,16 @@ struct ReadOnlyTextView: UIViewRepresentable {
         var onComment: (@MainActor (NSRange) -> Void)?
         var fileExtension = ""
         var growsSelectionBySyntax = true
-        /// The highlight wanted on this page.
+        /// Wanted on this page.
         var highlight: IdentifierHighlight?
         var onHighlight: (@MainActor (IdentifierHighlight?) -> Void)?
         var onRefresh: (@MainActor () async -> Void)?
         var positionURL: URL?
         var onPlace: (@MainActor (PageAnchor) -> Void)?
 
-        /// The page's identifiers, made the first time Highlight needs them.
+        /// Made the first time Highlight needs them.
         private var identifiers: IdentifierMap?
-        /// The highlight drawn, and where.
+        /// The one drawn, and where.
         private var shownHighlight: IdentifierHighlight?
         private var highlightedRanges: [NSRange] = []
         private var highlightTask: Task<Void, Never>?
@@ -537,7 +511,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
         // MARK: Highlight
 
-        /// The page has new text, without any highlight.
+        /// The new text has no highlight.
         func textChanged() {
             highlightTask?.cancel()
             highlightTask = nil
@@ -546,8 +520,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
             highlightedRanges = []
         }
 
-        /// Draws `highlight` if it isn't yet. The page's identifiers are found off the main
-        /// thread the first time (a few milliseconds for a big file).
+        /// Draws `highlight` if it isn't yet. The identifiers are found off the main thread the first
+        /// time.
         func updateHighlight(in textView: UITextView) {
             guard highlight != shownHighlight else { return }
             shownHighlight = highlight
@@ -573,7 +547,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
             }
         }
 
-        /// Replaces the highlighted ranges. Only the background changes, so nothing moves.
+        /// Only the background changes, so nothing moves.
         private func mark(_ ranges: [NSRange], in textView: UITextView) {
             let storage = textView.textStorage
             guard !(ranges.isEmpty && highlightedRanges.isEmpty) else { return }
@@ -600,8 +574,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
         weak var highlightPress: UILongPressGestureRecognizer?
 
-        /// Holding only highlights (an identifier; elsewhere it does nothing): it never selects.
-        /// Selecting is a double tap, then the handles.
+        /// On an identifier; elsewhere it does nothing.
         @objc func handleHighlightPress(_ gesture: UILongPressGestureRecognizer) {
             guard let textView = gesture.view as? UITextView else { return }
             switch gesture.state {
@@ -618,9 +591,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
             }
         }
 
-        /// This hold is taken: the text view's own (selecting, its loupe) stops here. Its text
-        /// gestures are on the text view and on the views inside it; turning one off and on
-        /// cancels it for the current touch. Scrolling carries on.
+        /// Stops the text view's own hold (selecting, its loupe): turning its gestures off and on
+        /// cancels them for the current touch. Scrolling carries on.
         private func cancelTextViewHold(_ textView: UITextView, except gesture: UIGestureRecognizer) {
             var views: [UIView] = [textView]
             while let view = views.popLast() {
@@ -633,7 +605,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
             }
         }
 
-        /// Occurrences in the menu: what to look for is worked out when it's chosen.
+        /// What to look for is worked out when it's chosen.
         private func occurrencesAction(in textView: UITextView) -> (@MainActor (String, NSRange) -> Void)? {
             guard let find = onFindOccurrences else { return nil }
             return { [weak self, weak textView] text, range in
@@ -642,8 +614,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
             }
         }
 
-        /// What Occurrences looks for: with Same Kind on (the sidebar), the identifier the
-        /// selection is, from the page's parse (made now if Highlight hasn't yet).
+        /// With Same Kind on, the identifier the selection is, from the page's parse (made now if
+        /// Highlight hasn't yet).
         private func occurrenceTerm(_ text: String, at range: NSRange, in textView: UITextView) -> OccurrenceTerm {
             guard UserDefaults.standard.bool(forKey: OccurrenceTerm.sameKindKey),
                   NSMaxRange(range) <= textView.textStorage.length
@@ -659,8 +631,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
             return OccurrenceTerm(text: text, identifier: identifier)
         }
 
-        /// The identifier under a point of the text view, and the character there: only right on
-        /// a character, not in the space after a line's end.
+        /// Only right on a character, not in the space after a line's end.
         private func identifierAt(_ point: CGPoint, in textView: UITextView) -> (IdentifierHighlight, Int)? {
             guard let index = characterIndex(at: point, in: textView) else { return nil }
             let storage = textView.textStorage
@@ -669,7 +640,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
             return map.identifier(containing: NSRange(location: index, length: 1)).map { ($0, index) }
         }
 
-        /// The character right under a point of the text view (not the space after a line's end).
+        /// Not the space after a line's end.
         private func characterIndex(at point: CGPoint, in textView: UITextView) -> Int? {
             let storage = textView.textStorage
             guard storage.length > 0 else { return nil }
@@ -687,15 +658,15 @@ struct ReadOnlyTextView: UIViewRepresentable {
         // MARK: Double tap selects a token
 
         weak var tokenTap: UITapGestureRecognizer?
-        /// The character double-tapped, kept a moment (the text view's own double tap may select
-        /// the word just before or just after this one sees the taps).
+        /// The character double-tapped, kept a moment: the text view's own double tap may select the
+        /// word just before or just after this one sees the taps.
         private var pressIndex: Int?
-        /// What the double tap selects: the token there, or, on a selection, what it grows to.
+        /// The token there, or, on a selection, what it grows to.
         private var pressTarget: NSRange?
         private var pressCount = 0
         private var isSnapping = false
-        /// The selection as the taps began (the first tap clears it, the second selects a word),
-        /// and when the last tap's touch came.
+        /// The selection as the taps began (the first tap clears it, the second selects a word), and
+        /// when the last tap's touch came.
         private var selectionAtTouch: NSRange?
         private var lastTokenTouch: TimeInterval = 0
 
@@ -704,8 +675,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
             pressCount += 1
             let index = characterIndex(at: gesture.location(in: textView), in: textView)
             pressIndex = index
-            // On a selection: the smallest piece of syntax around it, bigger than it (each double
-            // tap a step out). Elsewhere: the token there.
+            // On a selection: the smallest piece of syntax around it, bigger than it. Elsewhere: the
+            // token there.
             pressTarget = nil
             if let base = selectionAtTouch, let index, NSLocationInRange(index, base), growsSelectionBySyntax {
                 pressTarget = SyntaxSelection.range(enclosing: base, in: textView.textStorage.string,
@@ -731,13 +702,13 @@ struct ReadOnlyTextView: UIViewRepresentable {
                 isSnapping = false
                 return
             }
-            // Dragging a handle afterwards: the text view shows its own menu, so not this one too.
+            // Dragging a handle afterwards: the text view shows its own menu.
             if pressIndex == nil { menuInteraction?.dismissMenu() }
             snapSelection(in: textView)
         }
 
-        /// The word the double tap selected becomes the token there. Selections made otherwise
-        /// (handles, Select All, holding off an identifier) stay as they are.
+        /// The word the double tap selected becomes the token there. Selections made otherwise stay as
+        /// they are.
         private func snapSelection(in textView: UITextView) {
             guard !isSnapping, let index = pressIndex else { return }
             let selected = textView.selectedRange
@@ -755,9 +726,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
         /// The double tap that `showMenuOnce` last showed the menu for.
         private var menuShownForPress = 0
 
-        /// The menu, once per double tap: a read-only text view shows none after a double tap
-        /// (only after a hold). Shown a moment later, once the text view is done with the taps
-        /// (it hid a menu shown straight away).
+        /// A read-only text view shows no menu after a double tap. Shown a moment later, once the text
+        /// view is done with the taps (it hid a menu shown straight away).
         private func showMenuOnce(for token: NSRange, in textView: UITextView) {
             guard menuShownForPress != pressCount else { return }
             menuShownForPress = pressCount
@@ -771,15 +741,15 @@ struct ReadOnlyTextView: UIViewRepresentable {
             }
         }
 
-        /// The selection's first line, in the text view.
+        /// The first line's.
         private func selectionRect(in textView: UITextView) -> CGRect? {
             guard let range = textView.selectedTextRange, !range.isEmpty else { return nil }
             let rect = textView.firstRect(for: range)
             return rect.isNull || rect.isInfinite ? nil : rect
         }
 
-        /// The double tap's own menu interaction, with the same items as the text view's menu
-        /// (the text view's own interaction showed nothing when asked).
+        /// With the same items as the text view's menu, whose own interaction showed nothing when
+        /// asked.
         private var menuInteraction: UIEditMenuInteraction?
 
         private func doubleTapMenu(on textView: UITextView) -> UIEditMenuInteraction {
@@ -793,7 +763,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
                                  suggestedActions: [UIMenuElement]) -> UIMenu? {
             guard let textView = interaction.view as? UITextView else { return nil }
-            // Copy and Select All at least, if the system suggested nothing.
+            // The system suggested nothing.
             let suggested = suggestedActions.isEmpty
                 ? [UICommand(title: String(localized: "Copy"), action: #selector(UIResponderStandardEditActions.copy(_:))),
                    UICommand(title: String(localized: "Select All"),
@@ -802,7 +772,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
             return self.textView(textView, editMenuForTextIn: textView.selectedRange, suggestedActions: suggested)
         }
 
-        /// The menu points at the selection.
         func editMenuInteraction(_ interaction: UIEditMenuInteraction,
                                  targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
             guard let textView = interaction.view as? UITextView else { return .null }
@@ -816,8 +785,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             if gestureRecognizer === tokenTap, let textView = gestureRecognizer.view as? UITextView {
-                // The first tap's touch (not the second's, after the first cleared it): the
-                // selection a double tap grows.
+                // The first tap's touch (not the second's, after the first cleared it): the selection a
+                // double tap grows.
                 if touch.timestamp - lastTokenTouch > 0.5 {
                     let selected = textView.selectedRange
                     selectionAtTouch = selected.length > 0 ? selected : nil
@@ -830,7 +799,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             if gestureRecognizer === highlightPress {
-                // Pages that highlight take every hold, so holding never selects there.
+                // Pages that highlight take every hold.
                 return onHighlight != nil
             }
             return true
@@ -846,8 +815,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
         private var lastY: CGFloat?
         private var isScrolledDown = false
 
-        /// Reading on (scrolling down) hides the caption; scrolling back up, or reaching the end,
-        /// shows it again. Only the reader's own scrolling counts.
+        /// Scrolling down hides the caption; scrolling back up, or reaching the end, shows it. Only the
+        /// reader's own scrolling counts.
         private func reportScrollDirection(_ scrollView: UIScrollView) {
             guard let onScrollDown else { return }
             let y = scrollView.contentOffset.y
@@ -890,7 +859,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
             if let positionURL { ReadingPositionStore.standard.save(anchor, for: positionURL) }
         }
 
-        /// The line at the top of the page, and where it starts on screen (`scroll(to:in:)`'s).
+        /// The line at the top of the page, and where it starts on screen.
         func currentAnchor(in textView: UITextView) -> PageAnchor? {
             let text: NSString = textView.textStorage.mutableString  // `string` would copy it all
             guard text.length > 0 else { return nil }
@@ -898,7 +867,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
             let layoutManager = textView.layoutManager
             let index = layoutManager.characterIndexForGlyph(
                 at: layoutManager.glyphIndex(for: CGPoint(x: 0, y: y), in: textView.textContainer))
-            // Its line: the newlines before it, and where that line starts.
+            // The newlines before it, and where that line starts.
             var line = 0, start = 0, location = 0
             while true {
                 let found = text.range(of: "\n", options: .literal,
@@ -913,8 +882,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
             return PageAnchor(line: line, screenY: rect.minY + textView.textContainerInset.top - textView.contentOffset.y)
         }
 
-        /// Scrolls so `anchor.line` starts `anchor.screenY` below the text view's top, as far as
-        /// the text allows.
+        /// As far as the text allows.
         func scroll(to anchor: PageAnchor, in textView: UITextView) {
             let text: NSString = textView.textStorage.mutableString  // `string` would copy it all
             guard text.length > 0 else { return }

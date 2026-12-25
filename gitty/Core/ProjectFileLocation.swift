@@ -1,13 +1,12 @@
 import Foundation
 
-/// Where a file address is in a project: the project, and the file's path in the repository
-/// (for its history in the clone).
+/// A file's project, and its path in the repository.
 nonisolated struct ProjectFileLocation: Equatable, Sendable {
     let project: ProjectInfo
-    /// From the repository's root (the folder a project starts at included), unescaped.
+    /// From the repository's root, unescaped.
     let path: String
 
-    /// `nil` for a file outside every project (or at a branch the project has since left).
+    /// `nil` for a file outside every project, or at a branch the project has left.
     static func locate(_ url: URL, in projects: [ProjectInfo]) -> ProjectFileLocation? {
         guard let project = ProjectSymbolIndex.project(containing: url, in: projects),
               let root = project.rawURL(for: "")?.absoluteString,

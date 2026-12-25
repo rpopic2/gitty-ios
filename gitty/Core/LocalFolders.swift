@@ -1,23 +1,20 @@
 import CryptoKit
 import Foundation
 
-/// A folder on this device that's a project (Add Local Folder in the sidebar: picked in Files, or
-/// in Finder on a Mac). Its files are read where they are, so edits not committed yet show too.
-/// A Git repository's history, blame and branches come from its own `.git`.
+/// A folder on this device that's a project, read where it is, uncommitted edits included.
 nonisolated struct LocalFolder: Codable, Hashable, Sendable {
     let id: UUID
     var name: String
-    /// Keeps the access the picker gave, across launches.
     var bookmark: Data
 }
 
 nonisolated enum LocalFolderError: LocalizedError, Equatable {
-    /// The folder can't be reached (moved, deleted, or its drive is gone).
+    /// Moved, deleted, or its drive is gone.
     case unreachable(String)
-    /// Switching would overwrite them (libgit2's safe checkout refused).
+    /// Switching would overwrite them.
     case uncommittedChanges
     case noSuchBranch(String)
-    /// A pull would need a merge: the branch has commits that aren't on the remote.
+    /// A pull would need a merge: the branch has commits of its own.
     case diverged(String)
 
     var errorDescription: String? {
@@ -34,9 +31,8 @@ nonisolated enum LocalFolderError: LocalizedError, Equatable {
     }
 }
 
-/// The folders picked, opened once (with the access their bookmarks keep) and kept open while
-/// the app runs. Files in them have `gitty-local://<id>/<path>` addresses: the same wherever the
-/// folder is on this device, and whichever branch is checked out.
+/// The folders picked, kept open while the app runs. Their files have `gitty-local://<id>/<path>`
+/// addresses, the same wherever the folder is and whichever branch is checked out.
 nonisolated final class LocalFolderAccess: @unchecked Sendable {
     static let shared = LocalFolderAccess()
 
@@ -45,12 +41,10 @@ nonisolated final class LocalFolderAccess: @unchecked Sendable {
     private let lock = NSLock()
     private var urls: [UUID: URL] = [:]
 
-    /// What its files' addresses start with: `gitty-local://<id>/`.
     static func prefix(of id: UUID) -> String {
         "\(scheme)://\(id.uuidString.lowercased())/"
     }
 
-    /// A folder just picked (its address from the picker), kept for later launches.
     static func folder(picked url: URL) throws -> LocalFolder {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
@@ -58,8 +52,7 @@ nonisolated final class LocalFolderAccess: @unchecked Sendable {
         return LocalFolder(id: UUID(), name: url.lastPathComponent, bookmark: bookmark)
     }
 
-    /// Where the folder is now, opened for reading and writing (a checkout writes to it).
-    /// `nil` if it can't be found.
+    /// Opened for reading and writing (a checkout writes to it). `nil` if it can't be found.
     func url(of folder: LocalFolder) -> URL? {
         if let url = lock.withLock({ urls[folder.id] }) { return url }
         var isStale = false
@@ -72,11 +65,9 @@ nonisolated final class LocalFolderAccess: @unchecked Sendable {
     }
 }
 
-/// A local folder's files: everything but `.git` and what Git ignores (in a repository), in
-/// path order, each with its size and when it last changed.
+/// Everything but `.git` and what Git ignores, in path order.
 nonisolated enum LocalFiles {
     nonisolated struct Item: Sendable, Hashable {
-        /// From the folder's top.
         let path: String
         let size: Int
         let modified: Date?
@@ -87,7 +78,7 @@ nonisolated enum LocalFiles {
             ? root.standardizedFileURL.path : root.standardizedFileURL.path + "/"
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
         var items: [Item] = []
-        // Packages (`X.xcodeproj`) are folders like any other here.
+        // Goes into packages (`X.xcodeproj`) too.
         let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys)
         while let file = enumerator?.nextObject() as? URL {
             let path = file.standardizedFileURL.path
@@ -108,7 +99,6 @@ nonisolated enum LocalFiles {
         return items.sorted { $0.path < $1.path }
     }
 
-    /// The same list as a project's file list (folders too, as GitHub's has them).
     static func tree(of items: [Item]) -> ProjectTree {
         var folders: Set<String> = []
         var entries: [ProjectTree.Entry] = []
@@ -125,14 +115,14 @@ nonisolated enum LocalFiles {
         return ProjectTree(entries: entries, truncated: false, etag: nil, fetchedAt: .now)
     }
 
-    /// Changes whenever the file does (its date and size), like a Git hash for a file on disk.
+    /// Changes whenever the file does.
     static func stamp(of item: Item) -> String {
         "\(item.modified?.timeIntervalSince1970 ?? 0)-\(item.size)"
     }
 
-    /// Changes whenever any file is added, removed or changed: whether a refresh found anything.
+    /// Changes whenever any file is added, removed or changed.
     static func signature(of items: [Item]) -> String {
-        // Not `Hasher`: it's saved, and that one's different in each launch.
+        // Not `Hasher`: this is saved, and that differs in each launch.
         var hash = SHA256()
         for item in items { hash.update(data: Data("\(item.path)\n\(stamp(of: item))\n".utf8)) }
         return Data(hash.finalize()).base64EncodedString()

@@ -1,37 +1,29 @@
 import Foundation
 import Observation
 
-/// What a diff's page of the stack shows: the files it changes, and each one's hunks once its title
-/// shows. A comparison's changes in place (`compare`), from its info. The page looks like a search's
-/// results (`StackResultsView`), with the diff's name in the capsule.
+/// A diff's page: the files it changes, and each one's hunks once its title shows. A comparison changes
+/// in place (`compare`). It looks like a search's results, with the diff's name in the capsule.
 @MainActor @Observable
 final class DiffModel: ResultsPageSearch, StackPageContent {
-    /// What its page zooms out of.
     let source: AnyHashable
     private(set) var spec: DiffSpec
-    /// Its name.
     private(set) var query: String
-    /// The files the project's filter lets through: each one's entry, then its hunks once they're
-    /// read (`loadHunks`).
+    /// The files the filter lets through: each one's entry, then its hunks once read (`loadHunks`).
     private(set) var results: [CodeSymbol] = []
-    /// The name `results` are for.
     private(set) var resultsQuery = ""
-    /// Up with each set of files or hunks.
     private(set) var version = 0
     /// Its files aren't listed yet.
     private(set) var isPending = true
-    /// Why it couldn't be shown (a side not downloaded, say: its info offers Download).
+    /// A side not downloaded, say: its info offers Download.
     private(set) var failure: (any Error)?
-    /// What's collapsed on its page: its own, starting with nothing.
+    /// Its own, starting with nothing.
     @ObservationIgnored let collapsed = CollapsedCodeStore.temporary()
 
-    /// How many files it changes in the whole repository, the project's folder and filter aside.
+    /// In the whole repository, the project's folder and filter aside.
     @ObservationIgnored private var changeCount = 0
-    /// All its cards: `results` are those the project's filter lets through.
     @ObservationIgnored private var cards: [CodeSymbol] = []
-    /// What reading a file's hunks needs.
+    /// For reading a file's hunks.
     @ObservationIgnored private var contents: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
-    /// The hunks being read, by file.
     @ObservationIgnored private var hunkLoads: [URL: Task<Void, Never>] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let model: CodeDocumentModel
@@ -44,13 +36,13 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         load()
     }
 
-    /// No stack has its page anymore: stops reading.
+    /// No stack has its page anymore.
     deinit { task?.cancel() }
 
     var symbolName: String { "plusminus" }
     var note: String? { failure?.localizedDescription }
 
-    /// With no files shown: none changed, or none in the project's folder and filter.
+    /// None changed, or none in the project's folder and filter.
     var emptyMessage: (title: String, detail: String)? {
         if let failure {
             return (String(localized: "Couldn’t Show the Diff"), failure.localizedDescription)
@@ -64,7 +56,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         return (String(localized: "No Files Shown"), detail)
     }
 
-    /// Something to download first: its info has the button.
+    /// Its info has the button.
     var needsDownload: Bool {
         switch failure as? CloneError {
         case .notFetched?, .historyTooShort?: true
@@ -74,18 +66,16 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
 
     var projectID: String { model.projectID }
 
-    /// The files shown (each one's entry), in its order.
     var files: [CodeSymbol] { results.filter { $0.kind == .file } }
 
-    /// Another comparison on the same page (a side changed in its info, or swapped).
+    /// Another comparison on the same page.
     func compare(_ comparison: GitComparison) {
         spec = DiffSpec(source: .comparison(base: comparison.base, head: comparison.head))
         query = DiffSpec.name(for: spec.source)
         load()
     }
 
-    /// The files it changes, from the clone (or GitHub, for a Web project); each one's hunks when
-    /// its title shows (`loadHunks`). Again, once what was missing is downloaded.
+    /// The files it changes, from the clone (or GitHub); each one's hunks when its title shows.
     func load() {
         task?.cancel()
         for load in hunkLoads.values { load.cancel() }  // the sides' before
@@ -120,12 +110,12 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         }
     }
 
-    /// Once its files are listed (at once if they are).
+    /// Once its files are listed.
     func loaded() async {
         while isPending, let task { await task.value }  // another one, if its sides changed meanwhile
     }
 
-    /// A file's title showed: its hunks, read now (from the clone, or GitHub), after it.
+    /// A file's title showed.
     func loadHunks(of file: URL) {
         guard let contents, hunkLoads[file] == nil,
               let entry = cards.first(where: { $0.kind == .file && $0.fileURL == file && !$0.isIndexed }),
@@ -143,13 +133,13 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         }
     }
 
-    /// Once a file's hunks are read (at once if they are).
+    /// Once a file's hunks are read.
     func hunksLoaded(of file: URL) async {
         loadHunks(of: file)
         await hunkLoads[file]?.value
     }
 
-    /// The project's filter may have changed: the files it lets through.
+    /// The project's filter may have changed.
     func refilter() {
         let shown = model.filtered(diffCards: cards)
         guard shown != results else { return }
@@ -157,9 +147,8 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         version += 1
     }
 
-    /// A line of a changed file (1-based, in its newer version) in the file's whole diff: the
-    /// new file's lines before it, the lines removed before it, and the diff's header. Counted
-    /// from the file's hunks read so far (`hunksLoaded`).
+    /// A line of a changed file (1-based, in its newer version) in the file's whole diff, counted from
+    /// its hunks (`hunksLoaded`).
     func wholeDiffLine(ofNewLine target: Int, path: String) -> Int {
         var removed = 0
         for hunk in cards where hunk.kind == .hunk && hunk.diff?.path == path {
@@ -175,8 +164,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         return (target - 1) + removed + 1
     }
 
-    /// The lines it adds and removes in the files shown, from each one's patch (`nil`: its files
-    /// aren't listed yet).
+    /// In the files shown (`nil`: they aren't listed yet).
     func lineTotals() async -> (added: Int, removed: Int)? {
         guard let contents else { return nil }
         var added = 0, removed = 0

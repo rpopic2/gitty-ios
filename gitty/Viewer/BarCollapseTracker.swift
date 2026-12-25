@@ -1,24 +1,17 @@
 import CoreGraphics
 
-/// Decides when the bottom bar collapses and expands while scrolling, like Safari.
-///
-/// - Scrolling down about 10pt collapses it, and scrolling up about 10pt expands it.
-/// - It is always expanded at the top and at the end of the content.
-/// - While a fling coasts, it only follows the fling's direction: the list moving the other way
-///   then is the list correcting its offset (content above changing size), not the reader. While
-///   dragging too, when the content's height changed at the same time (rows above coming in at
-///   another height than the list guessed, scrolling up).
-///
-/// Shared by the file text view and the Symbols list so both behave the same.
+/// Decides when the bottom bar collapses, like Safari's: scrolling 10pt down collapses it, 10pt up
+/// expands it, and it's expanded at both ends. While a fling coasts, only movement in its direction
+/// counts: the other way is the list correcting its offset. While dragging, so is a move as the
+/// content's height changes.
 nonisolated struct BarCollapseTracker {
     var threshold: CGFloat = 10
-    /// The bar's current state. Keep it in sync when something else changes it.
     var isCollapsed = false
 
     private var lastOffset: CGFloat = 0
     private var lastContentHeight: CGFloat?
     private var accumulated: CGFloat = 0
-    /// The way the finger last moved the content (positive: down the list), for coasting.
+    /// Positive: down the list.
     private var dragDirection: CGFloat = 0
 
     mutating func beginDrag(at offset: CGFloat) {
@@ -27,13 +20,8 @@ nonisolated struct BarCollapseTracker {
         dragDirection = 0
     }
 
-    /// Feeds a new scroll offset. Returns the new collapsed state when it changes, otherwise `nil`.
-    /// - Parameters:
-    ///   - top: the offset at the very top of the content.
-    ///   - bottom: the offset at the very end of the content.
-    ///   - isUserScrolling: dragging or decelerating, as opposed to a programmatic scroll.
-    ///   - isCoasting: decelerating after a fling (the finger is off the screen).
-    ///   - contentHeight: the content's height, to tell the list's own corrections (see the type).
+    /// Returns the new state when it changes. `top` and `bottom` are the offsets at the content's ends,
+    /// `isUserScrolling` is dragging or coasting (not a programmatic scroll).
     mutating func scrolled(to offset: CGFloat, top: CGFloat, bottom: CGFloat, isUserScrolling: Bool,
                            isCoasting: Bool = false, contentHeight: CGFloat? = nil) -> Bool? {
         let delta = offset - lastOffset

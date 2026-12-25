@@ -1,18 +1,16 @@
 import SwiftUI
 import UIKit
 
-/// One section of the Code level's list: a symbol's (its title, pinned while its code scrolls
-/// under it, then its code), or a folder's header in the grouped view (a row, no title).
+/// A symbol's title (pinned while its code scrolls under it) and code, or a folder's header (a row, no
+/// title).
 struct CodeTableSection: Equatable {
-    /// The symbol's id, or a folder header's (negative).
     let id: Int
-    /// A title that sticks to the top while the section scrolls.
+    /// A title that sticks to the top.
     let hasHeader: Bool
-    /// A row under it: a symbol's code, a file's whole text, or a folder's header.
+    /// A symbol's code, a file's whole text, or a folder's header.
     let hasRow: Bool
 }
 
-/// Bring a section to the top. A new request (a new `token`) scrolls again, even to the same one.
 struct CodeTableScrollRequest: Equatable {
     let id: Int
     let token = UUID()
@@ -22,20 +20,20 @@ struct CodeTableScrollRequest: Equatable {
     }
 }
 
-/// What was held: a section's title (its header), or its row.
+/// A section's title, or its row.
 enum CodeTableMenuPart {
     case title, row
 }
 
-/// A touch-and-hold menu, made as it opens, and its preview (`nil`: the cell itself, lifted).
+/// Made as it opens. `preview` is `nil` for the cell itself, lifted.
 struct CodeTableMenu {
     let menu: UIMenu
     let preview: (@MainActor () -> UIViewController)?
-    /// A tap on the preview (a symbol's: its card opens, as Open does). `nil`: it just closes.
+    /// A tap on the preview opens the symbol's card. `nil`: it just closes.
     var onPreviewTap: (@MainActor () -> Void)? = nil
 }
 
-/// Where the list is, for the bar collapsing as it scrolls (see `BarCollapseTracker`).
+/// For the bar collapsing (`BarCollapseTracker`).
 struct CodeTableScroll {
     let offset: CGFloat
     let top: CGFloat
@@ -45,54 +43,45 @@ struct CodeTableScroll {
     let contentHeight: CGFloat
 }
 
-/// The Code level's list in UIKit: a table whose section headers stick to the top, each title
-/// and row still a SwiftUI view (`UIHostingConfiguration`). Only the rows on screen are ever
-/// made, and a cell scrolled off is used again for the next one, so a new list is quick to show:
-/// SwiftUI's lazy stack set up and measured every row on screen at once, half a second for a
-/// new list. Everything around the list (the peek
-/// and the bar) stays SwiftUI.
+/// The Code level's list in UIKit: a table whose section headers stick to the top, each title and row a
+/// SwiftUI view (`UIHostingConfiguration`). Only the rows on screen are made: SwiftUI's lazy stack took
+/// half a second for a new list.
 struct CodeTable: UIViewRepresentable {
     let sections: [CodeTableSection]
-    /// A section's title and row, with what they need from the environment (a table's cells
-    /// don't get the SwiftUI environment around it).
+    /// With what they need from the environment, which cells don't get.
     let header: @MainActor (Int) -> AnyView
     let row: @MainActor (Int) -> AnyView
-    /// A row's background, out to the screen's edges (its content stays in the safe area, as
-    /// titles' do on the bar's material).
+    /// Out to the screen's edges; the content stays in the safe area.
     let rowBackground: @MainActor (Int) -> Color
-    /// A row with nothing to show now (a collapsed symbol's code): no height.
+    /// No height now (a collapsed symbol's code).
     let isRowEmpty: @MainActor (Int) -> Bool
-    /// A section's title's or row's touch-and-hold menu, asked for only as it opens (SwiftUI's,
-    /// on each row, was all made every time a row was drawn).
+    /// Asked for only as it opens (SwiftUI's was made every time a row was drawn).
     let menu: @MainActor (Int, CodeTableMenuPart) -> CodeTableMenu?
-    /// About how tall a row and a title will be, before they're made.
+    /// Before they're made.
     let estimatedRowHeight: @MainActor (Int) -> CGFloat
     let estimatedHeaderHeight: @MainActor (Int) -> CGFloat
     /// Where the list starts, asked once (`nil`: the top).
     let initialID: @MainActor () -> Int?
     let scrollRequest: CodeTableScrollRequest?
-    /// Room at the end for the bar.
+    /// For the bar.
     let bottomInset: CGFloat
-    /// The section at the top changed (reported once the list is where it starts).
+    /// Reported once the list is where it starts.
     let onTopSectionChange: @MainActor (Int) -> Void
-    /// The list moved to where it starts: later top sections are the reader's.
+    /// Later top sections are the reader's.
     let onPositioned: @MainActor () -> Void
     let onScroll: @MainActor (CodeTableScroll) -> Void
     let onBeginDragging: @MainActor (CGFloat) -> Void
     let onScrollingChange: (@MainActor (Bool) -> Void)?
-    /// Reads what rows' heights depend on (what's collapsed): when it changes, the rows on
-    /// screen take their new heights (a collapsed row has none, so it isn't drawn to
-    /// tell the table itself).
+    /// Reads what rows' heights depend on (what's collapsed), to be told when it changes.
     let observeHeights: @MainActor () -> Void
-    /// A drag sideways: the line-number peek.
+    /// A drag sideways.
     let peek: Peek
-    /// How many sections the table is given at a time, more as it scrolls near its end (`nil`:
-    /// all at once). UIKit works out a section's place by adding up those before it, and on
-    /// each resize goes through every section: with thousands of results (each with its code,
-    /// resizing as it's laid out) a search page hung for over a second.
+    /// Sections given to the table at a time, more as it nears its end (`nil`: all). UIKit adds up
+    /// those before a section to place it, and goes through all on each resize: thousands of results
+    /// hung for over a second.
     var pageSize: Int? = nil
 
-    /// What a drag sideways does on the list (see `PeekPan`).
+    /// See `PeekPan`.
     struct Peek {
         let shouldBegin: @MainActor (_ startX: CGFloat, _ velocity: CGPoint) -> Bool
         let onChange: @MainActor (CGFloat) -> Void
@@ -104,14 +93,12 @@ struct CodeTable: UIViewRepresentable {
     func makeUIView(context: Context) -> CodeTableView {
         let table = CodeTableView(frame: .zero, style: .plain)
         table.backgroundColor = .clear
-        // Out under the notch in landscape: the rows' and titles' content is kept in the safe area
-        // by their margins (`CodeTableView.sideInsets`), their backgrounds out to the edges.
+        // The content is kept in the safe area by `CodeTableView.sideInsets`; backgrounds go to the
+        // edges.
         table.insetsContentViewsToSafeArea = false
         table.onSideInsetsChange = { [weak coordinator = context.coordinator] in coordinator?.refreshVisible() }
         table.onLayout = { [weak coordinator = context.coordinator] in coordinator?.holdTitle() }
-        // The line-number peek draws the numbers (and the blame) left of the code, in the strip
-        // that uncovers as the list slides right: outside the table, which as a scroll view clipped
-        // them away (the strip stayed blank).
+        // The peek draws the numbers and blame left of the table, which would clip them away.
         table.clipsToBounds = false
         table.separatorStyle = .none
         table.allowsSelection = false
@@ -120,7 +107,7 @@ struct CodeTable: UIViewRepresentable {
         table.estimatedSectionFooterHeight = 0
         table.estimatedRowHeight = 120
         table.estimatedSectionHeaderHeight = SymbolTitleHeight.symbol
-        // A row's SwiftUI content growing (its code laid out) resizes it.
+        // A row grows as its code is laid out.
         table.selfSizingInvalidation = .enabledIncludingConstraints
         table.register(UITableViewCell.self, forCellReuseIdentifier: Coordinator.cellID)
         table.register(CodeTableHeaderView.self, forHeaderFooterViewReuseIdentifier: Coordinator.headerID)
@@ -128,7 +115,7 @@ struct CodeTable: UIViewRepresentable {
         table.delegate = context.coordinator
         context.coordinator.table = table
         context.coordinator.trackHeights()
-        // The current handlers, through the coordinator's parent (updated with each update).
+        // The current handlers, through the coordinator's parent.
         let pan = context.coordinator.peekPan
         let coordinator = context.coordinator
         pan.shouldBegin = { [weak coordinator] in coordinator?.parent.peek.shouldBegin($0, $1) ?? false }
@@ -140,8 +127,7 @@ struct CodeTable: UIViewRepresentable {
 
     func updateUIView(_ table: CodeTableView, context: Context) {
         let coordinator = context.coordinator
-        // Scrolling it does from here (reloading, keeping the top section in place) is reported
-        // after this update, not during it (see `scrollViewDidScroll`).
+        // Scrolling from here is reported after this update (see `scrollViewDidScroll`).
         coordinator.isInSwiftUIUpdate = true
         defer { coordinator.isInSwiftUIUpdate = false }
         coordinator.parent = self
@@ -163,11 +149,10 @@ struct CodeTable: UIViewRepresentable {
         let peekPan = PeekPan()
         private var sections: [CodeTableSection] = []
         private var indexByID: [Int: Int] = [:]
-        /// How many of `sections` the table has (see `pageSize`).
+        /// See `pageSize`.
         private var shownLimit = 0
         private var shown: Int { min(shownLimit, sections.count) }
         var lastScrollRequest: CodeTableScrollRequest?
-        /// Moved to where it starts (after its first layout).
         private var isPositioned = false
         private var topID: Int?
 
@@ -177,15 +162,14 @@ struct CodeTable: UIViewRepresentable {
 
         // MARK: Contents
 
-        /// New sections: the table shows them (keeping the section at the top where it was on
-        /// screen), and the titles and rows on screen take what the list has now.
+        /// Shows new sections, keeping the one at the top where it was on screen.
         func update(_ new: [CodeTableSection]) {
             guard let table else { return }
             guard new != sections else {
                 refreshVisible()
                 return
             }
-            // Nothing yet (its symbols still coming): it starts once there's something.
+            // Nothing yet: it starts once there's something.
             let isFirst = !isPositioned && !new.isEmpty
             let anchor = isPositioned ? topAnchor() : nil
             sections = new
@@ -199,7 +183,7 @@ struct CodeTable: UIViewRepresentable {
             }
             table.reloadData()
             if isFirst {
-                // The first time: at the saved place, once the table has its size.
+                // At the saved place, once the table has its size.
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     if let start { self.scroll(to: start) }
@@ -212,8 +196,7 @@ struct CodeTable: UIViewRepresentable {
             }
         }
 
-        /// The titles and rows on screen, made again from the list's current state (a file
-        /// downloading, a new theme): the table has the same sections.
+        /// What's on screen, made again from the current state; the sections are the same.
         func refreshVisible() {
             guard let table else { return }
             for indexPath in table.indexPathsForVisibleRows ?? [] {
@@ -221,14 +204,14 @@ struct CodeTable: UIViewRepresentable {
                 else { continue }
                 configure(cell, id: sections[indexPath.section].id)
             }
-            // Only the sections on screen (a big project has tens of thousands).
+            // Only those on screen: a big project has tens of thousands.
             for index in visibleSections() where sections[index].hasHeader {
                 guard let header = table.headerView(forSection: index) else { continue }
                 configure(header, id: sections[index].id)
             }
         }
 
-        /// The sections on screen, from the one at the top to the one at the bottom.
+        /// From the one at the top to the one at the bottom.
         private func visibleSections() -> [Int] {
             guard let table, let first = topIndex() else { return [] }
             let bottom = table.contentOffset.y + table.bounds.height
@@ -248,7 +231,7 @@ struct CodeTable: UIViewRepresentable {
         }
 
         private func configure(_ header: UITableViewHeaderFooterView, id: Int) {
-            // The bar's material out to the screen's edges, in landscape under the notch too.
+            // Out to the screen's edges, in landscape under the notch too.
             let sides = table?.sideInsets ?? .zero
             header.contentConfiguration = UIHostingConfiguration { parent.header(id) }
                 .margins(.vertical, 0)
@@ -262,7 +245,7 @@ struct CodeTable: UIViewRepresentable {
             shown
         }
 
-        /// Near the end of what the table has: the next page of sections, added below.
+        /// Adds the next page of sections.
         private func showMoreIfNearEnd(_ scrollView: UIScrollView) {
             guard let pageSize = parent.pageSize, let table, shown < sections.count,
                   scrollView.contentOffset.y + scrollView.bounds.height * 3 > scrollView.contentSize.height
@@ -302,7 +285,7 @@ struct CodeTable: UIViewRepresentable {
 
         // MARK: Menus
 
-        /// A row held: its menu, made now.
+        /// A row held.
         func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
                        point: CGPoint) -> UIContextMenuConfiguration? {
             guard sections.indices.contains(indexPath.section),
@@ -329,17 +312,16 @@ struct CodeTable: UIViewRepresentable {
                                               actionProvider: { _ in menu })
         }
 
-        /// The open menu's preview tap.
         private var previewTap: (@MainActor () -> Void)?
 
-        /// The preview tapped (a row's): the menu closes, then what it opens.
+        /// A row's preview tapped: the menu closes, then what it opens.
         func tableView(_ tableView: UITableView,
                        willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
                        animator: any UIContextMenuInteractionCommitAnimating) {
             commitPreview(animator)
         }
 
-        /// The preview tapped (a title's).
+        /// A title's preview tapped.
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                     willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
                                     animator: any UIContextMenuInteractionCommitAnimating) {
@@ -380,13 +362,12 @@ struct CodeTable: UIViewRepresentable {
             nil
         }
 
-        /// Heights follow what's collapsed: each change takes the rows' new heights, then watches
-        /// again.
+        /// Each change takes the rows' new heights, then watches again.
         func trackHeights() {
             withObservationTracking {
                 parent.observeHeights()
             } onChange: { [weak self] in
-                // Where the list is now, as the change is made (see `heldTitle`).
+                // Where the list is as the change is made (see `heldTitle`).
                 MainActor.assumeIsolated { self?.heldTitle = self?.topAnchor() }
                 Task { @MainActor in
                     guard let self, let table = self.table else { return }
@@ -395,7 +376,7 @@ struct CodeTable: UIViewRepresentable {
                         table.performBatchUpdates(nil)
                         self.holdTitle()
                     }
-                    // Held a moment more: the row's cell resizes itself after this.
+                    // The row's cell resizes itself after this.
                     try? await Task.sleep(for: .milliseconds(250))
                     self.heldTitle = nil
                 }
@@ -404,12 +385,9 @@ struct CodeTable: UIViewRepresentable {
 
         // MARK: Places
 
-        /// The section at the top as a title was tapped to collapse its code, and how far its
-        /// start was above the screen's top: while the heights change, the list keeps that
-        /// title at the top with what comes after it right below, not scrolled on past it.
-        /// Kept for a moment (or until a drag), and held after every layout: the collapsed
-        /// row's cell also resizes itself (its SwiftUI content shrank), and UIKit then moved the
-        /// rows up under the same offset, after this table's own update had placed it.
+        /// The section at the top as its code is collapsed, and how far its start was above the
+        /// screen's top. Its title is held there after every layout, for a moment or until a drag: the
+        /// collapsed row's cell also resizes itself, and UIKit then scrolled the list past it.
         private var heldTitle: (id: Int, offset: CGFloat)?
 
         /// The held title's code closed under the screen's top: back to its start.
@@ -421,7 +399,7 @@ struct CodeTable: UIViewRepresentable {
             if abs(table.contentOffset.y - y) > 0.5 { table.contentOffset.y = y }
         }
 
-        /// The section at the top of the screen: the last one starting above it.
+        /// The last section starting above the top of the screen.
         private func topIndex() -> Int? {
             guard let table, shown > 0 else { return nil }
             let y = table.contentOffset.y + table.adjustedContentInset.top + 1
@@ -433,15 +411,14 @@ struct CodeTable: UIViewRepresentable {
             return low
         }
 
-        /// The section at the top and how far its start is above the top of the screen.
+        /// `offset`: how far its start is above the top of the screen.
         private func topAnchor() -> (id: Int, offset: CGFloat)? {
             guard let table, let index = topIndex() else { return nil }
             let top = table.contentOffset.y + table.adjustedContentInset.top
             return (sections[index].id, top - table.rect(forSection: index).minY)
         }
 
-        /// That section back where it was on screen, after the table's heights were worked out
-        /// again (reloading forgets them, and the estimates above it moved it).
+        /// Back where it was: reloading forgets the heights, and the estimates above it moved it.
         private func restore(_ anchor: (id: Int, offset: CGFloat)) {
             guard let table, let index = indexByID[anchor.id], index < shown else { return }
             table.layoutIfNeeded()
@@ -452,8 +429,7 @@ struct CodeTable: UIViewRepresentable {
             }
         }
 
-        /// A section at the top. Twice: the first jump measures the rows it lands on, which moves
-        /// the section from its estimated place.
+        /// Twice: the first jump measures the rows it lands on, which moves the section.
         func scroll(to id: Int) {
             guard let table, let index = indexByID[id] else { return }
             if index >= shown, let pageSize = parent.pageSize {
@@ -485,14 +461,13 @@ struct CodeTable: UIViewRepresentable {
 
         // MARK: Scrolling
 
-        /// In `updateUIView`: SwiftUI is updating the view.
+        /// In `updateUIView`.
         var isInSwiftUIUpdate = false
         private var isScrollReportPending = false
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            // Moved by an update (a reload, the top section kept in place): reported once it's
-            // over. Reporting it there and then changed the bar's state (and the top symbol) in
-            // the middle of SwiftUI's update ("Modifying state during view update").
+            // Reported once the update is over: during it, it changed the bar's state ("Modifying state
+            // during view update").
             if isInSwiftUIUpdate {
                 guard !isScrollReportPending else { return }
                 isScrollReportPending = true
@@ -540,22 +515,20 @@ struct CodeTable: UIViewRepresentable {
     }
 }
 
-/// Titles' heights before they're made, for the table's estimates.
+/// Before they're made, for the table's estimates.
 enum SymbolTitleHeight {
     static let symbol: CGFloat = 28
     static let file: CGFloat = 44
 }
 
-/// A title's view in the table, knowing its section (for its menu).
-/// The Code level's table, as wide as the window (out under the notch in landscape), which
-/// keeps its rows' content in by the window's safe area at each side.
+/// The Code level's table, as wide as the window (under the notch in landscape), its content kept in by
+/// the safe area.
 final class CodeTableView: UITableView {
-    /// Left and right only. The window's, not worked out from where the table is: the peek
-    /// slides it, and its rows weren't to be made again on every frame of that.
+    /// The window's safe area, left and right, not worked out from the table's place: the peek slides
+    /// it, and would remake its rows every frame.
     private(set) var sideInsets: UIEdgeInsets = .zero
-    /// They changed (it turned): the rows on screen are made again with them.
+    /// It turned: the rows on screen are made again.
     var onSideInsetsChange: (@MainActor () -> Void)?
-    /// After each layout (a title held at the top while heights change, `Coordinator.holdTitle`).
     var onLayout: (@MainActor () -> Void)?
 
     override func layoutSubviews() {

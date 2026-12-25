@@ -1,42 +1,33 @@
 import SwiftUI
 import UIKit
 
-/// The root: the sidebar (projects, Settings), with the open project's code over it. The open project
-/// is remembered across launches. Links shared from Safari arrive as `gitty://open?url=…` (see the
-/// gittyShare extension). Only projects' files open: a GitHub link opens its repository as a
-/// project (added if it's new); any other address is refused, with Open in Browser.
+/// The root: the sidebar, with the open project's code over it. A repository's link opens it as a
+/// project; other addresses are refused.
 struct BrowserView: View {
     /// The open project; "" for none yet.
     @AppStorage("openProjectID") private var openProjectID = ""
-    /// An address that's neither one of your projects' files nor a repository: refused, with Open
-    /// in Browser if it's a link at all.
+    /// Neither one of your projects' files nor a repository.
     @State private var refusedAddress: String?
     @Environment(\.openURL) private var openURL
-    /// The Code level is open over the sidebar (once there's a project).
     @State private var isCodeShown = true
-    /// What the open project's screens share.
     @State private var code: CodeScreenState?
     @Namespace private var pagerNamespace
     @State private var isShowingSettings = false
-    /// The review that Comment adds to, kept until it's shared or deleted.
     @State private var review = ReviewDraft()
-    /// The identifier highlighted on pages, kept across files until it's removed.
     @State private var highlights = HighlightState()
-    /// Diffs asked for anywhere (History, a comparison chosen): the Code level shows them.
+    /// Diffs asked for anywhere: the Code level shows them.
     @State private var diffRequests = DiffRequests()
-    /// The code font and size, chosen in the sidebar.
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
 
-    /// The cards and search results stacked over the Code level.
     @State private var cardPath: [CardRoute] = []
 
     private var codeTextStyle: CodeTextStyle {
         CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme)
     }
 
-    // In parts: as one chain of modifiers it was too much for the compiler to type-check.
+    // In parts: too much for the compiler to type-check as one chain.
     var body: some View {
         followsProject(on: screen)
             .environment(\.codeTextStyle, codeTextStyle)
@@ -55,7 +46,6 @@ struct BrowserView: View {
             }
     }
 
-    /// The sidebar and what's over it, with what its views share.
     private var screen: some View {
         NavigationStack(path: screens) {
             SideBarView(
@@ -79,7 +69,7 @@ struct BrowserView: View {
         .environment(diffRequests)
     }
 
-    /// What's open over the sidebar: the Code level, then the stack's pages. No project, no Code level.
+    /// The Code level, then the stack's pages.
     private var screens: Binding<[Screen]> {
         Binding(get: { (isCodeShown && !openProjectID.isEmpty ? [Screen.code] : []) + cardPath.map { Screen.page($0) } },
                 set: { screens in
@@ -110,8 +100,6 @@ struct BrowserView: View {
         open(url)
     }
 
-    /// Makes a project the open one, on fresh screens. Chosen in the sidebar, it stays there: Code
-    /// shows it.
     private func open(projectID: String) {
         guard projectID != openProjectID || code == nil else { return }
         openProjectID = projectID
@@ -120,9 +108,8 @@ struct BrowserView: View {
         code = projectID.isEmpty ? nil : CodeScreenState(projectID: projectID)
     }
 
-    /// A repository's link opens it (added to your projects if it's new), a file's its project, with
-    /// the Code level at the file. A GitHub file of no project of yours: its repository is added
-    /// (the file shows if it's on the project's branch). Anything else is refused.
+    /// A repository's link opens it, a file's its project at that file, adding the project if it's new.
+    /// Anything else is refused.
     private func open(_ url: URL) {
         Task {
             if let project = ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) {
@@ -140,9 +127,8 @@ struct BrowserView: View {
     }
 }
 
-/// Keeps the open project as it is now, whatever shows: as the app opens or is come back to, a local
-/// folder is read again (edited elsewhere meanwhile) and the branches are listed; they're read again
-/// each time it changes.
+/// Keeps the open project up to date: opened or come back to, a local folder is read again and the
+/// branches listed.
 private struct FollowsProject: ViewModifier {
     let projectID: String
 

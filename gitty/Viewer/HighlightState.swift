@@ -1,7 +1,6 @@
 import Observation
 
-/// The identifier highlighted on every page (Highlight in the text menu), until it's removed.
-/// One at a time: highlighting another replaces it.
+/// The identifier highlighted on every page, one at a time.
 @MainActor @Observable
 final class HighlightState {
     var current: IdentifierHighlight?

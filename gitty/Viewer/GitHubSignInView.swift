@@ -1,16 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// Sign in with GitHub, as a sheet: shows a code, you enter it on github.com (in Safari, where
-/// you're likely signed in already), and gitty gets a token that can read only the repositories
-/// you chose for its GitHub app. No password is typed into gitty.
+/// Sign in with GitHub: shows a code to enter on github.com, and gitty gets a token that can read only
+/// the repositories you chose for its GitHub app.
 struct GitHubSignInView: View {
     let onSignedIn: @MainActor () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var phase: Phase = .starting
-    /// Bumped by Get a New Code, which restarts the sign-in.
+    /// Get a New Code restarts the sign-in.
     @State private var attempt = 0
 
     private enum Phase {
@@ -21,8 +20,7 @@ struct GitHubSignInView: View {
         case failed(String)
     }
 
-    // An explicit init (not the memberwise one) so passing in an existing `@MainActor` closure
-    // doesn't warn about converting it to `@Sendable`.
+    // Not the memberwise one, which warns about converting a `@MainActor` closure to `@Sendable`.
     init(onSignedIn: @escaping @MainActor () -> Void) {
         self.onSignedIn = onSignedIn
     }
@@ -43,7 +41,7 @@ struct GitHubSignInView: View {
             }
         }
         .presentationDetents([.medium, .large])
-        // Cancelled when the sheet closes, which stops the waiting too.
+        // Closing the sheet cancels it.
         .task(id: attempt) { await signIn() }
     }
 

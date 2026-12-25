@@ -1,15 +1,11 @@
 import Foundation
 import libgit2
 
-/// A thin Swift layer over libgit2's C API: just what gitty needs to keep a shallow clone of a
-/// project, switch it between branches and tags, and read a file's history and diffs.
-///
-/// Every call blocks while libgit2 works (on the network for `fetch`), so call these off the
-/// main thread (`CloneStore` does). A `GitRepository` is used from one task at a time.
+/// A thin layer over libgit2. Calls block while it works, so make them off the main thread, one task at
+/// a time per `GitRepository` (`CloneStore` does).
 
 nonisolated struct GitError: LocalizedError, Equatable, Sendable {
     let message: String
-    /// libgit2's error code (`GIT_EAUTH` and so on).
     let code: Int32
 
     var errorDescription: String? { message }
@@ -17,7 +13,6 @@ nonisolated struct GitError: LocalizedError, Equatable, Sendable {
     var isAuthentication: Bool { code == GIT_EAUTH.rawValue }
 }
 
-/// A branch or a tag on the remote.
 nonisolated enum GitRef: Hashable, Codable, Sendable {
     case branch(String)
     case tag(String)
@@ -28,7 +23,6 @@ nonisolated enum GitRef: Hashable, Codable, Sendable {
         }
     }
 
-    /// Fetches just this ref.
     fileprivate var refspec: String {
         switch self {
         case .branch(let name): "+refs/heads/\(name):refs/remotes/origin/\(name)"
@@ -36,7 +30,7 @@ nonisolated enum GitRef: Hashable, Codable, Sendable {
         }
     }
 
-    /// Where the fetched ref is kept in the clone.
+    /// Where the clone keeps it.
     fileprivate var localReference: String {
         switch self {
         case .branch(let name): "refs/remotes/origin/\(name)"
@@ -46,27 +40,24 @@ nonisolated enum GitRef: Hashable, Codable, Sendable {
 }
 
 nonisolated struct GitCommit: Identifiable, Hashable, Sendable {
-    /// The full hash.
     let id: String
     let summary: String
     let message: String
     let author: String
     let email: String
     let date: Date
-    /// The oldest commit downloaded in a shallow clone: whether it changed the file isn't
-    /// known (its parent isn't there), only that the file was in it.
+    /// The oldest commit downloaded: what it changed isn't known (its parent isn't here).
     var isBoundary = false
 
     var shortID: String { String(id.prefix(7)) }
 }
 
-/// One file changed by a commit.
 nonisolated struct GitChange: Identifiable, Hashable, Sendable {
     enum Kind: String, Codable, Sendable {
         case added, deleted, modified, renamed, copied, typeChanged
     }
 
-    /// The path after the commit (before it, for a deleted file).
+    /// Before the commit, for a deleted file.
     let path: String
     /// The path before, when it was renamed or copied.
     let oldPath: String?
@@ -75,30 +66,27 @@ nonisolated struct GitChange: Identifiable, Hashable, Sendable {
     var id: String { path }
 }
 
-/// Who last changed a run of a file's lines, and when (`git blame`).
 nonisolated struct GitBlameHunk: Equatable, Sendable {
-    /// The run's first line in the file (1-based), and how many lines it has.
+    /// 1-based.
     let startLine: Int
     let lineCount: Int
     let commitID: String
     let author: String
     let date: Date
-    /// Traced back to the oldest commit downloaded (a shallow clone's start): it may be older.
+    /// Traced to the oldest commit downloaded: it may be older.
     let isBoundary: Bool
-    /// Where the run's first line was in that commit's version of the file, and the file's path
-    /// there (renamed since, it differs): where its change is in the commit's diff.
+    /// Its line and path in that commit's version of the file.
     var originalStartLine: Int? = nil
     var originalPath: String? = nil
 
     var lines: ClosedRange<Int> { startLine...(startLine + max(lineCount, 1) - 1) }
 }
 
-/// A file's commits, newest first.
 nonisolated struct GitFileHistory: Sendable {
     let commits: [GitCommit]
-    /// The walk stopped at the limit: there's more in the clone (no download needed).
+    /// There's more in the clone.
     var hasMoreHere = false
-    /// It reached the oldest commit a shallow clone has: older ones have to be fetched.
+    /// Older ones have to be fetched.
     var reachedDownloadedStart = false
 }
 
@@ -113,7 +101,6 @@ nonisolated final class GitRepository {
         git_repository_free(pointer)
     }
 
-    /// Opens the clone in `directory`.
     convenience init(at directory: URL) throws {
         Git.start()
         var repository: OpaquePointer?
@@ -121,8 +108,7 @@ nonisolated final class GitRepository {
         self.init(pointer: repository!)
     }
 
-    /// An empty repository in `directory` whose `origin` is `remote`, ready for `fetch`. (A
-    /// clone, done in steps: libgit2's own clone would fetch every branch.)
+    /// An empty repository, ready for `fetch`. (libgit2's own clone would fetch every branch.)
     static func create(at directory: URL, remote: URL) throws -> GitRepository {
         Git.start()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -136,7 +122,6 @@ nonisolated final class GitRepository {
         return created
     }
 
-    /// Puts a pack's objects in the repository.
     func add(pack: Data) throws {
         var indexer: OpaquePointer?
         try Git.check(git_indexer_new(&indexer, String(cString: git_repository_path(pointer)) + "objects/pack", 0, nil, nil))
@@ -152,11 +137,8 @@ nonisolated final class GitRepository {
 
     // MARK: Fetching
 
-    /// Downloads `ref` from `origin`, `depth` commits deep (`nil`: all of its history).
-    /// - Parameters:
-    ///   - token: a GitHub token, for private repositories (sent as the password).
-    ///   - progress: how far it's got, now and then.
-    ///   - isCancelled: checked as data arrives; `true` stops the fetch.
+    /// Downloads `ref` from `origin`, `depth` commits deep (`nil`: all). `isCancelled` is checked as
+    /// data arrives.
     func fetch(_ ref: GitRef, depth: Int?, token: String?,
                progress: @escaping @Sendable (FetchProgress) -> Void = { _ in },
                isCancelled: @escaping @Sendable () -> Bool = { false }) throws {
@@ -198,9 +180,8 @@ nonisolated final class GitRepository {
             }
             return 0
         }
-        // libgit2 writes the shallow file with this fetch's boundaries only, dropping the other
-        // branches': their history then seemed to go on (no Fetch Older), and walking it ran
-        // into parents that aren't here. Kept: every boundary that still misses a parent.
+        // libgit2 writes only this fetch's boundaries to the shallow file, and walking another branch
+        // would run into parents that aren't here. So every boundary still missing a parent is kept.
         let boundaries = shallowCommits()
         try withExtendedLifetime(context) {
             try Git.withStrArray([ref.refspec]) { refspecs in
@@ -210,8 +191,7 @@ nonisolated final class GitRepository {
         keepBoundaries(boundaries + shallowCommits())
     }
 
-    /// Whether a remote is on github.com: gitty's GitHub sign-in goes to it, and to no other
-    /// host (your folder's `origin` may be anywhere, a clone on Codeberg too).
+    /// The GitHub token goes to github.com only (`origin` may be anywhere).
     private static func isGitHub(_ remote: OpaquePointer?) -> Bool {
         guard let raw = git_remote_url(remote), let url = URL(string: String(cString: raw)),
               let host = url.host()?.lowercased()
@@ -219,8 +199,7 @@ nonisolated final class GitRepository {
         return host == "github.com" || host == "www.github.com"
     }
 
-    /// The branches and tags `origin` has (`git ls-remote`): asked of the remote, nothing
-    /// downloaded. Sorted by name.
+    /// `git ls-remote`, sorted by name.
     func remoteRefs(token: String?) throws -> ProjectRefs {
         var remote: OpaquePointer?
         try Git.check(git_remote_lookup(&remote, pointer, "origin"))
@@ -259,7 +238,6 @@ nonisolated final class GitRepository {
                     tags.append(String(name.dropFirst("refs/tags/".count)))
                 }
             }
-            // The remote's `HEAD`: its default branch.
             var head = git_buf()
             defer { git_buf_dispose(&head) }
             let defaultBranch = git_remote_default_branch(&head, remote) == 0
@@ -270,8 +248,7 @@ nonisolated final class GitRepository {
         }
     }
 
-    /// The file list at `ref` (fetched), from the clone: no network. Like GitHub's, with each
-    /// file's size.
+    /// The file list at `ref`, from the clone.
     func tree(of ref: GitRef) throws -> ProjectTree {
         var commit: OpaquePointer?
         try Git.check(git_revparse_single(&commit, pointer, referenceName(of: ref) + "^{commit}"))
@@ -312,8 +289,7 @@ nonisolated final class GitRepository {
         return ProjectTree(entries: entries, truncated: false, etag: nil, fetchedAt: .now)
     }
 
-    /// The commit `ref` was last fetched at from `origin` (`refs/remotes/origin/…`, or the tag):
-    /// what a pull would move to.
+    /// Where `origin`'s `ref` was when last fetched.
     func originCommit(of ref: GitRef) -> String? {
         var object: OpaquePointer?
         guard git_revparse_single(&object, pointer, ref.localReference + "^{commit}") == 0 else { return nil }
@@ -321,7 +297,7 @@ nonisolated final class GitRepository {
         return Git.string(git_object_id(object))
     }
 
-    /// The commit `ref` is at in the clone, if it was ever fetched.
+    /// If it was ever fetched.
     func fetchedCommit(of ref: GitRef) -> String? {
         var object: OpaquePointer?
         guard git_revparse_single(&object, pointer, referenceName(of: ref) + "^{commit}") == 0 else { return nil }
@@ -329,8 +305,7 @@ nonisolated final class GitRepository {
         return Git.string(git_object_id(object))
     }
 
-    /// The reference `ref` names here: a branch of your own first (a repository on this device),
-    /// then the one fetched from `origin` (a clone), then any remote's (`upstream/main`).
+    /// A branch of your own first, then `origin`'s, then any remote's (`upstream/main`).
     private func referenceName(of ref: GitRef) -> String {
         guard case .branch(let name) = ref else { return ref.localReference }
         for candidate in ["refs/heads/\(name)", "refs/remotes/origin/\(name)", "refs/remotes/\(name)"]
@@ -349,8 +324,7 @@ nonisolated final class GitRepository {
 
     // MARK: A repository on this device
 
-    /// Every branch, like `git branch -a`: your own, then each remote's (`origin/main`), and the
-    /// tags. Nothing from the network.
+    /// `git branch -a`, and the tags.
     func allRefs() -> ProjectRefs {
         func names(_ glob: String, _ prefix: String) -> [String] {
             var names: [String] = []
@@ -369,8 +343,7 @@ nonisolated final class GitRepository {
                            tags: names("refs/tags/*", "refs/tags/"))
     }
 
-    /// The branch checked out (`nil` with HEAD detached, or before the first commit), and the
-    /// commit HEAD is at.
+    /// `branch` is `nil` with HEAD detached, or before the first commit.
     func head() -> (branch: String?, commit: String?) {
         var reference: OpaquePointer?
         guard git_repository_head(&reference, pointer) == 0 else { return (nil, nil) }
@@ -382,21 +355,16 @@ nonisolated final class GitRepository {
         return (String(cString: short), commit)
     }
 
-    /// Whether Git ignores `path` (from the repository's top; a folder's ends with `/`), by
-    /// the `.gitignore` files and the repository's own excludes.
+    /// - Parameter path: from the repository's top; a folder's ends with `/`.
     func isIgnored(_ path: String) -> Bool {
         var ignored: Int32 = 0
         return git_ignore_path_is_ignored(&ignored, pointer, path) == 0 && ignored == 1
     }
 
-    /// Checks out a branch in the working directory, like `git checkout`, in a clone and in your
-    /// folder alike: one of yours, or one fetched from a remote (`feature` from `origin`, or
-    /// `origin/feature`: a branch of yours of that name is made to follow it, or the one there is
-    /// checked out); a tag leaves HEAD detached at it. What Git doesn't track stays, and so do
-    /// uncommitted changes the other commit doesn't touch: libgit2's safe checkout refuses only
-    /// when one would be overwritten (`LocalFolderError.uncommittedChanges`).
-    /// Returns the branch checked out (`nil` for a tag) and its commit.
-    /// - Parameter progress: the share of files written, now and then.
+    /// `git checkout`: a branch of yours, or a remote's (`feature` or `origin/feature`: yours of that
+    /// name is made to follow it, if there's none); a tag detaches HEAD. Refused only when an
+    /// uncommitted change would be overwritten (`LocalFolderError.uncommittedChanges`). Returns the
+    /// branch (`nil` for a tag) and its commit.
     @discardableResult
     func switchWorkingTree(to ref: GitRef, progress: (@Sendable (Double) -> Void)? = nil)
         throws -> (branch: String?, commit: String) {
@@ -411,7 +379,7 @@ nonisolated final class GitRepository {
                 target = "refs/heads/\(name)"
                 branch = name
             } else if hasReference("refs/remotes/origin/\(name)") {
-                // Fetched from `origin` (a clone's, or your folder's), not yet a branch of yours.
+                // From `origin`, not yet a branch of yours.
                 target = "refs/remotes/origin/\(name)"
                 tracking = "origin/" + name
                 branch = name
@@ -448,8 +416,7 @@ nonisolated final class GitRepository {
         return (branch, Git.string(id))
     }
 
-    /// Writes a commit's files to the working directory, as `git checkout` does: never over an
-    /// uncommitted change (libgit2 refuses: `LocalFolderError.uncommittedChanges`).
+    /// Never over an uncommitted change (`LocalFolderError.uncommittedChanges`).
     private func safeCheckout(_ commit: OpaquePointer?, progress: (@Sendable (Double) -> Void)?) throws {
         var options = git_checkout_options()
         git_checkout_options_init(&options, UInt32(GIT_CHECKOUT_OPTIONS_VERSION))
@@ -472,11 +439,8 @@ nonisolated final class GitRepository {
         }
     }
 
-    /// Pull's last step, like `git pull --ff-only`: the branch checked out moves forward to what
-    /// was fetched for it from `origin`, its files checked out safely. Returns the commit it's at.
-    /// A tag, or a branch already there, stays as it is.
-    /// - Throws: `LocalFolderError.diverged` when the branch has commits of its own (libgit2's
-    ///   graph says the fetched commit doesn't come after it): gitty doesn't merge.
+    /// `git pull --ff-only`'s last step, to what was fetched. Returns the commit it's at. Throws
+    /// `LocalFolderError.diverged` when the branch has commits of its own.
     @discardableResult
     func fastForward(progress: (@Sendable (Double) -> Void)? = nil) throws -> String {
         var headReference: OpaquePointer?
@@ -506,8 +470,7 @@ nonisolated final class GitRepository {
         return Git.string(&fetched)
     }
 
-    /// The branches and tags this clone has downloaded, by name: its own refs, so it doesn't
-    /// depend on the remote's list (which older clones didn't keep).
+    /// By name, from its own refs.
     func fetchedRefNames() -> Set<String> {
         var names: Set<String> = []
         for (glob, prefix) in [("refs/remotes/origin/*", "refs/remotes/origin/"), ("refs/tags/*", "refs/tags/")] {
@@ -525,9 +488,7 @@ nonisolated final class GitRepository {
         return names
     }
 
-    /// Deletes the fetched branches `origin` no longer has (`git fetch --prune`), except `kept`
-    /// (the one checked out). Only those refs go, never a branch or tag of yours: their commits
-    /// stay until fetched again. Returns their names.
+    /// `git fetch --prune`, except `kept`. Never a branch or tag of yours. Returns their names.
     @discardableResult
     func pruneRefs(notIn remote: ProjectRefs, keeping kept: GitRef) -> [String] {
         var gone: [(reference: String, name: String)] = []
@@ -547,21 +508,18 @@ nonisolated final class GitRepository {
         return gone.compactMap { git_reference_remove(pointer, $0.reference) == 0 ? $0.name : nil }
     }
 
-    /// The remote's branch, at the commit `listed` has for it, isn't what was last fetched.
+    /// Not at the commit `listed` has for it.
     func isBehind(_ branch: String, _ listed: [String: String]) -> Bool {
         listed[branch].map { $0 != originCommit(of: .branch(branch)) } ?? false
     }
 
-    /// Deletes the clone's own branch (not the one fetched from `origin`, which it's made again
-    /// from when it's checked out), if both are there.
+    /// The clone's own branch, not the one fetched from `origin`; only if both are there.
     func forgetBranch(_ ref: GitRef) {
         guard case .branch(let name) = ref, originCommit(of: ref) != nil else { return }
         _ = git_reference_remove(pointer, "refs/heads/" + name)
     }
 
-    /// Every file's path in the checked-out commit, in Git's order: each folder's entries by
-    /// name, a folder's files where the folder comes. Already in order, so a big clone's list
-    /// needs no sorting (and no walk through its folder on disk).
+    /// In Git's order, so a big clone's list needs no sorting, nor a walk through its folder.
     func checkedOutFilePaths() throws -> [String] {
         var tree: OpaquePointer?
         try Git.check(git_revparse_single(&tree, pointer, "HEAD^{tree}"))
@@ -582,9 +540,7 @@ nonisolated final class GitRepository {
 
     // MARK: History
 
-    /// The commits that changed `path` (relative to the repository), newest first, looking
-    /// at up to `limit` commits from HEAD. A commit counts if the file differs from its first
-    /// parent's.
+    /// Newest first, looking at up to `limit` commits from HEAD.
     func history(of path: String, limit: Int) throws -> GitFileHistory {
         var walk: OpaquePointer?
         try Git.check(git_revwalk_new(&walk, pointer))
@@ -606,7 +562,7 @@ nonisolated final class GitRepository {
             let entry = entryID(of: path, in: commit)
             if git_commit_parentcount(commit) == 0 {
                 guard entry != nil else { continue }
-                // The first commit, or the oldest one downloaded.
+                // The first commit, or the oldest downloaded.
                 var info = Self.commit(commit)
                 if isShallow {
                     info.isBoundary = true
@@ -623,7 +579,6 @@ nonisolated final class GitRepository {
         return GitFileHistory(commits: commits, hasMoreHere: looked >= limit, reachedDownloadedStart: reachedBoundary)
     }
 
-    /// Who last changed each run of lines of `path` (relative to the repository), at HEAD.
     func blame(of path: String) throws -> [GitBlameHunk] {
         var options = git_blame_options()
         try Git.check(git_blame_options_init(&options, UInt32(GIT_BLAME_OPTIONS_VERSION)))
@@ -647,8 +602,7 @@ nonisolated final class GitRepository {
         }
     }
 
-    /// One commit, by its hash.
-    /// A commit by its hash, or the start of one (at least 4 digits, as `git show` takes).
+    /// By its hash, or the start of one (at least 4 digits).
     func commit(_ id: String) throws -> GitCommit {
         var oid = git_oid()
         let length = id.utf8.count
@@ -659,8 +613,7 @@ nonisolated final class GitRepository {
         return Self.commit(commit)
     }
 
-    /// The checked-out branch or tag's commits, newest first, up to `limit` (`git log`). The
-    /// oldest one of a shallow clone is marked as its boundary.
+    /// Newest first. A shallow clone's oldest is marked as its boundary.
     func log(limit: Int) throws -> GitFileHistory {
         var walk: OpaquePointer?
         try Git.check(git_revwalk_new(&walk, pointer))
@@ -688,19 +641,16 @@ nonisolated final class GitRepository {
                               reachedDownloadedStart: reachedBoundary)
     }
 
-    /// The files a commit changed, against its first parent (everything, for the first commit
-    /// or a shallow clone's oldest), with renames found.
+    /// Against its first parent, with renames found.
     func changes(in commitID: String) throws -> [GitChange] {
         try withDiff(of: commitID, path: nil, Self.changeList)
     }
 
-    /// The files that differ from one commit to another, with renames found.
     func changes(from before: String, to after: String) throws -> [GitChange] {
         try withDiff(from: before, to: after, path: nil, Self.changeList)
     }
 
-    /// One file's changes from one commit to another, as a unified diff.
-    /// - Parameter wholeFile: every line of the file around the changes, not just 3.
+    /// - Parameter wholeFile: every line of the file, not just 3 around each change.
     func patch(from before: String, to after: String, path: String, wholeFile: Bool = false) throws -> String {
         try withDiff(from: before, to: after, path: path, wholeFile: wholeFile, Self.patchText)
     }
@@ -724,9 +674,7 @@ nonisolated final class GitRepository {
             }
     }
 
-    /// One file's changes in a commit, as a unified diff (`diff --git` header and hunks).
     /// Empty if the commit didn't change it.
-    /// - Parameter wholeFile: every line of the file around the changes, not just 3.
     func patch(in commitID: String, path: String, wholeFile: Bool = false) throws -> String {
         try withDiff(of: commitID, path: path, wholeFile: wholeFile, Self.patchText)
     }
@@ -747,8 +695,7 @@ nonisolated final class GitRepository {
 
     // MARK: Comparing
 
-    /// The commit a side is at in the clone, without fetching: `nil` if it isn't downloaded
-    /// (or the hash isn't in the downloaded history).
+    /// `nil` if it isn't downloaded.
     func resolve(_ side: GitSide) -> String? {
         let spec: String
         switch side {
@@ -763,8 +710,7 @@ nonisolated final class GitRepository {
         return Git.string(git_object_id(object))
     }
 
-    /// Where two commits' histories meet (`git merge-base`): `nil` if they don't within the
-    /// downloaded history.
+    /// `nil` if they don't meet in the downloaded history.
     func mergeBase(_ one: String, _ two: String) -> String? {
         var first = git_oid(), second = git_oid(), base = git_oid()
         guard git_oid_fromstr(&first, one) == 0, git_oid_fromstr(&second, two) == 0,
@@ -773,8 +719,8 @@ nonisolated final class GitRepository {
         return Git.string(&base)
     }
 
-    /// Merging `head` into `base` would change nothing: its changes are there, though its commits
-    /// may not be (squashed or rebased as they were merged). Nothing is merged.
+    /// Merging `head` into `base` would change nothing: its changes are there, though its commits may
+    /// not be (squashed or rebased).
     func hasChanges(of head: String, in base: String) -> Bool {
         var baseID = git_oid(), headID = git_oid()
         var baseCommit: OpaquePointer?, headCommit: OpaquePointer?
@@ -793,8 +739,6 @@ nonisolated final class GitRepository {
         return git_diff_num_deltas(diff) == 0
     }
 
-    /// `head`'s commits that `base` doesn't have (`git log base..head`), newest first, up to
-    /// `limit`; and whether there are more.
     func commits(from base: String, to head: String, limit: Int) throws -> (commits: [GitCommit], hasMore: Bool) {
         var walk: OpaquePointer?
         try Git.check(git_revwalk_new(&walk, pointer))
@@ -841,7 +785,6 @@ nonisolated final class GitRepository {
         )
     }
 
-    /// The diff of a commit against its first parent, limited to `path` if given.
     private func withDiff<Result>(of commitID: String, path: String?, wholeFile: Bool = false,
                                   _ body: (OpaquePointer?) throws -> Result) throws -> Result {
         var id = git_oid()
@@ -864,7 +807,6 @@ nonisolated final class GitRepository {
         return try withDiff(parentTree, tree, path: path, wholeFile: wholeFile, body)
     }
 
-    /// The diff from one commit's files to another's, limited to `path` if given.
     private func withDiff<Result>(from before: String, to after: String, path: String?, wholeFile: Bool = false,
                                   _ body: (OpaquePointer?) throws -> Result) throws -> Result {
         func tree(of commitID: String) throws -> OpaquePointer? {
@@ -884,7 +826,7 @@ nonisolated final class GitRepository {
         return try withDiff(old, new, path: path, wholeFile: wholeFile, body)
     }
 
-    /// The diff from one tree to another (`nil`: nothing, so everything is added).
+    /// `nil`: nothing, so everything is added.
     private func withDiff<Result>(_ parentTree: OpaquePointer?, _ tree: OpaquePointer?, path: String?,
                                   wholeFile: Bool = false,
                                   _ body: (OpaquePointer?) throws -> Result) throws -> Result {
@@ -907,19 +849,15 @@ nonisolated final class GitRepository {
     }
 }
 
-/// What `checkedOutFilePaths` walks into, from libgit2's callback.
 nonisolated private final class PathCollector {
     var paths: [String] = []
 }
 
-/// What `tree(of:)` walks into, from libgit2's callback.
 nonisolated private final class TreeCollector {
     var items: [(path: String, kind: ProjectTree.Entry.Kind, id: git_oid)] = []
 }
 
-/// How far a fetch has got: the share of objects received, and the bytes downloaded so far;
-/// then, with nothing left to download, rebuilding the files Git sent as changes to others
-/// (resolving deltas) and writing them out (checking out), which take a while too.
+/// The share of objects received and the bytes so far; then resolving deltas, and checking out.
 nonisolated struct FetchProgress: Equatable, Sendable {
     enum Phase: Equatable, Sendable {
         case receiving
@@ -934,7 +872,6 @@ nonisolated struct FetchProgress: Equatable, Sendable {
     static let start = FetchProgress(fraction: 0, receivedBytes: 0)
 }
 
-/// What the checkout's progress callback needs, passed to it as its payload.
 nonisolated private final class CheckoutContext {
     let progress: @Sendable (Double) -> Void
     private var lastReported: ContinuousClock.Instant?
@@ -952,7 +889,6 @@ nonisolated private final class CheckoutContext {
     }
 }
 
-/// What the fetch callbacks need, passed to them as their payload.
 nonisolated private final class FetchContext {
     let token: String?
     var triedToken = false
@@ -967,7 +903,7 @@ nonisolated private final class FetchContext {
         self.isCancelled = isCancelled
     }
 
-    /// Ten times a second (and as each phase starts and ends), not for every object.
+    /// Ten times a second, and as each phase starts and ends.
     func report(_ progress: FetchProgress) {
         let now = ContinuousClock.now
         let isNew = progress.phase != lastPhase || (progress.fraction >= 1 && lastFraction < 1)
@@ -982,7 +918,6 @@ nonisolated private final class FetchContext {
 }
 
 nonisolated enum Git {
-    /// libgit2 is set up once, the first time it's used.
     private static let started: Void = { _ = git_libgit2_init() }()
 
     static func start() {
@@ -1026,7 +961,7 @@ nonisolated enum Git {
 nonisolated extension GitRepository {
     // MARK: Shallow boundaries
 
-    /// A commit's parents as the commit itself names them (libgit2 hides a shallow boundary's).
+    /// As the commit itself names them (libgit2 hides a shallow boundary's).
     private func rawParents(of id: git_oid, in odb: OpaquePointer?) -> [git_oid] {
         var id = id
         var object: OpaquePointer?
@@ -1046,8 +981,7 @@ nonisolated extension GitRepository {
         return parents
     }
 
-    /// The commits that are here from `tip` back, nearest first. (`log` and `commits(from:to:)`
-    /// fail where a parent isn't here, as in `RemoteCommits`' packs.)
+    /// From `tip` back, nearest first. (`log` and `commits(from:to:)` fail where a parent isn't here.)
     func commitsHere(from tip: String) -> [GitCommit] {
         var odb: OpaquePointer?
         guard git_repository_odb(&odb, pointer) == 0 else { return [] }
@@ -1074,13 +1008,13 @@ nonisolated extension GitRepository {
 
     private var shallowFile: URL { gitDirectory.appending(path: "shallow") }
 
-    /// The commits the shallow file names (where the clone's history stops).
+    /// Where the clone's history stops.
     private func shallowCommits() -> [String] {
         guard let text = try? String(contentsOf: shallowFile, encoding: .utf8) else { return [] }
         return text.split(whereSeparator: \.isNewline).map(String.init).filter { $0.count >= 40 }
     }
 
-    /// Writes the shallow file with those of `candidates` that are here and miss a parent.
+    /// Those of `candidates` that are here and miss a parent.
     private func keepBoundaries(_ candidates: [String]) {
         var odb: OpaquePointer?
         guard git_repository_odb(&odb, pointer) == 0 else { return }

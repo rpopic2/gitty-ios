@@ -1,11 +1,10 @@
 import Foundation
 
-/// Tabs as spaces up to the next tab stop, so text drawn without tab stops (SwiftUI `Text`)
-/// lines up like the file does with Safari's 8-column tabs.
+/// Tabs as spaces up to the next tab stop: SwiftUI's `Text` has none.
 nonisolated enum TabExpansion {
     static func expand(_ text: String, tabWidth: Int = 8) -> String {
         guard text.utf8.contains(UInt8(ascii: "\t")) else { return text }
-        // Unicode scalars, not Characters: much faster, and columns only matter for ASCII code.
+        // Much faster than Characters, and columns only matter for ASCII code.
         var result = String.UnicodeScalarView()
         result.reserveCapacity(text.utf8.count + 64)
         var column = 0

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// What happened to a file in a diff: its name, symbol and colour.
+/// A change's name, symbol and colour.
 extension GitChange.Kind {
     var title: LocalizedStringKey {
         switch self {
@@ -35,7 +35,7 @@ extension GitChange.Kind {
     }
 }
 
-/// A unified diff styled like a raw-text page. Safe off the main thread.
+/// Styles a diff like a raw-text page. Safe off the main thread.
 nonisolated enum DiffText {
     /// `nil` when there are no lines to show.
     static func render(_ diff: UnifiedDiff, fileExtension: String, style: CodeTextStyle) -> RenderedText? {
@@ -46,8 +46,8 @@ nonisolated enum DiffText {
             .foregroundColor: RawTextStyle.textColor,
             .paragraphStyle: RawTextStyle.paragraphStyle(for: font),
         ])
-        // Code colors over the code lines; the headers are blanked out of what's parsed (same
-        // length, so the ranges line up), then dimmed.
+        // The headers are blanked out of what's parsed (same length, so the ranges line up), then
+        // dimmed.
         var code = ""
         var location = 0
         var headers: [NSRange] = []

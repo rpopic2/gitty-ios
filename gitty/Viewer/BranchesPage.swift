@@ -1,32 +1,27 @@
 import SwiftUI
 import UIKit
 
-/// The Branches page of the stack (Branches, holding the capsule): the project's branches, like an
-/// inbox. Tap one for its diff with the default branch, as a pull request shows it, on top; swipe
-/// back to the list. One not read since it last changed has a blue dot. With the filter on, one
-/// that's been read stays, without its dot, until the list is pulled down or filtered again. Swipe
-/// left to flag one (it stays in the list), right to mark it read or unread. Hold one to check it
-/// out (the default one: tap its name on top).
+/// The Branches page: the project's branches, like an inbox. Tap one for its diff with the default
+/// branch, swipe left to flag it, right to mark it read or unread, hold it to check it out. With the
+/// filter on, one just read stays until the list is pulled down or filtered again.
 struct BranchesPage: View {
     static let symbolName = "arrow.triangle.branch"
     static var title: String { String(localized: "Branches") }
 
     let branches: ProjectBranches
-    /// How many cards are under it (0: the stack's icon alone).
     let stackDepth: Int
     let stackActions: StackActions?
-    /// Only the unread ones, as Mail's filter does (in every project).
+    /// In every project.
     @AppStorage("showsUnreadDiffsOnly") private var showsUnreadOnly = true
-    /// The capsule's actions are fanned out (the page blurs behind them).
     @State private var isMenuOpen = false
     @State private var projectTitle: String?
     @State private var errorMessage: String?
-    /// Tapped, but the clone hasn't downloaded it: asks to, when Settings says so.
+    /// Asks first, when Settings says so.
     @State private var toDownload: Request?
-    /// Being downloaded to open: not once the page is left.
+    /// Being downloaded to open, unless the page is left.
     @State private var opening: String?
     @State private var problem: (title: String, message: String)?
-    /// A branch asked for: its diff, or to check it out.
+    /// Its diff, or to check it out.
     private struct Request {
         let name: String
         var checksOut = false
@@ -84,7 +79,7 @@ struct BranchesPage: View {
         .animation(.smooth(duration: 0.25), value: isMenuOpen)
         .background(Color(uiColor: .systemGroupedBackground))
         .toolbar(.hidden, for: .navigationBar)
-        // As last listed (a clone's needs no network): pull down for newer.
+        // As last listed: pull down for newer.
         .task {
             projectTitle = await ProjectStore.shared.project(id: branches.projectID)?.title
             guard branches.refs == nil else { return }
@@ -108,7 +103,7 @@ struct BranchesPage: View {
         }
     }
 
-    /// Check Out, or that it is.
+    /// Or that it is.
     @ViewBuilder
     private func checkOutButton(_ name: String) -> some View {
         if branches.current == name {
@@ -126,8 +121,6 @@ struct BranchesPage: View {
             .accessibilityLabel("Checked Out")
     }
 
-    /// What they're compared with (tap it to check that out), and Mail's filter button: only the
-    /// unread ones, or all.
     private var header: some View {
         HStack {
             if let base = branches.defaultBranch {
@@ -210,13 +203,13 @@ struct BranchesPage: View {
             } else {
                 Button { open(Request(name: name)) } label: { label }
                 .accessibilityHint("Shows its diff with the default branch")
-                // It has to be downloaded, and a pull is going on: that first.
+                // It has to be downloaded, but a pull is going on.
                 .disabled(branches.missing(for: name) != nil
                     && !GitDownloads.shared.canStartBranch(in: branches.projectID))
             }
         }
         .foregroundStyle(.primary)
-        // The dot, 8 wide, with 10 on both its sides; and 10 after the date.
+        // The dot, 8 wide, has 10 on both sides.
         .listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
         .swipeActions(edge: .trailing) {
             Button(isFlagged ? "Unflag" : "Flag", systemImage: isFlagged ? "flag.slash" : "flag") {
@@ -241,8 +234,8 @@ struct BranchesPage: View {
         }
     }
 
-    /// Its diff, or checked out (the page closes and the code is at that branch, where files'
-    /// addresses have it in them); downloaded first if it has to be, asking when Settings says so.
+    /// Shows its diff, or checks it out, downloading it first if needed. A checkout closes the page:
+    /// files' addresses have the branch in them.
     private func open(_ request: Request, isAsked: Bool = false) {
         let name = request.name
         let isHere = request.checksOut ? branches.clone == nil || branches.fetched.contains(name)
@@ -255,7 +248,7 @@ struct BranchesPage: View {
                     try await branches.checkOut(name)
                 } else {
                     if !isHere { try await branches.download(name) }
-                    // Its page marks it read (`CodeScreen.showDiff`).
+                    // That page marks it read (`CodeScreen.showDiff`).
                     if opening == name { diffRequests?.showComparison(branches.comparison(for: name)) }
                 }
             } catch is CancellationError {
@@ -277,8 +270,7 @@ struct BranchesPage: View {
     }
 }
 
-/// How far a row's download has got, worded as Pull's, and Cancel. (Its own view: only it is drawn again as
-/// that changes.)
+/// Its own view, so only it is drawn again as the progress changes.
 private struct BranchDownloadProgress: View {
     let projectID: String
 

@@ -2,40 +2,35 @@ import CoreText
 import SwiftUI
 import UIKit
 
-/// What a piece of code is laid out for: the width it wraps at, the font and colors, and
-/// light or dark mode (the colors are resolved into the layout).
+/// What code is laid out for. The colors are resolved into the layout.
 nonisolated struct CodeLayoutKey: Hashable, Sendable {
     let width: CGFloat
     let style: CodeTextStyle
     let isDark: Bool
 }
 
-/// A piece of code laid out by Core Text, off the main thread, once per key: the main thread
-/// only draws it. (SwiftUI `Text` measured and shaped each block on the main thread every time it
-/// scrolled in, and again for the lazy list's size estimates, which showed in hang reports as
-/// the main thread's time.)
+/// Code laid out by Core Text off the main thread, which only draws it. (SwiftUI's `Text` measured
+/// every block on the main thread as it scrolled in.)
 nonisolated final class CodePieceLayout: @unchecked Sendable {
     let key: CodeLayoutKey
     let height: CGFloat
     private let frame: CTFrame
     private let lines: [CTLine]
     private let origins: [CGPoint]
-    /// Each row that starts a line of the code, and which line it is (counted in the piece).
+    /// Each row that starts a line, and which line of the piece it is.
     private let lineStarts: [(row: Int, line: Int)]
-    /// The piece's first line, counted from its block's first (0).
+    /// Counted from its block's first (0).
     let firstLine: Int
-    /// Its text, for marking a word in it.
+    /// For marking a word in it.
     private let string: NSString
-    /// A hunk's lines' kinds and numbers (`CodeText.diffLines`).
+    /// See `CodeText.diffLines`.
     let diffLines: [DiffLineMark]?
-    /// The last word marked and where it is (drawing happens on the main thread only).
+    /// The last word marked. Main thread only.
     private var markCache: (word: String, rects: [CGRect])?
-    /// How far left it's drawn: the symbol's own indentation, so its level is at the edge.
+    /// The symbol's own indentation, so its level is at the edge.
     private let shift: CGFloat
 
-    /// - Parameter indent: the symbol's indentation, in spaces: the code is drawn that far left
-    ///   (wrapped rows start that far in, so they stay at the edge). A line indented less is cut
-    ///   off at the edge.
+    /// - Parameter indent: in spaces: the code is drawn that far left. A line indented less is cut off.
     init(_ text: CodeText, key: CodeLayoutKey, indent: Int = 0) {
         self.key = key
         firstLine = text.firstLine
@@ -99,8 +94,7 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
         lineStarts = starts
     }
 
-    /// The line of the code at `y` (counted from the block's first, as `firstLine` is), and
-    /// where that line's first row starts in this piece. For opening its page at that line.
+    /// The line at `y` (counted from the block's first), and where its first row starts in this piece.
     func line(atY y: CGFloat) -> (line: Int, top: CGFloat)? {
         guard !lines.isEmpty else { return nil }
         func top(of row: Int) -> CGFloat {
@@ -114,8 +108,7 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
         return (firstLine + start.line, top(of: start.row))
     }
 
-    /// Each line's rows: its line (counted from the block's first, as `firstLine` is), and where
-    /// its first row starts and its last ends. For the blame beside it.
+    /// Each line (counted from the block's first), with its rows' top and bottom.
     func lineRows() -> [(line: Int, top: CGFloat, bottom: CGFloat)] {
         func top(of row: Int) -> CGFloat {
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
@@ -130,8 +123,7 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
         return rows
     }
 
-    /// Where a word is in the piece, as a whole word with its exact case: a rectangle per
-    /// row it's on. Worked out once per word.
+    /// Whole words, exact case: a rectangle per row. Worked out once per word.
     func rects(of word: String) -> [CGRect] {
         if let markCache, markCache.word == word { return markCache.rects }
         var rects: [CGRect] = []
@@ -157,7 +149,6 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
         return rects
     }
 
-    /// Draws the code.
     func draw(in context: CGContext) {
         context.saveGState()
         context.textMatrix = .identity
@@ -167,14 +158,13 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
         context.restoreGState()
     }
 
-    /// Draws each line's number (counted from `firstFileLine`, the block's first line in its
-    /// file) on its first row, right-aligned at `right`.
+    /// Each on its line's first row, right-aligned at `right`.
     func drawNumbers(in context: CGContext, right: CGFloat, firstFileLine: Int) {
         let font = UIFont.monospacedDigitSystemFont(ofSize: max(9, key.style.size - 2), weight: .regular)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.secondaryLabel]
         UIGraphicsPushContext(context)
         for (row, line) in lineStarts where row < origins.count {
-            // A hunk's lines have their own numbers (none for a note).
+            // A hunk's lines have their own (none for a note).
             let number: Int? = if let diffLines { line < diffLines.count ? diffLines[line].number : nil }
                                else { firstFileLine + firstLine + line }
             guard let number else { continue }
@@ -187,17 +177,15 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
     }
 }
 
-/// Draws a `CodePieceLayout`. Its height is the layout's, so SwiftUI never measures text.
-/// While peeking (the whole list slides right), the line numbers show left of the code, in
-/// the strip that uncovers.
+/// Draws a `CodePieceLayout`, whose height it takes, so SwiftUI never measures text. While peeking, the
+/// line numbers show left of the code.
 struct CodePieceView: UIViewRepresentable {
     let layout: CodePieceLayout
-    /// The block's first line in its file, for the line peek.
+    /// In its file.
     let firstFileLine: Int
     let isPeeking: Bool
-    /// Who last changed the file's lines, while the blame shows.
     var blame: BlameStore.FileBlame? = nil
-    /// A word to mark wherever it is (`CodePieceLayout.rects(of:)`).
+    /// See `CodePieceLayout.rects(of:)`.
     var mark: String? = nil
 
     func makeUIView(context: Context) -> CodePieceUIView {
@@ -220,16 +208,15 @@ final class CodePieceUIView: UIView {
     private var firstFileLine = 1
     private let numbers = CodeLineNumbersView()
     private let blameView = CodeBlameView()
-    /// Who last changed the file's lines, while the blame shows (`nil` otherwise).
+    /// While the blame shows.
     private(set) var blame: BlameStore.FileBlame?
-    /// A word marked wherever it is in the piece, behind the text.
     var mark: String? {
         didSet { if mark != oldValue { setNeedsDisplay() } }
     }
 
-    /// Room left of the code for the numbers: the peek's slide and the block's margin.
+    /// The peek's slide and the block's margin.
     static let gutterWidth = CodePeek.width + RawTextStyle.insets.left
-    /// A hunk's lines' backgrounds, edge to edge (past the code's margins).
+    /// Edge to edge, past the code's margins.
     private let diffBackground = CodeDiffBackgroundView()
 
     override init(frame: CGRect) {
@@ -249,7 +236,6 @@ final class CodePieceUIView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Shows (or hides) the blame left of the numbers. After `update(layout:…)`.
     func update(blame: BlameStore.FileBlame?) {
         guard blame != self.blame || (blame != nil && blameView.layout !== layout) else { return }
         self.blame = blame
@@ -275,15 +261,13 @@ final class CodePieceUIView: UIView {
         numbers.isHidden = !isPeeking
     }
 
-    /// Not yet put in place: see `layoutSubviews`.
+    /// See `layoutSubviews`.
     private var isPlaced = false
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // A new piece (an opened symbol's code, or its laid-out code replacing the placeholder)
-        // was put in place inside the list's animation of its rows' heights, so it flew in from
-        // the top left corner, from where a new view starts. Its first place isn't animated: it
-        // (and SwiftUI's view around it) is just there.
+        // Put in place inside the list's row animation, a new piece flew in from the top left corner:
+        // its first place isn't animated.
         if !isPlaced, window != nil {
             isPlaced = true
             layer.removeAllAnimations()
@@ -308,8 +292,7 @@ final class CodePieceUIView: UIView {
         layout.draw(in: context)
     }
 
-    /// The piece with blame across a height of the window (a tap in the blame, left of the
-    /// code): found when asked, so nothing keeps track of the pieces while scrolling.
+    /// For a tap in the blame. Found when asked, so nothing tracks the pieces while scrolling.
     static func piece(atWindowY y: CGFloat, in window: UIWindow) -> CodePieceUIView? {
         var views: [UIView] = [window]
         while let view = views.popLast() {
@@ -322,39 +305,35 @@ final class CodePieceUIView: UIView {
         return nil
     }
 
-    /// Who last changed the line at a height of the window, and the project.
+    /// `nil` if there's none.
     func blameHunk(atWindowY y: CGFloat) -> (hunk: GitBlameHunk, projectID: String, focus: BlameFocus)? {
         guard let blame, let found = layout?.line(atY: convert(CGPoint(x: 0, y: y), from: nil).y) else { return nil }
         let line = firstFileLine + found.line
         guard let hunk = blame.hunks.first(where: { $0.lines.contains(line) }) else { return nil }
-        // The line in the commit's version of the file (where its change is in the commit's diff).
+        // In the commit's version of the file.
         let lineThere = (hunk.originalStartLine ?? hunk.startLine) + (line - hunk.startLine)
         return (hunk, blame.projectID, BlameFocus(path: hunk.originalPath ?? blame.path, line: lineThere))
     }
 }
 
-/// The line a blame was tapped on, in the commit it names: its file (first in the commit's list)
-/// and its line there (where that file's diff opens).
+/// The line a blame was tapped on, in the commit it names: where that file's diff opens.
 nonisolated struct BlameFocus: Hashable, Sendable {
     let path: String
     /// 1-based, in the commit's version of the file.
     let line: Int
 }
 
-/// Where to open a page: its `line` (0-based, from the page's first) goes where it was on
-/// screen, its top at `screenY` (window coordinates), so opening it barely moves anything.
+/// Where to open a page: its `line` (0-based) with its top at `screenY` (window coordinates).
 nonisolated struct PageAnchor: Codable, Hashable, Sendable {
     let line: Int
     let screenY: CGFloat
 }
 
-/// Who last changed a piece's lines, left of its numbers: for each run of lines from the same
-/// commit, the author and how long ago ("Kim · 3y") at its first line, and a bar beside the
-/// run, stronger the more recent the change.
+/// Who last changed a piece's lines: "Kim · 3y" at the first line of each commit's run, and a bar
+/// beside it, stronger the more recent.
 final class CodeBlameView: UIView {
     var layout: CodePieceLayout?
     var firstFileLine = 1
-    /// In line order.
     var hunks: [GitBlameHunk] = []
 
     override init(frame: CGRect) {
@@ -377,7 +356,7 @@ final class CodeBlameView: UIView {
             .font: font, .foregroundColor: UIColor.secondaryLabel, .paragraphStyle: style,
         ]
         let now = Date()
-        // Runs of rows from the same hunk: one label, one bar.
+        // Runs of rows from the same hunk.
         var runs: [(hunk: GitBlameHunk, top: CGFloat, bottom: CGFloat)] = []
         for row in layout.lineRows() {
             let line = firstFileLine + row.line
@@ -400,8 +379,7 @@ final class CodeBlameView: UIView {
         }
     }
 
-    /// "Kim · 3y": the author's first name and how long ago, or "older" for a change from
-    /// before the downloaded history.
+    /// "Kim · 3y", or "older" for a change from before the downloaded history.
     static func label(for hunk: GitBlameHunk, now: Date) -> String {
         let name = hunk.author.split(separator: " ").first.map(String.init) ?? hunk.author
         guard !hunk.isBoundary else { return name + " · " + String(localized: "older") }
@@ -423,9 +401,7 @@ final class CodeBlameView: UIView {
     }
 }
 
-/// A piece's line numbers, drawn once per layout and shown only while peeking.
-/// A hunk's lines' backgrounds behind its code: green for added lines, red for removed ones,
-/// across the block's whole width (it reaches past the code's margins).
+/// Green for added lines, red for removed ones, across the block's whole width.
 final class CodeDiffBackgroundView: UIView {
     var layout: CodePieceLayout?
 

@@ -1,30 +1,25 @@
 import Foundation
 
-/// What Occurrences looks for: the selected text, and, with Same Kind on (the sidebar), the
-/// identifier it is (its tree-sitter node type and language) so only identifiers of that kind
-/// match.
+/// What Occurrences looks for: a text and, with Same Kind on, the identifier it is.
 nonisolated struct OccurrenceTerm: Equatable, Sendable {
     let text: String
-    /// `nil`: the text, as a whole word, anywhere (comments and strings too).
+    /// `nil`: the whole word anywhere, comments and strings too.
     let identifier: IdentifierHighlight?
 
-    /// The sidebar's Same Kind switch (off by default).
     static let sameKindKey = "occurrencesSameKind"
 }
 
-/// Find All Occurrences: where a selected word is used in the project's files, as a whole word
-/// with its exact case (`count` matches `count`, not `counter` or `Count`).
+/// Where a word is used, whole and with its exact case.
 nonisolated enum Occurrences {
-    /// What a selection searches for: its text without the spaces around it. `nil` for nothing,
-    /// more than one line, or something too long to be a name or a short phrase.
+    /// `nil` for nothing, more than one line, or something too long to be a name or a short phrase.
     static func term(fromSelection selection: String) -> String? {
         let term = selection.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty, term.count <= 200, !term.contains(where: \.isNewline) else { return nil }
         return term
     }
 
-    /// Where `term` is in `text`, as a whole word: an end of it that's a word character mustn't
-    /// have another word character beside it (`a.b` still matches inside `x.a.b.c`).
+    /// As a whole word: no word character beside an end that is one (`a.b` still matches inside
+    /// `x.a.b.c`).
     static func ranges(of term: String, in text: NSString) -> [NSRange] {
         let needle = term as NSString
         guard needle.length > 0, needle.length <= text.length else { return [] }
@@ -45,7 +40,7 @@ nonisolated enum Occurrences {
         return found
     }
 
-    /// Letters, digits, `_` and `$`, and any character outside ASCII (letters of other scripts).
+    /// And any character outside ASCII (letters of other scripts).
     static func isWordCharacter(_ c: unichar) -> Bool {
         switch c {
         case 48...57, 65...90, 97...122, 95, 36: true
@@ -54,10 +49,8 @@ nonisolated enum Occurrences {
         }
     }
 
-    /// The matches to keep in a file: with an identifier, only identifiers of its kind (in
-    /// files of its language; any identifier in another language), found with tree-sitter;
-    /// files without a grammar keep the text matches. The text matches come first, so files
-    /// without the word are never parsed.
+    /// With an identifier, only those of its kind (any identifier in another language). Files without a
+    /// grammar, or without the word, are never parsed.
     static func ranges(of term: OccurrenceTerm, in text: String, fileExtension: String) -> [NSRange] {
         let textRanges = ranges(of: term.text, in: text as NSString)
         guard let identifier = term.identifier, !textRanges.isEmpty,
@@ -68,7 +61,7 @@ nonisolated enum Occurrences {
         return map.occurrences(of: identifier)
     }
 
-    /// The 0-based line `location` is on, from `lineStarts` (see `LineEntries.lineStarts`).
+    /// 0-based, both.
     static func line(of location: Int, lineStarts starts: [Int]) -> Int {
         var low = 0, high = starts.count
         while low < high {

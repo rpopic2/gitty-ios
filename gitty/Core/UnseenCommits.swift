@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// The commits Pull brought whose diffs haven't been opened yet, by project: a blue dot in
-/// History, and in the capsule's hold menu until it's opened.
+/// The commits Pull brought whose diffs haven't been opened yet: a blue dot in History, and in the hold
+/// menu until History is opened.
 @MainActor @Observable
 final class UnseenCommits {
     static let shared = UnseenCommits()
@@ -12,7 +12,7 @@ final class UnseenCommits {
         didSet { UserDefaults.standard.set(commits, forKey: Self.key) }
     }
 
-    /// The projects whose History was opened since the last ones came.
+    /// Since the last ones came.
     private var opened: [String] = UserDefaults.standard.stringArray(forKey: "openedHistories") ?? [] {
         didSet { UserDefaults.standard.set(opened, forKey: "openedHistories") }
     }
@@ -27,7 +27,6 @@ final class UnseenCommits {
         Set(commits[projectID] ?? [])
     }
 
-    /// The hold menu's dot.
     func hasNew(in projectID: String) -> Bool {
         commits[projectID] != nil && !opened.contains(projectID)
     }
@@ -36,7 +35,6 @@ final class UnseenCommits {
         if hasNew(in: projectID) { opened.append(projectID) }
     }
 
-    /// Its diff opened.
     func markSeen(_ id: String, in projectID: String) {
         guard let ids = commits[projectID], ids.contains(id) else { return }
         let left = ids.filter { $0 != id }

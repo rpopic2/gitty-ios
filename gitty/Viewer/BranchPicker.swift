@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Names used lately, newest first, on this device, by project: the branches you
-/// checked out (`refs`), and what you searched it for (`searches`, shown before you type).
+/// Names used lately in each project, newest first: branches checked out, and searches.
 nonisolated struct RecentNamesStore: @unchecked Sendable {
     static let refs = RecentNamesStore(prefix: "recentRefs:")
     static let searches = RecentNamesStore(prefix: "recentSearches:")
@@ -25,7 +24,7 @@ nonisolated struct RecentNamesStore: @unchecked Sendable {
 }
 
 extension View {
-    /// A blue dot in a row's margin, like Mail's unread one.
+    /// Like Mail's unread one.
     /// - Parameter distance: from the dot's left side to the row's content (the dot is 8 wide).
     func newDot(_ isNew: Bool, distance: CGFloat = 14) -> some View {
         overlay(alignment: .leading) {
@@ -41,11 +40,8 @@ extension View {
     }
 }
 
-/// Choosing a side of a comparison (a diff's info, `DiffInfoView`): a branch or tag, the checkout, or
-/// a commit (typed as its hash). Searched as symbols are (`SymbolSearch.matchingNames`, the part
-/// after the last `/` counting most), the ones used lately first, then the branches with
-/// the newest commits (tags as they're listed). On a cloned project, each says
-/// whether the clone has it (an iPhone) or not (a cloud).
+/// Chooses a side of a comparison: a branch or tag, the checkout, or a commit's hash. The ones used
+/// lately come first, then the branches with the newest commits.
 struct BranchPicker: View {
     let branches: ProjectBranches
     let onChoose: @MainActor (GitSide) -> Void
@@ -67,8 +63,7 @@ struct BranchPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: Text("Branch, Tag or Commit Hash"))
-            // Searching, the bar stays: hidden, the field moved up to the top
-            // of the sheet, under its handle.
+            // Hidden, the field moved up under the sheet's handle.
             .searchPresentationToolbarBehavior(.avoidHidingContent)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -143,7 +138,6 @@ struct BranchPicker: View {
                 }
                 Spacer(minLength: 8)
                 if isCloned {
-                    // Like Files' iCloud items: on this iPhone, or only on GitHub.
                     Image(systemName: isDownloaded ? "iphone" : "icloud.and.arrow.down")
                         .foregroundStyle(.secondary)
                         .accessibilityLabel(isDownloaded ? "Downloaded" : "Not downloaded")

@@ -1,27 +1,23 @@
 import SwiftUI
 import UIKit
 
-/// A diff page's info (Show Info in its capsule's fan; up at once over a comparison just chosen).
-/// A commit's: its message, author and date, Copy Hash, and Compare with Checked Out. A comparison's:
-/// its two sides (tap one to change it, or swap them), how many files and lines it changes (the
-/// files are on the page), what's missing to show it (Download), and the commits in between.
-/// Changing the comparison changes the page under it. (A file's own info, its card's, is just the file.)
+/// A diff page's info. A commit's: its message, author and date. A comparison's: its two sides (tap one
+/// to change it, which changes the page under it), what's missing to show it (Download), and the
+/// commits in between.
 struct DiffInfoView: View {
     let diff: DiffModel
-    /// It came up to download what's missing without asking (Settings): it starts at once, and
-    /// this closes when it's done.
+    /// Settings says not to ask: the download starts at once, and this closes when it's done.
     var downloadsAtOnce = false
 
     @State private var commit: GitCommit?
     @State private var hasCopiedHash = false
     @State private var totals: (added: Int, removed: Int)?
-    /// A comparison's commits in between (`head`'s that `base` doesn't have).
+    /// The commits in between.
     @State private var resolved: ResolvedComparison?
-    /// A comparison's side being chosen.
     @State private var choosing: Which?
     @State private var downloadError: String?
     @Environment(\.dismiss) private var dismiss
-    /// A commit in between, or Compare with Checked Out: its diff, on top (this closes).
+    /// Another diff, on top (this closes).
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     private enum Which: String, Identifiable {
@@ -68,8 +64,7 @@ struct DiffInfoView: View {
                     .presentationDragIndicator(.visible)
             }
         }
-        // Each time the diff's read (again, for another comparison): the commit, the commits in
-        // between, then the totals (each file's patch read).
+        // Each time the diff's read.
         .task(id: diff.version) {
             await diff.loaded()
             let projectID = diff.projectID
@@ -107,7 +102,7 @@ struct DiffInfoView: View {
 
     // MARK: A comparison
 
-    /// The two sides (tap one to change it), and Swap.
+    /// Tap one to change it; and Swap.
     private func sides(_ comparison: GitComparison) -> some View {
         HStack(spacing: 8) {
             sideButton(comparison.base, .base)
@@ -136,8 +131,7 @@ struct DiffInfoView: View {
         .accessibilityHint(which == .base ? Text("Changes the base") : Text("Changes what’s compared"))
     }
 
-    /// A side the clone hasn't downloaded, or history too short to find where they split:
-    /// Download fetches what's missing, then the page shows the diff.
+    /// A side isn't downloaded, or where they split isn't.
     @ViewBuilder
     private func problemRows(_ comparison: GitComparison) -> some View {
         switch diff.failure as? CloneError {
@@ -158,7 +152,7 @@ struct DiffInfoView: View {
         }
     }
 
-    /// The commits in between, folded: tap one for its own diff.
+    /// Folded: tap one for its own diff.
     @ViewBuilder
     private var commitsRow: some View {
         if let resolved, !resolved.commits.isEmpty {
@@ -180,7 +174,7 @@ struct DiffInfoView: View {
 
     // MARK: Any diff
 
-    /// How many files, and lines added and removed across them. None until there's a diff (something to download).
+    /// Nothing until there's a diff.
     @ViewBuilder
     private var totalsLine: some View {
         if diff.failure == nil {
@@ -200,8 +194,7 @@ struct DiffInfoView: View {
 
     // MARK: Loading
 
-    /// Download: a side that isn't downloaded is fetched (not checked out), and older history
-    /// until where they split; then the page reads the diff again.
+    /// Fetches what's missing (nothing is checked out); then the page reads the diff again.
     private func download(_ comparison: GitComparison) {
         let projectID = diff.projectID
         Task {

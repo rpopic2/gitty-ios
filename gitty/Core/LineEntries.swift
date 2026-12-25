@@ -1,17 +1,16 @@
 import Foundation
 
-/// Lines of a file, 1-based, both included.
+/// 1-based, both included.
 nonisolated struct LineRange: Hashable, Sendable {
     let file: URL
     let start: Int
     let end: Int
 }
 
-/// Some lines of a file as an entry of a list (a card), like a symbol's.
+/// Some lines of a file as a card, like a symbol's.
 nonisolated enum LineEntries {
-    /// An entry for some lines: from the start of the first to the end of the last (without
-    /// its line break), named after its first line that isn't blank. `nil` when the file is
-    /// shorter now than where the lines start.
+    /// Without the last line break, named after the first line that isn't blank. `nil` when the file is
+    /// shorter than where the lines start.
     static func entry(for lines: LineRange, in text: NSString, lineStarts starts: [Int], id: Int) -> CodeSymbol? {
         let first = max(1, lines.start)
         guard first <= starts.count else { return nil }
@@ -30,7 +29,7 @@ nonisolated enum LineEntries {
                           line: first, preview: preview, fileURL: lines.file, endLine: last)
     }
 
-    /// Where each line starts (UTF-16), the first at 0.
+    /// UTF-16, the first at 0.
     static func lineStarts(of text: NSString) -> [Int] {
         var starts = [0]
         var index = 0

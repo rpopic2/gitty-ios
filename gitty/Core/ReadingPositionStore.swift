@@ -1,13 +1,11 @@
 import Foundation
 
-/// Where the reader left off in a project's Code list: the card in the middle of the screen.
-///
-/// Symbol ids are only positions in one version of the file, so it's stored as the symbol's name
-/// and where it starts. After a refresh it finds the same symbol even if code above it changed.
+/// Where the Code list was left. Symbol ids belong to one version of the file, so it's kept by name and
+/// place.
 nonisolated struct SymbolsPosition: Codable, Equatable, Sendable {
     var name: String
     var characterIndex: Int
-    /// Its file, from where the project's files are: the same on another branch.
+    /// From where the project's files are: the same on another branch.
     var path: String
 
     init(_ symbol: CodeSymbol, scope: String) {
@@ -16,8 +14,7 @@ nonisolated struct SymbolsPosition: Codable, Equatable, Sendable {
         path = String(symbol.fileURL.absoluteString.dropFirst(scope.count))
     }
 
-    /// The symbol to bring back, from the same file: the one with this name nearest the saved
-    /// place, or, if it's gone, whichever symbol starts nearest the saved place.
+    /// The one with this name nearest the saved place, else whichever symbol is.
     func symbolID(in symbols: [CodeSymbol], scope: String) -> Int? {
         let file = URL(string: scope + path)
         let inFile = symbols.filter { $0.fileURL == file }
@@ -29,8 +26,7 @@ nonisolated struct SymbolsPosition: Codable, Equatable, Sendable {
     }
 }
 
-/// Saves reading positions in `UserDefaults`, a file page's per file and the Code list's per
-/// project: a few bytes each, cheap to write each time scrolling stops.
+/// A file page's reading position per file, the Code list's per project.
 nonisolated struct ReadingPositionStore: @unchecked Sendable {
     static let standard = ReadingPositionStore(defaults: .standard)
 

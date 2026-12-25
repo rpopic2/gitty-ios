@@ -1,13 +1,10 @@
 import Foundation
 
-/// Turns downloaded bytes into a string the way Safari would for a `text/plain` page
-/// (WHATWG Encoding Standard), so text never shows up garbled.
-///
-/// Order: byte-order mark → `charset` from Content-Type → strict UTF-8 → windows-1252.
-/// The text itself is never changed: line endings, tabs and control characters stay as they are.
+/// Decodes bytes as Safari would a `text/plain` page (WHATWG Encoding Standard): byte-order mark →
+/// `charset` → strict UTF-8 → windows-1252. The text itself is never changed.
 nonisolated enum RawTextDecoder {
     static func decode(_ data: Data, contentType: String?) -> String {
-        // 1. A byte-order mark wins over everything, as in the Encoding Standard.
+        // 1. A byte-order mark wins over everything.
         if data.starts(with: [0xEF, 0xBB, 0xBF]) {
             return String(decoding: data.dropFirst(3), as: UTF8.self)
         }
@@ -22,7 +19,7 @@ nonisolated enum RawTextDecoder {
         if let label = charset(from: contentType) {
             switch label {
             case "utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "x-unicode20utf8":
-                // Invalid bytes become U+FFFD, like a browser.
+                // Invalid bytes become U+FFFD.
                 return String(decoding: data, as: UTF8.self)
             case "utf-16le", "utf-16", "ucs-2", "unicode", "csunicode", "iso-10646-ucs-2", "unicodefeff":
                 return decodeUTF16(data[...], bigEndian: false)
@@ -95,7 +92,7 @@ nonisolated enum RawTextDecoder {
         "iso-ir-100", "csisolatin1", "us-ascii", "ascii", "ansi_x3.4-1968",
     ]
 
-    /// 0x80–0x9F in windows-1252. Bytes undefined there map to the same code point, as browsers do.
+    /// 0x80–0x9F. Undefined bytes map to the same code point, as in browsers.
     private static let windows1252High: [UInt16] = [
         0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
         0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,

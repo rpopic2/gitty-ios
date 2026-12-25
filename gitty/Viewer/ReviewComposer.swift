@@ -1,19 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// A project's review: the one being written, and the last one shared.
+/// The one being written, and the last one shared.
 nonisolated struct ProjectReview: Codable, Equatable, Sendable {
     var text = ""
-    /// How many comments were added, for the docked bar.
+    /// Shown in the docked bar.
     var commentCount = 0
-    /// Closed with the composer's X: not docked above the bar, but still in the project view.
+    /// Closed with the composer's X: not docked, but still in the project's section.
     var isPutAway = false
     var shared: SharedReview?
 
     var hasDraft: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
-/// A review as it was shared, kept in its project's view to read or share again.
 nonisolated struct SharedReview: Codable, Equatable, Sendable, Identifiable {
     var id: Date { date }
     let text: String
@@ -21,9 +20,8 @@ nonisolated struct SharedReview: Codable, Equatable, Sendable, Identifiable {
     let date: Date
 }
 
-/// The reviews being written, one per project ("" for files outside projects), like email
-/// drafts: Comment adds to the end of its project's. The composer and the dock show one
-/// (`projectID`: the last commented on, or opened from its project). Kept across launches.
+/// The reviews being written, one per project ("" for files outside projects), kept across launches.
+/// The composer and the dock show `projectID`'s.
 @MainActor @Observable
 final class ReviewDraft {
     /// The review in the composer and the dock.
@@ -40,10 +38,9 @@ final class ReviewDraft {
     }
     var commentCount: Int { reviews[projectID]?.commentCount ?? 0 }
 
-    /// The composer sheet is up. Swiping it down sets the draft aside (Review, in any capsule's
-    /// fan, brings it back).
+    /// Swiping the sheet down sets the draft aside: Review, in any capsule's fan, brings it back.
     var isComposing = false
-    /// Changes whenever the cursor should go to the end of the text (a comment was added).
+    /// Changes whenever the cursor should go to the end of the text.
     private(set) var cursorRequest = UUID()
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -71,27 +68,25 @@ final class ReviewDraft {
 
     var hasDraft: Bool { reviews[projectID]?.hasDraft ?? false }
 
-    /// A draft that isn't hidden (its composer's X, or slid off in the fan): Review shows in the
-    /// fan. A new comment, or opening it from the sidebar, shows it again.
+    /// Not put away: Review shows in the fan. A new comment, or opening it from the sidebar, shows it
+    /// again.
     var isShown: Bool { hasDraft && !(reviews[projectID]?.isPutAway ?? false) }
 
-    /// A project's review, for its view.
     func review(for projectID: String) -> ProjectReview {
         reviews[projectID] ?? ProjectReview()
     }
 
-    /// Adds a comment on `selection` at the end of its project's review and opens the
-    /// composer, cursor ready.
+    /// Added at the end of its project's review; the composer opens, cursor ready.
     func add(_ selection: ReviewSelection, projectID: String) {
         add(block: ReviewText.block(for: selection), projectID: projectID)
     }
 
-    /// A comment on a whole file or folder: just its path.
+    /// A whole file or folder: just its path.
     func add(path: String, projectID: String) {
         add(block: ReviewText.block(forPath: path), projectID: projectID)
     }
 
-    /// A comment on lines of a diff (a diff's card or page).
+    /// On lines of a diff.
     func add(_ selection: ReviewDiffSelection, projectID: String) {
         add(block: ReviewText.block(for: selection), projectID: projectID)
     }
@@ -114,20 +109,20 @@ final class ReviewDraft {
         isComposing = true
     }
 
-    /// A project's review, from its view: it's the one in the composer and the dock now.
+    /// It's the one in the composer and the dock now.
     func open(projectID: String) {
         self.projectID = projectID
         reviews[projectID, default: ProjectReview()].isPutAway = false
         resume()
     }
 
-    /// The composer's X: it closes, and the dock goes; the review stays in its project's view.
+    /// The composer's X. The review stays in its project's section.
     func putAway() {
         reviews[projectID, default: ProjectReview()].isPutAway = true
         isComposing = false
     }
 
-    /// Shared: it becomes the project's last shared review, and the next comment starts a new one.
+    /// It becomes the last shared review; the next comment starts a new one.
     func didShare() {
         var review = reviews[projectID] ?? ProjectReview()
         review.shared = SharedReview(text: review.text, commentCount: review.commentCount, date: .now)
@@ -138,7 +133,7 @@ final class ReviewDraft {
         isComposing = false
     }
 
-    /// Deletes a project's review in progress (from its view).
+    /// The one in progress.
     func delete(projectID: String) {
         reviews[projectID]?.text = ""
         reviews[projectID]?.commentCount = 0
@@ -148,7 +143,6 @@ final class ReviewDraft {
         clean(projectID)
     }
 
-    /// Deletes a project's last shared review.
     func deleteShared(projectID: String) {
         reviews[projectID]?.shared = nil
         clean(projectID)
@@ -164,10 +158,8 @@ final class ReviewDraft {
     }
 }
 
-/// The review, as a sheet like Mail's compose window: write freely, Share when done (it's kept
-/// in its project's view as the last shared review, and the next comment starts a new one),
-/// swipe down to set it aside and pick it up again from the bar, or X to put it away in its
-/// project's view.
+/// The review, as a sheet like Mail's compose window: Share when done, swipe down to set it aside, or X
+/// to put it away in its project's section.
 struct ReviewComposer: View {
     let draft: ReviewDraft
 
@@ -180,8 +172,7 @@ struct ReviewComposer: View {
                 .navigationTitle("Review")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    // Closes it, and the dock goes: the review stays in its project's view, where
-                    // it can be opened again or deleted.
+                    // The review stays in its project's section.
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close", systemImage: "xmark") { draft.putAway() }
                     }
@@ -193,7 +184,7 @@ struct ReviewComposer: View {
         }
     }
 
-    /// The share sheet with the raw text. Once it's shared (not cancelled), the review is done.
+    /// Once it's shared (not cancelled), the review is done.
     private func share() {
         let draft = draft
         TextSharer.share(draft.text) { completed in
@@ -202,8 +193,7 @@ struct ReviewComposer: View {
     }
 }
 
-/// An editable text view for the review. Monospaced, since comments sit next to code, with
-/// smart quotes and dashes off so code stays code.
+/// Monospaced, with smart quotes and dashes off so code stays code.
 private struct ReviewTextView: UIViewRepresentable {
     @Binding var text: String
     let cursorRequest: UUID
@@ -254,7 +244,7 @@ private struct ReviewTextView: UIViewRepresentable {
     }
 }
 
-/// The system share sheet for plain text, presented over whatever is on screen.
+/// Presented over whatever is on screen.
 @MainActor
 enum TextSharer {
     /// - Parameter completion: `true` once it was shared (or copied), `false` if cancelled.
@@ -265,7 +255,7 @@ enum TextSharer {
             Task { @MainActor in completion(completed) }
         }
         if let popover = controller.popoverPresentationController {
-            // iPad: point at the top trailing corner, where the Share button is.
+            // iPad: point at where the Share button is.
             popover.sourceView = top.view
             popover.sourceRect = CGRect(x: top.view.bounds.maxX - 40, y: top.view.safeAreaInsets.top + 22,
                                         width: 1, height: 1)
@@ -285,7 +275,7 @@ enum TextSharer {
     }
 }
 
-/// A project's last shared review: read it, copy it or share it again.
+/// Read it, copy it or share it again.
 struct SharedReviewView: View {
     let review: SharedReview
     @Environment(\.dismiss) private var dismiss

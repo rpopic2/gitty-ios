@@ -1,42 +1,33 @@
 import SwiftUI
 import UIKit
 
-/// The open project, at the top of the sidebar: its row (where it's from, its branch, the space it
-/// takes; tap it for the projects' sheet), Git (Clone, Pull) and the filter (`Scripts`,
-/// `*.cs *.md`, see `FileFilter`) that narrows the project's files at the Code level. Then Code, and
-/// its review. Pull the sidebar down to list the branches again.
-///
-/// Its sheets and alerts hang on the filter's row (always there: a spinner or an error until it's
-/// read), not on the section: modifiers on a section can go to each of its rows.
+/// The open project, at the top of the sidebar: its row (tap it for the projects' sheet), Clone or
+/// Pull, the filter, then Code and its review. The sheets and alerts hang on the filter's row, which is
+/// always there.
 struct ProjectSection: View {
     let projectID: String
-    /// Its row on top (as listed, until it's read here): tap it for the projects' sheet.
     let project: ProjectInfo?
-    /// Set to this section's (the list around it is what's pulled down).
+    /// Set to this section's: the list around it is what's pulled down.
     let pulledDown: ProjectRefresh
     let onShowCode: (@MainActor () -> Void)?
     let onChooseProject: @MainActor () -> Void
-    /// The project's review, in progress and last shared.
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
     @State private var shownSharedReview: SharedReview?
 
     @State private var state: LoadState = .loading
-    /// Its branches and clone, shared with the Branches page.
     private var branches: ProjectBranches { ProjectBranches.of(projectID) }
     private var clone: CloneRecord? { branches.clone }
-    /// A Git download going on (Clone, Pull, a branch…), in the Pull row with Cancel. Kept for the
-    /// whole app: it goes on while another project shows.
+    /// A Git download is going on, perhaps started from another view.
     private var isBusy: Bool { GitDownloads.shared.active.contains(projectID) }
-    /// Asks before cloning, when Settings says so.
     @State private var downloads = DownloadGuard()
     @State private var gitError: (any Error)?
     /// What the error alert is about.
     @State private var errorTitle = ""
-    /// The whole repository's files' size, roughly what Clone downloads (compressed, less).
+    /// The repository's files' size, roughly what Clone downloads (compressed, less).
     @State private var repositoryBytes: Int64 = 0
     @State private var isSignedIn = false
     @State private var isSigningIn = false
-    /// The filter as typed, saved as it changes; `filter` (the icon's colour) when editing ends.
+    /// Saved as it changes; `filter` when editing ends.
     @State private var filterText = ""
     @State private var filter = FileFilter.none
     @FocusState private var isEditingFilter: Bool
@@ -73,10 +64,10 @@ struct ProjectSection: View {
         return nil
     }
 
-    /// What the section does besides its rows, on the filter's row (see the type's comment).
+    /// On the filter's row (see the type's comment).
     private func presentations<Content: View>(on content: Content) -> some View {
         content
-            // Each time it shows. Not cancelled when a screen covers it right away.
+            // Not cancelled when a screen covers it right away.
             .task {
                 pulledDown.action = { await refresh() }
                 await Task { await load(refresh: false) }.value
@@ -87,7 +78,6 @@ struct ProjectSection: View {
                     Task { await load(refresh: true) }
                 }
             }
-            // Another branch checked out.
             .onChange(of: loadedProject?.ref) {
                 if let loadedProject { branches.current = loadedProject.ref }
             }
@@ -105,17 +95,15 @@ struct ProjectSection: View {
                 Text(error.localizedDescription)
             }
             .downloadConfirmation(downloads)
-            // Cloned, pulled, another branch…, perhaps started by this project's view before it was
-            // left: show what it did.
+            // Perhaps started from another view: show what it did.
             .onChange(of: CloneChanges.shared.changes[projectID]) {
                 Task { await load(refresh: false) }
             }
-            // Left while typing: the filter is what was typed.
+            // Left while typing.
             .onDisappear { if hasLoadedFilter { applyFilter() } }
     }
 
-    /// Pull down on the sidebar: the remote's branches listed again (nothing of the branch checked
-    /// out changes: that's Pull); a folder without Git is read again; a Web project's files and
+    /// Lists the remote's branches again. A folder without Git is read again; a Web project's files and
     /// branches come from GitHub again.
     private func refresh() async {
         if let clone, CloneIndex.shared.isRepository(clone) {
@@ -133,7 +121,7 @@ struct ProjectSection: View {
 
     // MARK: Content
 
-    /// The filter; while loading, a spinner; failing, why.
+    /// While loading, a spinner; failing, why.
     @ViewBuilder
     private var filterOrStateRow: some View {
         switch state {
@@ -161,8 +149,7 @@ struct ProjectSection: View {
         }
     }
 
-    /// A Web project's: its files and branches listed again (a clone has Pull; pull the sidebar
-    /// down for its branches).
+    /// A Web project's only: a clone has Pull.
     @ViewBuilder
     private var webRefreshRow: some View {
         if clone == nil {
@@ -174,7 +161,7 @@ struct ProjectSection: View {
         }
     }
 
-    /// Tap to edit; saved as you type, and the Code level follows it when it shows.
+    /// The Code level follows it when it shows.
     private var filterRow: some View {
         HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal.decrease.circle")
@@ -202,14 +189,13 @@ struct ProjectSection: View {
         .onChange(of: isEditingFilter) { _, isEditing in
             if !isEditing { applyFilter() }
         }
-        // Saved as you type: the Code level reads it when it shows (it's indexed again then, not
-        // on each key), however you get there, even with the field still editing.
+        // The Code level reads it when it shows, however you get there, even with the field still
+        // editing.
         .onChange(of: filterText) {
             if hasLoadedFilter { ProjectFilterStore.standard.save(filterText, for: projectID) }
         }
     }
 
-    /// Saves the filter (the Code level follows it).
     private func applyFilter() {
         ProjectFilterStore.standard.save(filterText, for: projectID)
         let new = FileFilter(filterText.trimmingCharacters(in: .whitespaces))
@@ -220,9 +206,8 @@ struct ProjectSection: View {
 
     // MARK: Review
 
-    /// The project's review: the one in progress (tap to write, swipe to delete) and the last
-    /// one shared (tap to read, copy or share again). Closing the composer with its X keeps it
-    /// here. Always shown: with neither, how to start one.
+    /// The one in progress (closing the composer with its X keeps it here) and the last one shared.
+    /// With neither, how to start one.
     @ViewBuilder
     private func reviewRows(project: ProjectInfo) -> some View {
         if let review {
@@ -263,7 +248,7 @@ struct ProjectSection: View {
         count == 1 ? String(localized: "1 comment") : String(localized: "\(count) comments")
     }
 
-    /// One line, as a project's in the list: the title, then the detail, smaller.
+    /// The title, then the detail, smaller.
     private func reviewRow(title: String, systemImage: String, detail: String?) -> some View {
         Label {
             HStack(spacing: 6) {
@@ -331,9 +316,8 @@ struct ProjectSection: View {
 
     // MARK: Git
 
-    /// Clone before it's cloned, then Pull (saying when the remote has new commits), for a
-    /// clone and your Git folder alike; swipe a clone's for Delete Clone (your folder is yours).
-    /// A folder without Git: Refresh. While Git downloads, how far it's got (`DownloadProgressRow`).
+    /// Clone, then Pull (a local folder with Git has Pull too, one without has Refresh); while Git
+    /// downloads, how far it's got.
     @ViewBuilder
     private func pullRow(project: ProjectInfo) -> some View {
         if isBusy {
@@ -357,7 +341,6 @@ struct ProjectSection: View {
         }
     }
 
-    /// A folder without Git: Refresh, read again, the edits made to it since too.
     private var refreshRow: some View {
         Button { Task { await refreshLocalFolder() } } label: {
             gitLabel("Refresh", systemImage: "arrow.clockwise", detail: nil)
@@ -365,7 +348,7 @@ struct ProjectSection: View {
         .accessibilityHint("Reads the folder again, with the changes made to it")
     }
 
-    /// Reads a local folder again: the Code level shows its files as they are now.
+    /// Its files as they are now, edits included.
     private func refreshLocalFolder() async {
         do {
             try await CloneStore.shared.refreshLocal(projectID: projectID)
@@ -376,7 +359,7 @@ struct ProjectSection: View {
         }
     }
 
-    /// A Git row: its symbol, its name, and a detail at the end.
+    /// Its symbol, its name, and a detail at the end.
     private func gitLabel(_ title: LocalizedStringKey, systemImage: String, detail: String?) -> some View {
         HStack(spacing: 10) {
             Image(systemName: systemImage)
@@ -395,15 +378,13 @@ struct ProjectSection: View {
         .contentShape(Rectangle())
     }
 
-    /// Clone, asking first when Settings says so.
     private func cloneTapped(_ project: ProjectInfo) {
         downloads.run(estimate: repositoryBytes > 0 ? repositoryBytes : nil) { estimate in
             startClone(project, estimate: estimate)
         }
     }
 
-    /// Clones the project (the latest commit). Its files then come from the clone, and the ones
-    /// downloaded one by one are deleted.
+    /// The files then come from the clone, and the ones downloaded one by one are deleted.
     private func startClone(_ project: ProjectInfo, estimate: Int64?) {
         GitDownloads.shared.start(projectID: projectID, title: String(localized: "Cloning…"), estimate: estimate) { progress in
             try await CloneStore.shared.clone(project, progress: progress)
@@ -424,7 +405,7 @@ struct ProjectSection: View {
         gitError = error
     }
 
-    /// Git failed: why, and signing in when GitHub turned it away.
+    /// Why Git failed, and signing in when GitHub turned it away.
     private var gitErrorIsPresented: Binding<Bool> {
         Binding(get: { gitError != nil }, set: { if !$0 { gitError = nil } })
     }

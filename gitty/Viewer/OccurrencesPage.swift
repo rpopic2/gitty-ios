@@ -1,24 +1,21 @@
 import SwiftUI
 
-/// A file to look through for occurrences: its URL, its entry and its symbols (for the symbol each
-/// occurrence is in).
+/// A file to look through, with its symbols for the one each occurrence is in.
 nonisolated struct OccurrenceFile: Sendable {
     let url: URL
     let entry: CodeSymbol
     let symbols: [CodeSymbol]
 }
 
-/// Occurrences (a card's text menu): where a word is used in the project's downloaded files
-/// that pass its filter, as a whole word with its exact case. Each occurrence is its line (and
-/// the two after it) under its file; tap one for its card at that line, paging through the
-/// others. Files that aren't downloaded are left out (`skippedFiles`).
+/// Where a word is used in the project's downloaded files that pass its filter. Each occurrence is its
+/// line (and the two after it) under its file; tap one for its card. Files not downloaded are left out
+/// (`skippedFiles`).
 @MainActor @Observable
 final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
-    /// What it looks for (and, with Same Kind, the identifier's kind).
     private(set) var lookup: OccurrenceTerm
     var term: String { lookup.text }
-    /// The text, edited in its page's capsule: it looks again (by the text alone, unless it's
-    /// back to the identifier it started with).
+    /// Edited in its page's capsule: it looks again, by the text alone unless it's back to the
+    /// identifier it started with.
     var query: String {
         get { lookup.text }
         set {
@@ -28,13 +25,11 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
             restart()
         }
     }
-    /// The text `entries` are for.
     private(set) var resultsQuery = ""
-    /// What its page zooms out of: the card it was found from.
+    /// The card it was found from.
     let source: AnyHashable
-    /// The list: each file with occurrences (its entry), then its occurrences' lines.
+    /// Each file's entry, then its occurrences' lines.
     private(set) var entries: [CodeSymbol] = []
-    /// Up with each new batch.
     private(set) var version = 0
     private(set) var count = 0
     private(set) var isSearching = true
@@ -52,19 +47,18 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         skippedFiles == 0 ? nil : String(localized: "\(skippedFiles) files that aren’t downloaded weren’t searched.")
     }
 
-    /// What an occurrence's line (by its id in `entries`) opens: its page among `pages` (the
-    /// symbol it's in, or the lines around it), and its line there (0-based).
+    /// What an occurrence's line opens: its page among `pages`, and its line there (0-based).
     struct Place {
         let page: Int
         let line: Int
     }
     @ObservationIgnored private(set) var places: [Int: Place] = [:]
-    /// The cards' pages, one per occurrence, in order, with each one's line.
+    /// One per occurrence, in order, with each one's line.
     @ObservationIgnored private(set) var pages: [CodeSymbol] = []
     @ObservationIgnored private(set) var pageLines: [Int: Int] = [:]
 
     @ObservationIgnored private var task: Task<Void, Never>?
-    /// Ids: the list's from here, the pages' from `pageIDs` (neither is a place in the full list).
+    /// The list's ids; the pages' have their own. Neither is a place in the full list.
     @ObservationIgnored private var nextEntryID = 10_000_000
     @ObservationIgnored private var nextPageID = 20_000_000
 
@@ -76,7 +70,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         restart()
     }
 
-    /// Looks again from the start, for `lookup`.
+    /// For `lookup`.
     private func restart() {
         task?.cancel()
         entries = []
@@ -93,7 +87,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         }
         isSearching = true
         let files = files, query = lookup
-        // Held weakly while it looks, so it stops once its page is gone.
+        // Held weakly, so it stops once its page is gone.
         task = Task { [weak self] in
             await Self.search(files, for: query) { self?.publish($0) }
             guard !Task.isCancelled, let self else { return }
@@ -102,11 +96,10 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         }
     }
 
-    /// No stack has its page anymore: stops looking.
+    /// No stack has its page anymore.
     deinit { task?.cancel() }
 
-    /// Files a few at a time, side by side (parsing them, with Same Kind, is the slow part),
-    /// their occurrences kept in file order.
+    /// A few files side by side, their occurrences kept in file order.
     private static func search(_ files: [OccurrenceFile], for query: OccurrenceTerm,
                                publish: ([(OccurrenceFile, [Found])]) -> Void) async {
         var lastPublish = ContinuousClock.now
@@ -130,7 +123,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
             }
             guard !Task.isCancelled else { return }  // a newer search has started
             for (file, result) in zip(chunk, found) where !result.isEmpty { pending.append((file, result)) }
-            // A batch at a time, so the list isn't rebuilt for every file.
+            // So the list isn't rebuilt for every file.
             if ContinuousClock.now - lastPublish > .milliseconds(250) {
                 publish(pending)
                 pending = []
@@ -173,8 +166,8 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         return nextPageID
     }
 
-    /// One occurrence: its line (and the two after it), the page it opens (the innermost
-    /// symbol it's in, or the lines around it), and its line on that page.
+    /// An occurrence's line, the page it opens (the innermost symbol it's in, or the lines around it),
+    /// and its line there.
     nonisolated struct Found: Sendable {
         let line: CodeSymbol
         let page: CodeSymbol
@@ -186,7 +179,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         guard !ranges.isEmpty else { return [] }
         let text = string as NSString
         let starts = LineEntries.lineStarts(of: text)
-        // Its symbols aren't read yet: read here, only for a file with occurrences.
+        // Not read yet: read here, only for a file with occurrences.
         let symbols = file.entry.isIndexed ? file.symbols.filter { $0.kind != .file } : SymbolIndexer.index(string, of: file.url)
         var found: [Found] = []
         var lastLine = -1

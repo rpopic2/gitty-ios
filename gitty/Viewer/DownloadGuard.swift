@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Clone asks first, when Settings says so (`DownloadPrompt`), with its size. Git can't say
-/// beforehand how much it downloads, so the size is an estimate: the files', before compression.
+/// Clone asks first, when Settings says so, with an estimate of its size: Git can't say beforehand, so
+/// it's the files', before compression.
 @MainActor @Observable
 final class DownloadGuard {
     struct Pending: Identifiable {
@@ -13,7 +13,7 @@ final class DownloadGuard {
 
     var pending: Pending?
 
-    /// Runs `action` now, or asks first (see the type), passing it the estimate.
+    /// Passes `action` the estimate.
     func run(estimate: Int64?, action: @escaping @MainActor (_ estimate: Int64?) -> Void) {
         if DownloadPrompt.asks {
             pending = Pending(bytes: estimate, action: action)
@@ -22,9 +22,8 @@ final class DownloadGuard {
         }
     }
 
-    /// What's downloaded so far: "3.2 MB", or "3.2 MB / ~48 MB" with an estimate (the files'
-    /// size, so the download usually ends below it). After the download, the phase and how far
-    /// it's got: "Unpacking 40%", "Writing files 80%". Before anything has come: "Connecting…".
+    /// "Connecting…", "3.2 MB" (or "3.2 MB / ~48 MB" with an estimate), then "Unpacking 40%", "Writing
+    /// files 80%".
     static func progressText(_ progress: FetchProgress, estimate: Int64?) -> String {
         let percent = progress.fraction.formatted(.percent.precision(.fractionLength(0)))
         switch progress.phase {
@@ -39,8 +38,7 @@ final class DownloadGuard {
     }
 }
 
-/// In place of Pull's, Clone's or another Git download's row while one goes on: what's come down so
-/// far, and Cancel.
+/// In place of a Git download's row while it goes on: how far it's got, and Cancel.
 struct DownloadProgressRow: View {
     let projectID: String
 
@@ -63,7 +61,7 @@ struct DownloadProgressRow: View {
     }
 }
 
-/// Cancel, at the end of a row that shows a download's progress.
+/// At the end of a row that shows a download's progress.
 struct CancelDownloadButton: View {
     var font = Font.title3
     let action: @MainActor () -> Void
@@ -78,7 +76,6 @@ struct CancelDownloadButton: View {
 }
 
 extension View {
-    /// Asks before a download `downloads` holds back.
     func downloadConfirmation(_ downloads: DownloadGuard) -> some View {
         modifier(DownloadConfirmation(downloads: downloads))
     }

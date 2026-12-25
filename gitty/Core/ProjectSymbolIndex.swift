@@ -1,29 +1,25 @@
 import CryptoKit
 import Foundation
 
-/// The symbols of a project's downloaded files, for the Code level and symbol search across the
-/// project. Nothing is read up front: `listing` gives every file at once (its symbols if they're
-/// known, otherwise just its title), and `index` reads and parses files a batch at a time, the
-/// ones on screen first (`CodeDocumentModel` drives it). Results are kept in memory while the
-/// app runs and saved on the device, a file per folder, so a relaunch or a pull only parses
-/// the files that changed.
+/// The symbols of a project's files, for the Code level and search. `listing` gives every file at once,
+/// and `index` reads and parses a batch at a time (`CodeDocumentModel` drives it). Kept in memory and
+/// saved on the device, a file per folder, so only changed files are parsed again.
 actor ProjectSymbolIndex {
     static let shared = ProjectSymbolIndex()
 
-    /// One file's entry (see `SymbolIndexer.fileEntry`) and its symbols, ids in file order. Its
-    /// entry's `isIndexed` is false while its symbols aren't known yet.
+    /// A file's entry (its `isIndexed` is false until its symbols are known) and its symbols, in file
+    /// order.
     nonisolated struct FileSymbols: Sendable {
         let url: URL
         let file: CodeSymbol
         let symbols: [CodeSymbol]
-        /// Another for each text the file has had (from `freshnessKey`; not kept across launches).
+        /// Another for each text the file has had. Not kept across launches.
         var version = 0
     }
 
-    /// What `index` found for a file.
     nonisolated enum Result: Sendable {
         case indexed(FileSymbols)
-        /// Not text (an image, say): it isn't listed.
+        /// It isn't listed.
         case notText(URL)
     }
 
@@ -34,26 +30,25 @@ actor ProjectSymbolIndex {
 
     private let store: DocumentStore
     private var cache: [URL: Entry] = [:]
-    /// The last listing's files, for `index` (which goes through them a batch at a time).
+    /// For `index`, a batch at a time.
     private var listed: [URL: DocumentMetadata] = [:]
 
     init(store: DocumentStore = .shared) {
         self.store = store
     }
 
-    /// Where a project's files start: its raw URL for the project's folder.
+    /// Its raw URL for the project's folder.
     static func prefix(of project: ProjectInfo) -> String? {
         let folder = project.folder ?? ""
         return project.rawURL(for: folder.isEmpty ? "" : folder + "/")?.absoluteString
     }
 
-    /// Text, not an image or another binary file: no NUL bytes in its first few kilobytes, the
-    /// way `grep` and Git tell.
+    /// No NUL bytes in its first few kilobytes, as `grep` and Git tell.
     nonisolated static func isText(_ data: Data) -> Bool {
         !data.prefix(8_000).contains(0)
     }
 
-    /// Files that are never text, by their extension (images, archives, fonts, media…).
+    /// By their extension.
     nonisolated static func isNeverText(_ path: String) -> Bool {
         neverText.contains((path as NSString).pathExtension.lowercased())
     }
@@ -64,7 +59,7 @@ actor ProjectSymbolIndex {
         "ttf", "otf", "mp3", "mp4", "mov", "wav", "m4a", "aac", "psd", "sketch", "car", "pbxuser",
     ]
 
-    /// The project a file belongs to, if any: the one with the most specific folder.
+    /// The one with the most specific folder.
     static func project(containing url: URL, in projects: [ProjectInfo]) -> ProjectInfo? {
         let address = url.absoluteString
         return projects
@@ -76,13 +71,9 @@ actor ProjectSymbolIndex {
 
     // MARK: Listing and indexing
 
-    /// Every downloaded file in `project` that may be text, in path order, only files the project's
-    /// filter lets through: with its symbols when they're known,
-    /// otherwise just its title (`isIndexed` false). Reads no file.
-    /// A cloned project's come in Git's order, as they are (sorting tens of thousands took
-    /// seconds); the files downloaded one by one, a few, are sorted.
-    /// - Returns: also the files whose saved copy changed since they were indexed (a pull
-    ///   changes a clone's): their old symbols show until `index` reads them again.
+    /// The project's downloaded files that may be text and pass its filter, in path order, with the
+    /// symbols known. Reads no file. A clone's stay in Git's order: sorting tens of thousands took
+    /// seconds. `stale`: those that changed since they were indexed.
     func listing(in project: ProjectInfo, matching filter: FileFilter) async
         -> (files: [FileSymbols], stale: Set<URL>) {
         guard let prefix = Self.prefix(of: project) else { return ([], []) }
@@ -113,7 +104,6 @@ actor ProjectSymbolIndex {
         return (found, stale)
     }
 
-    /// A file's title before its symbols are known.
     nonisolated static func unindexed(_ url: URL) -> FileSymbols {
         let entry = CodeSymbol(id: 0, name: url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent,
                                kind: .file, range: NSRange(location: 0, length: 0), line: 1, preview: "",
@@ -121,8 +111,8 @@ actor ProjectSymbolIndex {
         return FileSymbols(url: url, file: entry, symbols: [])
     }
 
-    /// Reads and parses these files (a few side by side), or takes them from the saved index
-    /// when they haven't changed since. Stops early when the task is cancelled.
+    /// Reads and parses these files, or takes them from the saved index if they haven't changed. Stops
+    /// early when cancelled.
     func index(_ urls: [URL], in project: ProjectInfo) async -> [Result] {
         guard let prefix = Self.prefix(of: project) else { return [] }
         var metadata: [URL: DocumentMetadata] = [:]
@@ -133,10 +123,10 @@ actor ProjectSymbolIndex {
                 metadata[document.url] = document
             }
         }
-        // By its path in the project: the same file on another branch is known by it.
+        // By path: the same file on another branch is known by it.
         func path(_ url: URL) -> String { String(url.absoluteString.dropFirst(prefix.count)) }
         var results: [Result] = []
-        // A folder's files at a time, with that folder's saved index.
+        // A folder at a time, with its saved index.
         var byFolder: [String: [URL]] = [:]
         var order: [String] = []
         for url in urls {
@@ -178,8 +168,8 @@ actor ProjectSymbolIndex {
         return results
     }
 
-    // A big folder is read in many batches: its saved index stays open between them and is
-    // written every few hundred files, not after each batch (it's rewritten whole).
+    // A big folder is read in many batches: its saved index stays open between them, as it's rewritten
+    // whole.
     private var openShards: [URL: [String: SavedFile]] = [:]
     private var shardOrder: [URL] = []
     private var unsavedFiles: [URL: Int] = [:]
@@ -209,7 +199,6 @@ actor ProjectSymbolIndex {
         }
     }
 
-    /// Writes what's been read since the last save (indexing stopped, or the app is leaving).
     func saveIndex() {
         for (url, _) in unsavedFiles {
             if let shard = openShards[url] { Self.saveShard(shard, to: url) }
@@ -217,7 +206,7 @@ actor ProjectSymbolIndex {
         unsavedFiles = [:]
     }
 
-    /// Reads and parses files side by side, off this actor (parsing is the slow part).
+    /// Side by side, off this actor.
     private func parse(_ urls: [URL]) async -> [Result?] {
         guard !urls.isEmpty else { return [] }
         let width = max(2, ProcessInfo.processInfo.activeProcessorCount)
@@ -244,13 +233,13 @@ actor ProjectSymbolIndex {
         let url = document.metadata.url
         guard isText(document.data) else { return .notText(url) }
         let text = RawTextDecoder.decode(document.data, contentType: document.metadata.contentType)
-        // Listed even without symbols: the file itself is an entry.
+        // Listed even without symbols.
         return .indexed(FileSymbols(url: url, file: SymbolIndexer.fileEntry(of: url, text: text),
                                     symbols: SymbolIndexer.index(text, of: url)))
     }
 
-    /// What tells whether a file changed since it was indexed: a cloned file's date and size
-    /// on disk (a checkout rewrites only the files that change), a downloaded one's download.
+    /// Tells whether a file changed: a cloned one's date and size (a checkout rewrites only the files
+    /// that change), a downloaded one's download date.
     nonisolated private static func freshnessKey(_ metadata: DocumentMetadata) -> String {
         if let location = CloneIndex.shared.location(of: metadata.url) {
             let file = CloneIndex.shared.folder(of: location.record).appending(path: location.path)
@@ -262,9 +251,7 @@ actor ProjectSymbolIndex {
 
     // MARK: Saved index
 
-    /// Up when what the indexer finds changes, so older saved indexes aren't used. 2: Rust,
-    /// Python and Zig files have symbols. 3: JavaScript, HTML and CSS. 4: TypeScript. 5: by path, whichever
-    /// branch.
+    /// Up when the indexer or the format changes, so older saved indexes aren't used.
     private static let version = 5
 
     nonisolated static let directory = URL.applicationSupportDirectory
@@ -274,8 +261,7 @@ actor ProjectSymbolIndex {
         SHA256.hash(data: Data(string.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// A project's saved index: one file per folder, whichever branch it's on (an unchanged
-    /// file isn't read again on another one).
+    /// One file per folder, whichever branch it's on.
     nonisolated static func folder(projectID: String) -> URL {
         directory.appending(path: hash(projectID), directoryHint: .isDirectory)
     }
@@ -284,7 +270,6 @@ actor ProjectSymbolIndex {
         Self.folder(projectID: projectID).appending(path: hash(folder) + ".plist")
     }
 
-    /// The space a project's saved index takes (counted in its size, in Project).
     nonisolated static func savedBytes(projectID: String) -> Int64 {
         let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: folder(projectID: projectID),
@@ -292,7 +277,6 @@ actor ProjectSymbolIndex {
         return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: keys))?.totalFileAllocatedSize ?? 0) }
     }
 
-    /// A project was deleted: its saved index goes too.
     nonisolated static func deleteSaved(projectID: String) {
         try? FileManager.default.removeItem(at: folder(projectID: projectID))
     }
@@ -302,7 +286,7 @@ actor ProjectSymbolIndex {
         return (try? PropertyListDecoder().decode([String: SavedFile].self, from: data)) ?? [:]
     }
 
-    /// Older versions' saved indexes (`SymbolIndex/v1`…), removed the first time one is saved.
+    /// Older versions' saved indexes, removed the first time one is saved.
     nonisolated private static let removeOlderVersions: Void = {
         let parent = directory.deletingLastPathComponent()
         let folders = (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
@@ -322,10 +306,9 @@ actor ProjectSymbolIndex {
     }
 }
 
-/// A file in the saved index: what it was indexed at (`freshnessKey`) and what was found.
+/// `key`: its `freshnessKey` when indexed.
 nonisolated private struct SavedFile: Codable {
     let key: String
-    /// `nil`: not text.
     let file: SavedSymbol?
     let symbols: [SavedSymbol]
 

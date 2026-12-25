@@ -1,54 +1,46 @@
 import SwiftUI
 
-/// One of a fan's chips: a stack set aside, or an action.
 struct FanItem: Identifiable {
     let id: String
     let title: String
     let symbolImage: String
     /// Cards, after the title (a stack's).
     var count: Int? = nil
-    /// Something new in it: a blue dot after the title.
+    /// A blue dot after the title.
     var isNew = false
     var isDestructive = false
     /// A flick up on the capsule chooses it (one item of a fan).
     var isFlicked = false
-    /// Chosen.
     let action: @MainActor () -> Void
-    /// Closes it (a stack set aside): slide off its chip to the left, then let go (`nil`: it
-    /// can't be).
+    /// Slide its chip off to the left, then let go, to close it (`nil`: it can't be).
     var onClose: (@MainActor () -> Void)? = nil
 }
 
-/// A capsule (`base`) whose chips fan out upwards, like a menu in iOS: hold it (or slide up) and
-/// they come out over a blur (`isOpen`, which the screen shows), the nearest first; slide to one
-/// (it's highlighted) and let go to choose it. Let go back on the capsule and they stay out, as a
-/// menu does; anywhere else, they fold. A tap does the capsule's own thing (`onTap`: search), or
-/// folds them while they're out. A flick up (without holding) chooses its flicked one
-/// (`FanItem.isFlicked`) straight away, like the home bar's flick. The set-aside
-/// stacks' chip and every stack page's capsule (`StackCaption`) work this way.
+/// A capsule whose chips fan out upwards, like an iOS menu: hold it (or slide up), slide to one and let
+/// go to choose it. Let go back on the capsule and they stay out; anywhere else, they fold. A tap does
+/// the capsule's own thing (`onTap`), a flick up chooses the flicked item, and sliding off a closable
+/// chip to the left closes it.
 struct HoldFan<Base: View>: View {
     /// Nearest the capsule first.
     let items: [FanItem]
-    /// A line before this one, between two groups of them (`nil`: none).
+    /// A line before this one (`nil`: none).
     var lineBefore: Int? = nil
     @Binding var isOpen: Bool
-    /// A tap on the capsule, where it landed on screen (`nil`: the chips come out).
+    /// With where it landed on screen (`nil`: a tap brings the chips out).
     var onTap: (@MainActor (CGPoint) -> Void)? = nil
     @ViewBuilder let base: () -> Base
 
     @State private var highlighted: String?
-    /// Slid off to the left of a closable chip: letting go closes it (the fan stays out).
+    /// The chip slid off to the left: letting go closes it.
     @State private var closing: String?
-    /// The finger on it now (`nil`: none).
+    /// The finger on it now.
     @State private var touch: Touch?
     @State private var holdTask: Task<Void, Never>?
-    /// The capsule's frame on screen: the finger's place is measured from it, so the chips
-    /// coming out never move it.
+    /// The finger's place is measured from it, so the chips coming out never move it.
     @State private var baseFrame: CGRect = .zero
-    /// Each chip's width (they're centered over the capsule): a finger beside one isn't on it.
+    /// A finger beside a chip isn't on it.
     @State private var chipWidths: [String: CGFloat] = [:]
-    /// While the finger is down with them out, they all lean a little its way, as a menu's
-    /// preview does.
+    /// While the finger is down they all lean a little its way.
     @State private var lean: CGSize = .zero
     /// How much of the finger's move they follow.
     private static var leaning: CGFloat { 0.06 }
@@ -56,38 +48,36 @@ struct HoldFan<Base: View>: View {
     private struct Touch {
         /// Fanned out when the finger came down.
         let wasOpen: Bool
-        /// It's moved: not a tap.
+        /// Not a tap.
         var hasMoved = false
         /// Held long enough to fan them out: not a tap.
         var isHeld = false
     }
 
-    /// How fast up a flick goes, in points a second.
+    /// In points a second.
     private static var flickSpeed: CGFloat { 800 }
 
     /// From one chip to the next.
     private static var step: CGFloat { FanChip.height + 8 }
-    /// The room the line takes between two chips.
     private static var lineRoom: CGFloat { 12 }
 
     /// How far beside a chip the finger still chooses it.
     private static var chipMargin: CGFloat { 4 }
-    /// A long chip closes this far left of the screen's middle (where the chips are centred),
-    /// before the finger is off it: a short one, as soon as the finger leaves it.
+    /// A long chip closes this far left of the screen's middle, before the finger is off it.
     private static var closeReach: CGFloat { 100 }
-    /// How far a chip about to close moves aside (it slides there; it doesn't follow the finger).
+    /// How far a chip about to close moves aside.
     private static var closeShift: CGFloat { 48 }
-    /// Its slide there and back: a quadratic ease out.
+    /// A quadratic ease out.
     private static var closeSlide: Animation { .timingCurve(0.25, 0.46, 0.45, 0.94, duration: 0.7) }
 
     var body: some View {
         base()
-            // Fanned out, it's lifted, as a held item is under a menu.
+            // Lifted, as a held item is under a menu.
             .scaleEffect(isOpen ? 1.08 : 1)
             .shadow(color: .black.opacity(isOpen ? 0.25 : 0), radius: isOpen ? 12 : 0, y: isOpen ? 4 : 0)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { baseFrame = $0 }
             .gesture(press)
-            // The chips, above it; while they're out, they (and the capsule) take the touches.
+            // While they're out, they and the capsule take the touches.
             .overlay(alignment: .bottom) {
                 ZStack(alignment: .bottom) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { place, item in
@@ -111,7 +101,7 @@ struct HoldFan<Base: View>: View {
             .animation(.smooth(duration: 0.25), value: isOpen)
             .sensoryFeedback(.selection, trigger: highlighted) { _, new in new != nil }
             .sensoryFeedback(.impact(weight: .medium), trigger: closing) { _, new in new != nil }
-            // Coming out, as a menu does under a hold: a heavy impact (one below a rigid one).
+            // As a menu under a hold.
             .sensoryFeedback(.impact(weight: .heavy, intensity: 1), trigger: isOpen) { old, new in new && !old }
             .onChange(of: items.isEmpty) { _, empty in if empty { isOpen = false } }
             .accessibilityActions {
@@ -125,19 +115,18 @@ struct HoldFan<Base: View>: View {
         baseFrame.height + 8 + height(of: items.count)
     }
 
-    /// How far over the nearest chip's place another's is.
+    /// Over the nearest chip's place.
     private func height(of place: Int) -> CGFloat {
         CGFloat(place) * Self.step + (lineBefore.map { place >= $0 } == true ? Self.lineRoom : 0)
     }
 
-    /// The chip whose row a point on screen is in. Each one's band starts a little under it: the
-    /// capsule keeps its whole height (a finger on its top half isn't on the chip above).
+    /// By rows. Each starts a little under its chip: the capsule keeps its whole height.
     private func place(at point: CGPoint) -> Int? {
         let aboveBase = baseFrame.minY - point.y - 4
         return items.indices.first { height(of: $0) <= aboveBase && aboveBase < height(of: $0) + Self.step }
     }
 
-    /// Item `place`'s chip: that many steps over the capsule when out (behind it, folded).
+    /// That many steps over the capsule when out, behind it when folded.
     private func chip(_ item: FanItem, place: Int) -> some View {
         let y: CGFloat = isOpen ? -(baseFrame.height + 8 + height(of: place)) : 0
         let isClosing = item.id == closing
@@ -153,11 +142,7 @@ struct HoldFan<Base: View>: View {
             .opacity(isOpen ? 1 : 0)
     }
 
-    /// One touch does it all. Held (or slid up): out they come. Moving: the chip under the finger
-    /// is highlighted, and they lean a little its way. Let go on one, it's chosen; back on the
-    /// capsule, they stay out; anywhere else, they fold. A tap brings them out, or, while they're
-    /// out, folds them (otherwise it's the capsule's `onTap`). Flicked up, without holding: the
-    /// flicked one.
+    /// One touch does it all (see the type): hold or slide up, move, let go.
     private var press: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
@@ -190,7 +175,7 @@ struct HoldFan<Base: View>: View {
                     closing = nil
                     withAnimation(.spring(duration: 0.3)) { lean = .zero }
                 }
-                // Let go off a stack's chip to the left: it closes, and the others stay out.
+                // Let go off a chip to the left: it closes, and the others stay out.
                 if let id = closing, let item = items.first(where: { $0.id == id }), let close = item.onClose {
                     withAnimation(.smooth(duration: 0.25)) { close() }
                     return
@@ -206,12 +191,11 @@ struct HoldFan<Base: View>: View {
                 } else if isTap {
                     if let onTap { onTap(value.location) } else { isOpen = true }
                 }
-                // Otherwise, let go back on the capsule after bringing them out: they stay out.
+                // Let go back on the capsule: they stay out.
             }
     }
 
-    /// The chip fanned out at a point on screen: in its row, on its own width and a little more
-    /// each side.
+    /// In its row, on its own width and a little more each side.
     private func item(at point: CGPoint) -> FanItem? {
         guard isOpen, let index = self.place(at: point) else { return nil }
         let item = items[index]
@@ -219,9 +203,8 @@ struct HoldFan<Base: View>: View {
         return abs(point.x - baseFrame.midX) <= halfWidth ? item : nil
     }
 
-    /// The closable chip the finger slid off to the left: past its edge, or `closeReach` left of the
-    /// middle, whichever comes first (a long chip's edge is far). It stays that one, however far
-    /// the finger goes up or down, until it's back to the right.
+    /// The chip the finger slid off to the left: past its edge, or `closeReach`. It stays that one,
+    /// however far the finger goes up or down, until it's back to the right.
     private func closableItem(at point: CGPoint) -> FanItem? {
         guard let id = closing ?? highlighted, let item = items.first(where: { $0.id == id }), item.onClose != nil
         else { return nil }
@@ -236,7 +219,6 @@ struct HoldFan<Base: View>: View {
     }
 }
 
-/// The blue dot after a title: something new there.
 struct NewDot: View {
     var body: some View {
         Circle()
@@ -247,14 +229,14 @@ struct NewDot: View {
     }
 }
 
-/// A chip: an icon, a title, and a count (or a blue dot) after it.
+/// An icon, a title, and a count or a blue dot.
 struct FanChip: View {
     let title: String
     let symbolImage: String
     var count: Int? = nil
     var isNew = false
     var isDestructive = false
-    /// Under the finger: letting go chooses it.
+    /// Under the finger.
     var isHighlighted = false
 
     static let height: CGFloat = 36

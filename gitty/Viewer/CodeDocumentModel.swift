@@ -1,20 +1,18 @@
 import Foundation
 import SwiftUI
 
-/// The open project at the Code level: every file's symbols, the pages' texts and the bottom bar.
+/// The open project: its files' symbols, the pages' texts and the bottom bar.
 @MainActor @Observable
 final class CodeDocumentModel {
     let projectID: String
-    /// The project's name, for the top folder and the capsule.
     private(set) var title = ""
 
-    /// The project's files, in path order: each one's entry, then its symbols (`nil` until they're
-    /// listed). Those whose symbols aren't known yet are just their titles, until they're read.
+    /// In path order: each file's entry, then its symbols (none until they're read). `nil` until the
+    /// files are listed.
     private(set) var symbols: [CodeSymbol]?
-    /// Why there's nothing to list (a Web project's file list couldn't be downloaded).
+    /// Why there's nothing to list.
     private(set) var loadError: String?
-    /// Where the project's files are (its raw address prefix, with a GitHub project's branch in it),
-    /// for what's collapsed at the Code level (`CollapsedCodeStore`). Changes with the list.
+    /// The project's raw address prefix, for what's collapsed. Changes with the list.
     private(set) var collapseScope = ""
     /// What's listed: another branch's files are elsewhere, a pull's checked out later.
     @ObservationIgnored private var checkout: Checkout?
@@ -29,8 +27,7 @@ final class CodeDocumentModel {
         }
     }
 
-    /// Pages' text: a file's (for its symbols' pages), or a file's whole diff. Loaded when a page
-    /// needs it; the last few are kept.
+    /// Loaded when a page needs it; the last few are kept.
     private var pageTexts: [PageKey: PageText] = [:]
     @ObservationIgnored private var pageOrder: [PageKey] = []
     @ObservationIgnored private var pageLoads: [PageKey: Task<Void, Never>] = [:]
@@ -38,56 +35,50 @@ final class CodeDocumentModel {
 
     private enum PageKey: Hashable {
         case file(URL)
-        /// A file's whole diff between two commits (by its path).
+        /// By its path.
         case diff(String, DiffSides)
     }
 
     private struct PageText {
         let text: NSAttributedString
-        /// The diff it shows, line for line (for comments).
         var diff: UnifiedDiff? = nil
     }
 
     private(set) var isBarCollapsed = false
 
-    /// Set when a pull-to-refresh fails while text is on screen.
+    /// While text is on screen.
     var refreshError: String?
 
     private let store: DocumentStore
     @ObservationIgnored private var files: [ProjectSymbolIndex.FileSymbols] = []
-    /// Each of `files`' place, by its URL.
     @ObservationIgnored private var filePlaces: [URL: Int] = [:]
-    /// Files found not to be text while indexing: left out of the list.
+    /// Found while indexing: left out of the list.
     @ObservationIgnored private var notTextFiles: Set<URL> = []
-    /// Listing the project's files (again: the last one asked for wins).
     @ObservationIgnored private var listingTask: Task<Void, Never>?
-    /// The project's files whose symbols aren't known yet (or were read from an older text).
+    /// The files whose symbols aren't known, or are from an older text.
     @ObservationIgnored private var pendingSet: Set<URL> = []
-    /// Those to read, in path order (`nextPending` goes through them): the changed ones, or all
-    /// once something was searched (`readsAll`).
+    /// Those to read, in path order: the changed ones, or all once something was searched (`readsAll`).
     @ObservationIgnored private var pendingFiles: [URL] = []
     @ObservationIgnored private var nextPending = 0
     @ObservationIgnored private var readsAll = false
-    /// Those read first: their titles came on screen (`askedFiles`: all that ever did).
+    /// Read first: their titles came on screen (`askedFiles`: all that ever did).
     @ObservationIgnored private var priorityFiles: [URL] = []
     @ObservationIgnored private var askedFiles: Set<URL> = []
     @ObservationIgnored private var indexingTask: Task<Void, Never>?
     @ObservationIgnored private var indexingProject: ProjectInfo?
-    /// Symbols kept for the whole project at most, read for a search: past it, only the
-    /// files that show are read (a project as big as Linux has millions).
+    /// Past it, only the files that show are read: a project as big as Linux has millions.
     static let backgroundSymbolLimit = 400_000
 
-    /// How far reading all the project's symbols has got, while it goes on (or has stopped at
-    /// `backgroundSymbolLimit`): for search, which finds only what's been read.
+    /// How far reading every file has got, or stopped at `backgroundSymbolLimit`: search finds only
+    /// what's been read.
     struct IndexingProgress: Equatable {
         let done: Int
         let total: Int
-        /// Stopped at the limit: the rest are read as they show.
+        /// Stopped at the limit.
         let isPaused: Bool
     }
     private(set) var indexingProgress: IndexingProgress?
-    /// The latest list, shown or held (`heldList`), and its names prepared for searching, made when
-    /// it's searched.
+    /// The latest list, shown or held, and its names prepared when it's searched.
     @ObservationIgnored private var latest: (version: Int, symbols: [CodeSymbol])?
     @ObservationIgnored private var searchIndex: (version: Int, task: Task<SymbolSearch.Index, Never>)?
 
@@ -98,8 +89,7 @@ final class CodeDocumentModel {
 
     // MARK: - Loading
 
-    /// For a file in a clone: pulls the clone (the branch's latest commit) and, if that changed
-    /// anything, lists the project's files again. `nil` for other files.
+    /// Pulls the file's clone. `nil` for a file not in one.
     private func pullIfCloned(_ file: URL) async -> Bool? {
         guard let location = CloneIndex.shared.location(of: file) else { return nil }
         let projectID = location.record.projectID
@@ -114,21 +104,19 @@ final class CodeDocumentModel {
         }
     }
 
-    /// The project changed. If other files are checked out than those listed (a pull, another
-    /// branch, a clone made or deleted): listed again, and those that changed read again.
+    /// Listed again if other files are checked out.
     func projectChanged() async {
         guard let project = await findProject(), Checkout(project) != checkout else { return }
         forgetPageTexts()
         listFiles()
     }
 
-    /// The code font changed: pages' texts are styled again as they show.
+    /// The code font changed.
     func restyle() {
         forgetPageTexts()
     }
 
-    /// Pull to refresh on a file's page: downloads the file again (a clone's pulls instead). Its
-    /// page shows the new text once it's loaded, and its symbols are read again.
+    /// Pull to refresh on a file's page: downloads it again (a clone's pulls instead).
     func refresh(file: URL) async {
         guard await pullIfCloned(file) == nil else { return }
         do {
@@ -141,21 +129,19 @@ final class CodeDocumentModel {
         }
     }
 
-    /// The project as it is now.
     func findProject() async -> ProjectInfo? {
         await ProjectStore.shared.project(id: projectID)
     }
 
-    /// Lists the project's files that its filter lets through, each with its symbols if they're
-    /// known. The others' are read as their titles show, or for a search (`startIndexing`). In a Web
-    /// project, those not downloaded come in too, from its file list, as titles that download them.
+    /// Lists the files the filter lets through, with the symbols known. Others are read as their titles
+    /// show, or for a search. A Web project's files not downloaded come in as titles that download
+    /// them.
     func listFiles() {
         listingTask?.cancel()
         listingTask = Task {
             guard var project = await findProject() else { return }
             title = project.title
-            // A clone has every file: none to add from the file list (and its order stays Git's).
-            // A project just added learns its branch, so where its files are, with its list.
+            // A clone has every file. A project just added learns its branch with its file list.
             let isCloned = CloneIndex.shared.record(forProject: projectID) != nil
             var tree: ProjectTree?
             var failure: String?
@@ -192,7 +178,7 @@ final class CodeDocumentModel {
         }
     }
 
-    /// What reading some files found.
+    /// What reading them found.
     private func take(_ results: [ProjectSymbolIndex.Result], of batch: [URL]) {
         for result in results {
             switch result {
@@ -205,7 +191,7 @@ final class CodeDocumentModel {
         pendingSet.subtract(batch)  // those gone, or unreadable, too
     }
 
-    /// A file's title came on screen before its symbols were known: read it next.
+    /// Its title came on screen: read it next.
     func needsSymbols(of file: URL) {
         askedFiles.insert(file)
         guard pendingSet.contains(file), !priorityFiles.contains(file) else { return }
@@ -213,7 +199,7 @@ final class CodeDocumentModel {
         startIndexing()
     }
 
-    /// These files' symbols, read now if they aren't known, are in the list once it returns.
+    /// These files' symbols are in the list once it returns.
     func read(_ urls: [URL]) async {
         let urls = urls.filter(pendingSet.contains)
         guard !urls.isEmpty, let project = indexingProject else { return }
@@ -221,7 +207,7 @@ final class CodeDocumentModel {
         await publishSymbols().value
     }
 
-    /// Something's searched: from now on, every file's symbols are read.
+    /// Something's searched: from now on, every file is read.
     func readAll() {
         guard !readsAll else { return }
         readsAll = true
@@ -234,16 +220,15 @@ final class CodeDocumentModel {
         nextPending = 0
     }
 
-    /// Another project was opened: nothing more is read of this one.
+    /// Another project was opened.
     func close() {
         listingTask?.cancel()
         indexingTask?.cancel()
         indexingTask = nil
     }
 
-    /// Reads the files asked for, a batch at a time: those on screen first, then `pendingFiles` (up
-    /// to `backgroundSymbolLimit`). The list is published again now and then, not for every batch
-    /// (each time builds the whole list).
+    /// Reads the files asked for: those on screen first, then `pendingFiles`. The list is published
+    /// only now and then: each time builds it whole.
     private func startIndexing() {
         guard indexingTask == nil, let project = indexingProject else { return }
         indexingTask = Task {
@@ -263,7 +248,7 @@ final class CodeDocumentModel {
                 } else if !hasNew {
                     break
                 }
-                // Files on screen, and the last ones, soon; the rest every few seconds.
+                // Files on screen, and the last ones, soon.
                 let interval: Duration = isPriority || batch.isEmpty ? .milliseconds(300) : .seconds(3)
                 let wait = interval - (ContinuousClock.now - lastPublish)
                 if wait <= .zero {
@@ -284,7 +269,7 @@ final class CodeDocumentModel {
         }
     }
 
-    /// The next files to read: those on screen, else the next pending ones. Empty: none for now.
+    /// Empty: none for now.
     private func nextBatch(symbolCount: Int) -> [URL] {
         guard priorityFiles.isEmpty else {
             let batch = Array(priorityFiles.prefix(24))
@@ -307,8 +292,7 @@ final class CodeDocumentModel {
         if progress != indexingProgress { indexingProgress = progress }
     }
 
-    /// The saved files' symbols, with the project's other files from its list (`tree`) as titles
-    /// only, all in path order. Leaves out images and other files that are never text.
+    /// The project's other files, from `tree`, added as titles only, all in path order.
     nonisolated static func merging(_ saved: [ProjectSymbolIndex.FileSymbols], notDownloadedFrom tree: ProjectTree?,
                                     of project: ProjectInfo, matching filter: FileFilter) -> [ProjectSymbolIndex.FileSymbols] {
         guard let tree else { return saved }
@@ -326,11 +310,9 @@ final class CodeDocumentModel {
         }
     }
 
-    /// Files being downloaded from their title at the Code level.
     private(set) var downloadingFiles: Set<URL> = []
 
-    /// A title of a file that isn't downloaded was tapped: download it, then index it, so its
-    /// symbols show under its title.
+    /// Its title was tapped.
     func download(file: URL) {
         guard !downloadingFiles.contains(file) else { return }
         downloadingFiles.insert(file)
@@ -347,11 +329,8 @@ final class CodeDocumentModel {
         }
     }
 
-    /// One flat list, in path order: each file's entry, then its symbols in file order. Ids come
-    /// from each file and the place in it (`CodeSymbol.stableID`), so they stay the same from one
-    /// list to the next. Builds the list, and its folders for the Code level, away from the main
-    /// thread (a big project has tens of thousands of files), then shows both at once. A newer one
-    /// wins.
+    /// Builds the list and its folders off the main thread, then shows both at once. A newer one wins.
+    /// Ids stay the same from one list to the next (`CodeSymbol.stableID`).
     @discardableResult
     private func publishSymbols() -> Task<Void, Never> {
         let files = files, notText = notTextFiles
@@ -368,8 +347,7 @@ final class CodeDocumentModel {
                 return
             }
             latest = (version, combined)
-            // Not while the list scrolls: a new list redraws the whole list, which made scrolling
-            // stutter while the project's symbols were read.
+            // A new list redraws the whole list, which made scrolling stutter.
             if isListScrolling {
                 heldList = (combined, groups, scope)
             } else {
@@ -387,8 +365,7 @@ final class CodeDocumentModel {
         folderGroups = groups
     }
 
-    /// The Code level's list is scrolling (dragged, coasting or moved): new lists wait until it
-    /// stops, then the latest shows.
+    /// New lists wait until scrolling stops, then the latest shows.
     @ObservationIgnored private var isListScrolling = false
     @ObservationIgnored private var heldList: (symbols: [CodeSymbol], groups: [FolderGroup], scope: String)?
 
@@ -398,8 +375,7 @@ final class CodeDocumentModel {
         if !scrolling, let heldList { show(heldList.symbols, groups: heldList.groups, scope: heldList.scope) }
     }
 
-    /// Each file's entry, then its symbols. A file without symbols (a README, a web page, another
-    /// language) is just its entry: its page is the whole file.
+    /// Each file's entry, then its symbols.
     nonisolated private static func combine(_ files: [ProjectSymbolIndex.FileSymbols],
                                             leavingOut notText: Set<URL>) -> [CodeSymbol] {
         var combined: [CodeSymbol] = []
@@ -414,16 +390,14 @@ final class CodeDocumentModel {
         return combined
     }
 
-    /// The whole list's folders (`FolderGroup`), built with it: the Code level shows these
-    /// instead of grouping the list itself.
+    /// Built with the list, so the Code level doesn't group it itself.
     private(set) var folderGroups: [FolderGroup] = []
     @ObservationIgnored private var publishVersion = 0
     @ObservationIgnored private var publishing: Task<Void, Never>?
 
     // MARK: - Diffs
 
-    /// A diff's cards of the files the project's filter lets through, like the list's files (by
-    /// their path in the project).
+    /// Those of the files the filter lets through.
     func filtered(diffCards: [CodeSymbol]) -> [CodeSymbol] {
         let filter = ProjectFilterStore.standard.filter(for: projectID)
         guard !filter.isEmpty else { return diffCards }
@@ -436,8 +410,7 @@ final class CodeDocumentModel {
         }
     }
 
-    /// A comment on lines selected on a diff page: the file, where the lines start before
-    /// and after, and the change (the page's text has one line per diff line).
+    /// On a diff page, whose text has one line per diff line.
     func diffSelection(for symbol: CodeSymbol, range: NSRange) -> ReviewDiffSelection? {
         guard let part = symbol.diff, let sides = part.sides,
               let shown = pageTexts[.diff(part.path, sides)], let diff = shown.diff,
@@ -447,14 +420,13 @@ final class CodeDocumentModel {
         return ReviewDiffSelection(path: part.path, oldLine: picked.old, newLine: picked.new, diff: picked.text)
     }
 
-    /// A comment on a whole hunk (its card's long-press menu).
+    /// On a whole hunk.
     func diffSelection(forHunk symbol: CodeSymbol) -> ReviewDiffSelection? {
         guard let part = symbol.diff, !part.lines.isEmpty else { return nil }
         return part.reviewSelection
     }
 
-    /// A diff page's text: its file's whole diff, every line with the changes in it (`nil`
-    /// until it's loaded; then the page shows it).
+    /// Its file's whole diff (`nil` until it's loaded).
     private func diffText(of part: DiffPart) -> NSAttributedString? {
         guard let sides = part.sides else { return nil }
         let path = part.path, projectID = projectID
@@ -463,7 +435,7 @@ final class CodeDocumentModel {
                                                             wholeFile: true) else { return nil }
             let fileExtension = (path as NSString).pathExtension
             let style = CodeTextStyle.current
-            // `RenderedText` carries it back from the background (it's Sendable).
+            // `RenderedText` is Sendable.
             let (diff, rendered) = await Task.detached(priority: .userInitiated) { () -> (UnifiedDiff, RenderedText?) in
                 let diff = UnifiedDiff(patch)
                 return (diff, DiffText.render(diff, fileExtension: fileExtension, style: style))
@@ -472,13 +444,12 @@ final class CodeDocumentModel {
         }
     }
 
-    /// The list the Code level shows: every symbol.
     var listSymbols: [CodeSymbol] { symbols ?? [] }
 
     // MARK: - Symbol search
 
-    /// The project's symbols, prepared for searching (`StackSearch`); then, given the `version` got
-    /// last, again each time more of them have been read. `nil` once there are no more.
+    /// The project's symbols prepared for searching; given the last `version`, again each time more
+    /// have been read. `nil`: no more.
     func nextIndex(after version: Int?) async -> (version: Int, index: SymbolSearch.Index)? {
         readAll()
         await listingTask?.value
@@ -493,23 +464,19 @@ final class CodeDocumentModel {
         return (searchIndex.version, await searchIndex.task.value)
     }
 
-    /// The text of one symbol, styled like the file. `nil` while another file's text is loading.
-    /// A file's own entry gets the file's text object itself, the same one until it's refreshed.
+    /// Styled like the file. `nil` while it's loading. A file's entry gets the file's own text object.
     func text(of symbol: CodeSymbol) -> NSAttributedString? {
-        // A diff's card: its file's whole diff.
         if let diff = symbol.diff { return diffText(of: diff) }
         guard let full = fullText(of: symbol.fileURL) else { return nil }
-        // A file's entry is the whole file (one not indexed yet doesn't know its length).
+        // A file not indexed yet doesn't know its length.
         if symbol.kind == .file || symbol.range == NSRange(location: 0, length: full.length) { return full }
         guard NSMaxRange(symbol.range) <= full.length else { return nil }
         return Self.aligned(full.attributedSubstring(from: symbol.range), at: symbol.range.location, in: full)
     }
 
-    /// A symbol's text starts after its first line's indentation; its other lines keep theirs.
-    /// The first line gets that indentation back as an indent (and every line wraps that far
-    /// in), and the page sits left by it (`ReadOnlyTextView`): one level out, the symbol's own at
-    /// the edge. The text stays the file's, character for character. A line indented less than
-    /// the first is cut off at the edge.
+    /// The text starts after its first line's indentation, given back as an indent, with every wrapped
+    /// line that far in; the page sits left by it (`ReadOnlyTextView`), so the symbol is at the edge.
+    /// The characters stay the file's. A line indented less is cut off.
     private static func aligned(_ text: NSAttributedString, at location: Int, in full: NSAttributedString) -> NSAttributedString {
         let string = full.string as NSString
         let lineStart = string.lineRange(for: NSRange(location: location, length: 0)).location
@@ -534,7 +501,7 @@ final class CodeDocumentModel {
         return aligned
     }
 
-    /// A file's whole text, loaded on first use: `nil` until it's ready.
+    /// `nil` until it's loaded.
     func fullText(of file: URL) -> NSAttributedString? {
         let store = store
         return pageText(.file(file)) {
@@ -546,8 +513,7 @@ final class CodeDocumentModel {
         }
     }
 
-    /// A page's text, or `nil` while `load` gets it (then the page shows it). Pages show a few at
-    /// a time: the last few are kept, not the whole project. (The Code level has its own cache:
+    /// `nil` while `load` gets it (then the page shows it). The last few are kept. (The Code level has
     /// `FileTextCache`.)
     private func pageText(_ key: PageKey, load: @escaping @MainActor () async -> PageText?) -> NSAttributedString? {
         if let known = pageTexts[key] { return known.text }
@@ -564,7 +530,6 @@ final class CodeDocumentModel {
         return nil
     }
 
-    /// The files changed, or the font: pages' texts are made again as they show.
     private func forgetPageTexts() {
         for load in pageLoads.values { load.cancel() }
         pageLoads = [:]
@@ -574,8 +539,8 @@ final class CodeDocumentModel {
 
     // MARK: - Bottom bar
 
-    /// Not animated here: the bar animates itself (`CodeScreen`). An animation around this
-    /// change would run through the whole screen, the scrolling list included, and stop a fling.
+    /// Not animated here: an animation around this change would run through the scrolling list and stop
+    /// a fling.
     func setBarCollapsed(_ collapsed: Bool) {
         guard collapsed != isBarCollapsed else { return }
         isBarCollapsed = collapsed

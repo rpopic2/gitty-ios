@@ -1,16 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// A file's info (Show Info in a card's capsule): its name, folder, size and lines; then its whole
-/// file, the card's symbol at the Code level, and its History, a page of the stack (this closes).
+/// A file's info: its name, folder, size and lines, then its whole file, Code, and History.
 struct FileInfoView: View {
     let url: URL
-    /// Whole File: the file's card, stacked, at the symbol this was opened from.
+    /// The file's card, at the symbol this was opened from.
     let onOpenWholeFile: (@MainActor () -> Void)?
-    /// Show in Code Level: the page's symbol, at the Code level.
+    /// The page's symbol.
     let onShowInCodeLevel: (@MainActor () -> Void)?
 
-    /// Where it is in its project (`nil`: a lone file, with no History).
+    /// `nil`: a lone file, with no History.
     @State private var location: ProjectFileLocation?
     @State private var sizeSummary: String?
     @Environment(\.dismiss) private var dismiss

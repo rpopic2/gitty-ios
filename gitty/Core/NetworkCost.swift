@@ -1,8 +1,7 @@
 import Foundation
 import Network
 
-/// Whether the network costs: cellular, a personal hotspot, or Low Data Mode. Downloads
-/// ask first then, unless Settings says otherwise (`DownloadPrompt`).
+/// Whether the network costs: cellular, a hotspot, or Low Data Mode.
 nonisolated final class NetworkCost: @unchecked Sendable {
     static let shared = NetworkCost()
 
@@ -18,7 +17,7 @@ nonisolated final class NetworkCost: @unchecked Sendable {
         monitor.start(queue: DispatchQueue(label: "NetworkCost"))
     }
 
-    /// Not a network that costs, once that's known (waited for a little, as the app starts).
+    /// `false` too while it isn't known (waited for a little).
     func isKnownCheap() async -> Bool {
         for _ in 0..<20 {
             if let path = lock.withLock({ self.path }) { return !path.isExpensive && !path.isConstrained }
@@ -27,14 +26,13 @@ nonisolated final class NetworkCost: @unchecked Sendable {
         return false
     }
 
-    /// Known a moment after the app starts (`false` until then).
+    /// `false` until it's known, a moment after launch.
     var isExpensive: Bool {
         lock.withLock { path.map { $0.isExpensive || $0.isConstrained } ?? false }
     }
 }
 
-/// When something that isn't downloaded asks before it is (Settings): a clone, a branch, a diff.
-/// (Pull, Fetch Older and Download are buttons for just that: they never ask.)
+/// When a download asks first (Settings). Pull, Fetch Older and Download never do.
 nonisolated enum DownloadPrompt: String, CaseIterable, Sendable {
     case onMobile, always, never
 
@@ -48,7 +46,6 @@ nonisolated enum DownloadPrompt: String, CaseIterable, Sendable {
         }
     }
 
-    /// It asks, on this network.
     static var asks: Bool {
         switch UserDefaults.standard.string(forKey: key).flatMap({ DownloadPrompt(rawValue: $0) }) ?? .always {
         case .onMobile: NetworkCost.shared.isExpensive
@@ -58,11 +55,10 @@ nonisolated enum DownloadPrompt: String, CaseIterable, Sendable {
     }
 }
 
-/// Whether gitty does something by itself, on which networks (Settings).
+/// What gitty does by itself, and on which networks (Settings).
 nonisolated enum AutoUpdate: String, CaseIterable, Sendable {
     case off, wifiOnly, always
 
-    /// Listing the open project's branches.
     static let refreshKey = "autoRefreshBranches"
 
     var title: String {
@@ -73,7 +69,6 @@ nonisolated enum AutoUpdate: String, CaseIterable, Sendable {
         }
     }
 
-    /// The setting `key` allows it on this network.
     static func isAllowed(_ key: String) async -> Bool {
         switch UserDefaults.standard.string(forKey: key).flatMap({ AutoUpdate(rawValue: $0) }) ?? .off {
         case .off: false

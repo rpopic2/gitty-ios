@@ -1,8 +1,7 @@
 import Foundation
 
-/// A unified diff (`git diff` output for one file), as lines to draw: hunk headers, and added,
-/// removed and unchanged lines with their line numbers. The `diff --git`, `index`, `---` and
-/// `+++` lines are left out: the page says which file it is.
+/// One file's `git diff`, as lines to draw. The `diff --git`, `index`, `---` and `+++` lines are left
+/// out.
 nonisolated struct UnifiedDiff: Equatable, Sendable {
     nonisolated struct Line: Codable, Hashable, Sendable {
         enum Kind: Codable, Hashable, Sendable {
@@ -16,9 +15,9 @@ nonisolated struct UnifiedDiff: Equatable, Sendable {
         let kind: Kind
         /// Without its `+`, `-` or space.
         let text: String
-        /// The line's number before the change (removed and unchanged lines).
+        /// `nil` for an added line.
         var oldNumber: Int?
-        /// After it (added and unchanged lines).
+        /// `nil` for a removed line.
         var newNumber: Int?
     }
 
@@ -40,7 +39,7 @@ nonisolated struct UnifiedDiff: Equatable, Sendable {
                 continue
             }
             guard inHunk else {
-                // Header lines; only the ones worth saying are kept.
+                // Only the header lines worth saying are kept.
                 if line.hasPrefix("Binary files") || line.hasPrefix("old mode") || line.hasPrefix("new mode")
                     || line.hasPrefix("rename from") || line.hasPrefix("rename to") {
                     lines.append(Line(kind: .note, text: String(line)))
@@ -63,7 +62,7 @@ nonisolated struct UnifiedDiff: Equatable, Sendable {
             case nil:
                 continue  // the end of the patch
             default:
-                // The next file's header (`diff --git`): back to headers.
+                // The next file's header.
                 inHunk = false
                 if line.hasPrefix("Binary files") { lines.append(Line(kind: .note, text: String(line))) }
             }
@@ -71,9 +70,8 @@ nonisolated struct UnifiedDiff: Equatable, Sendable {
         self.lines = lines
     }
 
-    /// Some of the lines (0-based, as in `lines`), for a comment: where they start before and
-    /// after the change, and the lines as a unified diff again (`+`, `-` or a space first; hunk
-    /// headers and notes as they are).
+    /// Some lines, for a comment: where they start before and after the change, and as a unified diff
+    /// again.
     func selection(_ indices: ClosedRange<Int>) -> (old: Int?, new: Int?, text: String) {
         guard !lines.isEmpty else { return (nil, nil, "") }
         let picked = lines[max(0, indices.lowerBound)...min(lines.count - 1, indices.upperBound)]

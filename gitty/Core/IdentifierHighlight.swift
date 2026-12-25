@@ -1,20 +1,17 @@
 import Foundation
 import SwiftTreeSitter
 
-/// The identifier highlighted on pages (Highlight in the text menu): one at a time, on every
-/// page until it's removed.
+/// The identifier highlighted on every page, one at a time.
 nonisolated struct IdentifierHighlight: Equatable, Sendable {
     let name: String
-    /// The tree-sitter node type it was chosen on (`type_identifier`, `field_identifier`…), and
-    /// its language. `nil` for a word chosen on a page without a grammar.
+    /// The tree-sitter node type and language it was chosen on. `nil` on a page without a grammar.
     let kind: String?
     let language: String?
 }
 
-/// A page's identifiers, found with tree-sitter, for Highlight. Pages in a language with a
-/// grammar match identifier nodes only (never comments or strings): in the same language, of the
-/// same node type as the highlight (so the type `Point` doesn't mark a field named `Point`); in
-/// another language, of any identifier type. Pages without one match whole words, exact case.
+/// A page's identifiers, for Highlight. With a grammar, only identifier nodes match (never comments or
+/// strings): in the same language, of the same type (the type `Point` doesn't mark a field `Point`).
+/// Without one, whole words.
 nonisolated struct IdentifierMap: Sendable {
     nonisolated struct Item: Sendable {
         let range: NSRange
@@ -22,14 +19,12 @@ nonisolated struct IdentifierMap: Sendable {
         let name: String
     }
 
-    /// The page's language; `nil` without a grammar.
     let language: String?
-    /// In text order.
     let items: [Item]
-    /// The text, for pages without a grammar.
+    /// For pages without a grammar.
     private let text: String
 
-    /// Parses the page's text (a whole file, or one symbol's part of it).
+    /// A whole file, or one symbol's part of it.
     init(text: String, fileExtension: String) {
         self.text = text
         guard let language = SymbolLanguage.forExtension(fileExtension) else {
@@ -40,7 +35,6 @@ nonisolated struct IdentifierMap: Sendable {
         self.language = language.name
         let original = text as NSString
         let parser = Parser()
-        // Ranges are UTF-16, into the same text (see `SymbolIndexer.index`).
         guard (try? parser.setLanguage(language.language)) != nil,
               let root = parser.parse(language.prepare(original))?.rootNode
         else {
@@ -48,7 +42,7 @@ nonisolated struct IdentifierMap: Sendable {
             return
         }
         var found: [Item] = []
-        // Depth first, children in order, so the leaves come in text order.
+        // Depth first, so the leaves come in text order.
         var stack: [Node] = [root]
         while let node = stack.popLast() {
             let count = node.childCount
@@ -66,15 +60,15 @@ nonisolated struct IdentifierMap: Sendable {
         items = found
     }
 
-    /// `identifier`, `type_identifier`, `field_identifier`, Swift's `simple_identifier`…
+    /// `type_identifier`, Swift's `simple_identifier`…
     static func isIdentifier(_ kind: String) -> Bool {
         kind.hasSuffix("identifier")
     }
 
-    /// The identifier the selection is inside (it may be just part of it), if it's inside one.
+    /// The selection may be just part of it.
     func identifier(containing selection: NSRange) -> IdentifierHighlight? {
         guard let language else { return word(containing: selection) }
-        // The last identifier starting at or before the selection.
+        // The last one starting at or before the selection.
         var low = 0, high = items.count
         while low < high {
             let middle = (low + high) / 2
@@ -86,7 +80,6 @@ nonisolated struct IdentifierMap: Sendable {
         return IdentifierHighlight(name: item.name, kind: item.kind, language: language)
     }
 
-    /// Where the highlight occurs on this page.
     func occurrences(of highlight: IdentifierHighlight) -> [NSRange] {
         guard let language else { return wholeWords(highlight.name) }
         let sameKind = highlight.language == language ? highlight.kind : nil

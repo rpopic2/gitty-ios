@@ -1,17 +1,15 @@
 import Foundation
 import Observation
 
-/// The space each project takes on this device (its clone, or the files downloaded one by one,
-/// and its saved symbols), for the sidebar's list. Measuring walks the clone's folder, so it's
-/// saved, and measured again only once something changed it (`invalidate`: a download or pull
-/// ending, a branch switch, the clone deleted, a file downloaded, symbols read), the next time
-/// the project's row shows.
+/// The space each project takes on this device: its clone or downloaded files, and its saved symbols.
+/// Measuring walks the clone's folder, so it's saved, and done again only once something changed it
+/// (`invalidate`), when the project's row next shows.
 @MainActor @Observable
 final class ProjectSizes {
     static let shared = ProjectSizes()
 
     private(set) var bytes: [String: Int64]
-    /// Changed since measured (its old size still shows until then).
+    /// Changed since measured: the old size shows until then.
     private(set) var stale: Set<String> = []
     @ObservationIgnored private var measuring: Set<String> = []
 
@@ -26,7 +24,7 @@ final class ProjectSizes {
         bytes[projectID] == nil || stale.contains(projectID)
     }
 
-    /// Something changed its size: measured again when its row next shows.
+    /// Measured again when its row next shows.
     func invalidate(_ projectID: String?) {
         guard let projectID, !projectID.isEmpty else { return }
         stale.insert(projectID)
@@ -39,7 +37,7 @@ final class ProjectSizes {
         save()
     }
 
-    /// Measures it if it needs it. A change while it measures marks it again.
+    /// If it needs it. A change while it measures marks it again.
     func measure(_ project: ProjectInfo) async {
         let projectID = project.id
         guard needsMeasuring(projectID), !measuring.contains(projectID) else { return }

@@ -1,6 +1,5 @@
 import Foundation
 
-/// Turns an address, shared or typed in search, into the URL to load.
 nonisolated enum AddressParser {
     /// `nil` for anything but an https link.
     static func url(from input: String) -> URL? {
@@ -20,9 +19,7 @@ nonisolated enum AddressParser {
             .queryItems?.first { $0.name == "url" }?.value
     }
 
-    /// `github.com/owner/repo/blob/<ref>/<path>` (or `/raw/`) → `raw.githubusercontent.com/owner/repo/<ref>/<path>`,
-    /// so a link copied from a GitHub page opens as the file itself. Anything else (other hosts, repo
-    /// pages, folders) returns `nil` and is loaded as typed.
+    /// `github.com/owner/repo/blob/<ref>/<path>` (or `/raw/`) → its raw file. `nil` for anything else.
     static func rawGitHubURL(for url: URL) -> URL? {
         guard let host = url.host()?.lowercased(), host == "github.com" || host == "www.github.com" else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }  // owner, repo, blob, ref…, path…
@@ -36,7 +33,6 @@ nonisolated enum AddressParser {
 }
 
 extension URL {
-    /// The file name for the bar, or the host when the path has none (`https://example.com/`).
     var displayFileName: String {
         let name = lastPathComponent
         return name.isEmpty || name == "/" ? (host() ?? absoluteString) : name

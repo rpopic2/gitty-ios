@@ -2,21 +2,17 @@ import CoreText
 import Foundation
 import UIKit
 
-/// Styled text ready to hand to the text view. `NSAttributedString` is immutable, so this
-/// can safely cross from the background thread that builds it to the main thread.
+/// Immutable, so it can safely cross from the background thread that builds it.
 nonisolated struct RenderedText: @unchecked Sendable {
     let attributedString: NSAttributedString
 }
 
-/// Safari's raw `text/plain` style, taken from WebKit's source:
-/// - `SettingsBaseCocoa.mm`: monospace font is Courier. `DefaultFixedFontSize` is 13.
+/// Safari's raw `text/plain` style, from WebKit's source:
+/// - `SettingsBaseCocoa.mm`: Courier, 13.
 /// - `TextDocumentParser.cpp`: `<pre style="word-wrap: break-word; white-space: pre-wrap">`,
-///   plus `color-scheme: light dark`.
-/// - Default CSS: body margin 8, `<pre>` margin 1em (13) top/bottom. The vertical margins
-///   collapse into each other, giving 13 top/bottom and 8 left/right. `tab-size` is 8.
-///
-/// Adjust these after comparing screenshots with Safari on a device. The font and its size are
-/// the reader's choice (`CodeTextStyle`, in the sidebar); Safari's Courier 13 by default.
+///   `color-scheme: light dark`.
+/// - Default CSS: body margin 8, `<pre>` margin 1em, collapsing to 13 top/bottom and 8 left/right;
+///   `tab-size` 8.
 nonisolated enum RawTextStyle {
     static var fontSize: CGFloat { CodeTextStyle.current.size }
     static let tabWidthInSpaces: CGFloat = 8
@@ -26,15 +22,14 @@ nonisolated enum RawTextStyle {
         CodeTextStyle.current.uiFont
     }
 
-    /// WebKit's `CanvasText` / `Canvas` in light and dark mode.
     static var textColor: UIColor { .label }
     static var backgroundColor: UIColor { .systemBackground }
 
     static func paragraphStyle(for font: UIFont) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        // Wraps at word boundaries and breaks a word that is longer than the line, like `break-word`.
+        // Breaks a word that is longer than the line, like `break-word`.
         style.lineBreakMode = .byWordWrapping
-        // No UIKit-specific line-breaking rules (push-out, Hangul word priority), to match WebKit.
+        // No UIKit line-breaking rules (push-out, Hangul word priority), to match WebKit.
         style.lineBreakStrategy = []
         style.hyphenationFactor = 0
         style.tabStops = []
@@ -43,9 +38,8 @@ nonisolated enum RawTextStyle {
         return style
     }
 
-    /// Sets up a read-only `UITextView` for raw text: TextKit 1 with contiguous layout, so every
-    /// line's height is exact and nothing is re-estimated while scrolling.
-    /// Create the view with `usingTextLayoutManager: false`.
+    /// TextKit 1 with contiguous layout, so every line's height is exact and nothing is re-estimated
+    /// while scrolling. Create the view with `usingTextLayoutManager: false`.
     @MainActor
     static func configure(_ textView: UITextView) {
         textView.isEditable = false
@@ -59,23 +53,23 @@ nonisolated enum RawTextStyle {
         textView.alwaysBounceVertical = true
         textView.showsHorizontalScrollIndicator = false
         textView.contentInsetAdjustmentBehavior = .automatic
-        // Read-only code: no Apple Intelligence rewriting, and no Writing Tools item in the menu.
+        // No Writing Tools in the menu.
         textView.writingToolsBehavior = .none
         if #available(iOS 26.0, *) {
-            // Soft blur under the status bar, like Safari 26.
+            // Like Safari 26.
             textView.topEdgeEffect.style = .soft
         }
     }
 
-    /// The menu shown for selected text: only Copy, Select All, Share and Search Web.
-    /// Call it from `textView(_:editMenuForTextIn:suggestedActions:)`.
+    /// Only Copy, Select All, Share and Search Web. Call it from
+    /// `textView(_:editMenuForTextIn:suggestedActions:)`.
     @MainActor
     /// `extra` goes first.
     static func editMenu(from suggested: [UIMenuElement], adding extra: [UIMenuElement] = []) -> UIMenu {
         UIMenu(children: extra + keptMenuElements(suggested))
     }
 
-    /// "Comment" for any selection: adds a comment on it to the review.
+    /// Adds a comment on the selection to the review.
     @MainActor
     static func commentItems(for range: NSRange, onComment: (@MainActor (NSRange) -> Void)?) -> [UIMenuElement] {
         guard let onComment, range.length > 0 else { return [] }
@@ -84,8 +78,8 @@ nonisolated enum RawTextStyle {
         return [action]
     }
 
-    /// "Definition" for any selection: searches symbols for it. Empty only when there's nothing to
-    /// search with (`searchTerm` decides: no symbols for this file, or only spaces selected).
+    /// Searches symbols for the selection. Empty when there's nothing to search with (`searchTerm`
+    /// decides).
     @MainActor
     static func searchItems(
         for range: NSRange, in textView: UITextView,
@@ -94,7 +88,7 @@ nonisolated enum RawTextStyle {
         guard let searchTerm, let onSearch, range.length > 0,
               NSMaxRange(range) <= textView.textStorage.length
         else { return [] }
-        // A long selection searches with its start; a query is never that long.
+        // A long selection searches with its start.
         let head = NSRange(location: range.location, length: min(range.length, 500))
         guard let term = searchTerm(textView.textStorage.attributedSubstring(from: head).string)
         else { return [] }
@@ -103,8 +97,7 @@ nonisolated enum RawTextStyle {
         return [action]
     }
 
-    /// "Occurrences" for a one-line selection: where it's used, as a whole word, in the
-    /// project's files (`Occurrences`).
+    /// For a one-line selection: where it's used, as a whole word.
     @MainActor
     static func occurrencesItems(for range: NSRange, in textView: UITextView,
                                  onFind: (@MainActor (String, NSRange) -> Void)?) -> [UIMenuElement] {
@@ -136,8 +129,8 @@ nonisolated enum RawTextStyle {
         }
     }
 
-    /// Search Web is a private item, so it's matched by name: a command like `_searchWeb:`, or an
-    /// action whose identifier contains "searchWeb", depending on the iOS version.
+    /// A private item, so it's matched by name: a command like `_searchWeb:`, or an action whose
+    /// identifier contains "searchWeb", depending on the iOS version.
     @MainActor
     private static func isSearchWeb(_ element: UIMenuElement) -> Bool {
         let name: String
@@ -151,8 +144,7 @@ nonisolated enum RawTextStyle {
         return name.range(of: "searchweb", options: .caseInsensitive) != nil
     }
 
-    /// Decodes and styles a document, with the chosen syntax colors. Safe to call off the main
-    /// thread.
+    /// Safe to call off the main thread.
     static func render(_ document: StoredDocument) -> RenderedText {
         let string = RawTextDecoder.decode(document.data, contentType: document.metadata.contentType)
         let style = CodeTextStyle.current
@@ -168,7 +160,7 @@ nonisolated enum RawTextStyle {
     }
 }
 
-/// The font for code, chosen in the sidebar: Safari's Courier, or JetBrains Mono (bundled).
+/// Safari's Courier, or JetBrains Mono (bundled).
 nonisolated enum CodeFont: String, CaseIterable, Sendable {
     case courier
     case jetBrainsMono
@@ -188,8 +180,7 @@ nonisolated enum CodeFont: String, CaseIterable, Sendable {
     }
 }
 
-/// The code font, its size and the syntax colors, as chosen in the sidebar (saved in
-/// `UserDefaults`).
+/// Saved in `UserDefaults`.
 nonisolated struct CodeTextStyle: Equatable, Hashable, Sendable {
     var font: CodeFont
     var size: CGFloat
@@ -201,7 +192,7 @@ nonisolated struct CodeTextStyle: Equatable, Hashable, Sendable {
     static let defaultSize: CGFloat = 13
     static let sizes: ClosedRange<Double> = 9...24
 
-    /// What's saved now (Courier 13 and GitHub colors until something is chosen).
+    /// Courier 13 and GitHub colors until something is chosen.
     static var current: CodeTextStyle {
         let defaults = UserDefaults.standard
         let font = defaults.string(forKey: fontKey).flatMap(CodeFont.init(rawValue:)) ?? .courier
@@ -215,16 +206,14 @@ nonisolated struct CodeTextStyle: Equatable, Hashable, Sendable {
         uiFont(size: size)
     }
 
-    /// `uiFont`'s line height.
+    /// `uiFont`'s.
     var lineHeight: CGFloat {
         uiFont.lineHeight
     }
 
-    /// The font at `size`, without ligatures or contextual alternates. JetBrains Mono's
-    /// (`->` as an arrow and the like) are hundreds of OpenType substitutions that Core Text
-    /// runs on every glyph each time text is laid out and again when it's drawn: in hang reports
-    /// from scrolling the Code level, that shaping was almost all of the main thread's time.
-    /// Code reads the same without them, every character as typed.
+    /// Without ligatures or contextual alternates: JetBrains Mono's are hundreds of substitutions that
+    /// Core Text runs on every glyph, almost all of the main thread's time in hang reports from
+    /// scrolling the Code level.
     func uiFont(size: CGFloat) -> UIFont {
         let key = FontCache.Key(font: font, size: size)
         if let known = FontCache.shared.font(for: key) { return known }
@@ -248,9 +237,8 @@ nonisolated struct CodeTextStyle: Equatable, Hashable, Sendable {
         return UIFont(descriptor: plain, size: size)
     }
 
-    /// Registers the bundled fonts (JetBrains Mono) for this app, at launch. Does nothing if
-    /// they're already there (SwiftUI may make the app more than once; registering again only
-    /// logs "already exists").
+    /// At launch. SwiftUI may make the app more than once: registering again only logs "already
+    /// exists".
     static func registerBundledFonts() {
         guard UIFont(name: CodeFont.jetBrainsMono.postScriptName, size: 12) == nil else { return }
         let urls = (Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? [])
@@ -261,9 +249,8 @@ nonisolated struct CodeTextStyle: Equatable, Hashable, Sendable {
     }
 }
 
-/// The code fonts made so far, by font and size: making one (finding the font, then turning its
-/// features off) each time a title or block was drawn showed as hitches while scrolling. Used from
-/// any thread (blocks are laid out in the background).
+/// The code fonts made so far: making one each time a title or block was drawn showed as hitches. Used
+/// from any thread.
 nonisolated final class FontCache: @unchecked Sendable {
     static let shared = FontCache()
 

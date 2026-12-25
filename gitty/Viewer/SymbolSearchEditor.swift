@@ -1,20 +1,17 @@
 import SwiftUI
 import UIKit
 
-/// The search's text field: a UIKit text field, like Safari's. It takes focus when it appears, has
-/// the system clear button, and keeps its own selection valid as the text changes. (SwiftUI's
-/// `TextField(selection:)` with a preset selection crashed on delete, because the selection still
-/// pointed into the old, longer text.)
+/// A UIKit text field, like Safari's: focused when it appears, with the system clear button. (SwiftUI's
+/// `TextField(selection:)` with a preset selection crashed on delete: it still pointed into the old,
+/// longer text.)
 private struct BarTextField: UIViewRepresentable {
     @Binding var text: String
     let onSubmit: @MainActor () -> Void
     let placeholder: String
-    /// Opening, the whole text is selected, so typing replaces it. `false`: the caret goes at its
-    /// end (a search that's being typed, handed over from another field).
+    /// So typing replaces the text. `false`: the caret goes at its end (a search that's being typed).
     let selectsAll: Bool
 
-    // An explicit init (not the memberwise one) so passing in an existing `@MainActor` closure
-    // doesn't warn about converting it to `@Sendable`.
+    // Not the memberwise one, which warns about converting a `@MainActor` closure to `@Sendable`.
     init(text: Binding<String>, onSubmit: @escaping @MainActor () -> Void, placeholder: String, selectsAll: Bool) {
         _text = text
         self.onSubmit = onSubmit
@@ -43,8 +40,7 @@ private struct BarTextField: UIViewRepresentable {
         // Fill the width it's given instead of sizing to its text.
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        // Once it's in a window: bring up the keyboard and select the whole text, like Safari, so
-        // typing replaces it.
+        // The keyboard comes up only once it's in a window.
         let selectsAll = selectsAll
         Task { @MainActor in
             field.becomeFirstResponder()
@@ -80,18 +76,15 @@ private struct BarTextField: UIViewRepresentable {
     }
 }
 
-/// Searching symbols: the bar becomes a search field above the keyboard, and the list filters as
-/// you type. The keyboard's Search key or a swipe down closes it and keeps the filter (so does
-/// a swipe on the cards, in Symbols); the field's clear button clears it.
+/// The search field above the keyboard. Return or a swipe down closes it and keeps what's typed.
 struct SymbolSearchEditor: View {
     @Binding var query: String
-    /// Results are still coming in: a small spinner at the end of the field.
+    /// A small spinner at the end of the field.
     let isSearching: Bool
     let placeholder: String
     let onClose: @MainActor () -> Void
-    /// Return on the keyboard.
     let onSubmit: @MainActor () -> Void
-    /// Opening, its text is selected (`false`: the caret at its end, for a search being typed).
+    /// See `BarTextField.selectsAll`.
     let selectsAll: Bool
 
     init(query: Binding<String>, isSearching: Bool, placeholder: String, onClose: @escaping @MainActor () -> Void,
@@ -109,7 +102,7 @@ struct SymbolSearchEditor: View {
             .padding(.horizontal, FieldMetrics.margin)
             .padding(.vertical, 8)
             .modifier(EditorBarBackground())
-            // Swiping down on the search bar closes the search (what's typed stays).
+            // What's typed stays.
             .modifier(OnSwipeDown { onClose() })
             .accessibilityAction(.escape) { onClose() }
     }
@@ -132,8 +125,7 @@ struct SymbolSearchEditor: View {
     }
 }
 
-/// A downward swipe on the bar: hides the keyboard, then runs `action`.
-/// The lists above the bars hide the keyboard as soon as they scroll.
+/// Hides the keyboard, then runs `action`.
 private struct OnSwipeDown: ViewModifier {
     let action: @MainActor () -> Void
 
@@ -156,7 +148,7 @@ enum FieldMetrics {
     static let margin: CGFloat = 12
 }
 
-/// The field's shape: a glass capsule on iOS 26+, a rounded field on iOS 18.
+/// A glass capsule on iOS 26+, a rounded field on iOS 18.
 struct FieldBackground: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -170,7 +162,7 @@ struct FieldBackground: ViewModifier {
     }
 }
 
-/// iOS 18 draws the toolbar material behind the bar. iOS 26's glass field floats on its own.
+/// iOS 18 draws the toolbar material behind the bar; iOS 26's glass field floats on its own.
 struct EditorBarBackground: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {

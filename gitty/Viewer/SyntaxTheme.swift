@@ -1,8 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Syntax highlighting colors, chosen in the sidebar (Code Font ▸ Colors). `none` is plain raw
-/// text, as Safari shows it. Each theme has light and dark colors; backgrounds stay the app's.
+/// `none` is plain raw text, as Safari shows it. Backgrounds stay the app's.
 nonisolated enum SyntaxTheme: String, CaseIterable, Sendable {
     case none, github, xcode, subtle, solarized
 
@@ -18,12 +17,12 @@ nonisolated enum SyntaxTheme: String, CaseIterable, Sendable {
         }
     }
 
-    /// The color for a category; `nil` leaves it the text color.
+    /// `nil` leaves it the text color.
     func color(for category: SyntaxCategory) -> UIColor? {
         Self.colors[self]?[category]
     }
 
-    /// Each theme's colors, made once (each adapts to light and dark mode).
+    /// Made once (each adapts to light and dark mode).
     nonisolated(unsafe) private static let colors: [SyntaxTheme: [SyntaxCategory: UIColor]] = Dictionary(
         uniqueKeysWithValues: allCases.map { theme in
             (theme, theme.palette.mapValues { pair in
@@ -66,8 +65,7 @@ nonisolated enum SyntaxTheme: String, CaseIterable, Sendable {
         }
     }
 
-    /// Colors `text` (already styled with the font) where the grammar finds code. Unchanged
-    /// for `none` and file types without a grammar. Off the main thread for anything big.
+    /// Unchanged for `none` and file types without a grammar. Off the main thread for anything big.
     func color(_ text: NSMutableAttributedString, fileExtension: String) {
         guard self != .none,
               let runs = SyntaxHighlighter.runs(in: text.string, fileExtension: fileExtension)
@@ -78,7 +76,7 @@ nonisolated enum SyntaxTheme: String, CaseIterable, Sendable {
         }
     }
 
-    /// `text` for SwiftUI `Text`, colored (plain for `none` and file types without a grammar).
+    /// Plain for `none` and file types without a grammar.
     func attributed(_ text: String, fileExtension: String) -> AttributedString {
         var result = AttributedString(text)
         guard self != .none, let runs = SyntaxHighlighter.runs(in: text, fileExtension: fileExtension),
@@ -104,8 +102,8 @@ private extension UIColor {
     }
 }
 
-/// Small colored snippets for SwiftUI (card previews, the Files level's lines, the sidebar's
-/// preview), made on the main thread as they're drawn and kept, so scrolling back costs nothing.
+/// Small colored snippets, made on the main thread as they're drawn and kept, so scrolling back costs
+/// nothing.
 @MainActor
 final class SyntaxColoring {
     static let shared = SyntaxColoring()

@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// What every Show Info looks like, a file's (`FileInfoView`), a commit's or a comparison's
-/// (`DiffInfoView`): what it is in the first box, a line of numbers under it (text, nothing to
-/// tap), then what can be done with it (`InfoRow`).
+/// What every Show Info looks like: the subject in a box, a line of numbers under it, then what can be
+/// done with it (`InfoRow`).
 struct InfoSheet<Subject: View, Numbers: View, Rows: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder let subject: () -> Subject
@@ -36,7 +35,7 @@ struct InfoSheet<Subject: View, Numbers: View, Rows: View>: View {
     }
 }
 
-/// The first box's text: a file's name over its folder, a commit's message over who and when.
+/// A file's name over its folder, a commit's message over who and when.
 struct InfoSubject: View {
     let title: String
     let subtitle: String
@@ -55,7 +54,7 @@ struct InfoSubject: View {
     }
 }
 
-/// Something to do: with a › when it opens something else, or `detail` in its place.
+/// With a › when it opens something else, or `detail` in its place.
 struct InfoRow: View {
     let title: LocalizedStringKey
     let systemImage: String

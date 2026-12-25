@@ -1,29 +1,26 @@
 import Foundation
 
-/// Asks a remote about commits that aren't downloaded: when they were made, whether they're merged,
-/// and which are new on a branch. Git's branch list says neither, so it asks for commits alone, without their files (`git
-/// fetch --filter=tree:0`, a few hundred bytes each), over Git's own protocol: no forge's API.
-/// libgit2 can't leave the files out of a fetch, hence the request made here; it does read the pack
-/// that comes back, in a repository made for it and thrown away (in the clone, the commits would
-/// look downloaded).
+/// Asks a remote about commits that aren't downloaded: their dates, whether they're merged, which are
+/// new. It asks for commits without their files (`--filter=tree:0`) over Git's own protocol. libgit2
+/// can't leave the files out of a fetch, hence the request made here; it reads the pack in a temporary
+/// repository (in the clone, the commits would look downloaded).
 nonisolated enum RemoteCommits {
-    /// When each commit was made.
-    /// - Parameter token: a GitHub token: sent to github.com only.
+    /// - Parameter token: sent to github.com only.
     static func dates(of ids: [String], from remote: URL, token: String?) async throws -> [String: Date] {
         try await fetch(ids, options: ["deepen 1\n"], from: remote, token: token) { repository in
             ids.reduce(into: [:]) { dates, id in dates[id] = try? repository.commit(id).date }
         }
     }
 
-    /// The commits that aren't in `base`'s history. Told that `base` is here already, the remote
-    /// sends only what it doesn't have: a merged branch's commit isn't sent.
+    /// Those not in `base`'s history. Told that `base` is here already, the remote sends only what it
+    /// doesn't have.
     static func unmerged(_ ids: [String], into base: String, from remote: URL, token: String?) async throws -> Set<String> {
         try await fetch(ids, options: ["have \(base)\n"], from: remote, token: token) { repository in
             Set(ids.filter { (try? repository.commit($0)) != nil })
         }
     }
 
-    /// A branch's commits since the one that's here, newest first (200 at most).
+    /// Newest first, 200 at most.
     static func new(upTo latest: String, since commit: String, from remote: URL, token: String?) async throws -> [GitCommit] {
         try await fetch([latest], options: ["have \(commit)\n", "deepen 200\n"], from: remote, token: token) { repository in
             repository.commitsHere(from: latest)
@@ -59,7 +56,7 @@ nonisolated enum RemoteCommits {
         return String(repeating: "0", count: 4 - length.count) + length + text
     }
 
-    /// The pack in the answer: what the lines on band 1 carry.
+    /// What the lines on band 1 carry.
     private static func pack(in data: Data) -> Data {
         let bytes = [UInt8](data)
         var pack = Data()

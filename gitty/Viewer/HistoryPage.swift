@@ -1,30 +1,25 @@
 import SwiftUI
 import UIKit
 
-/// What a History page lists: the branch (or tag) the project is on, or one file's commits.
 enum HistoryScope: Hashable {
     case branch(projectID: String)
     case file(URL)
 }
 
-/// A History page of the stack, newest first, from the project's clone (a Web project's from
-/// GitHub): the branch's commits (History, holding the capsule) or a file's (Show History). Tap a
-/// commit for its diff, on top (a file's card on top of that); swipe back to the list, as it
-/// was left.
+/// The branch's commits or a file's, newest first, from the project's clone (or GitHub). Tap one for
+/// its diff, on top.
 struct HistoryPage: View {
     static let symbolName = "clock.arrow.circlepath"
 
     let model: HistoryModel
-    /// How many cards are under it (0: the stack's icon alone).
     let stackDepth: Int
     let stackActions: StackActions?
-    /// The capsule's actions are fanned out (the page blurs behind them).
     @State private var isMenuOpen = false
     /// A new commit tapped: asks to pull, for its diff.
     @State private var toPull: GitCommit?
-    /// The one whose diff opens once it's pulled, unless you've left meanwhile.
+    /// The one whose diff opens once it's pulled, unless you've left.
     @State private var opening: String?
-    /// A commit tapped: its diff shows (`CodeScreen.showDiff`).
+    /// A commit's diff shows by `CodeScreen.showDiff`.
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     var body: some View {
@@ -84,8 +79,8 @@ struct HistoryPage: View {
         }
     }
 
-    /// Pull, when there's something to (your folder's: always, its remote's commits aren't
-    /// known), and the commits it would bring.
+    /// And the commits it would bring. A local folder's always shows: its remote's commits aren't
+    /// known.
     @ViewBuilder
     private var newRows: some View {
         if let projectID = model.projectID, model.isRepository {
@@ -117,8 +112,7 @@ struct HistoryPage: View {
         }
     }
 
-    /// Fetch Older, at the end: a shallow clone's older commits come from GitHub only when asked.
-    /// While Git downloads, how far it's got.
+    /// A shallow clone's older commits, fetched only when asked.
     @ViewBuilder
     private var olderRow: some View {
         if let projectID = model.projectID, GitDownloads.shared.active.contains(projectID) {
@@ -155,8 +149,7 @@ struct HistoryPage: View {
                         .newDot(unseen.contains(commit.id))
                 }
                 .foregroundStyle(.primary)
-                // Touch and hold: its hash, its info (over its diff), or what's changed since it
-                // (change either side there).
+                // Its hash, its info, or what's changed since it.
                 .contextMenu {
                     Button("Copy Commit Hash", systemImage: "doc.on.doc") {
                         UIPasteboard.general.string = commit.id
@@ -200,15 +193,13 @@ struct HistoryPage: View {
     }
 }
 
-/// What a History page shows, loaded when it first appears. Kept with its page, so going back
-/// to it finds the list as it was (and how far it was scrolled).
+/// Loaded when the page first appears and kept with it, so going back finds the list as it was.
 @MainActor @Observable
 final class HistoryModel: StackPageContent {
     let scope: HistoryScope
-    /// What its page zooms out of.
     let source: AnyHashable
     private(set) var projectID: String?
-    /// A file's path in the repository (`nil`: the branch's history, or a file outside projects).
+    /// In the repository (`nil`: the branch's history, or a file outside projects).
     private(set) var filePath: String?
     private(set) var project: ProjectInfo?
     var clone: CloneRecord? { projectID.flatMap { ProjectBranches.of($0).clone } }
@@ -217,9 +208,9 @@ final class HistoryModel: StackPageContent {
     private(set) var newCommits: [GitCommit] = []
     /// Refreshing or pulling failed.
     var problem: Problem?
-    /// More commits are in the clone than listed (a file's: than looked through).
+    /// In the clone, without a download.
     private(set) var hasMoreHere = false
-    /// The list reaches where the clone's history starts: older commits are on GitHub.
+    /// Older commits aren't in the clone.
     private(set) var canFetchOlder = false
     private(set) var isLoading = false
     private(set) var hasLoaded = false
@@ -229,13 +220,13 @@ final class HistoryModel: StackPageContent {
         let message: String
     }
 
-    /// It has a clone (or it's your folder) with Git.
+    /// A local folder's may have no Git.
     var isRepository: Bool { clone.map { CloneIndex.shared.isRepository($0) } ?? false }
 
-    /// How many commits are listed (a file's: looked through); Show More raises it.
+    /// Commits listed (a file's: looked through); Show More raises it.
     private var limit: Int
 
-    /// A branch's commits listed at a time, and a file's looked through.
+    /// What Show More adds.
     private var step: Int {
         if case .file = scope { 300 } else { 100 }
     }
@@ -246,7 +237,6 @@ final class HistoryModel: StackPageContent {
         if case .file = scope { limit = 300 } else { limit = 100 }
     }
 
-    /// "main", or a file's name.
     var title: String {
         switch scope {
         case .file(let url): url.displayFileName
@@ -254,7 +244,7 @@ final class HistoryModel: StackPageContent {
         }
     }
 
-    /// The first time its page shows (not each time it's gone back to).
+    /// Not each time it's gone back to.
     func loadOnce() async {
         guard !hasLoaded, !isLoading else { return }
         switch scope {
@@ -272,8 +262,7 @@ final class HistoryModel: StackPageContent {
         hasLoaded = true
     }
 
-    /// Pulled down: what's new on the remote is listed. Nothing is downloaded or checked out:
-    /// that's Pull. (A Web project's: listed again.)
+    /// Lists what's new on the remote. Nothing is downloaded: that's Pull.
     func refresh() async {
         guard let projectID else { return }
         if clone == nil {
@@ -289,13 +278,12 @@ final class HistoryModel: StackPageContent {
         await reload()
     }
 
-    /// Listed again, as the clone is now.
     func reload() async {
         await loadLog()
         await findNewCommits()
     }
 
-    /// Pull, as the sidebar's; `then` once it's done.
+    /// `then` once it's done.
     func pull(then done: @escaping @MainActor () -> Void) {
         guard let projectID else { return }
         GitDownloads.shared.pull(projectID: projectID, then: done) { error in
@@ -303,8 +291,8 @@ final class HistoryModel: StackPageContent {
         }
     }
 
-    /// The branch's commits that Pull would bring, asked of the remote over Git's own protocol. A
-    /// file's can't be: which commits changed it takes their files.
+    /// What Pull would bring, asked over Git's own protocol. Not for a file: which commits changed it
+    /// takes their files.
     private func findNewCommits() async {
         guard case .branch = scope, let clone, clone.hasNewCommits,
               case .branch(let name) = clone.ref, let latest = clone.remoteRefs?.commits?[name],
@@ -314,13 +302,13 @@ final class HistoryModel: StackPageContent {
                                                    token: GitHubAuth.shared.token())) ?? []
     }
 
-    /// More of the commits already in the clone (no download).
+    /// Those already in the clone.
     func showMore() async {
         limit += step
         await loadLog()
     }
 
-    /// Fetch Older: older commits from GitHub, then listed.
+    /// Fetches older commits, then lists them.
     func fetchOlder() {
         guard let projectID else { return }
         GitDownloads.shared.start(projectID: projectID, title: String(localized: "Fetching Older…")) { progress in
@@ -332,8 +320,7 @@ final class HistoryModel: StackPageContent {
         }
     }
 
-    /// The commits in the clone, offline: nothing is fetched here (Pull and Fetch Older do that). A Web
-    /// project's, from GitHub.
+    /// Nothing is fetched here. A Web project's come from GitHub.
     private func loadLog() async {
         guard let projectID else { return }
         isLoading = true
@@ -355,7 +342,6 @@ final class HistoryModel: StackPageContent {
     }
 }
 
-/// The commit's first line, then its author, when and its short hash.
 struct CommitRow: View {
     let commit: GitCommit
 

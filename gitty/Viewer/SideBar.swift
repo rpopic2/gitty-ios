@@ -2,24 +2,21 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The sidebar, the first screen: the open project's row, which opens your projects' sheet, Git
-/// and its filter; Code; then its review; Settings at the bottom (the code font and options are there).
+/// The first screen: the open project, Code, its review, and Settings at the bottom.
 struct SideBarView: View {
-    /// The open project's id, or "" for none.
     let selectedID: String
-    /// Code: the project's, over the sidebar (`nil`: no project).
+    /// `nil`: no project.
     let onShowCode: (@MainActor () -> Void)?
     let onSelect: @MainActor (String) -> Void
     let onDelete: @MainActor (String) -> Void
     let onSettings: @MainActor () -> Void
 
     @State private var projects: [ProjectInfo] = []
-    /// The projects' sheet (the project's row at the top of the sidebar).
+    /// From the project's row.
     @State private var isChoosingProject = false
     @State private var refresh = ProjectRefresh()
 
-    // An explicit init (not the memberwise one) so passing in an existing `@MainActor` closure
-    // doesn't warn about converting it to `@Sendable`.
+    // Not the memberwise one, which warns about converting a `@MainActor` closure to `@Sendable`.
     init(selectedID: String, onShowCode: (@MainActor () -> Void)?,
          onSelect: @escaping @MainActor (String) -> Void,
          onDelete: @escaping @MainActor (String) -> Void,
@@ -33,7 +30,7 @@ struct SideBarView: View {
 
     var body: some View {
         List {
-            // The open project (its row opens the projects' sheet): Git, its filter, Code and its review.
+            // Its row, Git, its filter, Code and its review.
             if !selectedID.isEmpty {
                 ProjectSection(projectID: selectedID, project: selectedProject, pulledDown: refresh,
                                onShowCode: onShowCode) { isChoosingProject = true }
@@ -64,7 +61,7 @@ struct SideBarView: View {
         }
     }
 
-    /// The open project, for its row on top (`nil` until the list is read).
+    /// `nil` until the list is read.
     private var selectedProject: ProjectInfo? {
         projects.first { $0.id == selectedID }
     }
@@ -83,14 +80,14 @@ struct SideBarView: View {
     }
 }
 
-/// What pulling the sidebar down does: the open project's section sets it.
+/// What pulling the sidebar down does, set by the open project's section.
 @MainActor
 final class ProjectRefresh {
     var action: (@MainActor () async -> Void)?
 }
 
-/// A swipe from the right edge, as Safari's forward: `action` as it starts (it doesn't follow the
-/// finger). The list's scrolling and its rows' swipes wait for it, and it fails at once anywhere else.
+/// As Safari's forward: `action` runs as it starts (it doesn't follow the finger). The list's scrolling
+/// and its rows' swipes wait for it, and it fails at once anywhere else.
 private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
     let action: (@MainActor () -> Void)?
 
@@ -115,7 +112,7 @@ private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
     }
 }
 
-/// Code, a section of its own, as tall as the project's row: on to the code.
+/// As tall as the project's row.
 struct CodeSection: View {
     let action: @MainActor () -> Void
 
@@ -143,9 +140,7 @@ struct CodeSection: View {
     }
 }
 
-/// The open project's row, at the top of the sidebar: its icon, name, where it's from, its branch and the
-/// space it takes on this device (or Choose Project, with none open). Tap it for the projects'
-/// sheet.
+/// The open project's row (or Choose Project, with none open). Tap it for the projects' sheet.
 struct ProjectHeaderRow: View {
     let project: ProjectInfo?
     let action: @MainActor () -> Void
@@ -167,8 +162,7 @@ struct ProjectHeaderRow: View {
     }
 }
 
-/// A project, in the sidebar and in the projects' sheet: its icon, its name over whose it is, the
-/// space it takes on this device, and `trailing`.
+/// Its icon, its name over whose it is, the space it takes on this device, and `trailing`.
 private struct ProjectLabel<Trailing: View>: View {
     let symbolImage: String
     let title: String
@@ -208,20 +202,17 @@ private struct ProjectLabel<Trailing: View>: View {
     }
 }
 
-/// Your projects, from the sidebar's title: tap one to open it; swipe to delete it (or its
-/// clone), hold and drag to reorder; Add Project.
+/// Your projects: tap one to open it, swipe to delete it (or its clone), hold and drag to reorder.
 private struct ProjectsSheet: View {
     @Binding var projects: [ProjectInfo]
     let selectedID: String
     let onSelect: @MainActor (String) -> Void
     let onDelete: @MainActor (String) -> Void
 
-    /// Add Project's alert, and what's typed in it.
     @State private var isAddingProject = false
     @State private var newProjectAddress = ""
-    /// Add Local Folder's picker, and why a folder couldn't be added.
     @State private var isPickingFolder = false
-    /// Delete Clone swiped on a project: asks first.
+    /// Asks first.
     @State private var cloneToDelete: ProjectInfo?
     @State private var folderError: String?
     @Environment(\.dismiss) private var dismiss
@@ -238,8 +229,7 @@ private struct ProjectsSheet: View {
                             Button(role: .destructive) { delete(project) } label: {
                                 Label("Delete", systemImage: "trash")
                             }
-                            // A clone downloaded here (your own folder isn't the app's to delete):
-                            // its files go, the project stays.
+                            // Your own folder isn't the app's to delete.
                             if let record = CloneIndex.shared.record(forProject: project.id), !record.isLocal {
                                 Button { cloneToDelete = project } label: {
                                     Label("Delete Clone", systemImage: "externaldrive.badge.minus")
@@ -250,13 +240,11 @@ private struct ProjectsSheet: View {
                         .accessibilityAction(named: "Move Up") { move(project, by: -1) }
                         .accessibilityAction(named: "Move Down") { move(project, by: 1) }
                     }
-                    // Hold a project and drag it.
                     .onMove { from, to in
                         projects.move(fromOffsets: from, toOffset: to)
                         saveOrder()
                     }
-                    // A repository's link (GitHub, Codeberg), or a folder on this device (in Files, or in Finder on a Mac): read
-                    // where it is.
+                    // A repository's link, or a folder on this device, read where it is.
                     Menu {
                         Button("Paste Link", systemImage: "link") {
                             newProjectAddress = ""
@@ -309,7 +297,6 @@ private struct ProjectsSheet: View {
         }
     }
 
-    /// VoiceOver's Move Up and Move Down.
     private func move(_ project: ProjectInfo, by step: Int) {
         guard let from = projects.firstIndex(of: project) else { return }
         let to = from + step
@@ -323,7 +310,6 @@ private struct ProjectsSheet: View {
         Task { await ProjectStore.shared.setOrder(ids) }
     }
 
-    /// Adds the project typed in Add Project's alert, and opens it.
     private func addProject() {
         guard let link = RepoLink.typed(newProjectAddress) else { return }
         Task {
@@ -333,7 +319,7 @@ private struct ProjectsSheet: View {
         }
     }
 
-    /// Adds the folder picked as a project (read where it is, edits included), and opens it.
+    /// Read where it is, edits included.
     private func addLocalFolder(_ url: URL) {
         Task {
             do {
@@ -353,12 +339,11 @@ private struct ProjectsSheet: View {
         }
     }
 
-    /// A project looks selected while it's open.
+    /// While it's open.
     private func isSelected(_ id: String) -> Bool {
         id == selectedID
     }
 
-    /// A row that's tapped to choose it, gray while it's the open one.
     private func item<RowLabel: View>(isSelected: Bool, action: @escaping @MainActor () -> Void,
                                       @ViewBuilder label: () -> RowLabel) -> some View {
         return Button { action() } label: {
@@ -373,7 +358,7 @@ private struct ProjectsSheet: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// Deletes the project's clone: it stays, its files downloading one by one again.
+    /// The project stays, its files downloading one by one again.
     private func deleteClone(of project: ProjectInfo) {
         GitDownloads.shared.cancel(projectID: project.id)  // a pull going on
         Task {
@@ -382,8 +367,7 @@ private struct ProjectsSheet: View {
         }
     }
 
-    /// Removes the project from the list, with its clone or the files downloaded one by one (of
-    /// every branch).
+    /// With its clone or downloaded files, of every branch.
     private func delete(_ project: ProjectInfo) {
         projects.removeAll { $0.id == project.id }
         GitDownloads.shared.cancel(projectID: project.id)  // a clone going on
@@ -401,12 +385,10 @@ private struct ProjectsSheet: View {
     }
 }
 
-/// A project in the sheet, as large as the sidebar's: owner · branch (and folder) under its name.
 /// Its size is measured again only once it's changed.
 private struct SideBarProjectRow: View {
     let project: ProjectInfo
-    /// Cloning or pulling, perhaps while another project shows. Read here, so only the row
-    /// redraws when it changes, not the whole sidebar.
+    /// Read here, so only the row redraws when it changes, not the whole sidebar.
     private var isDownloading: Bool { GitDownloads.shared.active.contains(project.id) }
 
     var body: some View {

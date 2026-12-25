@@ -1,10 +1,8 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// Safari ▸ Share ▸ gitty: takes the shared page's URL, opens gitty with it, and closes.
-///
-/// gitty gets it as `gitty://open?url=<address>` and treats it exactly like an address typed into
-/// its bar (GitHub links open their repository as a project; other links are refused).
+/// Safari ▸ Share ▸ gitty: opens gitty with the shared page's URL (`gitty://open?url=<address>`), and
+/// closes.
 final class ShareViewController: UIViewController {
     private var didStart = false
 
@@ -25,7 +23,7 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    /// The shared URL, or shared text as a fallback (some apps share links as text).
+    /// The shared URL, or shared text (some apps share links as text).
     private func sharedAddress() async -> String? {
         let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
         let providers = items.flatMap { $0.attachments ?? [] }
@@ -42,9 +40,8 @@ final class ShareViewController: UIViewController {
         return nil
     }
 
-    /// `gitty://open?url=<address>`. Must match `AddressParser.sharedAddress(in:)` in the app.
-    /// Everything but unreserved characters is percent-encoded, so a shared URL's own `&` and `=`
-    /// stay inside the `url` value.
+    /// Must match `AddressParser.sharedAddress(in:)` in the app. Everything but unreserved characters
+    /// is percent-encoded, so a shared URL's own `&` and `=` stay inside the `url` value.
     static func appLink(for address: String) -> URL? {
         let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         guard let encoded = address.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
@@ -55,10 +52,9 @@ final class ShareViewController: UIViewController {
         return components.url
     }
 
-    /// iOS has no API for a share extension to open its own app (`extensionContext.open` works only
-    /// for widgets). The common workaround: walk the responder chain to the `UIApplication` and call
-    /// `open(_:options:completionHandler:)` through the Objective-C runtime, since calling it
-    /// directly doesn't compile in an extension.
+    /// iOS has no API for a share extension to open its own app. The common workaround: walk the
+    /// responder chain to the `UIApplication` and call `open(_:options:completionHandler:)` through the
+    /// Objective-C runtime, since calling it directly doesn't compile in an extension.
     private func openContainingApp(_ link: URL) {
         let selector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = self

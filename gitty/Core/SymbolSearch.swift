@@ -1,16 +1,12 @@
 import Foundation
 
-/// Fuzzy symbol search, like Xcode's Open Quickly: the typed letters must appear in order in the
-/// name, but not necessarily next to each other ("crdr" finds `Circle.draw`). Case doesn't matter.
-///
-/// Spaces separate words: "read regable" finds `read_regable`, `readRegable` and `Reader.regable`,
-/// and "regable read" finds them too, a little lower. Each typed word must start a word of the
-/// name, where names split at `_`, `.`, other punctuation and camelCase.
+/// Fuzzy symbol search, like Xcode's Open Quickly: the typed letters appear in order in the name
+/// ("crdr" finds `Circle.draw`). Spaces separate words, each starting a word of the name: "read
+/// regable" finds `read_regable` and `Reader.regable`; "regable read" too, a little lower.
 nonisolated enum SymbolSearch {
     // MARK: - Searching in the background
 
-    /// The names of a list of symbols, prepared once for searching: lowercased, with their
-    /// member names and words, so a search doesn't work them out again on every keystroke.
+    /// A list's names, prepared once instead of on every keystroke.
     nonisolated struct Index: Sendable {
         let symbols: [CodeSymbol]
         let entries: [Entry]
@@ -26,8 +22,8 @@ nonisolated enum SymbolSearch {
             let fullWords: [String]
             let memberWords: [String]
 
-            /// - Parameter separator: what the name's last part follows, which counts most (a
-            ///   member's `.`; a branch's `/`).
+            /// - Parameter separator: what the name's last part follows, which counts most (a branch's
+            ///   `/`).
             init(_ name: String, separator: Character = ".") {
                 full = name.lowercased()
                 member = SymbolSearch.memberName(full, separator: separator)
@@ -37,21 +33,15 @@ nonisolated enum SymbolSearch {
         }
     }
 
-    /// How many names are ranked between checks for a newer search and snapshots.
+    /// Names ranked between checks for a newer search.
     static let chunkSize = 2_000
 
-    /// How long a search runs before it shows what it has found so far, and how often after
-    /// that. Each snapshot redraws the list on the main thread, so a search that finishes
-    /// within this shows its results once, complete.
+    /// Each snapshot redraws the list, so a search that finishes within this shows its results once.
     static let snapshotInterval = Duration.milliseconds(100)
 
-    /// The search, in the background: snapshots of the matches found so far, best first (equal
-    /// matches in list order), each one including all the earlier ones. The complete list comes
-    /// last; before it, only on a search that takes a while: the first after
-    /// `snapshotInterval` (even if empty, so the previous search's results go), then one at most
-    /// every `snapshotInterval` while new matches turn up. Stop
-    /// listening (cancel the task that's iterating) and the search stops too. An empty query
-    /// gives every symbol, in one snapshot.
+    /// Snapshots of all the matches so far, best first, the complete list last. A slow search gives one
+    /// every `snapshotInterval`, the first even if empty, so the previous results go. Stop iterating
+    /// and the search stops. An empty query gives every symbol.
     static func stream(_ text: String, in index: Index) -> AsyncStream<[CodeSymbol]> {
         let query = Query(text)
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
@@ -92,14 +82,13 @@ nonisolated enum SymbolSearch {
         }
     }
 
-    /// What was typed, prepared once per search.
     nonisolated struct Query: Sendable {
-        /// Lowercased, without spaces at the ends.
+        /// Lowercased and trimmed.
         let text: String
         let hasSpaces: Bool
-        /// With spaces: the words of each typed word.
+        /// Of each typed word, when there are spaces.
         let words: [String]
-        /// With spaces: the typed words, and all of them run together.
+        /// When there are spaces.
         let typed: [String]
         let joined: String
 
@@ -126,15 +115,13 @@ nonisolated enum SymbolSearch {
         found.sorted(by: Ranked.isBetter).map { (match: Ranked) -> CodeSymbol in match.symbol }
     }
 
-    /// A match and how good it is. (Spelled out instead of a tuple: a chain of closures over
-    /// tuples was too slow for the type checker.)
+    /// Not a tuple: closures over tuples were too slow for the type checker.
     nonisolated private struct Ranked: Sendable {
         let symbol: CodeSymbol
         let rank: Int
-        /// Its place in the list (ids don't follow it).
+        /// In the list (ids don't follow it).
         let position: Int
 
-        /// Better rank first; equal ranks keep file order.
         static func isBetter(_ lhs: Ranked, _ rhs: Ranked) -> Bool {
             if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
             return lhs.position < rhs.position
@@ -143,16 +130,10 @@ nonisolated enum SymbolSearch {
 
     // MARK: - Ranking
 
-    /// Lower is better; `nil` means no match.
-    ///
-    /// Without spaces: 0 the member name is the query, 1 the full name is, 2 the member name
-    /// starts with it, 3 the full name does, 4 the member name contains it, 5 the full name does,
-    /// 6 its letters appear in order in the member name, 7 in the full name.
-    ///
-    /// With spaces: 0 the member name's words are the search's, 1 the full name's are, 2 the
-    /// words start words of the member name in order, 3 of the full name in order, 4 of the
-    /// member name in any order, 5 of the full name in any order, 6 every word appears in the
-    /// name, 7 all the letters appear in order.
+    /// Lower is better; `nil` means no match. The member name's rank is even, the full name's one more.
+    /// Without spaces: 0 it is the query, 2 starts with it, 4 contains it, 6 has its letters in order.
+    /// With spaces: 0 its words are the search's, 2 the search's start its words in order, 4 in any
+    /// order; then 6 every word appears in the name, 7 all the letters do in order.
     static func rank(_ query: Query, _ entry: Index.Entry) -> Int? {
         guard query.hasSpaces else {
             let text = query.text
@@ -178,9 +159,8 @@ nonisolated enum SymbolSearch {
         return nil
     }
 
-    /// The words of a name, lowercased: split at anything that isn't a letter or digit and at
-    /// camelCase boundaries. `readRegable` → read, regable; `HTTPServer` → http, server;
-    /// `List.ICollection<T>.IsReadOnly` → list, i, collection, t, is, read, only.
+    /// Lowercased, split at punctuation and camelCase: `HTTPServer` → http, server;
+    /// `List.ICollection<T>` → list, i, collection, t.
     static func words(of name: String) -> [String] {
         let characters = Array(name)
         var words: [String] = []
@@ -206,7 +186,7 @@ nonisolated enum SymbolSearch {
         return words.map { $0.lowercased() }
     }
 
-    /// Each query word starts a later word of the name than the one before it.
+    /// Each query word starts a later word than the one before it.
     static func startsWordsInOrder(_ query: [String], _ words: [String]) -> Bool {
         var next = 0
         for word in words where next < query.count && word.hasPrefix(query[next]) {
@@ -215,7 +195,7 @@ nonisolated enum SymbolSearch {
         return next == query.count
     }
 
-    /// Each query word starts a different word of the name, in any order.
+    /// Each query word starts a different word.
     static func startsWordsInAnyOrder(_ query: [String], _ words: [String]) -> Bool {
         var used = Array(repeating: false, count: words.count)
         func assign(_ index: Int) -> Bool {
@@ -232,9 +212,8 @@ nonisolated enum SymbolSearch {
 
     // MARK: - Searching for a selection
 
-    /// What Search in the text menu searches for: a selected name without the punctuation around
-    /// it (`read_regable(` → `read_regable`), otherwise the selected text with its spaces and line
-    /// breaks collapsed (`read  regable` → `read regable`). `nil` when only spaces are selected.
+    /// What Search looks for: a selected name without the punctuation around it, otherwise the text
+    /// with its white space collapsed. `nil` when only spaces are selected.
     static func query(fromSelection selection: String) -> String? {
         if let name = searchTerm(fromSelection: selection) { return name }
         let words = selection.split(whereSeparator: \.isWhitespace)
@@ -242,8 +221,7 @@ nonisolated enum SymbolSearch {
         return String(words.joined(separator: " ").prefix(100))
     }
 
-    /// The name in a text selection: punctuation around it trimmed
-    /// (`read_regable(` → `read_regable`). `nil` when it isn't a single name (spaces, no letters).
+    /// A selected name, the punctuation around it trimmed. `nil` when it isn't a single name.
     static func searchTerm(fromSelection selection: String) -> String? {
         let name = selection.trimmingCharacters(in: CharacterSet.alphanumerics.union(["_"]).inverted)
         guard !name.isEmpty, !name.contains(where: \.isWhitespace),
@@ -252,25 +230,22 @@ nonisolated enum SymbolSearch {
         return name
     }
 
-    /// The names a symbol defines: the part after the last dot, split at ", ", each without a
-    /// leading keyword (`struct point` → `point`).
+    /// The last part, split at ", ", without leading keywords (`struct point` → `point`).
     static func definedNames(in name: String) -> [String] {
         memberName(name)
             .components(separatedBy: ", ")
             .compactMap { $0.split(separator: " ").last.map(String.init) }
     }
 
-    /// The part after the last dot: `draw` in `Circle.draw`, `IsReadOnly` in
-    /// `List.ICollection<T>.IsReadOnly`. Names without a dot are their own member name.
+    /// After the last dot: `IsReadOnly` in `List.ICollection<T>.IsReadOnly`.
     static func memberName(_ name: String, separator: Character = ".") -> String {
         guard let dot = name.lastIndex(of: separator), name.index(after: dot) < name.endIndex else { return name }
         return String(name[name.index(after: dot)...])
     }
 
-    /// Names (branches, say) that match `query`, best first (equal matches keep their order),
-    /// ranked as symbols are. An empty query keeps them all.
-    /// - Parameter separator: what a name's last part follows, which counts most (`/` for
-    ///   branches: `parser` finds `feature/parser` before `parser-old/main`).
+    /// Names that match, best first, ranked as symbols are. An empty query keeps them all.
+    /// - Parameter separator: what a name's last part follows, which counts most (`parser` finds
+    ///   `feature/parser` before `parser-old/main`).
     static func matchingNames(_ query: String, in names: [String], separator: Character = "/") -> [String] {
         let query = Query(query)
         guard !query.text.isEmpty else { return names }

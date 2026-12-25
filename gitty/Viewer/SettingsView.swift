@@ -1,8 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Settings, from the bottom of the sidebar: how code looks, the options, the GitHub account
-/// and About.
+/// From the bottom of the sidebar.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -10,11 +9,10 @@ struct SettingsView: View {
     @State private var account: Account = .loading
     @State private var isSigningIn = false
     @State private var isConfirmingSignOut = false
-    /// The code font and its size, for pages and the symbol levels.
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
-    /// Occurrences matches only identifiers of the selection's kind (tree-sitter).
+    /// Occurrences matches only identifiers of the selection's kind.
     @AppStorage(OccurrenceTerm.sameKindKey) private var occurrencesSameKind = false
 
     @AppStorage(DownloadPrompt.key) private var downloadPrompt: DownloadPrompt = .always
@@ -55,7 +53,6 @@ struct SettingsView: View {
 
     // MARK: Code and options
 
-    /// The code font, its size and colors, with a line of code in them.
     private var codeSection: some View {
         Section("Code") {
             Picker("Font", selection: $codeFont) {
@@ -102,7 +99,6 @@ struct SettingsView: View {
         }
     }
 
-    /// What the option does, briefly.
     private var optionsFooter: String {
         occurrencesSameKind
             ? String(localized: "Occurrences finds only names of the same kind (a field, a type…), not in comments or strings; slower on big projects.")
@@ -171,7 +167,7 @@ struct SettingsView: View {
     }
 }
 
-/// The open-source code gitty is built with, and each one's license.
+/// The open-source code gitty is built with.
 private struct LicensesView: View {
     private struct Package: Identifiable {
         let name: String
@@ -230,8 +226,8 @@ private struct LicensesView: View {
     }
 }
 
-/// How code looks in the chosen font, size and colors. Its own view, with only those as inputs:
-/// it's colored (parsed) only when one of them changes, not each time Settings redraws.
+/// A line of code in the chosen style. Its own view, so it's parsed only when one of them changes, not
+/// each time Settings redraws.
 private struct CodePreviewLine: View {
     let font: CodeFont
     let size: Double

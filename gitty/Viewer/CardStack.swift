@@ -1,27 +1,20 @@
 import SwiftUI
 import UIKit
 
-/// The cards (pagers) and the search results pushed over the Code level, in the order they
-/// were opened: tapping a symbol in the list opens a card, searching (in the bar, or Search on
-/// a card) pushes the results, and a result pushes another card on top.
-/// Nothing is ever taken out from under the page on screen (that cost the card above its
-/// swipe-down).
-/// Each holds what it shows, so a page lives as long as a stack has it: the open one (or the pages
-/// gone back from), or one set aside.
+/// The pages stacked over the Code level, in the order they were opened. None is ever taken out from
+/// under the one on screen (that cost the card above its swipe-down). Each holds what it shows, so it
+/// lives as long as a stack has it.
 enum CardRoute: Hashable {
     case card(StackedCard)
     case results(StackSearch)
-    /// A commit's or a comparison's changes.
     case diff(DiffModel)
-    /// Occurrences of a word (a card's text menu).
     case occurrences(OccurrenceSearch)
-    /// The branch's or a file's commits (`HistoryPage`).
+    /// The branch's or a file's.
     case history(HistoryModel)
-    /// A project's branches, for their diffs (`BranchesPage`).
     case branches(projectID: String)
 }
 
-/// What a page of the stack shows (`CardRoute`): equal only to itself.
+/// Equal only to itself.
 nonisolated protocol StackPageContent: AnyObject, Hashable {}
 
 nonisolated extension StackPageContent {
@@ -29,20 +22,19 @@ nonisolated extension StackPageContent {
     func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
 
-/// What a card in the stack pages through, where it opened, and where it is now.
+/// What a card pages through, and where it is.
 @MainActor @Observable
 final class StackedCard: StackPageContent {
     let symbols: [CodeSymbol]
-    /// The page it opens on. (Not the one on screen: `currentID`.)
+    /// The page it opens on, not the one on screen (`currentID`).
     private(set) var initialID: Int
     private(set) var anchor: PageAnchor?
-    /// What it zooms out of, and back into when it's swiped down.
     let zoomSource: AnyHashable
-    /// Where its other pages open (see `SymbolPager.pageAnchors`): an occurrence's line.
+    /// See `SymbolPager.pageAnchors`.
     private(set) var pageAnchors: [Int: PageAnchor]
-    /// The symbol on screen (paging changes it), once it has opened.
+    /// The symbol on screen, once it has opened.
     var currentID: Int?
-    /// Where its pages were left (by symbol).
+    /// Where its pages were left, by symbol.
     @ObservationIgnored var leftAnchors: [Int: PageAnchor] = [:]
 
     init(symbols: [CodeSymbol], initialID: Int, anchor: PageAnchor?, zoomSource: AnyHashable,
@@ -54,20 +46,19 @@ final class StackedCard: StackPageContent {
         self.pageAnchors = pageAnchors
     }
 
-    /// The symbol it's on (it always has one: it opened on it).
+    /// The symbol it's on.
     var symbol: CodeSymbol {
         let id = currentID ?? initialID
         return symbols.first { $0.id == id } ?? symbols[0]
     }
 
-    /// Where that symbol's page was left (or where it was tapped).
+    /// Where that symbol's page was left, or tapped.
     var leftAnchor: PageAnchor? {
         let id = currentID ?? initialID
         return leftAnchors[id] ?? (id == initialID ? anchor : nil)
     }
 
-    /// Before it's shown again (gone forward to, or its stack brought back): it opens on the
-    /// symbol it was on, each page where it was.
+    /// Before it's shown again: it opens on the symbol it was on, each page where it was.
     func startWhereLeft() {
         anchor = leftAnchor
         initialID = currentID ?? initialID
@@ -75,26 +66,21 @@ final class StackedCard: StackPageContent {
     }
 }
 
-/// What a results page shows (a search, occurrences or a diff): its text, in the capsule, and what
-/// it found so far.
+/// What a results page shows: a search, occurrences or a diff.
 @MainActor
 protocol ResultsPageSearch: AnyObject, Observable {
     var query: String { get }
     var results: [CodeSymbol] { get }
     /// The text `results` are for.
     var resultsQuery: String { get }
-    /// Up with each set of results.
     var version: Int { get }
-    /// Still looking.
     var isPending: Bool { get }
-    /// The page opens with the field focused.
     var startsEditing: Bool { get }
-    /// The capsule's icon and the field's placeholder.
     var symbolName: String { get }
     var placeholder: String { get }
-    /// A line above the capsule (files left out, say).
+    /// Above the capsule (files left out, say).
     var note: String? { get }
-    /// Said when nothing's found, in place of No Results for its text.
+    /// Instead of No Results.
     var emptyMessage: (title: String, detail: String)? { get }
 }
 
@@ -104,27 +90,21 @@ extension ResultsPageSearch {
     var emptyMessage: (title: String, detail: String)? { nil }
 }
 
-/// A search, for a results page: the files whose name contains it (each with all its symbols),
-/// then the symbols it matches. The Code list itself is never filtered.
+/// A search: the files whose name contains it (each with its symbols), then the symbols it matches.
 @MainActor @Observable
 final class StackSearch: ResultsPageSearch, StackPageContent {
-    /// What its results page zooms out of.
     let source: AnyHashable
-    /// Edited on the results page: the search runs again.
+    /// Edited on the results page.
     var query: String {
         didSet { if query != oldValue { start() } }
     }
     private(set) var results: [CodeSymbol] = []
-    /// The query `results` are for.
     private(set) var resultsQuery = ""
-    /// Up with each set of matches.
     private(set) var version = 0
     private(set) var isSearching = false
-    /// What's collapsed on its page: its own, starting with nothing, so every result shows
-    /// (the Code level's folded files hid theirs, under a count that included them).
+    /// Its own, or the Code level's folded files would hide results.
     @ObservationIgnored let collapsed = CollapsedCodeStore.temporary()
-    /// Its page opens with the search field focused (a search from the bar, which starts empty
-    /// and shows results as you type).
+    /// With the field focused: a new, empty search.
     @ObservationIgnored let startsEditing: Bool
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -138,18 +118,17 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         start()
     }
 
-    /// Nothing found yet, but the search hasn't finished.
     var isPending: Bool {
         isSearching || resultsQuery != query
     }
 
     var symbolName: String { "magnifyingglass" }
-    /// What it finds (an address opens with its row on top of the results).
+    /// An address opens with its row on top of the results.
     var placeholder: String { String(localized: "Symbol · Branch · Commit · URL") }
-    /// `SomeFile.c:980`: the files it names, and the line their title opens at.
+    /// `SomeFile.c:980`.
     var lineQuery: FileLineQuery? { FileLineQuery(query) }
 
-    /// While the project's symbols are still being read, the search finds only those read.
+    /// The search finds only the symbols read so far.
     var note: String? {
         if let lineQuery {
             return String(localized: "Tap a file’s name to open it at line \(lineQuery.line).")
@@ -162,7 +141,7 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         return String(localized: "Still reading symbols: \(progress.done.formatted()) of \(progress.total.formatted()) files.")
     }
 
-    /// No stack has its page anymore: stops looking.
+    /// No stack has its page anymore.
     deinit { task?.cancel() }
 
     private func start() {
@@ -179,7 +158,7 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         isSearching = true
         let model = model
         if let target = FileLineQuery(query) {
-            // A place in a file: just the files it names.
+            // Just the files it names.
             task = Task { [weak self] in
                 @MainActor func named() async -> [CodeSymbol] {
                     let all = model.listSymbols
@@ -196,9 +175,8 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
             return
         }
         task = Task { [weak self] in
-            // The matches in the order they were found: rows already showing keep their places, those
-            // found since go after them, best first (each batch is ranked again, so a better one
-            // would push the others down). Each as last read.
+            // In the order found: rows already showing keep their places, new ones go after them, best
+            // first. Each as last read.
             var order: [Int] = []
             var matched: [Int: CodeSymbol] = [:]
             var version: Int?
@@ -228,42 +206,32 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
     }
 }
 
-/// A results page (a search's, or occurrences'), stacked over what it was made from: the same
-/// code blocks as the Code level's, with what it looks for in a capsule at the bottom (tap it to
-/// change it; the results follow as you type). Tap a result's code for its card, stacked on top.
-/// Swipe down to go back.
+/// A results page, stacked over what it was made from: code blocks like the Code level's, over the
+/// capsule with what it looks for.
 struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     let search: Search
-    /// Its text, to edit (`nil`: a diff's name, which isn't).
+    /// `nil`: not editable (a diff's name).
     let text: Binding<String>?
-    /// How many cards are under it in the stack (searches don't count), shown before the search
-    /// (0: the stack's icon alone).
     let stackDepth: Int
     let stackActions: StackActions?
-    /// The results shown: the ones not folded away on the page (a folded file hides its), so
-    /// the count is what's there.
+    /// Those not folded away.
     let shownCount: @MainActor ([CodeSymbol]) -> Int
-    /// The list, for the results so far and their query.
     @ViewBuilder let list: (_ symbols: [CodeSymbol], _ query: String, _ bar: ResultsBar) -> Results
 
-    /// What's typed is exactly a branch's name or a commit's hash (`nil`: neither). A row on top
-    /// of the results opens it, as Return does.
+    /// What's typed is exactly a branch, a commit or an address (`nil`: none). A row on top of the
+    /// results opens it, as Return does.
     var exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil
-    /// That row tapped, or Return on it.
     var onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil
-    /// Show Info in its capsule's fan (a diff's page: the diff's own info). `nil`: none.
+    /// `nil`: no Show Info.
     var onInfo: (@MainActor () -> Void)? = nil
-    /// What was searched lately, newest first: listed while nothing's typed (tap one to search
-    /// it again). Read each time the field's emptied, so one just searched is there.
+    /// Newest first, listed while nothing's typed. Read each time the field's emptied.
     var recentQueries: @MainActor () -> [String] = { [] }
-    /// Return pressed on what's typed: it counts as searched (`recentQueries`).
+    /// Return pressed: it counts as searched.
     var onSearched: (@MainActor () -> Void)? = nil
     @State private var match: ExactMatch?
 
     @State private var isEditing: Bool
-    /// Scrolling down hides the capsule; scrolling up shows it.
     @State private var isBarHidden = false
-    /// The capsule's actions are fanned out (the page blurs behind them).
     @State private var isMenuOpen = false
     @Environment(\.dismiss) private var dismiss
 
@@ -294,7 +262,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             content
-            // The capsule's actions fanned out: the page blurs, as under a menu. A tap folds them.
             if isMenuOpen {
                 Rectangle()
                     .fill(.ultraThinMaterial)
@@ -312,8 +279,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
             }
         }
         .animation(.smooth(duration: 0.25), value: isMenuOpen)
-        // The field sits right on the keyboard: UIKit's keyboard guide places it (SwiftUI's own
-        // keyboard room, on a pushed page, left it floating above it or under it).
+        // UIKit's keyboard guide places the field: SwiftUI's own keyboard room, on a pushed page, left
+        // it floating.
         .overlay {
             if isEditing, let text {
                 KeyboardDocked {
@@ -335,11 +302,11 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        // Closing the field before typing anything: nothing to show, so back to where it was.
+        // Closed before anything was typed: back to where it was.
         .onChange(of: isEditing) {
             if !isEditing, isQueryEmpty { dismiss() }
         }
-        // Looked up a moment after typing stops (a Web project's commit asks GitHub).
+        // A moment after typing stops: a Web project's commit asks GitHub.
         .task(id: trimmedQuery) {
             match = nil
             guard let exactMatch, !trimmedQuery.isEmpty else { return }
@@ -359,27 +326,24 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     @ViewBuilder
     private var content: some View {
         if isQueryEmpty {
-            // Waiting for the first letters: what was searched lately, to search again.
+            // Nothing typed yet.
             RecentQueriesList(queries: recentQueries()) { text?.wrappedValue = $0 }
         } else {
             VStack(spacing: 0) {
                 if let match, let onOpenMatch {
                     ExactMatchRow(match: match) { onOpenMatch(match) }
                 }
-                // A branch or commit found: no No Results under it.
                 SearchResultsContent(search: search, showsNoResults: match == nil) { symbols, query in
                     list(symbols, query, ResultsBar(isHidden: { isBarHidden }, setHidden: { isBarHidden = $0 }))
                 }
             }
-            // The whole screen, the row at the top, whatever's under it: with nothing found but a
-            // branch or commit, the page was only as tall as its row, and the capsule (at the
-            // bottom of the page) came up over it in the middle of the screen.
+            // The whole screen: only as tall as its row, the page had its capsule in the middle of the
+            // screen.
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Color(uiColor: .systemGroupedBackground))
         }
     }
 
-    /// A tap on its capsule: change the search (`nil` for a diff's: a new one on top).
     private var editAction: (@MainActor () -> Void)? {
         guard text != nil else { return nil }
         return { isEditing = true }
@@ -392,8 +356,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            // The stack's place (searches don't count: with no card under it, just the icon).
-            // A tap changes the search (a diff's starts a new one on top, as a card's does).
+            // A tap changes the search (a diff's starts a new one on top).
             StackCaption(depth: stackDepth, showsDepth: true, symbolImage: search.symbolName, title: search.query,
                          actions: stackActions,
                          ownItems: onInfo.map { info in
@@ -415,8 +378,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     }
 }
 
-/// Content docked right on top of the keyboard (or at the bottom without one), with UIKit's
-/// keyboard layout guide. The rest of it lets touches through.
+/// Content docked on top of the keyboard, or at the bottom. The rest lets touches through.
 struct KeyboardDocked<Content: View>: UIViewControllerRepresentable {
     @ViewBuilder let content: () -> Content
 
@@ -469,15 +431,14 @@ final class KeyboardDockController<Content: View>: UIViewController {
     }
 }
 
-/// What's typed, found exactly: a branch (compared with the checkout) or a commit (its files).
+/// What's typed, found exactly.
 enum ExactMatch: Equatable {
     case branch(String)
     case commit(GitCommit)
-    /// An https:// address: a repository, or one of its files.
     case url(URL)
 }
 
-/// What was searched lately, on an empty search's page: tap one to search it again.
+/// On an empty search's page.
 private struct RecentQueriesList: View {
     let queries: [String]
     let onChoose: @MainActor (String) -> Void
@@ -504,8 +465,7 @@ private struct RecentQueriesList: View {
     }
 }
 
-/// A branch, commit or address found exactly as typed, on top of a search's results: tap it (or
-/// press Return) to open it.
+/// On top of a search's results: tap it (or press Return) to open it.
 private struct ExactMatchRow: View {
     let match: ExactMatch
     let onOpen: @MainActor () -> Void
@@ -568,7 +528,6 @@ private struct ExactMatchRow: View {
         }
     }
 
-    /// The branch's name; the commit's hash, author and when; the address.
     private var detail: String {
         switch match {
         case .branch(let name): name
@@ -579,8 +538,8 @@ private struct ExactMatchRow: View {
     }
 }
 
-/// The capsule under a results list, for the list's scrolling: scrolling down hides it, up shows
-/// it. The list asks whether it's hidden now, so it knows to show it again.
+/// Hides and shows the capsule as a results list scrolls. The list asks whether it's hidden, so it
+/// knows to show it again.
 struct ResultsBar {
     let isHidden: @MainActor () -> Bool
     let setHidden: @MainActor (Bool) -> Void
@@ -589,12 +548,11 @@ struct ResultsBar {
     static let none = ResultsBar(isHidden: { false }, setHidden: { _ in })
 }
 
-/// A search's results so far, as a list (`list`): a spinner until the first come, and No
-/// Results if none do. Observes the search itself, so only this redraws as results come in.
-/// The results, the same list while matches come in (a fresh one for each query).
+/// A search's results so far: a spinner until the first, and No Results if there are none. Observes the
+/// search itself, so only this redraws as they come.
 struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
     let search: Search
-    /// `false`: nothing at all when nothing's found (a row above says what was).
+    /// `false` when a row above says what was found.
     var showsNoResults = true
     @ViewBuilder let list: (_ symbols: [CodeSymbol], _ query: String) -> Results
 
@@ -611,15 +569,14 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
                 }
             }
         } else {
-            // A fresh list for each query, not for each batch of matches: rebuilt, every row's
-            // code was laid out and colored again (it flashed) and its counts worked out again.
+            // A fresh list for each query, not for each batch: rebuilt, every row flashed.
             list(search.results, search.resultsQuery)
                 .id(search.resultsQuery)
         }
     }
 
     private func placeholder<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        // In a stack, so an empty one (nothing to say) still takes the space below the row.
+        // So an empty one still takes the space below the row.
         ZStack {
             Color.clear
             content()
@@ -629,55 +586,49 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
     }
 }
 
-/// What a stack page's capsule offers (`StackCaption`), and its stack's sheet.
+/// What a stack page's capsule offers.
 struct StackActions {
-    /// Show Stack: the stack's pages, in a sheet.
+    /// The stack's pages, in a sheet.
     let show: @MainActor () -> Void
-    /// Sets the stack aside (the chip over the bar brings it back): Set Aside in the caption's
-    /// menu.
+    /// The chip over the bar brings it back.
     var setAside: (@MainActor () -> Void)? = nil
-    /// Close Stack in the caption's menu: every page closes at once.
+    /// Every page closes at once.
     var close: (@MainActor () -> Void)? = nil
-    /// A tap on a page's capsule: a new search, on top.
+    /// A tap on the capsule: a new search, on top.
     var search: (@MainActor () -> Void)? = nil
-    /// Show in Code Level in a card's caption menu (and a result's hold menu): the stack set
-    /// aside, and the Code level at the symbol, unfolded.
+    /// Sets the stack aside, and goes to the symbol in Code.
     var showInCodeLevel: (@MainActor (CodeSymbol) -> Void)? = nil
-    /// The stack has more than this page (under it, or gone back from): a card shows its icon.
+    /// Under it, or gone back from: a card shows its icon.
     var hasOtherPages = false
 }
 
-/// A stack page's capsule at the bottom, a card's or a results page's: "▣ 3 | icon title detail".
-/// Hold it for its actions, fanned out as the set-aside stacks' chip does (`HoldFan`), from the
-/// capsule up: Set Aside, the page's own (Show Info), Review (a review in progress), Close Stack.
-/// Tap its stack count for the stack's pages (Show Stack), anywhere else to search.
+/// A page's capsule: "▣ 3 | icon title detail". Hold it for its actions (`HoldFan`), tap its stack
+/// count for the stack's pages, anywhere else to search.
 struct StackCaption<Detail: View>: View {
-    /// The page's place in the stack (0: none, the icon alone).
+    /// 0: none, the icon alone.
     let depth: Int
-    /// The place before the title (a card's when it isn't the only page; the others' always).
+    /// A card's only when it isn't the only page.
     let showsDepth: Bool
     let symbolImage: String
     let title: String
     let actions: StackActions?
     /// The page's own actions, first.
     var ownItems: [FanItem] = []
-    /// The stacks set aside (the Code level's), last: over a line, with the review.
+    /// The stacks set aside, last, over a line.
     var stacks: [FanItem] = []
-    /// Its actions are fanned out (the page blurs behind them).
     @Binding var isMenuOpen: Bool
-    /// The stack count on screen: a tap there shows the stack.
+    /// A tap there shows the stack.
     @State private var depthFrame: CGRect = .zero
-    /// A tap (`nil`: the stack's search, `StackActions.search`).
+    /// `nil`: `StackActions.search`.
     var onTap: (@MainActor () -> Void)? = nil
-    /// After the title (a card's file, a results page's count).
+    /// After the title.
     @ViewBuilder let detail: () -> Detail
 
     static var height: CGFloat { 36 }
 
-    /// The review in progress: Review in the fan, on every page.
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
-    /// Nearest the capsule first: Set Aside at the bottom (and a flick up), Close Stack at the top.
+    /// Nearest the capsule first: a flick up picks that one.
     private var items: [FanItem] {
         var items: [FanItem] = []
         if let setAside = actions?.setAside {
@@ -685,8 +636,7 @@ struct StackCaption<Detail: View>: View {
                                  symbolImage: "square.stack.3d.down.right", isFlicked: true, action: setAside))
         }
         items += ownItems
-        // The review in progress: it opens again. Slid off to the left, it's hidden (kept, in
-        // the sidebar), as its composer's X does.
+        // The review in progress. Slid off to the left, it's hidden, not deleted.
         if let review, review.isShown {
             items.append(FanItem(id: "review", title: String(localized: "Review"), symbolImage: "text.bubble",
                                  action: { review.open(projectID: review.projectID) },
@@ -719,7 +669,7 @@ struct StackCaption<Detail: View>: View {
         }
     }
 
-    /// On the stack's icon or count: the stack's pages. Elsewhere: the capsule's own tap (search).
+    /// On the stack's icon or count: its pages. Elsewhere: the capsule's own tap.
     private func tap(at point: CGPoint) {
         if let actions, showsDepth, depthFrame.insetBy(dx: -8, dy: -12).contains(point) {
             actions.show()
@@ -736,7 +686,7 @@ struct StackCaption<Detail: View>: View {
             if showsDepth {
                 HStack(spacing: 2) {
                     Image(systemName: "square.stack")
-                    // No number with no card in the stack (a search page at the bottom).
+                    // No cards under it.
                     if depth > 0 {
                         Text(depth, format: .number)
                             .monospacedDigit()
@@ -768,28 +718,26 @@ struct StackCaption<Detail: View>: View {
     }
 }
 
-/// A page of the stack, in its sheet: one row, whatever the page shows.
+/// A page's row in the stack's sheet.
 struct StackItem: Identifiable {
     let id: CardRoute
     let title: String
     let symbolImage: String
-    /// Under the title: a card's file, or how much a page found.
+    /// A card's file, or how much a page found.
     var detail: String? = nil
-    /// A card's: its symbol, for its first lines of code under the chevron.
+    /// A card's, for its first lines of code under the chevron.
     var symbol: CodeSymbol? = nil
-    /// A search's or Occurrences' results, or a diff's files, under the chevron.
+    /// What a page found, under the chevron.
     var results: [CodeSymbol] = []
 }
 
-/// The stack's pages in a sheet, a row each, growing up as a stack does: the first at the bottom,
-/// the ones gone back from dimmed above the open ones. Tap one to go back (or forward) to it. Its
-/// chevron unfolds what's in it: a card's first lines of code, or what a page found (tap a
-/// result for its card).
+/// The stack's pages, growing up: the first at the bottom, those gone back from dimmed above the open
+/// ones. Tap one to go to it. Its chevron unfolds a card's first lines, or what a page found.
 struct StackSheet: View {
     let items: [StackItem]
-    /// How many of them are open; the rest were gone back from.
+    /// The rest were gone back from.
     let openCount: Int
-    /// A row tapped, or a result in it.
+    /// A row, or a result in it.
     let onChoose: @MainActor (CardRoute, CodeSymbol?) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -833,7 +781,7 @@ struct StackSheet: View {
             .accessibilityHint(isOpen ? "" : "Goes forward to it")
     }
 
-    /// Plain-styled, so in a chevron's row a tap on it isn't the chevron's.
+    /// Plain-styled, so a tap on it isn't the chevron's.
     private func row(_ title: String, image: String, detail: String?,
                      action: @escaping @MainActor () -> Void) -> some View {
         Button(action: action) {
