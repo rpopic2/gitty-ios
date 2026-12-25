@@ -2,13 +2,16 @@ import SwiftUI
 import UIKit
 
 /// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
-/// branches, issues and pull requests as one feed, the latest first, more as you scroll, or only the
-/// bookmarks. Tap a commit or a branch for its diff, an issue for all of it.
+/// branches, issues and pull requests as one feed, or only the bookmarks. The new ones are on top, the
+/// oldest first, from where you left off; the rest follow, the latest first, more as you scroll. Tap a
+/// commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
     private static let margin: CGFloat = 12
-    /// Posts made ready below the one showing.
+    /// Posts made ready below the one showing, and those new in a new project.
     private static let lookahead = 5
+    /// For the commits, and for the issues, to get back to where you left off.
+    private static let maxRequests = 3
 
     let branches: ProjectBranches
     let showsBookmarks: Bool
@@ -17,6 +20,9 @@ struct FeedPage: View {
     @State private var project: ProjectInfo?
     /// `nil` if the forge has none.
     @State private var issues: PagedList<Issue>?
+    @State private var hasLoadedIssues = false
+    /// The new posts are all loaded: they're listed from the oldest.
+    @State private var isReady = false
     @State private var openIssue: Issue?
     @State private var diffs = FeedDiffs()
     /// `nil` until they're read.
@@ -40,10 +46,12 @@ struct FeedPage: View {
     }
 
     private enum Subject {
-        /// - Parameter isHere: not one that Pull would bring.
-        case commit(GitCommit, isHere: Bool)
+        case commit(GitCommit)
         case branch(String)
         case issue(Issue)
+        /// The commits Pull would bring: without their changes, they aren't posts yet.
+        case toPull
+        case caughtUp
         /// Where the downloaded commits end.
         case olderCommits
     }
@@ -63,10 +71,7 @@ struct FeedPage: View {
 
     /// All that's known, in no order.
     private var known: [Item] {
-        var items = history.newCommits.map {
-            Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0, isHere: false))
-        }
-        items += history.commits.map { Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0, isHere: true)) }
+        var items = history.commits.map { Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0)) }
         items += branches.names.map { Item(id: $0, date: branches.dates[$0] ?? .distantPast, subject: .branch($0)) }
         items += (issues?.items ?? []).map { Item(id: "issue:\($0.id)", date: $0.date, subject: .issue($0)) }
         return items
@@ -74,14 +79,21 @@ struct FeedPage: View {
 
     /// Down to where every list with more to come has got: past it, more would be put in over what's read.
     private var items: [Item] {
-        var items = known
+        guard isReady else { return [] }
+        let listed = known.filter { $0.date >= end }.sorted { $0.date > $1.date }
+        var items = Array(listed.prefix { $0.date > place.start }.reversed())
+        if !history.newCommits.isEmpty { items.append(Item(id: "pull:", date: .now, subject: .toPull)) }
+        items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
+        var seen = Array(listed.drop { $0.date > place.start })
         if history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
-            items.append(Item(id: "older:", date: last.date.addingTimeInterval(-1), subject: .olderCommits))
+            seen.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
+                        at: seen.firstIndex { $0.date < last.date } ?? seen.endIndex)
         }
-        let end = max(commitsEnd, issuesEnd)
-        return items.filter { $0.date >= end }.sorted { $0.date > $1.date }
+        return items + seen
     }
 
+    private var place: FeedPlace { FeedPlace.of(branches.projectID) }
+    private var end: Date { max(commitsEnd, issuesEnd) }
     private var commitsEnd: Date { history.hasMoreHere ? history.commits.last?.date ?? .distantPast : .distantPast }
     private var issuesEnd: Date { hasMoreIssues ? issues?.items.last?.date ?? .distantPast : .distantPast }
 
@@ -104,7 +116,7 @@ struct FeedPage: View {
                     ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
                         .listRowSeparator(.hidden)
                 }
-            } else if !history.hasLoaded || history.hasMoreHere || hasMoreIssues {
+            } else if !isReady || history.hasMoreHere || hasMoreIssues {
                 // Seen only when what was loaded ahead had nothing to list yet, or is slow.
                 spinner
                     .onAppear { loadMore() }
@@ -126,6 +138,15 @@ struct FeedPage: View {
         .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         .modifier(HistoryEvents(model: history))
         .task { await Task { await loadIssues() }.value }
+        .task(id: history.hasLoaded && hasLoadedIssues) {
+            guard history.hasLoaded, hasLoadedIssues, !isReady else { return }
+            await arrange()
+            isReady = true
+        }
+        // A local folder's files are yours: only the button moves them.
+        .onChange(of: history.newCommits.count, initial: true) { _, count in
+            if count > 0, !DownloadPrompt.asks, history.clone?.isLocal == false { history.pull() }
+        }
         .task(id: showsBookmarks) { if showsBookmarks { await loadBookmarks() } }
         .sheet(item: $openIssue) { issue in
             IssueView(issue: issue, actions: actions(id: "issue:\(issue.id)", issue: issue))
@@ -143,7 +164,7 @@ struct FeedPage: View {
     /// Reads the next posts' changes, and lists more before the end comes on screen.
     private func appeared(_ index: Int, in items: [Item]) {
         for item in items.dropFirst(index + 1).prefix(Self.lookahead) {
-            guard case .commit(let commit, let isHere) = item.subject, let project = hunksProject(commit, isHere: isHere)
+            guard case .commit(let commit) = item.subject, let project = hunksProject(commit)
             else { continue }
             Task { await diffs.load(commit.id, project: project, theme: codeTextStyle.theme) }
         }
@@ -151,12 +172,13 @@ struct FeedPage: View {
     }
 
     /// `nil`: its hunks don't show. Only a clone's do: from GitHub, it'd be a request for each.
-    private func hunksProject(_ commit: GitCommit, isHere: Bool) -> ProjectInfo? {
-        isHere && !commit.isBoundary && !commit.isMerge && branches.clone != nil ? project : nil
+    private func hunksProject(_ commit: GitCommit) -> ProjectInfo? {
+        !commit.isBoundary && !commit.isMerge && branches.clone != nil ? project : nil
     }
 
     private func loadIssues() async {
         guard issues == nil else { return }
+        defer { hasLoadedIssues = true }
         project = await ProjectStore.shared.project(id: branches.projectID)
         guard let link, let service = link.forge.issues(of: link) else { return }
         let list = PagedList { try await service.issues(page: $0) }
@@ -177,7 +199,7 @@ struct FeedPage: View {
                 } else if id.hasPrefix("commit:") {
                     let commit = try await CloneStore.shared.commit(projectID: branches.projectID,
                                                                     id: String(id.dropFirst("commit:".count)))
-                    found.append(Item(id: id, date: commit.date, subject: .commit(commit, isHere: true)))
+                    found.append(Item(id: id, date: commit.date, subject: .commit(commit)))
                 } else if id.hasPrefix("issue:"), let number = Int(id.dropFirst("issue:".count)),
                           let link = await ProjectStore.shared.project(id: branches.projectID)?.link,
                           let issue = try await link.forge.issues(of: link)?.issue(number) {
@@ -192,7 +214,7 @@ struct FeedPage: View {
     }
 
     private func loadMore() {
-        guard history.hasLoaded, history.hasMoreHere || hasMoreIssues, !isLoadingMore else { return }
+        guard isReady, history.hasMoreHere || hasMoreIssues, !isLoadingMore else { return }
         isLoadingMore = true
         Task {
             if hasMoreIssues, issuesEnd >= commitsEnd { await issues?.more() } else { await history.showMore() }
@@ -214,6 +236,18 @@ struct FeedPage: View {
     private func refresh() async {
         await history.refresh()
         await issues?.more(fromStart: true)
+        await arrange()
+    }
+
+    /// Loads back to where you left off, and lists what's after it as new. What it takes more requests to
+    /// get to counts as seen.
+    private func arrange() async {
+        if let saved = place.saved {
+            for _ in 1..<Self.maxRequests where history.hasMoreHere && commitsEnd > saved { await history.showMore() }
+            for _ in 1..<Self.maxRequests where hasMoreIssues && issuesEnd > saved { await issues?.more() }
+        }
+        let latest = known.map(\.date).sorted(by: >).dropFirst(Self.lookahead).first
+        place.start = max(place.saved ?? latest ?? .distantPast, end)
     }
 
     // MARK: Posts
@@ -224,25 +258,10 @@ struct FeedPage: View {
     @ViewBuilder
     private func row(_ item: Item) -> some View {
         switch item.subject {
-        case .commit(let commit, let isHere):
-            let open: () -> Void = {
-                if isHere {
-                    diffRequests?.showCommit(commit)
-                } else if DownloadPrompt.asks {
-                    history.toPull = commit
-                } else {
-                    history.pull(opening: commit, in: diffRequests)
-                }
-            }
-            post(item, url: link?.webURL(ofCommit: commit.id), onTap: open) {
+        case .commit(let commit):
+            post(item, url: link?.webURL(ofCommit: commit.id), onTap: { diffRequests?.showCommit(commit) }) {
                 PostHeader(name: commit.author, detail: commit.shortID, date: commit.date, symbolImage: "plusminus",
-                           avatar: link?.avatar(ofEmail: commit.email)) {
-                    if !isHere {
-                        Image(systemName: "icloud.and.arrow.down")
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Not downloaded")
-                    }
-                }
+                           avatar: link?.avatar(ofEmail: commit.email)) {}
             } content: {
                 Text(verbatim: commit.summary)
                     .font(.headline)
@@ -254,7 +273,7 @@ struct FeedPage: View {
                         .lineLimit(4)
                 }
             } media: {
-                if let project = hunksProject(commit, isHere: isHere) {
+                if let project = hunksProject(commit) {
                     FeedHunks(commit: commit.id, project: project, diffs: diffs,
                               size: CGSize(width: size.width - 2 * Self.margin, height: size.height - 330)) { hunk in
                         diffRequests?.showCommit(commit, path: hunk.path, line: hunk.line)
@@ -277,6 +296,18 @@ struct FeedPage: View {
             } content: {
                 IssueContent(issue: issue, lineLimit: lineLimit)
             } media: {}
+        case .toPull:
+            if GitDownloads.shared.active.contains(branches.projectID) {
+                DownloadProgressRow(projectID: branches.projectID)
+            } else {
+                Button("Pull \(history.newCommits.count) New Commits", systemImage: "arrow.down.circle") { history.pull() }
+                    .frame(maxWidth: .infinity)
+            }
+        case .caughtUp:
+            Label("You’re All Caught Up", systemImage: "checkmark.circle")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
         case .olderCommits:
             olderRow
         }
@@ -298,6 +329,10 @@ struct FeedPage: View {
             .buttonStyle(.plain)
             media()
             actions(id: item.id, issue: issue)
+                // Its end was on screen: a tall post never is whole.
+                .onScrollVisibilityChange(threshold: 0.9) { isVisible in
+                    if isVisible, !showsBookmarks, item.date > place.start { place.seen(item.date) }
+                }
         }
     }
 

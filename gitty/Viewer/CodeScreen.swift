@@ -99,6 +99,8 @@ struct CodeScreen: View {
         } bar: { isMenuOpen in
             levelBar(FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
                              action: { levels = [.feed, .code] }),
+                     last: FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
+                                   action: { FeedPlace.of(projectID).markAllSeen() }),
                      showsBookmarks: $showsBookmarks, isMenuOpen: isMenuOpen)
         }
         .gesture(RightEdgeSwipe { levels = [.feed, .code] })
@@ -961,7 +963,8 @@ struct CodeScreen: View {
     }
 
     /// - Parameter other: to the other level.
-    private func levelBar(_ other: FanItem, showsBookmarks: Binding<Bool>? = nil, isMenuOpen: Binding<Bool>) -> some View {
+    private func levelBar(_ other: FanItem, last: FanItem? = nil, showsBookmarks: Binding<Bool>? = nil,
+                          isMenuOpen: Binding<Bool>) -> some View {
         let isNew = !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID)
         let symbolImage = ProjectInfo.symbolImage(forID: projectID)
         return StackCaption(depth: 0, showsDepth: false, symbolImage: symbolImage, title: model.title,
@@ -973,7 +976,7 @@ struct CodeScreen: View {
                                                action: {
                                                    UnseenCommits.shared.openedProject(projectID)
                                                    showProject()
-                                               })],
+                                               })] + (last.map { [$0] } ?? []),
                             isMenuOpen: isMenuOpen, showsBookmarks: showsBookmarks) {
             if isNew { NewDot() }
         }
