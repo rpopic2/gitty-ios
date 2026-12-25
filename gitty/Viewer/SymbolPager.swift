@@ -428,7 +428,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
     /// text is there: so a page opened from the Code level shows the lines that were on screen.
     /// Never past either end, so a page that fits doesn't scroll.
     var startAnchor: PageAnchor? = nil
-    var positionStore: ReadingPositionStore = .standard
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -492,7 +491,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
         coordinator.onScrollDown = onScrollDown
         coordinator.positionURL = positionURL
         coordinator.onPlace = onPlace
-        coordinator.positionStore = positionStore
 
         let contentInset = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
         if textView.contentInset != contentInset {
@@ -515,32 +513,22 @@ struct ReadOnlyTextView: UIViewRepresentable {
             coordinator.updateHighlight(in: textView)
             return
         }
-        // Refreshed text keeps the place on screen; first text goes back to the saved one.
-        let keep = coordinator.textID != nil && textView.textStorage.length > 0
-            ? coordinator.currentPosition(in: textView) : nil
+        // Refreshed text keeps the place on screen. First text goes to the place to open at (Open
+        // Whole File opens the file at the symbol it came from), or a file's saved one.
+        let place = coordinator.currentAnchor(in: textView) ?? startAnchor
+            ?? positionURL.flatMap { ReadingPositionStore.standard.position(for: $0) }
         coordinator.textID = textID
         textView.attributedText = text
         coordinator.textChanged()
         coordinator.updateHighlight(in: textView)
         textView.contentOffset.y = -contentInset.top
-        // A place to open at (the first text only) goes before a file page's saved one: Open
-        // Whole File opens the file at the symbol it came from.
-        if keep == nil, let startAnchor, !coordinator.didApplyStart, text.length > 0 {
-            coordinator.didApplyStart = true
-            Task { @MainActor [weak textView] in
-                // Once the page has its width, so the lines wrap where they'll stay.
-                for _ in 0..<5 where (textView?.bounds.width ?? 0) == 0 { await Task.yield() }
-                guard let textView else { return }
-                textView.layoutIfNeeded()
-                coordinator.scroll(to: startAnchor, in: textView)
-            }
-        } else if let positionURL, let position = keep ?? positionStore.position(for: positionURL) {
-            // Once the page has its size, so the lines are where they'll be.
-            Task { @MainActor [weak textView] in
-                guard let textView else { return }
-                textView.layoutIfNeeded()
-                coordinator.restore(position, in: textView)
-            }
+        guard let place else { return }
+        Task { @MainActor [weak textView] in
+            // Once the page has its width, so the lines wrap where they'll stay.
+            for _ in 0..<5 where (textView?.bounds.width ?? 0) == 0 { await Task.yield() }
+            guard let textView else { return }
+            textView.layoutIfNeeded()
+            coordinator.scroll(to: place, in: textView)
         }
     }
 
@@ -561,7 +549,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
         var onHighlight: (@MainActor (IdentifierHighlight?) -> Void)?
         var onRefresh: (@MainActor () async -> Void)?
         var positionURL: URL?
-        var positionStore: ReadingPositionStore = .standard
         var onPlace: (@MainActor (PageAnchor) -> Void)?
 
         /// The page's identifiers, made the first time Highlight needs them.
@@ -918,7 +905,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
             onScrollDown(down)
         }
 
-        // MARK: Reading position (a file's page)
+        // MARK: The page's place
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !decelerate, let textView = scrollView as? UITextView { save(textView) }
@@ -933,9 +920,9 @@ struct ReadOnlyTextView: UIViewRepresentable {
         }
 
         func save(_ textView: UITextView) {
-            if let onPlace, let anchor = currentAnchor(in: textView) { onPlace(anchor) }
-            guard let positionURL, let position = currentPosition(in: textView) else { return }
-            positionStore.save(position, for: positionURL)
+            guard let anchor = currentAnchor(in: textView) else { return }
+            onPlace?(anchor)
+            if let positionURL { ReadingPositionStore.standard.save(anchor, for: positionURL) }
         }
 
         /// The line at the top of the page, and where it starts on screen (`scroll(to:in:)`'s).
@@ -961,21 +948,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
             return PageAnchor(line: line, screenY: rect.minY + textView.textContainerInset.top - textView.contentOffset.y)
         }
 
-        /// The line at the top of the page and how far it's scrolled past.
-        func currentPosition(in textView: UITextView) -> ReadingPosition? {
-            guard textView.textStorage.length > 0 else { return nil }
-            let y = textView.contentOffset.y + textView.adjustedContentInset.top - textView.textContainerInset.top
-            guard y > 0 else { return .top }
-            let layoutManager = textView.layoutManager
-            let glyphIndex = layoutManager.glyphIndex(for: CGPoint(x: 0, y: y), in: textView.textContainer)
-            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
-            return ReadingPosition(characterIndex: layoutManager.characterIndexForGlyph(at: glyphIndex),
-                                   lineOffset: Double(y - lineRect.minY))
-        }
-
-        /// `startAnchor` has been used (on the page's first text).
-        var didApplyStart = false
-
         /// Scrolls so `anchor.line` starts `anchor.screenY` below the text view's top, as far as
         /// the text allows.
         func scroll(to anchor: PageAnchor, in textView: UITextView) {
@@ -999,20 +971,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
             let maxY = max(-inset.top, contentHeight - textView.bounds.height + inset.bottom)
             let y = lineRect.minY + textView.textContainerInset.top - anchor.screenY
             textView.contentOffset.y = min(max(y, -inset.top), maxY)
-        }
-
-        func restore(_ position: ReadingPosition, in textView: UITextView) {
-            let length = textView.textStorage.length
-            let inset = textView.adjustedContentInset
-            guard position != .top, length > 0 else { return }
-            let layoutManager = textView.layoutManager
-            let glyphIndex = layoutManager.glyphIndexForCharacter(at: min(position.characterIndex, length - 1))
-            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
-            let y = lineRect.minY + min(CGFloat(position.lineOffset), lineRect.height)
-            let contentHeight = layoutManager.usedRect(for: textView.textContainer).height
-                + textView.textContainerInset.top + textView.textContainerInset.bottom
-            let maxY = max(-inset.top, contentHeight - textView.bounds.height + inset.bottom)
-            textView.contentOffset.y = min(max(y + textView.textContainerInset.top - inset.top, -inset.top), maxY)
         }
     }
 }
