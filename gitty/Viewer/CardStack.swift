@@ -13,7 +13,6 @@ enum CardRoute: Hashable {
     case history(HistoryModel)
     /// The project's page, with its checked-out branch's.
     case project(HistoryModel)
-    case feed(HistoryModel)
 }
 
 /// Equal only to itself.
@@ -229,7 +228,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
 
     @State private var isEditing: Bool
     @State private var isBarHidden = false
-    @State private var isMenuOpen = false
     @Environment(\.dismiss) private var dismiss
 
     init(search: Search, text: Binding<String>? = nil, stackDepth: Int, stackActions: StackActions?,
@@ -257,25 +255,11 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        BarPage(isHidden: $isBarHidden) {
             content
-            if isMenuOpen {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .ignoresSafeArea()
-                    .onTapGesture { isMenuOpen = false }
-                    .transition(.opacity)
-            }
-            if !isEditing {
-                capsule
-                    .padding(.bottom, 8)
-                    .offset(y: isBarHidden ? 120 : 0)
-                    .opacity(isBarHidden ? 0 : 1)
-                    .allowsHitTesting(!isBarHidden)
-                    .animation(.smooth(duration: 0.25), value: isBarHidden)
-            }
+        } bar: { isMenuOpen in
+            if !isEditing { capsule(isMenuOpen: isMenuOpen) }
         }
-        .animation(.smooth(duration: 0.25), value: isMenuOpen)
         // UIKit's keyboard guide places the field: SwiftUI's own keyboard room, on a pushed page, left
         // it floating.
         .overlay {
@@ -298,7 +282,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                 .ignoresSafeArea(.keyboard)
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
         // Closed before anything was typed: back to where it was.
         .onChange(of: isEditing) {
             if !isEditing, isQueryEmpty { dismiss() }
@@ -346,7 +329,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         return { isEditing = true }
     }
 
-    private var capsule: some View {
+    private func capsule(isMenuOpen: Binding<Bool>) -> some View {
         VStack(spacing: 6) {
             if let note = search.note {
                 Text(note)
@@ -360,7 +343,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                              [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle",
                                       action: info)]
                          } ?? [],
-                         isMenuOpen: $isMenuOpen,
+                         isMenuOpen: isMenuOpen,
                          onSearch: editAction) {
                 if search.isPending {
                     ProgressView().controlSize(.small)
@@ -370,7 +353,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 24)
         }
     }
 }

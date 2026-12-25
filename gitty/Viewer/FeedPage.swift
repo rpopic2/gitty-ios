@@ -1,17 +1,15 @@
 import SwiftUI
 
-/// EXPERIMENT: what's unread in the project as one feed, newest first: the checked-out branch's commits and
-/// the branches that changed. Tap a post for its diff, swipe right to mark it read or unread, left to flag a branch. One just read stays
-/// until the page is pulled down. Those read before come after, if you want them, more as you scroll.
+/// EXPERIMENT: a project's first screen, under the Code level: what's unread in it as one feed, newest
+/// first, of the checked-out branch's commits and the branches that changed. Tap a post for its diff,
+/// swipe right to mark it read or unread, left to flag a branch. One just read stays until the page is
+/// pulled down. Those read before come after, unless hidden, more as you scroll.
 struct FeedPage: View {
     static let symbolName = "newspaper"
 
     let branches: ProjectBranches
     /// The checked-out branch's.
-    let history: HistoryModel
-    let stackDepth: Int
-    let stackActions: StackActions?
-    @State private var isMenuOpen = false
+    @State private var history: HistoryModel
     @AppStorage("showsReadPosts") private var showsRead = true
     /// Read posts listed so far.
     @State private var readLimit = FeedPage.step
@@ -21,6 +19,11 @@ struct FeedPage: View {
     /// Commits read since the page was pulled down.
     @State private var justSeen: Set<String> = []
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
+
+    init(branches: ProjectBranches) {
+        self.branches = branches
+        _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
+    }
 
     private enum Subject {
         /// - Parameter isHere: not one that Pull would bring.
@@ -32,7 +35,7 @@ struct FeedPage: View {
         let id: String
         let date: Date
         let isUnread: Bool
-        /// Unread, just read or flagged.
+        /// Unread or just read.
         let isOnTop: Bool
         let subject: Subject
     }
@@ -46,10 +49,9 @@ struct FeedPage: View {
             Post(id: $0.id, date: $0.date, isUnread: unseen.contains($0.id),
                  isOnTop: unseen.contains($0.id) || justSeen.contains($0.id), subject: .commit($0, isHere: true))
         }
-        let topBranches = Set(branches.diffs(unreadOnly: true))
         let changed = branches.names.map {
             Post(id: "branch:" + $0, date: branches.dates[$0] ?? .distantPast, isUnread: branches.unread.contains($0),
-                 isOnTop: topBranches.contains($0), subject: .branch($0))
+                 isOnTop: branches.isFresh($0), subject: .branch($0))
         }
         return (new + pulled + changed).sorted { $0.date > $1.date }
     }
@@ -63,53 +65,38 @@ struct FeedPage: View {
 
     var body: some View {
         let posts = self.posts
-        ZStack(alignment: .bottom) {
-            List {
-                ForEach(posts.filter(\.isOnTop)) { row($0) }
-                Group {
-                    if let message = history.errorMessage {
-                        Text(message).foregroundStyle(.red)
-                    } else if history.hasLoaded {
-                        ContentUnavailableView {
-                            Label("You’re All Caught Up", systemImage: "checkmark.circle")
-                        } description: {
-                            Text("Pull down to look for new commits and branches.")
-                        } actions: {
-                            Button(showsRead ? "Hide Read Posts" : "Show Read Posts") {
-                                showsRead.toggle()
-                                readLimit = Self.step
-                            }
-                            .buttonStyle(.bordered)
+        List {
+            ForEach(posts.filter(\.isOnTop)) { row($0) }
+            Group {
+                if let message = history.errorMessage {
+                    Text(message).foregroundStyle(.red)
+                } else if history.hasLoaded {
+                    ContentUnavailableView {
+                        Label("You’re All Caught Up", systemImage: "checkmark.circle")
+                    } description: {
+                        Text("Pull down to look for new commits and branches.")
+                    } actions: {
+                        Button(showsRead ? "Hide Read Posts" : "Show Read Posts") {
+                            showsRead.toggle()
+                            readLimit = Self.step
                         }
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity)
+                        .buttonStyle(.bordered)
                     }
-                }
-                .listRowSeparator(.hidden)
-                if showsRead, history.hasLoaded {
-                    let older = self.read(in: posts)
-                    ForEach(older.prefix(readLimit)) { row($0) }
-                    moreRow(isListed: older.count <= readLimit)
-                        .listRowSeparator(.hidden)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
                 }
             }
-            .listStyle(.plain)
-            .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
-            .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
-            if isMenuOpen {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .ignoresSafeArea()
-                    .onTapGesture { isMenuOpen = false }
-                    .transition(.opacity)
+            .listRowSeparator(.hidden)
+            if showsRead, history.hasLoaded {
+                let older = self.read(in: posts)
+                ForEach(older.prefix(readLimit)) { row($0) }
+                moreRow(isListed: older.count <= readLimit)
+                    .listRowSeparator(.hidden)
             }
-            StackCaption(depth: stackDepth, showsDepth: true, symbolImage: Self.symbolName,
-                         title: String(localized: "Feed"), actions: stackActions, isMenuOpen: $isMenuOpen) {}
-                .padding(.horizontal, 24)
-                .padding(.bottom, 8)
         }
-        .animation(.smooth(duration: 0.25), value: isMenuOpen)
-        .toolbar(.hidden, for: .navigationBar)
+        .listStyle(.plain)
+        .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
+        .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         .modifier(HistoryEvents(model: history))
     }
 

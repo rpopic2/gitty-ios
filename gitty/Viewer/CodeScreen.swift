@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// The Code level, or a page of the stack.
+/// The feed, the Code level, or a page of the stack.
 enum Screen: Hashable {
+    case feed
     case code
     case page(CardRoute)
 }
@@ -40,7 +41,6 @@ final class CodeScreenState {
     fileprivate var listScrollRequest: SymbolScrollRequest?
     /// As they were. (`SetAsideStore` keeps what makes them again after a relaunch.)
     fileprivate var liveStacks: [UUID: [CardRoute]] = [:]
-    fileprivate var areStacksFanned = false
     /// Chosen before the files were listed.
     fileprivate var pendingReopen: SetAsideStack?
 
@@ -49,7 +49,7 @@ final class CodeScreenState {
     }
 }
 
-/// One screen of the open project: the Code level with its capsule, or a page of the stack.
+/// One screen of the open project: the feed or the Code level with their bar, or a page of the stack.
 struct CodeScreen: View {
     /// `nil`: none, just what goes on whichever shows (events and dialogs).
     let screen: Screen?
@@ -59,7 +59,8 @@ struct CodeScreen: View {
     /// from the middle of the screen.
     let pagerNamespace: Namespace.ID
     /// Under the stack's pages.
-    @Binding var isCodeShown: Bool
+    @Binding var levels: [Screen]
+    @State private var isBarHidden = false
     let onOpen: (URL) -> Void
     private var projectID: String { model.projectID }
 
@@ -73,6 +74,7 @@ struct CodeScreen: View {
     var body: some View {
         switch screen {
         case nil: dialogs(on: events(on: Color.clear))
+        case .feed: feedLevel
         case .code: codeLevel
         case .page(let route):
             Group {
@@ -83,34 +85,40 @@ struct CodeScreen: View {
                 case .occurrences(let search): occurrencesView(search, route: route)
                 case .history(let history): historyView(history, route: route)
                 case .project(let history): projectView(history, route: route)
-                case .feed(let history): feedView(history, route: route)
                 }
             }
             .id(route)  // another stack's page in the same place is a fresh one
         }
     }
 
-    private var codeLevel: some View {
-        ZStack(alignment: .bottom) {
-            // Behind the code as it slides aside with the bar.
-            Color(uiColor: RawTextStyle.backgroundColor)
-                .ignoresSafeArea()
-            content
-            // The rest blurs, as under a menu.
-            if state.areStacksFanned {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .ignoresSafeArea()
-                    .onTapGesture { state.areStacksFanned = false }
-                    .transition(.opacity)
-            }
-            // Only the bar animates: the list keeps scrolling undisturbed.
-            bottom
-                .animation(.smooth(duration: 0.3), value: model.isBarCollapsed)
+    private var feedLevel: some View {
+        BarPage(isHidden: $isBarHidden) {
+            FeedPage(branches: ProjectBranches.of(projectID))
+        } bar: { isMenuOpen in
+            levelBar(FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
+                             action: { levels = [.feed, .code] }),
+                     isMenuOpen: isMenuOpen)
         }
-        .animation(.smooth(duration: 0.25), value: state.areStacksFanned)
+        .gesture(RightEdgeSwipe { levels = [.feed, .code] })
+        .levelBack { levels = [] }
+        .id(ObjectIdentifier(state))
+    }
+
+    private var codeLevel: some View {
+        BarPage(isHidden: $isBarHidden) {
+            ZStack {
+                // Behind the code as it slides aside with the bar.
+                Color(uiColor: RawTextStyle.backgroundColor)
+                    .ignoresSafeArea()
+                content
+            }
+        } bar: { isMenuOpen in
+            levelBar(FanItem(id: "feed", title: String(localized: "Feed"), symbolImage: FeedPage.symbolName,
+                             action: { levels = [.feed] }),
+                     isMenuOpen: isMenuOpen)
+        }
         .overlay(alignment: .top) { StatusBarBackdrop() }
-        .codeLevelBack { isCodeShown = false }
+        .levelBack { levels = [.feed] }
         .id(ObjectIdentifier(state))  // another project: a fresh list
     }
 
@@ -230,13 +238,13 @@ struct CodeScreen: View {
             scrollRequest: state.listScrollRequest,
             initialID: { savedListSymbolID() },
             onCenteredSymbolChange: { saveListPosition($0) },
-            isBarCollapsed: { model.isBarCollapsed },
+            isBarCollapsed: { isBarHidden },
             projectID: projectID,
             collapseScope: model.collapseScope,
             rootFolderName: model.title,
             onOpen: { openPager(at: $0, anchor: nil) },
             onOpenAt: { openPager(at: $0, anchor: $1) },
-            onBarCollapsedChange: { model.setBarCollapsed($0) },
+            onBarCollapsedChange: { isBarHidden = $0 },
             onShowHistory: { showHistory(.file($0)) },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
@@ -427,9 +435,6 @@ struct CodeScreen: View {
             case .project:
                 return StackItem(id: route, title: model.title, symbolImage: ProjectInfo.symbolImage(forID: projectID),
                                  detail: String(localized: "Project"))
-            case .feed:
-                return StackItem(id: route, title: String(localized: "Feed"), symbolImage: FeedPage.symbolName,
-                                 detail: model.title)
             }
         }
     }
@@ -487,7 +492,7 @@ struct CodeScreen: View {
             case .results(let search): openStackedCard(at: result, anchor: nil, from: search)
             case .diff(let diff): openDiffCard(at: result, anchor: nil, in: diff)
             case .occurrences(let search): openOccurrence(result, anchor: nil, in: search, route: jump.page)
-            case .card, .history, .project, .feed: break  // no results
+            case .card, .history, .project: break  // no results
             }
         }
     }
@@ -598,13 +603,6 @@ struct CodeScreen: View {
             .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
     }
 
-    private func feedView(_ history: HistoryModel, route: CardRoute) -> some View {
-        FeedPage(branches: ProjectBranches.of(projectID), history: history,
-                 stackDepth: stackNumber(of: route), stackActions: stackActions)
-            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-            .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
-    }
-
     private func historyView(_ history: HistoryModel, route: CardRoute) -> some View {
         HistoryPage(model: history, stackDepth: stackNumber(of: route), stackActions: stackActions)
             // Its diffs zoom out of it, and it out of its card.
@@ -665,10 +663,7 @@ struct CodeScreen: View {
 
     /// It closes, and the bar's menu brings it back.
     private func setAsideStack() {
-        guard keepStack() != nil else { return }
-        cardPath = []
-        // The bar shows, so you see where the stack went.
-        model.setBarCollapsed(false)
+        if keepStack() != nil { cardPath = [] }
     }
 
     /// Sets the stack aside and scrolls the Code level to the symbol, unfolded.
@@ -677,6 +672,7 @@ struct CodeScreen: View {
             await model.read([symbol.fileURL])
             let entry = codeLevelEntry(for: symbol)
             setAsideStack()
+            levels = [.feed, .code]
             if let entry { scrollList(to: entry) }
         }
     }
@@ -739,8 +735,7 @@ struct CodeScreen: View {
                 if case .file(let url) = history.scope { page.path = path(of: url) }
                 pages.append(page)
                 top = (history.title, HistoryPage.symbolName)
-            // After a relaunch, a feed comes back as the project's page.
-            case .project, .feed:
+            case .project:
                 pages.append(SetAsidePage(kind: .project))
                 top = (model.title, ProjectInfo.symbolImage(forID: projectID))
             }
@@ -773,7 +768,7 @@ struct CodeScreen: View {
             switch page {
             case .card(let card): card.startWhereLeft()
             case .diff(let diff): diff.refilter()  // the filter may have changed since
-            case .results, .occurrences, .history, .project, .feed: break
+            case .results, .occurrences, .history, .project: break
             }
         }
         cardPath = path
@@ -963,34 +958,23 @@ struct CodeScreen: View {
             .background(Color(uiColor: .systemGroupedBackground))
     }
 
-    private var bottom: some View {
+    /// - Parameter other: to the other level.
+    private func levelBar(_ other: FanItem, isMenuOpen: Binding<Bool>) -> some View {
         let isNew = !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID)
         let symbolImage = ProjectInfo.symbolImage(forID: projectID)
         return StackCaption(depth: 0, showsDepth: false, symbolImage: symbolImage, title: model.title,
                             actions: StackActions(search: { searchInStack(for: "", from: nil, startsEditing: true) },
                                                   stacks: setAsideItems),
-                            ownItems: [FanItem(id: "project", title: String(localized: "Project"),
+                            ownItems: [other,
+                                       FanItem(id: "project", title: String(localized: "Project"),
                                                symbolImage: symbolImage, isNew: isNew,
                                                action: {
                                                    UnseenCommits.shared.openedProject(projectID)
                                                    showProject()
-                                               }),
-                                       FanItem(id: "feed", title: String(localized: "Feed"),
-                                               symbolImage: FeedPage.symbolName, isNew: isNew,
-                                               action: {
-                                                   UnseenCommits.shared.openedProject(projectID)
-                                                   cardPath.append(.feed(HistoryModel(scope: .branch(projectID: projectID),
-                                                                                      source: Self.screenSourceID)))
                                                })],
-                            isMenuOpen: $state.areStacksFanned) {
+                            isMenuOpen: isMenuOpen) {
             if isNew { NewDot() }
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 8)
-        .frame(maxWidth: .infinity)
-        .offset(y: model.isBarCollapsed ? 120 : 0)
-        .opacity(model.isBarCollapsed ? 0 : 1)
-        .allowsHitTesting(!model.isBarCollapsed)
     }
 
     /// The latest on top (a flick opens it).
@@ -1080,17 +1064,16 @@ private struct StatusBarBackdrop: View {
 }
 
 extension View {
-    /// Back to the sidebar without a navigation bar: a swipe from the left edge, and VoiceOver's.
-    func codeLevelBack(_ back: @escaping () -> Void) -> some View {
-        background { CodeLevelBackSwipe() }
-            .accessibilityAction(named: "Show Projects", back)
-            .toolbar(.hidden, for: .navigationBar)
+    /// Back without a navigation bar: a swipe from the left edge, and VoiceOver's.
+    func levelBack(_ back: @escaping () -> Void) -> some View {
+        background { LevelBackSwipe() }
+            .accessibilityAction(named: "Back", back)
     }
 }
 
-/// UIKit turns the edge swipe off where the navigation bar is hidden: this turns it on while the Code
-/// level is on top.
-private struct CodeLevelBackSwipe: UIViewControllerRepresentable {
+/// UIKit turns the edge swipe off where the navigation bar is hidden: this turns it on while a level
+/// is on top.
+private struct LevelBackSwipe: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) {}
 
@@ -1108,7 +1091,7 @@ private struct CodeLevelBackSwipe: UIViewControllerRepresentable {
 
         override func viewDidDisappear(_ animated: Bool) {
             super.viewDidDisappear(animated)
-            swipe?.delegate = usualDelegate
+            if swipe?.delegate === self { swipe?.delegate = usualDelegate }  // or the next level has it
             swipe = nil
         }
 

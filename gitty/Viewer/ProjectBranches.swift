@@ -60,7 +60,12 @@ final class ProjectBranches {
 
     /// All, or the unread, just read and flagged ones.
     func diffs(unreadOnly: Bool) -> [String] {
-        names.filter { !unreadOnly || unread.contains($0) || justRead.contains($0) || flagged.contains($0) }
+        names.filter { !unreadOnly || isFresh($0) || flagged.contains($0) }
+    }
+
+    /// Unread or just read.
+    func isFresh(_ name: String) -> Bool {
+        unread.contains(name) || justRead.contains(name)
     }
 
     /// The remote's default one. A folder's repository doesn't say: `main` or `master`.

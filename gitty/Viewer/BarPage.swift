@@ -1,0 +1,69 @@
+import SwiftUI
+
+/// A screen with the bar at the bottom. The bar hides as the content is scrolled down, and shows again
+/// each time the screen appears; while its menu is out, the rest blurs.
+struct BarPage<Content: View, Bar: View>: View {
+    /// SwiftUI lists are followed here. The code's UIKit ones set it themselves.
+    /// Not set in an animation: it would run through the scrolling list and stop a fling.
+    @Binding var isHidden: Bool
+    let content: Content
+    /// With whether its menu is out.
+    let bar: (Binding<Bool>) -> Bar
+    @State private var isMenuOpen = false
+    @State private var scroll = BarScroll()
+
+    init(isHidden: Binding<Bool>, @ViewBuilder content: () -> Content,
+         @ViewBuilder bar: @escaping (_ isMenuOpen: Binding<Bool>) -> Bar) {
+        _isHidden = isHidden
+        self.content = content()
+        self.bar = bar
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            content
+                .onScrollPhaseChange { _, phase, context in
+                    if phase == .interacting { scroll.tracker.beginDrag(at: context.geometry.contentOffset.y) }
+                    scroll.phase = phase
+                }
+                .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, place in scrolled(place) }
+            if isMenuOpen {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .ignoresSafeArea()
+                    .onTapGesture { isMenuOpen = false }
+                    .transition(.opacity)
+            }
+            // Only the bar animates: the list keeps scrolling undisturbed.
+            bar($isMenuOpen)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity)
+                .offset(y: isHidden ? 120 : 0)
+                .opacity(isHidden ? 0 : 1)
+                .allowsHitTesting(!isHidden)
+                .animation(.smooth(duration: 0.25), value: isHidden)
+        }
+        .animation(.smooth(duration: 0.25), value: isMenuOpen)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { isHidden = false }
+    }
+
+    private func scrolled(_ place: ScrollGeometry) {
+        scroll.tracker.isCollapsed = isHidden
+        let change = scroll.tracker.scrolled(
+            to: place.contentOffset.y, top: -place.contentInsets.top,
+            bottom: place.contentSize.height + place.contentInsets.bottom - place.containerSize.height,
+            isUserScrolling: scroll.phase == .interacting || scroll.phase == .decelerating,
+            isCoasting: scroll.phase == .decelerating, contentHeight: place.contentSize.height
+        )
+        if let change { isHidden = change }
+    }
+}
+
+/// Not observed: it changes as the list scrolls.
+@MainActor
+private final class BarScroll {
+    var tracker = BarCollapseTracker()
+    var phase = ScrollPhase.idle
+}

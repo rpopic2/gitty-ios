@@ -44,8 +44,6 @@ final class CodeDocumentModel {
         var diff: UnifiedDiff? = nil
     }
 
-    private(set) var isBarCollapsed = false
-
     /// While text is on screen.
     var refreshError: String?
 
@@ -522,14 +520,5 @@ final class CodeDocumentModel {
         pageLoads = [:]
         pageOrder = []
         pageTexts = [:]
-    }
-
-    // MARK: - Bottom bar
-
-    /// Not animated here: an animation around this change would run through the scrolling list and stop
-    /// a fling.
-    func setBarCollapsed(_ collapsed: Bool) {
-        guard collapsed != isBarCollapsed else { return }
-        isBarCollapsed = collapsed
     }
 }

@@ -11,7 +11,8 @@ struct BrowserView: View {
     @State private var isAdding = false
     @State private var addError: String?
     @Environment(\.openURL) private var openURL
-    @State private var isCodeShown = true
+    /// Those of the open project under the stack's pages: the feed, then the Code level.
+    @State private var levels: [Screen] = [.feed]
     @State private var code: CodeScreenState?
     @Namespace private var pagerNamespace
     @State private var isShowingSettings = false
@@ -58,10 +59,10 @@ struct BrowserView: View {
         NavigationStack(path: screens) {
             SideBarView(
                 selectedID: openProjectID,
-                onShowCode: openProjectID.isEmpty ? nil : { isCodeShown = true },
+                onShowProject: openProjectID.isEmpty ? nil : { levels = [.feed] },
                 onSelect: {
                     open(projectID: $0)
-                    isCodeShown = true
+                    levels = [.feed]
                 },
                 isAdding: isAdding,
                 onAdd: { link in Task { await add(link) } },
@@ -82,17 +83,17 @@ struct BrowserView: View {
         .environment(diffRequests)
     }
 
-    /// The Code level, then the stack's pages.
+    /// The levels, then the stack's pages.
     private var screens: Binding<[Screen]> {
-        Binding(get: { (isCodeShown && !openProjectID.isEmpty ? [Screen.code] : []) + cardPath.map { Screen.page($0) } },
+        Binding(get: { (openProjectID.isEmpty ? [] : levels) + cardPath.map { Screen.page($0) } },
                 set: { screens in
-                    isCodeShown = screens.contains(.code)
                     cardPath = screens.compactMap { if case .page(let page) = $0 { page } else { nil } }
+                    levels = screens.filter { if case .page = $0 { false } else { true } }
                 })
     }
 
     private func codeScreen(_ screen: Screen?, _ code: CodeScreenState) -> CodeScreen {
-        CodeScreen(screen: screen, state: code, pagerNamespace: pagerNamespace, isCodeShown: $isCodeShown,
+        CodeScreen(screen: screen, state: code, pagerNamespace: pagerNamespace, levels: $levels,
                    onOpen: open(_:), cardPath: $cardPath)
     }
 
@@ -138,7 +139,7 @@ struct BrowserView: View {
                 return refusedAddress = url.absoluteString
             }
             cardPath = []
-            isCodeShown = true
+            levels = RepoLink(url) == nil ? [.feed, .code] : [.feed]  // a file shows in Code
         }
     }
 }

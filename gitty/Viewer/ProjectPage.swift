@@ -18,7 +18,7 @@ struct ProjectPage: View {
     private var projectID: String { branches.projectID }
     private var clone: CloneRecord? { branches.clone }
 
-    @State private var isMenuOpen = false
+    @State private var isBarHidden = false
     @State private var project: ProjectInfo?
     /// The repository's files' size, roughly what Clone downloads (compressed, less). `nil` until the
     /// files are listed.
@@ -39,7 +39,7 @@ struct ProjectPage: View {
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        BarPage(isHidden: $isBarHidden) {
             List {
                 Section {} header: {
                     header
@@ -55,21 +55,11 @@ struct ProjectPage: View {
             .listStyle(.insetGrouped)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
             .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
-            if isMenuOpen {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .ignoresSafeArea()
-                    .onTapGesture { isMenuOpen = false }
-                    .transition(.opacity)
-            }
+        } bar: { isMenuOpen in
             StackCaption(depth: stackDepth, showsDepth: true, symbolImage: ProjectInfo.symbolImage(forID: projectID),
-                         title: title, actions: stackActions, isMenuOpen: $isMenuOpen) {}
-                .padding(.horizontal, 24)
-                .padding(.bottom, 8)
+                         title: title, actions: stackActions, isMenuOpen: isMenuOpen) {}
         }
-        .animation(.smooth(duration: 0.25), value: isMenuOpen)
         .background(Color(uiColor: .systemGroupedBackground))
-        .toolbar(.hidden, for: .navigationBar)
         // Not cancelled when a screen covers it right away.
         .task { await Task { await load(refresh: false) }.value }
         .onChange(of: CloneChanges.shared.changes[projectID]) { Task { await load(refresh: false) } }

@@ -14,25 +14,19 @@ struct HistoryPage: View {
     let model: HistoryModel
     let stackDepth: Int
     let stackActions: StackActions?
-    @State private var isMenuOpen = false
+    @State private var isBarHidden = false
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        BarPage(isHidden: $isBarHidden) {
             List {
                 historySection
             }
             .listStyle(.insetGrouped)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
             .refreshable { await Task { await model.refresh() }.value }  // not cancelled as the list changes
-            if isMenuOpen {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .ignoresSafeArea()
-                    .onTapGesture { isMenuOpen = false }
-                    .transition(.opacity)
-            }
+        } bar: { isMenuOpen in
             StackCaption(depth: stackDepth, showsDepth: true, symbolImage: Self.symbolName,
-                         title: model.title, actions: stackActions, isMenuOpen: $isMenuOpen) {
+                         title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {
                 if model.isLoading && model.commits.isEmpty {
                     ProgressView().controlSize(.small)
                 } else {
@@ -41,12 +35,8 @@ struct HistoryPage: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 8)
         }
-        .animation(.smooth(duration: 0.25), value: isMenuOpen)
         .background(Color(uiColor: .systemGroupedBackground))
-        .toolbar(.hidden, for: .navigationBar)
         .modifier(HistoryEvents(model: model))
     }
 
