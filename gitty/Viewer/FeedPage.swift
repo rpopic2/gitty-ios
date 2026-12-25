@@ -74,8 +74,10 @@ struct FeedPage: View {
         let posts = self.posts
         let end = history.hasMoreHere || history.canFetchOlder ? history.commits.last?.date : nil
         let read = posts.filter { !$0.isOnTop && $0.date >= end ?? .distantPast }
-        return posts.filter(\.isOnTop).map { .post($0) } + [.caughtUp]
-            + (showsRead && history.hasLoaded ? read.map { .post($0) } : [])
+        var items = posts.filter(\.isOnTop).map(Item.post)
+        items.append(.caughtUp)
+        if showsRead, history.hasLoaded { items += read.map(Item.post) }
+        return items
     }
 
     var body: some View {
