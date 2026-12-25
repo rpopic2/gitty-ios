@@ -23,7 +23,7 @@ nonisolated enum SyntaxTheme: String, CaseIterable, Sendable {
     }
 
     /// Made once (each adapts to light and dark mode).
-    nonisolated(unsafe) private static let colors: [SyntaxTheme: [SyntaxCategory: UIColor]] = Dictionary(
+    private static let colors: [SyntaxTheme: [SyntaxCategory: UIColor]] = Dictionary(
         uniqueKeysWithValues: allCases.map { theme in
             (theme, theme.palette.mapValues { pair in
                 let (light, dark) = pair

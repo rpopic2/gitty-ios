@@ -56,7 +56,7 @@ nonisolated struct DiffLineMark: Equatable, Sendable {
     let number: Int?
 }
 
-extension CodePieces {
+nonisolated extension CodePieces {
     /// The text is parsed once, whole.
     static func texts(_ text: String, fileExtension: String, highlighted: Bool) -> [CodeText] {
         let utf16 = text as NSString
