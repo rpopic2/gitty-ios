@@ -348,14 +348,15 @@ nonisolated struct ProjectTree: Codable, Sendable {
 nonisolated enum ProjectError: LocalizedError, Equatable {
     case notFound
     case rateLimited
-    case badStatus(Int)
+    /// With what the server says about it.
+    case badStatus(Int, String)
     case unknownProject
 
     var errorDescription: String? {
         switch self {
         case .notFound: "This repository, branch or folder couldn't be found. If it's private on GitHub, check your sign-in in Settings."
         case .rateLimited: "GitHub's limit on requests was reached. Try again in a while."
-        case .badStatus(let code): "The server responded with status \(code)."
+        case .badStatus(let code, let reason): "The server responded with status \(code). \(reason)"
         case .unknownProject: "This project is no longer in the list."
         }
     }
@@ -536,7 +537,7 @@ actor ProjectStore {
         var refs: [ListedRef] = []
         for page in 1...10 {
             let (data, response) = try await get(path: path, query: "per_page=100&page=\(page)", etag: nil)
-            try check(response)
+            try check(response, data)
             let items = try JSONDecoder().decode([ListedRef].self, from: data)
             refs += items
             if items.count < 100 { break }
@@ -578,7 +579,7 @@ actor ProjectStore {
     private func defaultBranch(of link: RepoLink) async throws -> String {
         nonisolated struct Repository: Decodable { let default_branch: String }
         let (data, response) = try await get(path: "/repos/\(link.owner)/\(link.repo)", etag: nil)
-        try check(response)
+        try check(response, data)
         return try JSONDecoder().decode(Repository.self, from: data).default_branch
     }
 
@@ -593,7 +594,7 @@ actor ProjectStore {
         let (data, response) = try await get(
             path: "/repos/\(link.owner)/\(link.repo)/git/trees/\(encodedRef)", query: "recursive=1", etag: etag)
         if (response as? HTTPURLResponse)?.statusCode == 304 { return nil }
-        try check(response)
+        try check(response, data)
         let decoded = try JSONDecoder().decode(Response.self, from: data)
         let entries = decoded.tree.compactMap { item in
             ProjectTree.Entry.Kind(rawValue: item.type).map {
@@ -608,7 +609,7 @@ actor ProjectStore {
     /// For `GitHubHistory`.
     func api(_ path: String, query: String? = nil) async throws -> Data {
         let (data, response) = try await get(path: path, query: query, etag: nil)
-        try check(response)
+        try check(response, data)
         return data
     }
 
@@ -635,15 +636,20 @@ actor ProjectStore {
         return try await session.data(for: request)
     }
 
-    private func check(_ response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse else { throw ProjectError.badStatus(0) }
+    private func check(_ response: URLResponse, _ data: Data) throws {
+        guard let http = response as? HTTPURLResponse else { throw ProjectError.badStatus(0, "") }
         switch http.statusCode {
         case 200: return
         case 401, 404, 409, 422: throw ProjectError.notFound  // 409: empty repository
         case 429: throw ProjectError.rateLimited
         case 403 where http.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0":
             throw ProjectError.rateLimited
-        default: throw ProjectError.badStatus(http.statusCode)
+        default:
+            nonisolated struct Reason: Decodable { let message: String }
+            var reason = (try? JSONDecoder().decode(Reason.self, from: data))?.message ?? ""
+            // What the token would have to be allowed.
+            if let needed = http.value(forHTTPHeaderField: "X-Accepted-GitHub-Permissions") { reason += " (needs \(needed))" }
+            throw ProjectError.badStatus(http.statusCode, reason)
         }
     }
 
