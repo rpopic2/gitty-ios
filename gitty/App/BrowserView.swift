@@ -9,7 +9,7 @@ struct BrowserView: View {
     /// Neither one of your projects' files nor a repository.
     @State private var refusedAddress: String?
     @State private var isAdding = false
-    @State private var addFailure: AddFailure?
+    @State private var addError: String?
     @Environment(\.openURL) private var openURL
     @State private var isCodeShown = true
     @State private var code: CodeScreenState?
@@ -35,7 +35,11 @@ struct BrowserView: View {
             .modifier(FollowsProject(projectID: openProjectID))
             .environment(\.codeTextStyle, codeTextStyle)
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
-            .modifier(AddFailureAlert(failure: $addFailure) { link in Task { await add(link) } })
+            .alert("Couldn’t Add Project", isPresented: Binding(get: { addError != nil }, set: { if !$0 { addError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(addError ?? "")
+            }
             .onOpenURL(perform: openShared)
             .onAppear { if code == nil { open(projectID: openProjectID) } }  // the one left open last time
             .alert("gitty Opens Repositories", isPresented: Binding(get: { refusedAddress != nil },
@@ -114,9 +118,7 @@ struct BrowserView: View {
         do {
             return try await ProjectStore.shared.add(link)
         } catch {
-            addFailure = AddFailure(link: link, message: error.localizedDescription,
-                                    mayBePrivate: error as? ProjectError == .notFound && link.forge == .github,
-                                    isSignedIn: await GitHubAuth.shared.isSignedIn)
+            addError = error.localizedDescription
             return nil
         }
     }
@@ -138,51 +140,6 @@ struct BrowserView: View {
             cardPath = []
             isCodeShown = true
         }
-    }
-}
-
-private struct AddFailure {
-    let link: RepoLink
-    let message: String
-    /// GitHub says a private repository isn't there.
-    let mayBePrivate: Bool
-    let isSignedIn: Bool
-}
-
-/// Signed in from it, the project is looked for again.
-private struct AddFailureAlert: ViewModifier {
-    @Binding var failure: AddFailure?
-    let retry: (RepoLink) -> Void
-    @State private var signingInFor: RepoLink?
-    @Environment(\.openURL) private var openURL
-
-    func body(content: Content) -> some View {
-        content
-            .alert("Couldn’t Add Project", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
-                   presenting: failure) { failure in
-                if failure.mayBePrivate {
-                    if failure.isSignedIn {
-                        Button("Choose Repositories") { openURL(GitHubAppConfig.installURL) }
-                    } else {
-                        Button("Sign In to GitHub") { signingInFor = failure.link }
-                    }
-                }
-                Button("OK", role: .cancel) {}
-            } message: { failure in
-                if !failure.mayBePrivate {
-                    Text(failure.message)
-                } else if failure.isSignedIn {
-                    Text("\(failure.message) If it’s private, check that gitty’s GitHub app can read it.")
-                } else {
-                    Text("\(failure.message) If it’s private, sign in to GitHub.")
-                }
-            }
-            .sheet(item: $signingInFor) { link in
-                GitHubSignInView {
-                    signingInFor = nil
-                    retry(link)
-                }
-            }
     }
 }
 

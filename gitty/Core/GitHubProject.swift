@@ -52,7 +52,7 @@ nonisolated enum Forge: String, Codable, Sendable, CaseIterable {
 /// A repository link that opens as a project: `github.com/owner/repo`, optionally with
 /// `/tree/<ref>/<folder>`. GitHub's file links and other pages aren't. Another forge's link opens its
 /// repository, whatever page it's of.
-nonisolated struct RepoLink: Hashable, Codable, Sendable, Identifiable {
+nonisolated struct RepoLink: Hashable, Codable, Sendable {
     let forge: Forge
     let owner: String
     let repo: String
@@ -345,7 +345,7 @@ nonisolated enum ProjectError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .notFound: "This repository, branch or folder couldn't be found."
+        case .notFound: "This repository, branch or folder couldn't be found. If it's private on GitHub, check your sign-in in Settings."
         case .rateLimited: "GitHub's limit on requests was reached. Try again in a while."
         case .badStatus(let code): "The server responded with status \(code)."
         case .unknownProject: "This project is no longer in the list."
