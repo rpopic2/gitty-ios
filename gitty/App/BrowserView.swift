@@ -57,8 +57,6 @@ struct BrowserView: View {
     private var screen: some View {
         NavigationStack(path: screens) {
             SideBarView(
-                selectedID: openProjectID,
-                onShowCode: openProjectID.isEmpty ? nil : { isCodeShown = true },
                 onSelect: {
                     open(projectID: $0)
                     isCodeShown = true

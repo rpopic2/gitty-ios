@@ -5,9 +5,6 @@ import UniformTypeIdentifiers
 /// The first screen: your projects, and Settings at the bottom. Tap one for its code, swipe to delete it
 /// (or its clone), hold and drag to reorder.
 struct SideBarView: View {
-    let selectedID: String
-    /// `nil`: no project.
-    let onShowCode: (() -> Void)?
     let onSelect: (String) -> Void
     /// Looking for the repository.
     let isAdding: Bool
@@ -55,7 +52,6 @@ struct SideBarView: View {
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .bottom, spacing: 0) { settingsButton }
         .background(Color(uiColor: .systemGroupedBackground))
-        .gesture(RightEdgeSwipe(action: onShowCode))
         .toolbar(.hidden, for: .navigationBar)
         .task(id: ProjectListVersion.shared.value) {
             projects = await ProjectStore.shared.projects()
@@ -102,14 +98,11 @@ struct SideBarView: View {
     }
 
     private func row(_ project: ProjectInfo) -> some View {
-        let isSelected = project.id == selectedID
-        return Button { onSelect(project.id) } label: {
+        Button { onSelect(project.id) } label: {
             SideBarProjectRow(project: project)
                 .foregroundStyle(.primary)
                 .contentShape(Rectangle())
         }
-        .listRowBackground(Color(uiColor: isSelected ? .systemGray4 : .secondarySystemGroupedBackground))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .swipeActions {
             // Not `.destructive`: the row would go before it's confirmed.
             Button("Delete", systemImage: "trash") { toDelete = project }
@@ -209,32 +202,6 @@ struct SideBarView: View {
             where key.hasSuffix(":" + project.id) || prefix.map({ key.hasPrefix("readingPosition:" + $0) }) == true {
                 defaults.removeObject(forKey: key)
             }
-        }
-    }
-}
-
-/// As Safari's forward: `action` runs as it starts (it doesn't follow the finger). The list's scrolling
-/// and its rows' swipes wait for it, and it fails at once anywhere else.
-private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
-    let action: (() -> Void)?
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
-        let swipe = UIScreenEdgePanGestureRecognizer()
-        swipe.edges = .right
-        swipe.delegate = context.coordinator
-        return swipe
-    }
-
-    func handleUIGestureRecognizerAction(_ swipe: UIScreenEdgePanGestureRecognizer, context: Context) {
-        if swipe.state == .began { action?() }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            other is UIPanGestureRecognizer
         }
     }
 }
