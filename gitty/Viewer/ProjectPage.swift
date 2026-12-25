@@ -215,11 +215,8 @@ struct ProjectPage: View {
             }
             .foregroundStyle(.primary)
         } header: {
-            HStack(spacing: 4) {
-                Text(verbatim: history.title)
-                checkmark
-            }
-            .textCase(nil)
+            Text("History")
+                .textCase(nil)
         } footer: {
             if let message = history.errorMessage { Text(message).foregroundStyle(.red) }
         }
