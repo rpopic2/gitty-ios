@@ -32,7 +32,7 @@ struct SideBarView: View {
                 // A repository's link, or a folder on this device, read where it is.
                 Button("Add Project", systemImage: "plus") { isChoosingSource = true }
                     .confirmationDialog("Add Project", isPresented: $isChoosingSource) {
-                        Button("Paste Link") {
+                        Button("Link") {
                             newProjectAddress = ""
                             isAddingProject = true
                         }
