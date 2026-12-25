@@ -312,10 +312,6 @@ struct CodeScreen: View {
             initialAnchor: card.anchor,
             currentID: Binding(get: { card.currentID }, set: { card.currentID = $0 }),
             text: model.text(of:),
-            // The list behind stays where it was, whatever you page to: following the card
-            // (to land on the symbol you were reading) took you somewhere unexpected at times.
-            onPage: { _ in },
-            onWillClose: { _ in },
             onRefresh: { await model.refresh(file: $0) },
             symbolSearchTerm: { symbolSearchTerm(forSelection: $0) },
             onSearchSymbols: { searchInStack(for: $0, from: route) },
@@ -896,7 +892,7 @@ struct CodeScreen: View {
             if entry.kind == .file {
                 if entry.isDownloaded {
                     files.append(OccurrenceFile(url: entry.fileURL, entry: entry,
-                                                symbols: Array(symbols[start..<end]), within: nil))
+                                                symbols: Array(symbols[start..<end])))
                 } else {
                     skipped += 1
                 }
@@ -945,16 +941,6 @@ struct CodeScreen: View {
     /// through the other occurrences, each at its own line. A file's title opens the file.
     private func openOccurrence(_ symbol: CodeSymbol, anchor: PageAnchor?, in search: OccurrenceSearch,
                                 route: CardRoute) {
-        // A diff's hunk: its file's whole diff, at the first line with it.
-        if let diff = symbol.diff {
-            let files = model.listSymbols.filter { $0.kind == .file && $0.diff != nil }
-            guard let entry = files.first(where: { $0.diff?.path == diff.path }) else { return }
-            let line = symbol.kind == .hunk ? diff.wholeDiffLine(of: search.diffLines[symbol.id] ?? diff.firstChange) : 0
-            cardPath.append(.card(StackedCard(symbols: files, initialID: entry.id,
-                                              anchor: PageAnchor(line: line, screenY: 220),
-                                              zoomSource: AnyHashable(route))))
-            return
-        }
         guard let place = search.places[symbol.id] else {
             guard symbol.kind == .file else { return }
             cardPath.append(.card(StackedCard(symbols: [symbol], initialID: symbol.id, anchor: nil,

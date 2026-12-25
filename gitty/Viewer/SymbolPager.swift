@@ -18,10 +18,6 @@ struct SymbolPager: View {
     /// The symbol on screen. Reported only after the pager has opened on `initialID`.
     @Binding var currentID: Int?
     let text: @MainActor (CodeSymbol) -> NSAttributedString?
-    /// Called with each symbol paged to, once you've paged away from the tapped one.
-    let onPage: @MainActor (Int) -> Void
-    /// Called with the symbol on screen when the pager starts to close (the swipe down begins).
-    let onWillClose: @MainActor (Int) -> Void
     /// Pull to refresh on a file's page: download that file again.
     let onRefresh: @MainActor (URL) async -> Void
     /// Search in a page's text menu: search symbols, on a results page stacked over this one.
@@ -53,8 +49,6 @@ struct SymbolPager: View {
     @State private var isCaptionHidden = false
     /// The caption's actions are fanned out over it (the page blurs behind them).
     @State private var isCaptionMenuOpen = false
-    /// Paged away from the tapped symbol at least once.
-    @State private var hasPaged = false
     /// The identifier highlighted on every page (Highlight in the text menu).
     @Environment(HighlightState.self) private var highlights: HighlightState?
     /// A page takes its text again when the code font changes.
@@ -64,8 +58,6 @@ struct SymbolPager: View {
     // doesn't warn about converting it to `@Sendable`.
     init(symbols: [CodeSymbol], initialID: Int, initialAnchor: PageAnchor? = nil, currentID: Binding<Int?>,
          text: @escaping @MainActor (CodeSymbol) -> NSAttributedString?,
-         onPage: @escaping @MainActor (Int) -> Void,
-         onWillClose: @escaping @MainActor (Int) -> Void,
          onRefresh: @escaping @MainActor (URL) async -> Void,
          symbolSearchTerm: @escaping @MainActor (String) -> String?,
          onSearchSymbols: @escaping @MainActor (String) -> Void,
@@ -80,8 +72,6 @@ struct SymbolPager: View {
         self.initialAnchor = initialAnchor
         _currentID = currentID
         self.text = text
-        self.onPage = onPage
-        self.onWillClose = onWillClose
         self.onRefresh = onRefresh
         self.symbolSearchTerm = symbolSearchTerm
         self.onSearchSymbols = onSearchSymbols
@@ -220,14 +210,11 @@ struct SymbolPager: View {
                          },
                          onShowInCodeLevel: stackActions?.showInCodeLevel.map { show in { show(file.page) } })
         }
-        .background(WillDisappearObserver { onWillClose(visibleID) })
         .onChange(of: scrolledID) { _, id in
             // Until the pager is on the tapped symbol, don't let the first layout overwrite it.
             guard isPositioned, let id else { return }
             currentID = id
             isCaptionHidden = false  // each page starts with it
-            if id != initialID { hasPaged = true }
-            if hasPaged { onPage(id) }
         }
     }
 
@@ -305,28 +292,6 @@ private struct InfoFile: Identifiable {
     /// The symbol it was opened from (`nil`: a file's own page), for Whole File.
     let symbol: CodeSymbol?
     var id: URL { url }
-}
-
-/// Reports when the screen it's on starts to go away. For the zoom transition that's the moment
-/// the swipe down begins. It's also called if the swipe is then cancelled, which is harmless here.
-/// SwiftUI has no hook for this, so it uses a UIKit view controller's `viewWillDisappear`.
-private struct WillDisappearObserver: UIViewControllerRepresentable {
-    let onWillDisappear: @MainActor () -> Void
-
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.onWillDisappear = onWillDisappear
-    }
-
-    final class Controller: UIViewController {
-        var onWillDisappear: (@MainActor () -> Void)?
-
-        override func viewWillDisappear(_ animated: Bool) {
-            super.viewWillDisappear(animated)
-            onWillDisappear?()
-        }
-    }
 }
 
 /// "name · file" in a small capsule at the bottom, in place of the bar and selector
