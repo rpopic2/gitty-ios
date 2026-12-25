@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
 /// branches, issues and pull requests as one feed, the latest first, more as you scroll, or only the
@@ -22,8 +23,7 @@ struct FeedPage: View {
     @State private var bookmarks: [Item]?
     @State private var bookmarksError: String?
     @State private var isLoadingMore = false
-    /// By a tap on the status bar.
-    @State private var isRefreshing = false
+    @State private var finder = ListFinder()
     /// How far down the list was as that tap took it to the top.
     @State private var jumpedFrom: CGFloat = 0
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
@@ -88,7 +88,6 @@ struct FeedPage: View {
     var body: some View {
         let items = showsBookmarks ? (bookmarks ?? []).filter { branches.bookmarked.contains($0.id) } : self.items
         List {
-            if isRefreshing { spinner }
             ForEach([history.errorMessage, issues?.errorMessage, showsBookmarks ? bookmarksError : nil].compactMap { $0 },
                     id: \.self) {
                 Text($0).foregroundStyle(.red)
@@ -115,6 +114,7 @@ struct FeedPage: View {
         }
         .listStyle(.plain)
         .scrollIndicators(.hidden)
+        .background(ListFinderView(finder: finder))
         .onScrollPhaseChange { old, phase, context in
             let place = context.geometry.contentOffset.y + context.geometry.contentInsets.top
             // Only the status bar's tap moves the list by itself.
@@ -200,12 +200,14 @@ struct FeedPage: View {
         }
     }
 
+    /// With the spinner a pull shows: SwiftUI can't start that by itself.
     private func refreshAtTop() {
-        guard !isRefreshing else { return }
-        isRefreshing = true
+        guard let list = finder.list, let spinner = list.refreshControl, !spinner.isRefreshing else { return }
+        spinner.beginRefreshing()
+        list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: true)
         Task {
             await refresh()
-            isRefreshing = false
+            spinner.endRefreshing()
         }
     }
 
@@ -318,4 +320,38 @@ struct FeedPage: View {
                 }
         }
     }
+}
+
+/// The UIKit list under a SwiftUI one.
+@MainActor
+private final class ListFinder {
+    weak var view: UIView?
+
+    /// The nearest one around the view, which is behind it.
+    var list: UIScrollView? {
+        var place = view?.superview
+        while let around = place {
+            if let found = Self.list(in: around) { return found }
+            place = around.superview
+        }
+        return nil
+    }
+
+    private static func list(in view: UIView) -> UIScrollView? {
+        if let list = view as? UIScrollView, list.refreshControl != nil { return list }
+        return view.subviews.lazy.compactMap { Self.list(in: $0) }.first
+    }
+}
+
+private struct ListFinderView: UIViewRepresentable {
+    let finder: ListFinder
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        finder.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
 }
