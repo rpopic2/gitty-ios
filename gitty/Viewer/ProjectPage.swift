@@ -106,7 +106,7 @@ struct ProjectPage: View {
     /// Pull or Clone going on; a branch's download shows on its row.
     private var isPulling: Bool { isBusy && branches.downloading == nil }
 
-    /// As the App Store's: the name, how it's doing, and Pull (or Clone), then Cancel in its place.
+    /// As the App Store's: the name, how a download is going, and Pull (or Clone), then Cancel in its place.
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
@@ -117,8 +117,6 @@ struct ProjectPage: View {
                 Group {
                     if isPulling {
                         DownloadStatus(projectID: projectID)
-                    } else if clone?.hasNewCommits == true {
-                        Text("New commits")
                     } else {
                         Text(verbatim: project?.subtitle ?? " ")  // its room kept until it's known
                     }
