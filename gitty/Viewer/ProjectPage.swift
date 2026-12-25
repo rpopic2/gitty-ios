@@ -45,18 +45,9 @@ struct ProjectPage: View {
         ZStack(alignment: .bottom) {
             List {
                 Section {
-                    if let loadError {
-                        failureRow(loadError)
-                    } else {
-                        gitRows
-                    }
+                    if let loadError { failureRow(loadError) }
                 } header: {
-                    Text(verbatim: title)
-                        .font(.title2.bold())
-                        .foregroundStyle(.primary)
-                        .textCase(nil)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    header
                 }
                 if hasBranches {
                     defaultBranchSection
@@ -112,55 +103,56 @@ struct ProjectPage: View {
         clone.map { CloneIndex.shared.isRepository($0) } ?? (project?.webLink != nil && loadError == nil)
     }
 
-    /// Clone, then Pull; Refresh for a Web project or a folder without Git. While Git downloads, how far
-    /// it's got (a branch's shows with it).
-    @ViewBuilder
-    private var gitRows: some View {
-        if isBusy, branches.downloading == nil {
-            DownloadProgressRow(projectID: projectID)
-        } else if let clone, CloneIndex.shared.isRepository(clone) {
-            Button { pull() } label: {
-                gitLabel("Pull", systemImage: "arrow.triangle.2.circlepath",
-                         detail: clone.hasNewCommits ? String(localized: "New commits") : nil)
-            }
-            .disabled(isBusy)
-            .accessibilityHint("Downloads the branch’s latest commits and moves it forward to them")
-        } else {
-            if clone == nil, let project {
-                Button { cloneTapped(project) } label: {
-                    gitLabel("Clone", systemImage: "arrow.down.circle",
-                             detail: repositoryBytes.flatMap {
-                                 $0 > 0 ? String(localized: "up to \($0.formatted(.byteCount(style: .file)))") : nil
-                             })
+    /// Pull or Clone going on; a branch's download shows on its row.
+    private var isPulling: Bool { isBusy && branches.downloading == nil }
+
+    /// As the App Store's: the name, how it's doing, and Pull (or Clone), then Cancel in its place.
+    private var header: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: title)
+                    .font(.title2.bold())
+                    .foregroundStyle(.primary)
+                    .truncationMode(.middle)
+                Group {
+                    if isPulling {
+                        DownloadStatus(projectID: projectID)
+                    } else if clone?.hasNewCommits == true {
+                        Text("New commits")
+                    } else {
+                        Text(verbatim: project?.subtitle ?? " ")  // its room kept until it's known
+                    }
                 }
-                .disabled(isBusy)
-                .accessibilityHint("Downloads the whole project with Git, its latest commit only, for offline reading and history.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             }
-            Button { Task { await refresh() } } label: {
-                gitLabel("Refresh", systemImage: "arrow.clockwise", detail: nil)
+            .lineLimit(1)
+            Spacer()
+            if isPulling {
+                CancelDownloadButton(font: .title2) { GitDownloads.shared.cancel(projectID: projectID) }
+            } else if loadError == nil {
+                gitButton
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .disabled(isBusy)
             }
-            .disabled(isBusy)
-            .accessibilityHint("Lists the project’s files again")
         }
+        .textCase(nil)
     }
 
-    /// Its symbol, its name, and a detail at the end.
-    private func gitLabel(_ title: LocalizedStringKey, systemImage: String, detail: String?) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: systemImage)
-                .frame(width: 24)
-                .accessibilityHidden(true)
-            Text(title)
-                .foregroundStyle(.primary)
-            Spacer(minLength: 8)
-            if let detail {
-                Text(detail)
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+    /// None for a folder without Git: pulling the page down reads it again.
+    @ViewBuilder
+    private var gitButton: some View {
+        if let clone {
+            if CloneIndex.shared.isRepository(clone) {
+                Button("Pull") { pull() }
+                    .accessibilityHint("Downloads the branch’s latest commits and moves it forward to them")
             }
+        } else if let project {
+            Button("Clone") { cloneTapped(project) }
+                .accessibilityHint("Downloads the whole project with Git, its latest commit only, for offline reading and history.")
         }
-        .contentShape(Rectangle())
     }
 
     private func cloneTapped(_ project: ProjectInfo) {
@@ -444,7 +436,19 @@ struct ProjectPage: View {
     }
 }
 
-/// Its own view, so only it is drawn again as the progress changes.
+/// "Pulling… 3.2 MB". Its own view, so only it is drawn again as the progress changes.
+private struct DownloadStatus: View {
+    let projectID: String
+
+    var body: some View {
+        if let download = GitDownloads.shared.download(for: projectID) {
+            Text(verbatim: download.title + " " + DownloadGuard.progressText(download.progress, estimate: download.estimate))
+                .monospacedDigit()
+        }
+    }
+}
+
+/// Its own view, as above.
 private struct BranchDownloadProgress: View {
     let projectID: String
 

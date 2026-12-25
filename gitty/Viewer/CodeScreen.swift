@@ -949,13 +949,28 @@ struct CodeScreen: View {
     }
 
     private var bottom: some View {
-        // One capsule, as every page of the stack has: tap to search, hold for the project's page and
-        // the stacks set aside.
-        StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: model.title,
-                     actions: nil, ownItems: [projectItem], stacks: setAsideItems,
-                     isMenuOpen: $state.areStacksFanned,
-                     onTap: { searchInStack(for: "", from: nil, startsEditing: true) }) {
-            if projectItem.isNew { NewDot() }
+        HStack(spacing: 8) {
+            // Tap for the project's page, hold for the stacks set aside.
+            StackCaption(depth: 0, showsDepth: false, symbolImage: ProjectInfo.symbolImage(forID: projectID),
+                         title: model.title, actions: nil, stacks: setAsideItems,
+                         isMenuOpen: $state.areStacksFanned,
+                         onTap: {
+                             UnseenCommits.shared.openedProject(projectID)
+                             showProject()
+                         }) {
+                if !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID) { NewDot() }
+            }
+            Button { searchInStack(for: "", from: nil, startsEditing: true) } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline)
+                    .foregroundStyle(.tint)
+                    .frame(width: StackCaption<EmptyView>.height, height: StackCaption<EmptyView>.height)
+                    .contentShape(Circle())
+                    .barGlass(in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Search")
+            .disabled(state.areStacksFanned)
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 8)
@@ -963,19 +978,6 @@ struct CodeScreen: View {
         .offset(y: model.isBarCollapsed ? 120 : 0)
         .opacity(model.isBarCollapsed ? 0 : 1)
         .allowsHitTesting(!model.isBarCollapsed)
-    }
-
-    /// With how many branches aren't read.
-    private var projectItem: FanItem {
-        let unread = ProjectBranches.of(projectID).unread.count
-        let title = String(localized: "Project")
-        return FanItem(id: "project", title: unread == 0 ? title : "\(title) · \(unread)",
-                       symbolImage: ProjectInfo.symbolImage(forID: projectID),
-                       isNew: unread > 0 || UnseenCommits.shared.hasNew(in: projectID),
-                       action: {
-                           UnseenCommits.shared.openedProject(projectID)
-                           showProject()
-                       })
     }
 
     /// The latest on top (a flick opens it).

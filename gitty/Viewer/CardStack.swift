@@ -610,7 +610,7 @@ struct StackCaption<Detail: View>: View {
     let actions: StackActions?
     /// The page's own actions, first.
     var ownItems: [FanItem] = []
-    /// The stacks set aside, last, over a line.
+    /// The stacks set aside, last.
     var stacks: [FanItem] = []
     @Binding var isMenuOpen: Bool
     /// A tap there shows the stack.
@@ -645,18 +645,14 @@ struct StackCaption<Detail: View>: View {
         return items + stacks
     }
 
-    /// The Code level's own items open something new; those after them come back to something.
-    private var lineBefore: Int? {
-        actions == nil && !ownItems.isEmpty && items.count > ownItems.count ? ownItems.count : nil
-    }
-
     var body: some View {
-        // Tap: search. Hold: its actions.
-        HoldFan(items: items, lineBefore: lineBefore, isOpen: $isMenuOpen, onTap: { point in tap(at: point) }) {
+        // Tap: search (or `onTap`). Hold: its actions.
+        HoldFan(items: items, isOpen: $isMenuOpen, onTap: { point in tap(at: point) }) {
             capsule
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityHint(Text("Searches. Touch and hold for its actions."))
+                .accessibilityHint(onTap == nil ? Text("Searches. Touch and hold for its actions.")
+                                                 : Text("Shows the project. Touch and hold for the stacks set aside."))
                 .accessibilityActions {
                     if let actions, showsDepth {
                         Button("Show Stack", action: actions.show)
@@ -676,9 +672,8 @@ struct StackCaption<Detail: View>: View {
         }
     }
 
-    @ViewBuilder
     private var capsule: some View {
-        let label = HStack(spacing: 6) {
+        HStack(spacing: 6) {
             if showsDepth {
                 HStack(spacing: 2) {
                     Image(systemName: "square.stack")
@@ -705,11 +700,18 @@ struct StackCaption<Detail: View>: View {
         .padding(.horizontal, 16)
         .frame(height: Self.height)
         .contentShape(Capsule())
+        .barGlass(in: Capsule())
+    }
+}
 
+extension View {
+    /// A button's over the code: only the one touched reacts.
+    @ViewBuilder
+    func barGlass(in shape: some Shape) -> some View {
         if #available(iOS 26.0, *) {
-            label.glassEffect(.regular.interactive(), in: Capsule())
+            glassEffect(.regular.interactive(), in: shape)
         } else {
-            label.background(.bar, in: Capsule())
+            background(.bar, in: shape)
         }
     }
 }

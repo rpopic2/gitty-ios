@@ -23,8 +23,6 @@ struct FanItem: Identifiable {
 struct HoldFan<Base: View>: View {
     /// Nearest the capsule first.
     let items: [FanItem]
-    /// A line before this one (`nil`: none).
-    var lineBefore: Int? = nil
     @Binding var isOpen: Bool
     /// With where it landed on screen (`nil`: a tap brings the chips out).
     var onTap: ((CGPoint) -> Void)? = nil
@@ -59,7 +57,6 @@ struct HoldFan<Base: View>: View {
 
     /// From one chip to the next.
     private static var step: CGFloat { FanChip.height + 8 }
-    private static var lineRoom: CGFloat { 12 }
 
     /// How far beside a chip the finger still chooses it.
     private static var chipMargin: CGFloat { 4 }
@@ -82,13 +79,6 @@ struct HoldFan<Base: View>: View {
                 ZStack(alignment: .bottom) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { place, item in
                         chip(item, place: place)
-                    }
-                    if let lineBefore {
-                        Capsule()
-                            .fill(.secondary)
-                            .frame(width: 160, height: 1)
-                            .offset(y: isOpen ? -(baseFrame.height + height(of: lineBefore) - Self.lineRoom / 2 + 4) : 0)
-                            .opacity(isOpen ? 0.5 : 0)
                     }
                 }
                 .frame(width: max(baseFrame.width, 260), height: fanHeight, alignment: .bottom)
@@ -117,7 +107,7 @@ struct HoldFan<Base: View>: View {
 
     /// Over the nearest chip's place.
     private func height(of place: Int) -> CGFloat {
-        CGFloat(place) * Self.step + (lineBefore.map { place >= $0 } == true ? Self.lineRoom : 0)
+        CGFloat(place) * Self.step
     }
 
     /// By rows. Each starts a little under its chip: the capsule keeps its whole height.
@@ -150,14 +140,14 @@ struct HoldFan<Base: View>: View {
                     touch = Touch(wasOpen: isOpen)
                     holdTask = Task {
                         try? await Task.sleep(for: .milliseconds(300))
-                        guard !Task.isCancelled, touch?.hasMoved == false else { return }
+                        guard !Task.isCancelled, touch?.hasMoved == false, !items.isEmpty else { return }
                         touch?.isHeld = true
                         isOpen = true
                     }
                 }
                 let t = value.translation
                 if abs(t.width) > 6 || abs(t.height) > 6 { touch?.hasMoved = true }
-                if !isOpen, t.height < -12 { isOpen = true }  // slid up: no need to wait for the hold
+                if !isOpen, !items.isEmpty, t.height < -12 { isOpen = true }  // slid up: no need to wait for the hold
                 guard isOpen else { return }
                 lean = CGSize(width: t.width * Self.leaning, height: t.height * Self.leaning)
                 let closable = closableItem(at: value.location)?.id
