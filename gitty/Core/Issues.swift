@@ -31,12 +31,22 @@ nonisolated struct IssueComment: Identifiable, Sendable {
 
 nonisolated let issuePageSize = 30
 
+/// Why an old issue is worth another look.
+nonisolated enum IssueSuggestion: CaseIterable, Sendable {
+    /// Open, and the longest without a change.
+    case forgotten
+    /// The most comments.
+    case discussed
+}
+
 /// Where a repository's issues and pull requests come from: one for each forge that has them
 /// (`Forge.issues(of:)`). Clones use it too, as Git doesn't know them.
 nonisolated protocol IssueService: Sendable {
     /// `issuePageSize` at a time, from page 1: open or not, the latest to change first.
     func issues(page: Int) async throws -> [Issue]
     func issue(_ id: Int) async throws -> Issue
+    /// One page, the best first.
+    func issues(_ suggestion: IssueSuggestion) async throws -> [Issue]
     /// The oldest first.
     func comments(on issue: Issue, page: Int) async throws -> [IssueComment]
 }
@@ -59,6 +69,18 @@ nonisolated struct GitHubIssues: IssueService {
 
     func issue(_ id: Int) async throws -> Issue {
         try await get(Item.self, "issues/\(id)").issue
+    }
+
+    func issues(_ suggestion: IssueSuggestion) async throws -> [Issue] {
+        let query = switch suggestion {
+        case .forgotten: "state=open&sort=updated&direction=asc&"
+        case .discussed: "state=all&sort=comments&direction=desc&"
+        }
+        let found = try await get([Item].self, "issues", query: query + paging(1)).map(\.issue)
+        return switch suggestion {
+        case .forgotten: found.filter { $0.date < .now.addingTimeInterval(-30 * 24 * 60 * 60) }
+        case .discussed: found.filter { $0.commentCount > 2 }
+        }
     }
 
     func comments(on issue: Issue, page: Int) async throws -> [IssueComment] {

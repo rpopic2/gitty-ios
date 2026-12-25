@@ -54,6 +54,14 @@ final class FeedPlace {
         set { UserDefaults.standard.set(newValue, forKey: "feedPages:" + projectID) }
     }
 
+    /// Suggested issues, each once unless it changes.
+    private(set) var suggested: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "feedSuggested:" + projectID) ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "feedSuggested:" + projectID) }
+    }
+
+    func sawSuggested(_ post: Post) { suggested.insert(post.key) }
+
     func isNew(_ post: Post) -> Bool {
         post.date > date && !seen.contains(post.key)
     }

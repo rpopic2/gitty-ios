@@ -10,6 +10,8 @@ struct FeedPage: View {
     private static let margin: CGFloat = 12
     /// Posts made ready below the one showing, and those new in a new project.
     private static let lookahead = 5
+    /// Old posts between two suggestions.
+    private static let suggestionStep = 5
 
     let branches: ProjectBranches
     let filter: FeedFilter
@@ -28,6 +30,8 @@ struct FeedPage: View {
     /// `nil` until they're read.
     @State private var bookmarks: [Item]?
     @State private var bookmarksError: String?
+    /// Under You're All Caught Up, among the old posts. `nil` until it's near the screen.
+    @State private var suggestions: [Item]?
     @State private var isLoadingMore = false
     /// The last page had nothing the filter lists: the next waits for a tap, or it'd go through them all.
     @State private var foundNothing = false
@@ -52,6 +56,7 @@ struct FeedPage: View {
         case commit(GitCommit)
         case branch(String)
         case issue(Issue)
+        case suggestion(Issue, IssueSuggestion)
         /// The commits Pull would bring: without their changes, they aren't posts yet.
         case toPull
         case caughtUp
@@ -60,13 +65,17 @@ struct FeedPage: View {
     }
 
     private struct Item: Identifiable {
-        /// What it's bookmarked by: a branch's name (`ProjectBranches.bookmarked`), or with a colon, which no
-        /// branch's has.
+        /// A branch's name, or with a colon, which no branch's has.
         let id: String
         let date: Date
         let subject: Subject
 
-        var post: FeedPlace.Post { FeedPlace.Post(id: id, date: date) }
+        var post: FeedPlace.Post { FeedPlace.Post(id: postID, date: date) }
+
+        /// What it's bookmarked by (`ProjectBranches.bookmarked`).
+        var postID: String {
+            if case .suggestion(let issue, _) = subject { "issue:\(issue.id)" } else { id }
+        }
 
         /// `nil`: not a post.
         var kind: FeedFilter.Kind? {
@@ -74,7 +83,7 @@ struct FeedPage: View {
             case .commit: .commits
             case .branch: .branches
             case .issue(let issue): issue.isPullRequest ? .pullRequests : .issues
-            case .toPull, .caughtUp, .olderCommits: nil
+            case .suggestion, .toPull, .caughtUp, .olderCommits: nil
             }
         }
     }
@@ -118,8 +127,22 @@ struct FeedPage: View {
         var items = Array(listed.filter { place.isNew($0.post) }.reversed())
         items += toPull
         items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
-        items += past
-        return items
+        return items + mixed(past)
+    }
+
+    /// With a suggestion after every few posts, and the rest of them once there are no more posts.
+    private func mixed(_ past: [Item]) -> [Item] {
+        let listed = Set(past.map(\.id))
+        var left = (suggestions ?? []).filter { item in
+            guard case .suggestion(let issue, _) = item.subject else { return false }
+            return !filter.hidden.contains(issue.isPullRequest ? .pullRequests : .issues) && !listed.contains(item.postID)
+        }[...]
+        var items: [Item] = []
+        for (index, item) in past.enumerated() {
+            items.append(item)
+            if (index + 1) % Self.suggestionStep == 0, let next = left.popFirst() { items.append(next) }
+        }
+        return items + (hasMoreCommits || hasMoreIssues ? [] : left)
     }
 
     private var place: FeedPlace { FeedPlace.of(branches.projectID) }
@@ -210,6 +233,10 @@ struct FeedPage: View {
             else { continue }
             Task { await diffs.load(commit.id, project: project, theme: codeTextStyle.theme) }
         }
+        if suggestions == nil, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
+            suggestions = []
+            Task { await loadSuggestions() }
+        }
         if !showsBookmarks, !foundNothing, index + Self.lookahead >= items.count { loadMore() }
     }
 
@@ -255,6 +282,25 @@ struct FeedPage: View {
         bookmarks = found.sorted { $0.date > $1.date }
     }
 
+    /// One of each kind in turn. Without a connection there are none.
+    private func loadSuggestions() async {
+        guard let link, let service = link.forge.issues(of: link) else { return }
+        var lists: [[Item]] = []
+        for suggestion in IssueSuggestion.allCases {
+            lists.append(((try? await service.issues(suggestion)) ?? []).map { issue in
+                Item(id: "suggested:\(issue.id)", date: issue.date, subject: .suggestion(issue, suggestion))
+            })
+        }
+        var known = place.suggested
+        var found: [Item] = []
+        for index in 0..<(lists.map(\.count).max() ?? 0) {
+            for list in lists where index < list.count {
+                if known.insert(list[index].post.key).inserted { found.append(list[index]) }
+            }
+        }
+        suggestions = found
+    }
+
     private func loadMore() {
         guard isReady, hasMoreCommits || hasMoreIssues, !isLoadingMore else { return }
         isLoadingMore = true
@@ -274,6 +320,7 @@ struct FeedPage: View {
     }
 
     private func saw(_ item: Item) {
+        if case .suggestion = item.subject { return place.sawSuggested(item.post) }
         place.see(item.post)
         guard !showsAll, !showsBookmarks, let kind = item.kind, place.isToExplore(item.post, kind) else { return }
         // Those that may have more before it, not listed yet, stay where they were.
@@ -302,6 +349,7 @@ struct FeedPage: View {
         await history.refresh()
         await issues?.more(fromStart: true)
         arrange()
+        if suggestions != nil { await loadSuggestions() }
     }
 
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there: what's
@@ -357,11 +405,19 @@ struct FeedPage: View {
                     .font(.headline.monospaced())
             } media: {}
         case .issue(let issue):
-            post(item, url: issue.url, issue: issue, onTap: { openIssue = issue }) {
-                IssueHeader(issue: issue)
-            } content: {
-                IssueContent(issue: issue, lineLimit: lineLimit)
-            } media: {}
+            issuePost(item, issue)
+        case .suggestion(let issue, let suggestion):
+            VStack(alignment: .leading, spacing: 10) {
+                Group {
+                    switch suggestion {
+                    case .forgotten: Label("Forgotten", systemImage: "moon.zzz")
+                    case .discussed: Label("Most Discussed", systemImage: "bubble.left.and.bubble.right")
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                issuePost(item, issue)
+            }
         case .toPull:
             if GitDownloads.shared.active.contains(branches.projectID) {
                 DownloadProgressRow(projectID: branches.projectID)
@@ -375,6 +431,14 @@ struct FeedPage: View {
         case .olderCommits:
             olderRow
         }
+    }
+
+    private func issuePost(_ item: Item, _ issue: Issue) -> some View {
+        post(item, url: issue.url, issue: issue, onTap: { openIssue = issue }) {
+            IssueHeader(issue: issue)
+        } content: {
+            IssueContent(issue: issue, lineLimit: lineLimit)
+        } media: {}
     }
 
     private func post(_ item: Item, url: URL?, issue: Issue? = nil, onTap: @escaping () -> Void,
@@ -392,7 +456,7 @@ struct FeedPage: View {
             }
             .buttonStyle(.plain)
             media()
-            actions(id: item.id, issue: issue)
+            actions(id: item.postID, issue: issue)
                 // Its end was on screen: a tall post never is whole.
                 .onScrollVisibilityChange(threshold: 0.9) { if $0 { saw(item) } }
         }
