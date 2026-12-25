@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The Project page: Pull (or Clone), the checked-out branch's latest commits, the other branches, then
+/// The Project page: Pull (or Clone), the checked-out branch's latest commits, the branches, then
 /// the filter and the review. The branches are like an inbox: tap one for its diff with the default branch,
 /// swipe left to flag it, right to mark it read or unread, hold it to check it out. With the filter on,
 /// one just read stays until the page is pulled down or filtered again.
@@ -254,8 +254,7 @@ struct ProjectPage: View {
             .accessibilityLabel("Checked Out")
     }
 
-    /// The latest of the branch checked out. The default one is checked out again here: Branches leaves it
-    /// out.
+    /// The latest of the branch checked out.
     private var commitsSection: some View {
         Section {
             if !history.hasLoaded {
@@ -276,16 +275,6 @@ struct ProjectPage: View {
             HStack(spacing: 4) {
                 Text(verbatim: history.title)
                 checkmark
-                Spacer()
-                if let base = branches.defaultBranch, branches.current != base {
-                    if branches.downloading == base {
-                        BranchDownloadProgress(projectID: projectID)
-                    } else {
-                        Button("Check Out \(base)") { open(Request(name: base, checksOut: true)) }
-                            .font(.footnote)
-                            .disabled(isBusy)
-                    }
-                }
             }
             .textCase(nil)
         } footer: {
@@ -300,7 +289,7 @@ struct ProjectPage: View {
                 Text("Not listed yet. Pull down to list them.")
                     .foregroundStyle(.secondary)
             } else if names.isEmpty {
-                Text(showsUnreadOnly ? "No Unread Branches" : "No Other Branches")
+                Text(showsUnreadOnly ? "No Unread Branches" : "No Branches")
                     .foregroundStyle(.secondary)
             }
             ForEach(names, id: \.self) { row($0) }

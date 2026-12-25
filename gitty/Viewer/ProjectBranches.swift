@@ -32,8 +32,8 @@ final class ProjectBranches {
     var current: String? {
         didSet { if current != oldValue { update() } }
     }
-    /// All but the default one, the oldest commit first, to catch up in the order they were made.
-    private(set) var others: [String] = []
+    /// The oldest commit first, to catch up in the order they were made.
+    private(set) var names: [String] = []
     /// Since they last changed.
     private(set) var unread: Set<String> = []
     private(set) var merged: Set<String> = []
@@ -60,7 +60,7 @@ final class ProjectBranches {
 
     /// All, or the unread, just read and flagged ones.
     func diffs(unreadOnly: Bool) -> [String] {
-        others.filter { !unreadOnly || unread.contains($0) || justRead.contains($0) || flagged.contains($0) }
+        names.filter { !unreadOnly || unread.contains($0) || justRead.contains($0) || flagged.contains($0) }
     }
 
     /// The remote's default one. A folder's repository doesn't say: `main` or `master`.
@@ -110,9 +110,8 @@ final class ProjectBranches {
         guard let refs else { return }
         let saved = savedDates, read = readCommits
         dates = (refs.commits ?? [:]).compactMapValues { saved[$0] }.merging(clonedDates) { $1 }
-        others = refs.branches.filter { $0 != defaultBranch ?? current }
-            .sorted { dates[$0] ?? .distantPast < dates[$1] ?? .distantPast }
-        unread = Set(others.filter { read[$0] != refs.commits?[$0] ?? "" })
+        names = refs.branches.sorted { dates[$0] ?? .distantPast < dates[$1] ?? .distantPast }
+        unread = Set(names.filter { read[$0] != refs.commits?[$0] ?? "" })
     }
 
     // MARK: Listing
@@ -214,7 +213,7 @@ final class ProjectBranches {
     private func findMerged() async {
         guard let base = defaultBranch else { return merged = [] }
         if clone?.isLocal == true {
-            merged = await CloneStore.shared.merged(others, into: base, projectID: projectID)
+            merged = await CloneStore.shared.merged(names, into: base, projectID: projectID)
             return
         }
         guard let listed = refs?.commits, let baseCommit = listed[base] else { return }
@@ -223,11 +222,11 @@ final class ProjectBranches {
         func keep(_ ids: Set<String>) {
             found = savedMerged.union(ids).intersection(listed.values)
             if !ids.isEmpty { savedMerged = found }
-            merged = Set(others.filter { listed[$0].map(found.contains) == true })
+            merged = Set(names.filter { listed[$0].map(found.contains) == true })
         }
         keep([])
 
-        let ids = Set(others.compactMap { listed[$0] }).subtracting(found).subtracting(askedMerged.remote)
+        let ids = Set(names.compactMap { listed[$0] }).subtracting(found).subtracting(askedMerged.remote)
             .subtracting([baseCommit])  // just made: nothing of its own yet
         if !ids.isEmpty, let remote = await gitAddress(),
            let unmerged = try? await RemoteCommits.unmerged(Array(ids), into: baseCommit, from: remote,
@@ -237,14 +236,14 @@ final class ProjectBranches {
             keep(ids.subtracting(unmerged))
         }
         if clone != nil, fetched.contains(base) {
-            let names = others.filter { name in
+            let unasked = names.filter { name in
                 guard fetched.contains(name), let id = listed[name] else { return false }
                 return !found.contains(id) && !askedMerged.here.contains(id)
             }
-            if !names.isEmpty {
-                let here = await CloneStore.shared.merged(names, into: base, projectID: projectID)
+            if !unasked.isEmpty {
+                let here = await CloneStore.shared.merged(unasked, into: base, projectID: projectID)
                 guard askedMerged.base == baseCommit else { return }
-                askedMerged.here.formUnion(names.compactMap { listed[$0] })
+                askedMerged.here.formUnion(unasked.compactMap { listed[$0] })
                 keep(Set(here.compactMap { listed[$0] }))
             }
         }

@@ -143,8 +143,7 @@ struct SideBarView: View {
     private func addProject() {
         guard let link = RepoLink.typed(newProjectAddress) else { return }
         Task {
-            let project = await ProjectStore.shared.add(link)
-            onSelect(project.id)
+            _ = await ProjectStore.shared.add(link)
         }
     }
 
@@ -160,7 +159,6 @@ struct SideBarView: View {
                     await ProjectStore.shared.remove(id: project.id)
                     throw error
                 }
-                onSelect(project.id)
             } catch {
                 folderError = error.localizedDescription
             }
