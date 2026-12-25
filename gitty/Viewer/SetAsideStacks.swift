@@ -13,7 +13,7 @@ nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
     var item: CodeItem?
     /// A search's or Occurrences' text (a diff's name).
     var query: String?
-    /// A diff's page: what it compares.
+    /// A diff's page (kept as a search's, named by its query): what it compares.
     var diff: DiffSpec? = nil
     /// A card's: where its page was left.
     var anchor: PageAnchor? = nil

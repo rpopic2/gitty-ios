@@ -11,6 +11,8 @@ import UIKit
 enum CardRoute: Hashable {
     case card(StackedCard)
     case results(StackSearch)
+    /// A commit's or a comparison's changes.
+    case diff(DiffModel)
     /// Occurrences of a word (a card's text menu).
     case occurrences(OccurrenceSearch)
     /// The branch's or a file's commits (`HistoryPage`).
@@ -73,11 +75,11 @@ final class StackedCard: StackPageContent {
     }
 }
 
-/// What a results page shows (a search, or occurrences): its text, edited in the capsule (it
-/// looks again as you type), and what it found so far.
+/// What a results page shows (a search, occurrences or a diff): its text, in the capsule, and what
+/// it found so far.
 @MainActor
 protocol ResultsPageSearch: AnyObject, Observable {
-    var query: String { get set }
+    var query: String { get }
     var results: [CodeSymbol] { get }
     /// The text `results` are for.
     var resultsQuery: String { get }
@@ -94,18 +96,16 @@ protocol ResultsPageSearch: AnyObject, Observable {
     var note: String? { get }
     /// Said when nothing's found, in place of No Results for its text.
     var emptyMessage: (title: String, detail: String)? { get }
-    /// Its text can be changed (a tap on its capsule): not a diff's.
-    var isEditable: Bool { get }
 }
 
 extension ResultsPageSearch {
-    var isEditable: Bool { true }
+    var startsEditing: Bool { false }
+    var placeholder: String { "" }
     var emptyMessage: (title: String, detail: String)? { nil }
 }
 
 /// A search, for a results page: the files whose name contains it (each with all its symbols),
-/// then the symbols it matches. The Code list itself is never
-/// filtered. Or a diff (`diff`): its changed files and their hunks, named by `query`.
+/// then the symbols it matches. The Code list itself is never filtered.
 @MainActor @Observable
 final class StackSearch: ResultsPageSearch, StackPageContent {
     /// What its results page zooms out of.
@@ -126,33 +126,11 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
     /// Its page opens with the search field focused (a search from the bar, which starts empty
     /// and shows results as you type).
     @ObservationIgnored let startsEditing: Bool
-    /// A diff's page: its changes are the results (`query` is its name). A comparison's changes
-    /// in place (`compare`), from its info.
-    private(set) var diff: DiffSpec?
-    /// Why the diff couldn't be shown (a side not downloaded, say).
-    private(set) var diffError: String?
-    /// The same, as it was thrown (its info offers Download for what's missing).
-    @ObservationIgnored private(set) var diffFailure: (any Error)?
-    /// How many files the diff changes in the whole repository, the project's folder and
-    /// filter aside.
-    @ObservationIgnored private var diffChangeCount = 0
-    /// All the diff's cards: `results` are those the project's filter lets through. Each file's
-    /// entry first, its hunks after it once they're read (`loadHunks`).
-    @ObservationIgnored private var diffCards: [CodeSymbol] = []
-    /// What the diff's cards need to read a file's hunks.
-    @ObservationIgnored private var diffSource: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
-    /// The hunks being read, by file.
-    @ObservationIgnored private var hunkLoads: [URL: Task<Void, Never>] = [:]
-    /// Waiting for the diff's files (`diffLoaded`).
-    @ObservationIgnored private var loadWaiters: [CheckedContinuation<Void, Never>] = []
-
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(query: String, source: AnyHashable, startsEditing: Bool = false,
-         diff: DiffSpec? = nil, model: CodeDocumentModel) {
+    init(query: String, source: AnyHashable, startsEditing: Bool = false, model: CodeDocumentModel) {
         self.startsEditing = startsEditing
-        self.diff = diff
         self.query = query
         self.source = source
         self.model = model
@@ -164,31 +142,14 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         isSearching || resultsQuery != query
     }
 
-    var symbolName: String { diff == nil ? "magnifyingglass" : "plusminus" }
-    var isEditable: Bool { diff == nil }
+    var symbolName: String { "magnifyingglass" }
     /// What it finds (an address opens with its row on top of the results).
     var placeholder: String { String(localized: "Symbol · Branch · Commit · URL") }
     /// `SomeFile.c:980`: the files it names, and the line their title opens at.
-    var lineQuery: FileLineQuery? { diff == nil ? FileLineQuery(query) : nil }
-
-    /// A diff with no files shown: none changed, or none in the project's folder and filter.
-    var emptyMessage: (title: String, detail: String)? {
-        guard diff != nil else { return nil }
-        if diffFailure != nil {
-            return (String(localized: "Couldn’t Show the Diff"), diffError ?? "")
-        }
-        if diffChangeCount == 0 {
-            return (String(localized: "No Changes"), String(localized: "No files differ."))
-        }
-        let detail = diffChangeCount == 1
-            ? String(localized: "The file it changes is outside the project’s folder or filter.")
-            : String(localized: "The \(diffChangeCount.formatted()) files it changes are outside the project’s folder or filter.")
-        return (String(localized: "No Files Shown"), detail)
-    }
+    var lineQuery: FileLineQuery? { FileLineQuery(query) }
 
     /// While the project's symbols are still being read, the search finds only those read.
     var note: String? {
-        if diff != nil { return diffError }
         if let lineQuery {
             return String(localized: "Tap a file’s name to open it at line \(lineQuery.line).")
         }
@@ -198,107 +159,6 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
             return String(localized: "Symbols of \(left) files aren’t read yet (the project is very big): they’re read as their files show.")
         }
         return String(localized: "Still reading symbols: \(progress.done.formatted()) of \(progress.total.formatted()) files.")
-    }
-
-    /// A diff's file title showed: its hunks, read now (from the clone, or GitHub), after it.
-    func loadHunks(of file: URL) {
-        guard let source = diffSource, hunkLoads[file] == nil,
-              let index = diffCards.firstIndex(where: { $0.kind == .file && $0.fileURL == file && !$0.isIndexed }),
-              let path = diffCards[index].diff?.path, let change = source.changes[path]
-        else { return }
-        hunkLoads[file] = Task { [weak self] in
-            let patch = try? await DiffContents.patch(of: path, sides: source.sides, projectID: source.project.id)
-            guard let self else { return }
-            hunkLoads[file] = nil
-            guard let index = diffCards.firstIndex(where: { $0.kind == .file && $0.fileURL == file }) else { return }
-            diffCards.replaceSubrange(index...index,
-                                      with: DiffContents.cards(for: change, patch: patch ?? "",
-                                                                    project: source.project, sides: source.sides))
-            results = model.filtered(diffCards: diffCards)
-            version += 1
-        }
-    }
-
-    /// A line of a changed file (1-based, in its newer version) in the file's whole diff: the
-    /// new file's lines before it, the lines removed before it, and the diff's header. Counted
-    /// from the file's hunks read so far (`hunksLoaded`).
-    func wholeDiffLine(ofNewLine target: Int, path: String) -> Int {
-        var removed = 0
-        for hunk in diffCards where hunk.kind == .hunk && hunk.diff?.path == path {
-            var lastNew = (hunk.diff?.lines.first(where: { $0.newNumber != nil })?.newNumber ?? 1) - 1
-            for line in hunk.diff?.lines ?? [] {
-                if line.kind == .removed {
-                    if lastNew < target { removed += 1 }
-                } else if let new = line.newNumber {
-                    lastNew = new
-                }
-            }
-        }
-        return (target - 1) + removed + 1
-    }
-
-    /// The diff's files shown (each one's entry), in its order.
-    var diffFiles: [CodeSymbol] {
-        results.filter { $0.kind == .file && $0.diff != nil }
-    }
-
-    /// The project it searches.
-    var projectID: String? { model.symbolsProjectID }
-
-    /// Another comparison on the same page (a side changed in its info, or swapped): its files follow, and its name.
-    func compare(_ comparison: GitComparison) {
-        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head)
-        diff = DiffSpec(source: source)
-        let name = DiffSpec.name(for: source)
-        if name == query { start() } else { query = name }  // a new name starts it itself
-    }
-
-    /// The same diff read again (what was missing, downloaded).
-    func reload() {
-        start()
-    }
-
-    /// The lines the diff adds and removes in the files shown, from each one's patch (`nil`:
-    /// its files aren't listed yet).
-    func lineTotals() async -> (added: Int, removed: Int)? {
-        guard let source = diffSource else { return nil }
-        var added = 0, removed = 0
-        for path in diffFiles.compactMap(\.diff?.path) {
-            guard !Task.isCancelled else { return nil }
-            guard let patch = try? await DiffContents.patch(of: path, sides: source.sides,
-                                                                 projectID: source.project.id) else { continue }
-            for line in UnifiedDiff(patch).lines {
-                if line.kind == .added { added += 1 } else if line.kind == .removed { removed += 1 }
-            }
-        }
-        return (added, removed)
-    }
-
-    /// Once the diff's files are listed (at once if they are).
-    func diffLoaded() async {
-        guard diff != nil, isPending else { return }
-        await withCheckedContinuation { loadWaiters.append($0) }
-    }
-
-    /// Once a file's hunks are read (at once if they are).
-    func hunksLoaded(of file: URL) async {
-        loadHunks(of: file)
-        await hunkLoads[file]?.value
-    }
-
-    private func resumeWaiters() {
-        let waiters = loadWaiters
-        loadWaiters = []
-        for waiter in waiters { waiter.resume() }
-    }
-
-    /// A diff's page, after the project's filter may have changed: the files it lets through.
-    func refilter() {
-        guard diff != nil else { return }
-        let shown = model.filtered(diffCards: diffCards)
-        guard shown != results else { return }
-        results = shown
-        version += 1
     }
 
     /// No stack has its page anymore: stops looking.
@@ -317,38 +177,6 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         }
         isSearching = true
         let model = model
-        if let diff {
-            // A diff: the files it changes, from the clone (or GitHub, for a Web project); each
-            // one's hunks when its title shows (`loadHunks`).
-            task = Task { [weak self] in
-                var cards: [CodeSymbol] = []
-                var total = 0
-                var failure: (any Error)?
-                var source: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
-                if let project = await model.findProject() {  // perhaps not known yet, as the app opens
-                    do {
-                        let (sides, changes, all) = try await DiffContents.changes(diff, project: project)
-                        total = all
-                        cards = changes.compactMap { DiffContents.entry(for: $0, project: project, sides: sides) }
-                        source = (project, sides, Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
-                    } catch {
-                        failure = error
-                    }
-                }
-                guard !Task.isCancelled, let self else { return }
-                self.diffSource = source
-                self.diffCards = cards
-                self.diffChangeCount = total
-                self.results = model.filtered(diffCards: cards)
-                self.diffError = failure?.localizedDescription
-                self.diffFailure = failure
-                self.resultsQuery = query
-                self.version += 1
-                self.isSearching = false
-                self.resumeWaiters()
-            }
-            return
-        }
         if let target = FileLineQuery(query) {
             // A place in a file: just the files it names.
             let all = model.listSymbols, openFile = model.url
@@ -406,7 +234,9 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
 /// change it; the results follow as you type). Tap a result's code for its card, stacked on top.
 /// Swipe down to go back.
 struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
-    @Bindable var search: Search
+    let search: Search
+    /// Its text, to edit (`nil`: a diff's name, which isn't).
+    let text: Binding<String>?
     /// How many cards are under it in the stack (searches don't count), shown before the search
     /// (0: the stack's icon alone).
     let stackDepth: Int
@@ -438,7 +268,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     @State private var isMenuOpen = false
     @Environment(\.dismiss) private var dismiss
 
-    init(search: Search, stackDepth: Int, stackActions: StackActions?,
+    init(search: Search, text: Binding<String>? = nil, stackDepth: Int, stackActions: StackActions?,
          exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil,
          onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil,
          onInfo: (@MainActor () -> Void)? = nil,
@@ -448,6 +278,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
          @ViewBuilder list: @escaping (_ symbols: [CodeSymbol], _ query: String,
                                        _ bar: ResultsBar) -> Results) {
         self.search = search
+        self.text = text
         self.stackDepth = stackDepth
         self.stackActions = stackActions
         self.exactMatch = exactMatch
@@ -485,9 +316,9 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         // The field sits right on the keyboard: UIKit's keyboard guide places it (SwiftUI's own
         // keyboard room, on a pushed page, left it floating above it or under it).
         .overlay {
-            if isEditing {
+            if isEditing, let text {
                 KeyboardDocked {
-                    SymbolSearchEditor(query: $search.query, isSearching: search.isPending,
+                    SymbolSearchEditor(query: text, isSearching: search.isPending,
                                        placeholder: search.placeholder,
                                        onClose: { isEditing = false },
                                        onSubmit: {
@@ -530,7 +361,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     private var content: some View {
         if isQueryEmpty {
             // Waiting for the first letters: what was searched lately, to search again.
-            RecentQueriesList(queries: recentQueries()) { search.query = $0 }
+            RecentQueriesList(queries: recentQueries()) { text?.wrappedValue = $0 }
         } else {
             VStack(spacing: 0) {
                 if let match, let onOpenMatch {
@@ -551,7 +382,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
 
     /// A tap on its capsule: change the search (`nil` for a diff's: a new one on top).
     private var editAction: (@MainActor () -> Void)? {
-        guard search.isEditable else { return nil }
+        guard text != nil else { return nil }
         return { isEditing = true }
     }
 
