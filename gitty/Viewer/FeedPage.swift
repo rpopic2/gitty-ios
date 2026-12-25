@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// EXPERIMENT: what's unread in the project as one feed, newest first: the checked-out branch's commits and
-/// the branches that changed. Tap a post for its diff, swipe right to mark it read. One just read stays
+/// the branches that changed. Tap a post for its diff, swipe right to mark it read or unread, left to flag a branch. One just read stays
 /// until the page is pulled down. Those read before come after, if you want them, more as you scroll.
 struct FeedPage: View {
     static let symbolName = "newspaper"
@@ -192,20 +192,36 @@ struct FeedPage: View {
         }
         .foregroundStyle(.primary)
         .swipeActions(edge: .leading) {
-            if post.isUnread {
-                switch post.subject {
-                case .commit(let commit, isHere: true):
-                    Button("Read", systemImage: "envelope.open") {
-                        justSeen.insert(commit.id)
-                        UnseenCommits.shared.markSeen(commit.id, in: branches.projectID)
-                    }
-                    .tint(.blue)
-                case .branch(let name):
-                    Button("Read", systemImage: "envelope.open") { branches.markRead([name]) }
-                        .tint(.blue)
-                case .commit: EmptyView()
+            // One not here is unread until it's pulled.
+            if case .commit(_, isHere: false) = post.subject {} else {
+                Button(post.isUnread ? "Read" : "Unread", systemImage: post.isUnread ? "envelope.open" : "envelope.badge") {
+                    toggleRead(post)
                 }
+                .tint(.blue)
             }
+        }
+        .swipeActions(edge: .trailing) {
+            if case .branch(let name) = post.subject {
+                let isFlagged = branches.flagged.contains(name)
+                Button(isFlagged ? "Unflag" : "Flag", systemImage: isFlagged ? "flag.slash" : "flag") {
+                    branches.toggleFlag(name)
+                }
+                .tint(.orange)
+            }
+        }
+    }
+
+    private func toggleRead(_ post: Post) {
+        switch post.subject {
+        case .commit(let commit, _):
+            if post.isUnread {
+                justSeen.insert(commit.id)
+                UnseenCommits.shared.markSeen(commit.id, in: branches.projectID)
+            } else {
+                UnseenCommits.shared.add([commit.id], for: branches.projectID)
+            }
+        case .branch(let name):
+            if post.isUnread { branches.markRead([name]) } else { branches.markUnread(name) }
         }
     }
 
