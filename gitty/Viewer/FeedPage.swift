@@ -11,11 +11,11 @@ struct FeedPage: View {
     /// The checked-out branch's.
     @State private var history: HistoryModel
     @AppStorage("showsReadPosts") private var showsRead = true
-    /// Read posts listed so far.
-    @State private var readLimit = FeedPage.step
+    /// Posts listed so far.
+    @State private var limit = FeedPage.step
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
-    private static let step = 20
+    private static let step = 10
     /// Commits read since the page was pulled down.
     @State private var justSeen: Set<String> = []
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
@@ -65,9 +65,11 @@ struct FeedPage: View {
 
     var body: some View {
         let posts = self.posts
+        let top = posts.filter(\.isOnTop)
+        let older = showsRead && history.hasLoaded ? read(in: posts) : []
         List {
-            ForEach(posts.filter(\.isOnTop)) { row($0) }
-            Group {
+            ForEach(top.prefix(limit)) { row($0) }
+            if top.count <= limit {
                 if let message = history.errorMessage {
                     Text(message).foregroundStyle(.red)
                 } else if history.hasLoaded {
@@ -76,23 +78,17 @@ struct FeedPage: View {
                     } description: {
                         Text("Pull down to look for new commits and branches.")
                     } actions: {
-                        Button(showsRead ? "Hide Read Posts" : "Show Read Posts") {
-                            showsRead.toggle()
-                            readLimit = Self.step
-                        }
-                        .buttonStyle(.bordered)
+                        Button(showsRead ? "Hide Read Posts" : "Show Read Posts") { showsRead.toggle() }
+                            .buttonStyle(.bordered)
                     }
+                    .listRowSeparator(.hidden)
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
+                ForEach(older.prefix(limit - top.count)) { row($0) }
             }
-            .listRowSeparator(.hidden)
-            if showsRead, history.hasLoaded {
-                let older = self.read(in: posts)
-                ForEach(older.prefix(readLimit)) { row($0) }
-                moreRow(isListed: older.count <= readLimit)
-                    .listRowSeparator(.hidden)
-            }
+            moreRow(isListed: top.count + older.count <= limit)
+                .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
@@ -105,17 +101,15 @@ struct FeedPage: View {
     /// - Parameter isListed: every post known is.
     @ViewBuilder
     private func moreRow(isListed: Bool) -> some View {
-        if !isListed || history.hasMoreHere {
+        if !isListed || showsRead && history.hasMoreHere {
             ProgressView()
                 .frame(maxWidth: .infinity)
-                .task(id: [readLimit, history.commits.count]) {
-                    if isListed {
-                        await Task { await history.showMore() }.value  // not cancelled as it's scrolled away
-                    } else {
-                        readLimit += Self.step
-                    }
+                .onAppear {
+                    if isListed { Task { await history.showMore() } } else { limit += Self.step }
                 }
-        } else if history.canFetchOlder {
+                // A new one each time, made only once it's scrolled to: the same one went on loading.
+                .id(limit + history.commits.count)
+        } else if showsRead, history.canFetchOlder {
             if GitDownloads.shared.active.contains(branches.projectID) {
                 DownloadProgressRow(projectID: branches.projectID)
             } else {
