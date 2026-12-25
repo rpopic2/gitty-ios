@@ -25,13 +25,15 @@ final class ProjectBranches {
     private(set) var refs: ProjectRefs?
     /// A cloned project's branches and tags the clone has downloaded (the others need a pull).
     private(set) var fetched: Set<String> = []
-    /// When the branches' latest commits were made, as far as known.
+    /// When the branches' latest commits were made, as far as known: the downloaded ones' from the
+    /// clone, the others' as the remote told.
     private(set) var dates: [String: Date] = [:]
+    @ObservationIgnored private var clonedDates: [String: Date] = [:]
     /// The branch checked out.
     var current: String? {
         didSet { if current != oldValue { update() } }
     }
-    /// The branches but the default one, the oldest first, to catch up in the order they were made.
+    /// The branches but the default one, the oldest commit first, to catch up in the order they were made.
     private(set) var others: [String] = []
     /// Those not read since they last changed: a blue dot.
     private(set) var unread: Set<String> = []
@@ -84,14 +86,21 @@ final class ProjectBranches {
 
     // MARK: Reading
 
+    /// The commit each branch was at when it was read ("" when the list had none): one that's
+    /// elsewhere now is unread.
+    private var readCommits: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: "readRefs:" + projectID) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "readRefs:" + projectID) }
+    }
+
     func markRead(_ names: [String]) {
-        RefDatesStore.standard.markRead(names, for: projectID)
+        readCommits.merge(names.map { ($0, refs?.commits?[$0] ?? "") }) { $1 }
         justRead.formUnion(names)
         update()
     }
 
     func markUnread(_ name: String) {
-        RefDatesStore.standard.markUnread(name, for: projectID)
+        readCommits[name] = nil
         update()
     }
 
@@ -107,19 +116,39 @@ final class ProjectBranches {
     /// From the list and what's been read, as they are now.
     func update() {
         guard let refs else { return }
-        let store = RefDatesStore.standard
-        store.note(refs, for: projectID)
-        others = store.newestFirst(refs.branches.filter { $0 != defaultBranch ?? current }, commitDates: dates,
-                                   for: projectID).reversed()
-        unread = store.unread(in: refs, for: projectID).intersection(others)
+        let saved = savedDates, read = readCommits
+        dates = (refs.commits ?? [:]).compactMapValues { saved[$0] }.merging(clonedDates) { $1 }
+        others = refs.branches.filter { $0 != defaultBranch ?? current }
+            .sorted { dates[$0] ?? .distantPast < dates[$1] ?? .distantPast }
+        unread = Set(others.filter { read[$0] != refs.commits?[$0] ?? "" })
     }
 
     // MARK: Listing
 
     /// The branches and tags: a cloned project's from the clone (listed from the remote when
     /// cloning and on each pull or refresh; now, if it never was), with which ones it has
-    /// downloaded; a Web project's from GitHub.
+    /// downloaded; a Web project's from GitHub. One at a time: the next finds what the last one did.
+    /// Then, not waited for, the remote is asked for what the list doesn't say.
     func load(refresh: Bool = false) async {
+        let last = listing
+        let task = Task {
+            await last?.value
+            await list(refresh: refresh)
+        }
+        listing = task
+        await task.value
+        let lastAsked = asking
+        asking = Task {
+            await lastAsked?.value
+            await fetchDates()
+            await findMerged()
+        }
+    }
+
+    @ObservationIgnored private var listing: Task<Void, Never>?
+    @ObservationIgnored private var asking: Task<Void, Never>?
+
+    private func list(refresh: Bool) async {
         if let clone, !clone.isLocal {
             if let listed = clone.remoteRefs {
                 refs = listed
@@ -130,28 +159,19 @@ final class ProjectBranches {
             refs = listed
         }
         // Whatever the list came from: a clone without the remote's list still knows what it has.
-        if clone != nil {
-            fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
-        }
-        let known = clone == nil ? [:] : await CloneStore.shared.branchDates(projectID: projectID)
-        setDates(known)
+        fetched = clone == nil ? [] : await CloneStore.shared.fetchedRefs(projectID: projectID)
+        clonedDates = clone == nil ? [:] : await CloneStore.shared.branchDates(projectID: projectID)
         update()
-        if await fetchDates(besides: known) {
-            setDates(known)
-            update()
-        }
-        await findMerged()
     }
 
     /// Listed again from the remote (a clone's gone ones deleted), nothing downloaded.
     func refresh() async throws {
         if clone != nil {
             try await CloneStore.shared.refreshRefs(projectID: projectID)
-            await load()
         } else {
-            refs = try await ProjectStore.shared.refs(for: projectID, refresh: true)
-            await load()
+            _ = try await ProjectStore.shared.refs(for: projectID, refresh: true)
         }
+        await load()
     }
 
     /// Downloads what a branch's diff needs, without switching to it. Cancelled, it throws
@@ -252,23 +272,17 @@ final class ProjectBranches {
         set { UserDefaults.standard.set(newValue, forKey: "commitDates:" + projectID) }
     }
 
-    /// The downloaded branches' dates, and the others' as far as they're saved.
-    private func setDates(_ known: [String: Date]) {
-        let saved = savedDates
-        dates = (refs?.commits ?? [:]).compactMapValues { saved[$0] }.merging(known) { $1 }
-    }
-
     /// Asks the remote for the dates still missing (`RemoteCommits`). Failing says nothing: it's
-    /// tried again next time. Returns whether any came.
-    private func fetchDates(besides known: [String: Date]) async -> Bool {
-        let listed = Set((refs?.commits ?? [:]).filter { known[$0.key] == nil }.values)
+    /// tried again next time.
+    private func fetchDates() async {
+        let listed = Set((refs?.commits ?? [:]).filter { clonedDates[$0.key] == nil }.values)
         let saved = savedDates.filter { listed.contains($0.key) }
         let missing = listed.subtracting(saved.keys)
         guard !missing.isEmpty, let remote = await gitAddress(),
               let fetched = try? await RemoteCommits.dates(of: Array(missing), from: remote, token: GitHubAuth.shared.token())
-        else { return false }
+        else { return }
         savedDates = saved.merging(fetched) { $1 }
-        return true
+        update()
     }
 
     // MARK: By itself

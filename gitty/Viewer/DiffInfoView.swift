@@ -19,10 +19,6 @@ struct DiffInfoView: View {
     @State private var resolved: ResolvedComparison?
     /// A comparison's side being chosen.
     @State private var choosing: Which?
-    /// For the side picker: the branches and tags, and which the clone has (`nil`: not cloned,
-    /// all of them on GitHub).
-    @State private var refs: ProjectRefs?
-    @State private var fetched: Set<String>?
     @State private var downloadError: String?
     @Environment(\.dismiss) private var dismiss
     /// A commit in between, or Compare with Checked Out: its diff, on top (this closes).
@@ -62,8 +58,7 @@ struct DiffInfoView: View {
         }
         .sheet(item: $choosing) { which in
             if let comparison {
-                BranchPicker(projectID: diff.projectID, refs: refs,
-                             recent: RecentNamesStore.refs.names(for: diff.projectID), downloaded: fetched,
+                BranchPicker(branches: ProjectBranches.of(diff.projectID),
                              onChoose: { side in
                                  var changed = comparison
                                  if which == .base { changed.base = side } else { changed.head = side }
@@ -88,7 +83,6 @@ struct DiffInfoView: View {
         }
         .task {
             if downloadsAtOnce, let comparison { download(comparison) }
-            await loadRefs()
         }
         .alert("Couldn’t Download", isPresented: Binding(get: { downloadError != nil }, set: { if !$0 { downloadError = nil } }),
                presenting: downloadError) { _ in
@@ -206,18 +200,6 @@ struct DiffInfoView: View {
 
     // MARK: Loading
 
-    private func loadRefs() async {
-        let projectID = diff.projectID
-        // A clone's from the clone only; a Web project's from GitHub.
-        if let clone = await CloneStore.shared.record(forProject: projectID) {
-            refs = clone.remoteRefs
-            fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
-        } else {
-            refs = try? await ProjectStore.shared.refs(for: projectID)
-            fetched = nil
-        }
-    }
-
     /// Download: a side that isn't downloaded is fetched (not checked out), and older history
     /// until where they split; then the page reads the diff again.
     private func download(_ comparison: GitComparison) {
@@ -232,7 +214,6 @@ struct DiffInfoView: View {
             } catch {
                 downloadError = error.localizedDescription
             }
-            await loadRefs()
             diff.load()
         }
     }

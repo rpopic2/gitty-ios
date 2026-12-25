@@ -24,85 +24,6 @@ nonisolated struct RecentNamesStore: @unchecked Sendable {
     }
 }
 
-/// When each of a project's branches and tags was last found changed, for the most recent ones
-/// first, and the commit each branch was read at: one that's elsewhere now is unread (a blue dot,
-/// and in Branches).
-nonisolated struct RefDatesStore: @unchecked Sendable {
-    static let standard = RefDatesStore(defaults: .standard)
-
-    private let defaults: UserDefaults
-
-    init(defaults: UserDefaults) {
-        self.defaults = defaults
-    }
-
-    /// Names, the most recent first (equally recent ones as listed): when each was found changed, or
-    /// when its latest commit was made (`commitDates`, the known ones'), the later.
-    func newestFirst(_ names: [String], commitDates: [String: Date], for projectID: String) -> [String] {
-        let found = foundDates(for: projectID)
-        let dates = names.map { max(found[$0] ?? 0, commitDates[$0]?.timeIntervalSince1970 ?? 0) }
-        return names.indices
-            .sorted { dates[$0] != dates[$1] ? dates[$0] > dates[$1] : $0 < $1 }
-            .map { names[$0] }
-    }
-
-    /// When each was last found changed (0: not since the project's first list).
-    private func foundDates(for projectID: String) -> [String: Double] {
-        defaults.dictionary(forKey: key(projectID)) as? [String: Double] ?? [:]
-    }
-
-    /// The commit each branch was at.
-    private func commits(for projectID: String) -> [String: String] {
-        defaults.dictionary(forKey: commitsKey(projectID)) as? [String: String] ?? [:]
-    }
-
-    /// `refs` was listed: the ones that weren't before, or have moved to another commit, are dated
-    /// now.
-    func note(_ refs: ProjectRefs, for projectID: String) {
-        let known = foundDates(for: projectID)
-        let oldCommits = commits(for: projectID)
-        let listed = refs.commits ?? [:]
-        let now = Date.now.timeIntervalSince1970
-        let dates = Dictionary((refs.branches + refs.tags).map { name -> (String, Double) in
-            guard !known.isEmpty else { return (name, 0) }
-            let isMoved = oldCommits[name] != nil && listed[name] != nil && oldCommits[name] != listed[name]
-            return (name, isMoved ? now : known[name] ?? now)
-        }, uniquingKeysWith: { first, _ in first })
-        if dates != known { defaults.set(dates, forKey: key(projectID)) }
-        if listed != oldCommits { defaults.set(listed, forKey: commitsKey(projectID)) }
-    }
-
-    /// The branches not read since they last changed, as last listed.
-    func unread(in refs: ProjectRefs, for projectID: String) -> Set<String> {
-        let read = readCommits(for: projectID)
-        return Set(refs.branches.filter { read[$0] != refs.commits?[$0] ?? "" })
-    }
-
-    /// Their diffs opened, or marked so.
-    func markRead(_ names: [String], for projectID: String) {
-        let listed = commits(for: projectID)
-        let old = readCommits(for: projectID)
-        var read = old
-        for name in names { read[name] = listed[name] ?? "" }
-        if read != old { defaults.set(read, forKey: readKey(projectID)) }
-    }
-
-    func markUnread(_ name: String, for projectID: String) {
-        var read = readCommits(for: projectID)
-        read[name] = nil
-        defaults.set(read, forKey: readKey(projectID))
-    }
-
-    /// The commit each branch was at when it was read ("" when the list had none).
-    private func readCommits(for projectID: String) -> [String: String] {
-        defaults.dictionary(forKey: readKey(projectID)) as? [String: String] ?? [:]
-    }
-
-    private func key(_ projectID: String) -> String { "refDates:" + projectID }
-    private func commitsKey(_ projectID: String) -> String { "refCommits:" + projectID }
-    private func readKey(_ projectID: String) -> String { "readRefs:" + projectID }
-}
-
 extension View {
     /// A blue dot in a row's margin, like Mail's unread one.
     /// - Parameter distance: from the dot's left side to the row's content (the dot is 8 wide).
@@ -122,16 +43,11 @@ extension View {
 
 /// Choosing a side of a comparison (a diff's info, `DiffInfoView`): a branch or tag, the checkout, or
 /// a commit (typed as its hash). Searched as symbols are (`SymbolSearch.matchingNames`, the part
-/// after the last `/` counting most), the ones used lately first, then the newest (made,
-/// or with new commits: `RefDatesStore`). On a cloned project, each says
+/// after the last `/` counting most), the ones used lately first, then the branches with
+/// the newest commits (tags as they're listed). On a cloned project, each says
 /// whether the clone has it (an iPhone) or not (a cloud).
 struct BranchPicker: View {
-    let projectID: String
-    let refs: ProjectRefs?
-    let recent: [String]
-    /// A cloned project's downloaded branches and tags (`nil`: not cloned, all of them can be
-    /// shown).
-    let downloaded: Set<String>?
+    let branches: ProjectBranches
     let onChoose: @MainActor (GitSide) -> Void
 
     @State private var query = ""
@@ -140,7 +56,7 @@ struct BranchPicker: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let refs {
+                if let refs = branches.refs {
                     list(refs)
                 } else {
                     ProgressView()
@@ -160,8 +76,11 @@ struct BranchPicker: View {
     }
 
     private func list(_ refs: ProjectRefs) -> some View {
-        let branches = SymbolSearch.matchingNames(query, in: newestFirst(refs.branches))
-        let tags = SymbolSearch.matchingNames(query, in: newestFirst(refs.tags))
+        let dates = self.branches.dates
+        let newest = refs.branches.sorted { dates[$0] ?? .distantPast > dates[$1] ?? .distantPast }
+        let branches = SymbolSearch.matchingNames(query, in: newest)
+        let tags = SymbolSearch.matchingNames(query, in: refs.tags)
+        let recent = RecentNamesStore.refs.names(for: self.branches.projectID)
         let recentShown = query.isEmpty ? recent.filter { refs.branches.contains($0) || refs.tags.contains($0) } : []
         return List {
             Section {
@@ -192,11 +111,6 @@ struct BranchPicker: View {
         }
     }
 
-    /// The most recent first. Searching ranks them, these first among equal matches.
-    private func newestFirst(_ names: [String]) -> [String] {
-        RefDatesStore.standard.newestFirst(names, commitDates: ProjectBranches.of(projectID).dates, for: projectID)
-    }
-
     private func sideRow(_ side: GitSide) -> some View {
         Button {
             dismiss()
@@ -210,7 +124,8 @@ struct BranchPicker: View {
 
     private func row(_ ref: GitRef) -> some View {
         let name = ref.name
-        let isDownloaded = downloaded?.contains(name) ?? true
+        let isCloned = branches.clone != nil
+        let isDownloaded = !isCloned || branches.fetched.contains(name)
         return Button {
             dismiss()
             onChoose(GitSide(ref))
@@ -227,7 +142,7 @@ struct BranchPicker: View {
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
-                if downloaded != nil {
+                if isCloned {
                     // Like Files' iCloud items: on this iPhone, or only on GitHub.
                     Image(systemName: isDownloaded ? "iphone" : "icloud.and.arrow.down")
                         .foregroundStyle(.secondary)
