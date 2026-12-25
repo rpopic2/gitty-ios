@@ -44,6 +44,7 @@ struct ProjectPage: View {
                 Section {} header: {
                     header
                 }
+                .listSectionSpacing(.compact)
                 if hasBranches {
                     commitsSection
                     branchesSection
