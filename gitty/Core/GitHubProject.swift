@@ -426,7 +426,8 @@ actor ProjectStore {
         } else if let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo) {
             let refs = remote.appending(path: "info/refs")
                 .appending(queryItems: [URLQueryItem(name: "service", value: "git-upload-pack")])
-            try check(try await session.data(from: refs).1)
+            let (data, response) = try await session.data(from: refs)
+            try check(response, data)
         }
         saveIndex(loadIndex().filter { $0.id != link.id } + [project])
         return project
