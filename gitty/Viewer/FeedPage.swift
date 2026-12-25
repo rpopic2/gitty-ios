@@ -154,7 +154,7 @@ struct FeedPage: View {
             VStack(alignment: .leading, spacing: 10) {
                 switch post.subject {
                 case .commit(let commit, let isHere):
-                    header(commit.author, detail: commit.shortID, symbolImage: "person.fill", post: post) {
+                    header(commit.author, detail: commit.shortID, symbolImage: "plusminus", post: post) {
                         if !isHere {
                             Image(systemName: "icloud.and.arrow.down")
                                 .foregroundStyle(.secondary)
