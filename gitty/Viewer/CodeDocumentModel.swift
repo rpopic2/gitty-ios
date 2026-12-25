@@ -433,7 +433,7 @@ final class CodeDocumentModel {
     /// until it's loaded; then the page shows it).
     private func diffText(of part: DiffPart) -> NSAttributedString? {
         guard let sides = part.sides else { return nil }
-        let path = part.path
+        let path = part.path, projectID = projectID
         return pageText(.diff(path, sides)) {
             guard let patch = try? await DiffContents.patch(of: path, sides: sides, projectID: projectID,
                                                             wholeFile: true) else { return nil }
