@@ -8,7 +8,7 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 - **Code level:** every symbol of the project under its folders and files, with its code. Tap a title to fold it (hold it for Collapse All or Expand All), tap the code for its full-screen card.
 - **Cards:** swipe between symbols, search, find occurrences, and double tap a selection to grow it by syntax. Set a stack of cards aside and come back to it from the bar's menu.
 - **Stacks:** cards and search results stack over the Code level; set a stack aside and bring it back from the menu of the bar at the bottom (tap the name, or hold it and slide to an item). Search is on the bar's right, the stack's pages on its left. Pages you go back from stay in the stack's sheet, to go forward to, until another opens in their place or the stack closes.
-- **Git** (libgit2): clone, branches, history, blame, and diffs of commits and between branches, as pages of the stack. A Web project (GitHub's, not cloned) reads its history, commits and comparisons from GitHub's API; a cloned one only from its clone. Codeberg projects are read only from a clone (Clone on the Project page); `Forge` is where another forge's addresses go.
+- **Git** (libgit2): clone, branches, history, blame, and diffs of commits and between branches, as pages of the stack. A Web project (GitHub's, not cloned) reads its history, commits and comparisons from GitHub's API; a cloned one only from its clone. The feed's issues and pull requests are always from the API (`IssueService`: one for each forge). Codeberg projects are read only from a clone (Clone on the Project page); `Forge` is where another forge's addresses go.
 - **Project page** (in the menu of the Code level's bar: a blue dot means something new): Pull, the checked-out branch's latest commits, the branches, the file filter and the review. The branches you haven't read, or that changed since, are listed like an inbox; tap one for its diff with the default branch, or hold it to check it out. Merged ones are marked. The filter button shows the read ones too. Settings can list the branches as the app opens.
 - **Review:** select code and choose Comment. Comments are Markdown: the file and line, the code, then what you write. Then Share.
 - **Syntax** for C, C#, Swift, Rust, Python, Zig, JavaScript, TypeScript, HTML, CSS and Protocol Buffers (tree-sitter), with GitHub, Xcode, Subtle or Solarized colors.
@@ -18,7 +18,7 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 - Xcode with the iOS 18 SDK or later. iOS 18.0+, iPhone and iPad, and Apple Silicon Macs (My Mac, Designed for iPad).
 - Open `gitty.xcodeproj`. The Swift packages (tree-sitter grammars, libgit2) resolve by themselves.
 - `gitty/` is a synchronized folder: new files join the target automatically. The default actor isolation is `MainActor`; code that runs off the main thread is `nonisolated`.
-- **Private repositories** use gitty's GitHub App, signed in with the device flow. Its client ID and name are in `GitHubAppConfig` (`gitty/Core/GitHubAuth.swift`). For your own app, create a GitHub App with Device Flow on and read-only Contents, and put its values there.
+- **Private repositories** use gitty's GitHub App, signed in with the device flow. Its client ID and name are in `GitHubAppConfig` (`gitty/Core/GitHubAuth.swift`). For your own app, create a GitHub App with Device Flow on and read-only Contents, Issues and Pull requests, and put its values there.
 
 ## Adding a language
 

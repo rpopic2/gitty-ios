@@ -44,7 +44,7 @@ final class ProjectBranches {
     private var justRead: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(justRead), forKey: "justReadBranches:" + projectID) }
     }
-    /// In the list until the flag is taken off.
+    /// In the list until the flag is taken off. The feed's other posts are here too, by their ids.
     private(set) var flagged: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(flagged), forKey: "flaggedBranches:" + projectID) }
     }
@@ -60,12 +60,7 @@ final class ProjectBranches {
 
     /// All, or the unread, just read and flagged ones.
     func diffs(unreadOnly: Bool) -> [String] {
-        names.filter { !unreadOnly || isFresh($0) || flagged.contains($0) }
-    }
-
-    /// Unread or just read.
-    func isFresh(_ name: String) -> Bool {
-        unread.contains(name) || justRead.contains(name)
+        names.filter { !unreadOnly || unread.contains($0) || justRead.contains($0) || flagged.contains($0) }
     }
 
     /// The remote's default one. A folder's repository doesn't say: `main` or `master`.
@@ -94,7 +89,7 @@ final class ProjectBranches {
 
     func markRead(_ names: [String]) {
         readCommits.merge(names.map { ($0, refs?.commits?[$0] ?? "") }) { $1 }
-        justRead.formUnion(unread.intersection(names))
+        justRead.formUnion(names)
         update()
     }
 

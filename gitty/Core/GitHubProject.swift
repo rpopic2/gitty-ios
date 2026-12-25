@@ -98,6 +98,14 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         treePath = try container.decode([String].self, forKey: .treePath)
     }
 
+    func webURL(ofCommit id: String) -> URL? { page("commit/" + id) }
+
+    func webURL(ofBranch name: String) -> URL? { page((forge == .github ? "tree/" : "src/branch/") + name) }
+
+    private func page(_ path: String) -> URL? {
+        URL(string: "https://\(forge.host)/\(owner)/\(repo)")?.appending(path: path)
+    }
+
     /// `owner/repo`, `github.com/owner/repo`, or a whole link. `nil` for anything else.
     static func typed(_ text: String) -> RepoLink? {
         var address = text.trimmingCharacters(in: .whitespacesAndNewlines)
