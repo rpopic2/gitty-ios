@@ -60,7 +60,7 @@ struct CodeScreen: View {
     let pagerNamespace: Namespace.ID
     /// Under the stack's pages.
     @Binding var isCodeShown: Bool
-    let onOpen: @MainActor (URL) -> Void
+    let onOpen: (URL) -> Void
     private var projectID: String { model.projectID }
 
     /// The stack's pages.
@@ -324,7 +324,7 @@ struct CodeScreen: View {
         .navigationTransition(.zoom(sourceID: diff.source, in: pagerNamespace))
     }
 
-    private func shownCount(in collapsed: CollapsedCodeStore) -> @MainActor ([CodeSymbol]) -> Int {
+    private func shownCount(in collapsed: CollapsedCodeStore) -> ([CodeSymbol]) -> Int {
         let scope = model.collapseScope
         return { results in results.filter { !collapsed.isHidden($0, scope: scope) }.count }
     }
@@ -355,8 +355,8 @@ struct CodeScreen: View {
     /// As code blocks, like the Code level's.
     private func resultsList(_ symbols: [CodeSymbol], query: String, bar: ResultsBar, route: CardRoute,
                              collapsed: CollapsedCodeStore,
-                             onNeedsSymbols: @escaping @MainActor (URL) -> Void,
-                             onOpen open: @escaping @MainActor (CodeSymbol, PageAnchor?) -> Void) -> some View {
+                             onNeedsSymbols: @escaping (URL) -> Void,
+                             onOpen open: @escaping (CodeSymbol, PageAnchor?) -> Void) -> some View {
         SymbolsView(
             symbols: symbols,
             query: query,
@@ -1065,7 +1065,7 @@ private struct StatusBarBackdrop: View {
 
 extension View {
     /// Back to the sidebar without a navigation bar: a swipe from the left edge, and VoiceOver's.
-    func codeLevelBack(_ back: @escaping @MainActor () -> Void) -> some View {
+    func codeLevelBack(_ back: @escaping () -> Void) -> some View {
         background { CodeLevelBackSwipe() }
             .accessibilityAction(named: "Show Projects", back)
             .toolbar(.hidden, for: .navigationBar)

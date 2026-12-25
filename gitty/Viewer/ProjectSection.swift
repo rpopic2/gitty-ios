@@ -9,8 +9,8 @@ struct ProjectSection: View {
     let project: ProjectInfo?
     /// Set to this section's: the list around it is what's pulled down.
     let pulledDown: ProjectRefresh
-    let onShowCode: (@MainActor () -> Void)?
-    let onChooseProject: @MainActor () -> Void
+    let onShowCode: (() -> Void)?
+    let onChooseProject: () -> Void
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
     @State private var shownSharedReview: SharedReview?
 

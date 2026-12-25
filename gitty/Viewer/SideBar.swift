@@ -6,27 +6,15 @@ import UniformTypeIdentifiers
 struct SideBarView: View {
     let selectedID: String
     /// `nil`: no project.
-    let onShowCode: (@MainActor () -> Void)?
-    let onSelect: @MainActor (String) -> Void
-    let onDelete: @MainActor (String) -> Void
-    let onSettings: @MainActor () -> Void
+    let onShowCode: (() -> Void)?
+    let onSelect: (String) -> Void
+    let onDelete: (String) -> Void
+    let onSettings: () -> Void
 
     @State private var projects: [ProjectInfo] = []
     /// From the project's row.
     @State private var isChoosingProject = false
     @State private var refresh = ProjectRefresh()
-
-    // Not the memberwise one, which warns about converting a `@MainActor` closure to `@Sendable`.
-    init(selectedID: String, onShowCode: (@MainActor () -> Void)?,
-         onSelect: @escaping @MainActor (String) -> Void,
-         onDelete: @escaping @MainActor (String) -> Void,
-         onSettings: @escaping @MainActor () -> Void) {
-        self.selectedID = selectedID
-        self.onShowCode = onShowCode
-        self.onSelect = onSelect
-        self.onDelete = onDelete
-        self.onSettings = onSettings
-    }
 
     var body: some View {
         List {
@@ -89,7 +77,7 @@ final class ProjectRefresh {
 /// As Safari's forward: `action` runs as it starts (it doesn't follow the finger). The list's scrolling
 /// and its rows' swipes wait for it, and it fails at once anywhere else.
 private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
-    let action: (@MainActor () -> Void)?
+    let action: (() -> Void)?
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
@@ -114,7 +102,7 @@ private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
 
 /// As tall as the project's row.
 struct CodeSection: View {
-    let action: @MainActor () -> Void
+    let action: () -> Void
 
     var body: some View {
         Section {
@@ -143,7 +131,7 @@ struct CodeSection: View {
 /// The open project's row (or Choose Project, with none open). Tap it for the projects' sheet.
 struct ProjectHeaderRow: View {
     let project: ProjectInfo?
-    let action: @MainActor () -> Void
+    let action: () -> Void
 
     var body: some View {
         Button(action: action) {
@@ -206,8 +194,8 @@ private struct ProjectLabel<Trailing: View>: View {
 private struct ProjectsSheet: View {
     @Binding var projects: [ProjectInfo]
     let selectedID: String
-    let onSelect: @MainActor (String) -> Void
-    let onDelete: @MainActor (String) -> Void
+    let onSelect: (String) -> Void
+    let onDelete: (String) -> Void
 
     @State private var isAddingProject = false
     @State private var newProjectAddress = ""
@@ -344,7 +332,7 @@ private struct ProjectsSheet: View {
         id == selectedID
     }
 
-    private func item<RowLabel: View>(isSelected: Bool, action: @escaping @MainActor () -> Void,
+    private func item<RowLabel: View>(isSelected: Bool, action: @escaping () -> Void,
                                       @ViewBuilder label: () -> RowLabel) -> some View {
         return Button { action() } label: {
             label()

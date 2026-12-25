@@ -210,19 +210,19 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     let stackDepth: Int
     let stackActions: StackActions?
     /// Those not folded away.
-    let shownCount: @MainActor ([CodeSymbol]) -> Int
+    let shownCount: ([CodeSymbol]) -> Int
     @ViewBuilder let list: (_ symbols: [CodeSymbol], _ query: String, _ bar: ResultsBar) -> Results
 
     /// What's typed is exactly a branch, a commit or an address (`nil`: none). A row on top of the
     /// results opens it, as Return does.
-    var exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil
-    var onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil
+    var exactMatch: ((String) async -> ExactMatch?)? = nil
+    var onOpenMatch: ((ExactMatch) -> Void)? = nil
     /// `nil`: no Show Info.
-    var onInfo: (@MainActor () -> Void)? = nil
+    var onInfo: (() -> Void)? = nil
     /// Newest first, listed while nothing's typed. Read each time the field's emptied.
-    var recentQueries: @MainActor () -> [String] = { [] }
+    var recentQueries: () -> [String] = { [] }
     /// Return pressed: it counts as searched.
-    var onSearched: (@MainActor () -> Void)? = nil
+    var onSearched: (() -> Void)? = nil
     @State private var match: ExactMatch?
 
     @State private var isEditing: Bool
@@ -231,12 +231,12 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     @Environment(\.dismiss) private var dismiss
 
     init(search: Search, text: Binding<String>? = nil, stackDepth: Int, stackActions: StackActions?,
-         exactMatch: (@MainActor (String) async -> ExactMatch?)? = nil,
-         onOpenMatch: (@MainActor (ExactMatch) -> Void)? = nil,
-         onInfo: (@MainActor () -> Void)? = nil,
-         recentQueries: @escaping @MainActor () -> [String] = { [] },
-         onSearched: (@MainActor () -> Void)? = nil,
-         shownCount: @escaping @MainActor ([CodeSymbol]) -> Int,
+         exactMatch: ((String) async -> ExactMatch?)? = nil,
+         onOpenMatch: ((ExactMatch) -> Void)? = nil,
+         onInfo: (() -> Void)? = nil,
+         recentQueries: @escaping () -> [String] = { [] },
+         onSearched: (() -> Void)? = nil,
+         shownCount: @escaping ([CodeSymbol]) -> Int,
          @ViewBuilder list: @escaping (_ symbols: [CodeSymbol], _ query: String,
                                        _ bar: ResultsBar) -> Results) {
         self.search = search
@@ -339,7 +339,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         }
     }
 
-    private var editAction: (@MainActor () -> Void)? {
+    private var editAction: (() -> Void)? {
         guard text != nil else { return nil }
         return { isEditing = true }
     }
@@ -436,7 +436,7 @@ enum ExactMatch: Equatable {
 /// On an empty search's page.
 private struct RecentQueriesList: View {
     let queries: [String]
-    let onChoose: @MainActor (String) -> Void
+    let onChoose: (String) -> Void
 
     var body: some View {
         List {
@@ -463,7 +463,7 @@ private struct RecentQueriesList: View {
 /// On top of a search's results: tap it (or press Return) to open it.
 private struct ExactMatchRow: View {
     let match: ExactMatch
-    let onOpen: @MainActor () -> Void
+    let onOpen: () -> Void
 
     var body: some View {
         Button(action: onOpen) {
@@ -536,8 +536,8 @@ private struct ExactMatchRow: View {
 /// Hides and shows the capsule as a results list scrolls. The list asks whether it's hidden, so it
 /// knows to show it again.
 struct ResultsBar {
-    let isHidden: @MainActor () -> Bool
-    let setHidden: @MainActor (Bool) -> Void
+    let isHidden: () -> Bool
+    let setHidden: (Bool) -> Void
 
     /// For results with nothing to hide.
     static let none = ResultsBar(isHidden: { false }, setHidden: { _ in })
@@ -584,15 +584,15 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
 /// What a stack page's capsule offers.
 struct StackActions {
     /// The stack's pages, in a sheet.
-    let show: @MainActor () -> Void
+    let show: () -> Void
     /// The chip over the bar brings it back.
-    var setAside: (@MainActor () -> Void)? = nil
+    var setAside: (() -> Void)? = nil
     /// Every page closes at once.
-    var close: (@MainActor () -> Void)? = nil
+    var close: (() -> Void)? = nil
     /// A tap on the capsule: a new search, on top.
-    var search: (@MainActor () -> Void)? = nil
+    var search: (() -> Void)? = nil
     /// Sets the stack aside, and goes to the symbol in Code.
-    var showInCodeLevel: (@MainActor (CodeSymbol) -> Void)? = nil
+    var showInCodeLevel: ((CodeSymbol) -> Void)? = nil
     /// Under it, or gone back from: a card shows its icon.
     var hasOtherPages = false
 }
@@ -615,7 +615,7 @@ struct StackCaption<Detail: View>: View {
     /// A tap there shows the stack.
     @State private var depthFrame: CGRect = .zero
     /// `nil`: `StackActions.search`.
-    var onTap: (@MainActor () -> Void)? = nil
+    var onTap: (() -> Void)? = nil
     /// After the title.
     @ViewBuilder let detail: () -> Detail
 
@@ -733,7 +733,7 @@ struct StackSheet: View {
     /// The rest were gone back from.
     let openCount: Int
     /// A row, or a result in it.
-    let onChoose: @MainActor (CardRoute, CodeSymbol?) -> Void
+    let onChoose: (CardRoute, CodeSymbol?) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -778,7 +778,7 @@ struct StackSheet: View {
 
     /// Plain-styled, so a tap on it isn't the chevron's.
     private func row(_ title: String, image: String, detail: String?,
-                     action: @escaping @MainActor () -> Void) -> some View {
+                     action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label {
                 VStack(alignment: .leading, spacing: 2) {

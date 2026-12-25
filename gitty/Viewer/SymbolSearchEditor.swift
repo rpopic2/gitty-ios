@@ -6,18 +6,10 @@ import UIKit
 /// longer text.)
 private struct BarTextField: UIViewRepresentable {
     @Binding var text: String
-    let onSubmit: @MainActor () -> Void
+    let onSubmit: () -> Void
     let placeholder: String
     /// So typing replaces the text. `false`: the caret goes at its end (a search that's being typed).
     let selectsAll: Bool
-
-    // Not the memberwise one, which warns about converting a `@MainActor` closure to `@Sendable`.
-    init(text: Binding<String>, onSubmit: @escaping @MainActor () -> Void, placeholder: String, selectsAll: Bool) {
-        _text = text
-        self.onSubmit = onSubmit
-        self.placeholder = placeholder
-        self.selectsAll = selectsAll
-    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text, onSubmit: onSubmit)
@@ -58,9 +50,9 @@ private struct BarTextField: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextFieldDelegate {
         var text: Binding<String>
-        var onSubmit: @MainActor () -> Void
+        var onSubmit: () -> Void
 
-        init(text: Binding<String>, onSubmit: @escaping @MainActor () -> Void) {
+        init(text: Binding<String>, onSubmit: @escaping () -> Void) {
             self.text = text
             self.onSubmit = onSubmit
         }
@@ -82,20 +74,10 @@ struct SymbolSearchEditor: View {
     /// A small spinner at the end of the field.
     let isSearching: Bool
     let placeholder: String
-    let onClose: @MainActor () -> Void
-    let onSubmit: @MainActor () -> Void
+    let onClose: () -> Void
+    let onSubmit: () -> Void
     /// See `BarTextField.selectsAll`.
     let selectsAll: Bool
-
-    init(query: Binding<String>, isSearching: Bool, placeholder: String, onClose: @escaping @MainActor () -> Void,
-         onSubmit: @escaping @MainActor () -> Void, selectsAll: Bool) {
-        _query = query
-        self.isSearching = isSearching
-        self.placeholder = placeholder
-        self.onClose = onClose
-        self.onSubmit = onSubmit
-        self.selectsAll = selectsAll
-    }
 
     var body: some View {
         field
@@ -127,7 +109,7 @@ struct SymbolSearchEditor: View {
 
 /// Hides the keyboard, then runs `action`.
 private struct OnSwipeDown: ViewModifier {
-    let action: @MainActor () -> Void
+    let action: () -> Void
 
     func body(content: Content) -> some View {
         content.simultaneousGesture(

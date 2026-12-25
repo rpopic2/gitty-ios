@@ -44,7 +44,7 @@ extension View {
 /// lately come first, then the branches with the newest commits.
 struct BranchPicker: View {
     let branches: ProjectBranches
-    let onChoose: @MainActor (GitSide) -> Void
+    let onChoose: (GitSide) -> Void
 
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss

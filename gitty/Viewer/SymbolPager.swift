@@ -13,22 +13,22 @@ struct SymbolPager: View {
     let initialAnchor: PageAnchor?
     /// Reported only after the pager has opened on `initialID`.
     @Binding var currentID: Int?
-    let text: @MainActor (CodeSymbol) -> NSAttributedString?
+    let text: (CodeSymbol) -> NSAttributedString?
     /// On a file's page: download that file again.
-    let onRefresh: @MainActor (URL) async -> Void
+    let onRefresh: (URL) async -> Void
     /// What to search for, for a selection.
-    let symbolSearchTerm: @MainActor (String) -> String?
-    let onSearchSymbols: @MainActor (String) -> Void
+    let symbolSearchTerm: (String) -> String?
+    let onSearchSymbols: (String) -> Void
     /// On a page stacked over this one.
-    let onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)?
+    let onFindOccurrences: ((OccurrenceTerm) -> Void)?
     /// The symbol's file, stacked, at the symbol.
-    let onOpenWholeFile: (@MainActor (CodeSymbol) -> Void)?
+    let onOpenWholeFile: ((CodeSymbol) -> Void)?
     /// Where pages other than the first open, by symbol id: an occurrence's line.
     let pageAnchors: [Int: PageAnchor]
     /// A page's place, each time its scrolling stops.
-    let onLeave: (@MainActor (Int, PageAnchor) -> Void)?
+    let onLeave: ((Int, PageAnchor) -> Void)?
     /// With the range in the symbol's text.
-    let onComment: @MainActor (CodeSymbol, NSRange) -> Void
+    let onComment: (CodeSymbol, NSRange) -> Void
     /// 1 at the bottom, results pages counting too.
     let stackDepth: Int
     /// In the caption's fan.
@@ -46,17 +46,16 @@ struct SymbolPager: View {
     /// A page takes its text again when the code font changes.
     @Environment(\.codeTextStyle) private var codeTextStyle
 
-    // Not the memberwise one, which warns about converting a `@MainActor` closure to `@Sendable`.
     init(symbols: [CodeSymbol], initialID: Int, initialAnchor: PageAnchor? = nil, currentID: Binding<Int?>,
-         text: @escaping @MainActor (CodeSymbol) -> NSAttributedString?,
-         onRefresh: @escaping @MainActor (URL) async -> Void,
-         symbolSearchTerm: @escaping @MainActor (String) -> String?,
-         onSearchSymbols: @escaping @MainActor (String) -> Void,
-         onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)? = nil,
-         onOpenWholeFile: (@MainActor (CodeSymbol) -> Void)? = nil,
+         text: @escaping (CodeSymbol) -> NSAttributedString?,
+         onRefresh: @escaping (URL) async -> Void,
+         symbolSearchTerm: @escaping (String) -> String?,
+         onSearchSymbols: @escaping (String) -> Void,
+         onFindOccurrences: ((OccurrenceTerm) -> Void)? = nil,
+         onOpenWholeFile: ((CodeSymbol) -> Void)? = nil,
          pageAnchors: [Int: PageAnchor] = [:],
-         onLeave: (@MainActor (Int, PageAnchor) -> Void)? = nil,
-         onComment: @escaping @MainActor (CodeSymbol, NSRange) -> Void,
+         onLeave: ((Int, PageAnchor) -> Void)? = nil,
+         onComment: @escaping (CodeSymbol, NSRange) -> Void,
          stackDepth: Int = 1, stackActions: StackActions? = nil) {
         self.symbols = Self.pages(of: symbols, around: initialID)
         self.initialID = initialID
@@ -203,7 +202,7 @@ struct SymbolPager: View {
         }
     }
 
-    private func infoAction(for symbol: CodeSymbol) -> @MainActor () -> Void {
+    private func infoAction(for symbol: CodeSymbol) -> () -> Void {
         let url = symbol.fileURL
         let from = symbol.kind == .file ? nil : symbol
         return { infoFile = InfoFile(url: url, page: symbol, symbol: from) }
@@ -218,13 +217,13 @@ struct SymbolPager: View {
     }
 
     /// On a diff page, on the diff's lines (see `CodeScreen`).
-    private func commentAction(for symbol: CodeSymbol) -> (@MainActor (NSRange) -> Void)? {
+    private func commentAction(for symbol: CodeSymbol) -> ((NSRange) -> Void)? {
         let onComment = onComment
         return { onComment(symbol, $0) }
     }
 
     /// On a file's page only.
-    private func refreshAction(for symbol: CodeSymbol) -> (@MainActor () async -> Void)? {
+    private func refreshAction(for symbol: CodeSymbol) -> (() async -> Void)? {
         guard symbol.kind == .file, symbol.diff == nil else { return nil }
         let refresh = onRefresh
         let file = symbol.fileURL
@@ -286,7 +285,7 @@ private struct SymbolCaption: View {
     let stackDepth: Int
     let stackActions: StackActions?
     @Binding var isMenuOpen: Bool
-    let onInfo: @MainActor () -> Void
+    let onInfo: () -> Void
 
     static var height: CGFloat { StackCaption<EmptyView>.height }
     /// So the text's end isn't hidden behind the caption.
@@ -295,17 +294,6 @@ private struct SymbolCaption: View {
     /// Show in Code Level is in the info.
     private var ownItems: [FanItem] {
         [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle", action: onInfo)]
-    }
-
-    init(symbol: CodeSymbol, fileName: String, diffPlace: String?, stackDepth: Int, stackActions: StackActions?,
-         isMenuOpen: Binding<Bool>, onInfo: @escaping @MainActor () -> Void) {
-        self.symbol = symbol
-        self.fileName = fileName
-        self.diffPlace = diffPlace
-        self.stackDepth = stackDepth
-        self.stackActions = stackActions
-        _isMenuOpen = isMenuOpen
-        self.onInfo = onInfo
     }
 
     var body: some View {
@@ -341,13 +329,13 @@ struct ReadOnlyTextView: UIViewRepresentable {
     /// Only the page on screen answers a tap on the status bar.
     let isCurrent: Bool
     /// The search for a selection (`nil` hides the item)…
-    var symbolSearchTerm: (@MainActor (String) -> String?)? = nil
+    var symbolSearchTerm: ((String) -> String?)? = nil
     /// …and searching symbols for it.
-    var onSearchSymbols: (@MainActor (String) -> Void)? = nil
+    var onSearchSymbols: ((String) -> Void)? = nil
     /// In the text menu.
-    var onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)? = nil
+    var onFindOccurrences: ((OccurrenceTerm) -> Void)? = nil
     /// With the selected range.
-    var onComment: (@MainActor (NSRange) -> Void)? = nil
+    var onComment: ((NSRange) -> Void)? = nil
     /// For Highlight: the file's extension, for its tree-sitter grammar…
     var fileExtension = ""
     /// Off for a diff's page: its text is the diff.
@@ -355,15 +343,15 @@ struct ReadOnlyTextView: UIViewRepresentable {
     /// …the identifier highlighted on every page…
     var highlight: IdentifierHighlight? = nil
     /// …and choosing it (`nil`: Remove Highlight). `nil` hides the item.
-    var onHighlight: (@MainActor (IdentifierHighlight?) -> Void)? = nil
+    var onHighlight: ((IdentifierHighlight?) -> Void)? = nil
     /// A file's page: the file whose reading position it keeps.
     var positionURL: URL? = nil
     /// A file's page: pull to refresh.
-    var onRefresh: (@MainActor () async -> Void)? = nil
+    var onRefresh: (() async -> Void)? = nil
     /// Scrolled down (`true`: hide what covers the text) or back up.
-    var onScrollDown: (@MainActor (Bool) -> Void)? = nil
+    var onScrollDown: ((Bool) -> Void)? = nil
     /// Each time its scrolling stops.
-    var onPlace: (@MainActor (PageAnchor) -> Void)? = nil
+    var onPlace: ((PageAnchor) -> Void)? = nil
     /// Opens with this line's top this far below the text view's top, so a page opened from the Code
     /// level shows the lines that were on screen. Never past either end.
     var startAnchor: PageAnchor? = nil
@@ -477,18 +465,18 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
         var textID: Int?
-        var symbolSearchTerm: (@MainActor (String) -> String?)?
-        var onSearchSymbols: (@MainActor (String) -> Void)?
-        var onFindOccurrences: (@MainActor (OccurrenceTerm) -> Void)?
-        var onComment: (@MainActor (NSRange) -> Void)?
+        var symbolSearchTerm: ((String) -> String?)?
+        var onSearchSymbols: ((String) -> Void)?
+        var onFindOccurrences: ((OccurrenceTerm) -> Void)?
+        var onComment: ((NSRange) -> Void)?
         var fileExtension = ""
         var growsSelectionBySyntax = true
         /// Wanted on this page.
         var highlight: IdentifierHighlight?
-        var onHighlight: (@MainActor (IdentifierHighlight?) -> Void)?
-        var onRefresh: (@MainActor () async -> Void)?
+        var onHighlight: ((IdentifierHighlight?) -> Void)?
+        var onRefresh: (() async -> Void)?
         var positionURL: URL?
-        var onPlace: (@MainActor (PageAnchor) -> Void)?
+        var onPlace: ((PageAnchor) -> Void)?
 
         /// Made the first time Highlight needs them.
         private var identifiers: IdentifierMap?
@@ -606,7 +594,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         }
 
         /// What to look for is worked out when it's chosen.
-        private func occurrencesAction(in textView: UITextView) -> (@MainActor (String, NSRange) -> Void)? {
+        private func occurrencesAction(in textView: UITextView) -> ((String, NSRange) -> Void)? {
             guard let find = onFindOccurrences else { return nil }
             return { [weak self, weak textView] text, range in
                 guard let self, let textView else { return }
@@ -811,7 +799,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
         // MARK: Scrolling down hides the caption
 
-        var onScrollDown: (@MainActor (Bool) -> Void)?
+        var onScrollDown: ((Bool) -> Void)?
         private var lastY: CGFloat?
         private var isScrolledDown = false
 

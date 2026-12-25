@@ -5,9 +5,9 @@ import UIKit
 struct FileInfoView: View {
     let url: URL
     /// The file's card, at the symbol this was opened from.
-    let onOpenWholeFile: (@MainActor () -> Void)?
+    let onOpenWholeFile: (() -> Void)?
     /// The page's symbol.
-    let onShowInCodeLevel: (@MainActor () -> Void)?
+    let onShowInCodeLevel: (() -> Void)?
 
     /// `nil`: a lone file, with no History.
     @State private var location: ProjectFileLocation?

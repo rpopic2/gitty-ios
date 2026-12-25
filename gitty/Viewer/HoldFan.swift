@@ -11,9 +11,9 @@ struct FanItem: Identifiable {
     var isDestructive = false
     /// A flick up on the capsule chooses it (one item of a fan).
     var isFlicked = false
-    let action: @MainActor () -> Void
+    let action: () -> Void
     /// Slide its chip off to the left, then let go, to close it (`nil`: it can't be).
-    var onClose: (@MainActor () -> Void)? = nil
+    var onClose: (() -> Void)? = nil
 }
 
 /// A capsule whose chips fan out upwards, like an iOS menu: hold it (or slide up), slide to one and let
@@ -27,7 +27,7 @@ struct HoldFan<Base: View>: View {
     var lineBefore: Int? = nil
     @Binding var isOpen: Bool
     /// With where it landed on screen (`nil`: a tap brings the chips out).
-    var onTap: (@MainActor (CGPoint) -> Void)? = nil
+    var onTap: ((CGPoint) -> Void)? = nil
     @ViewBuilder let base: () -> Base
 
     @State private var highlighted: String?

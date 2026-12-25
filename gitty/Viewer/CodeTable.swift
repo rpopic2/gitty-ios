@@ -30,7 +30,7 @@ struct CodeTableMenu {
     let menu: UIMenu
     let preview: (@MainActor () -> UIViewController)?
     /// A tap on the preview opens the symbol's card. `nil`: it just closes.
-    var onPreviewTap: (@MainActor () -> Void)? = nil
+    var onPreviewTap: (() -> Void)? = nil
 }
 
 /// For the bar collapsing (`BarCollapseTracker`).
@@ -49,31 +49,31 @@ struct CodeTableScroll {
 struct CodeTable: UIViewRepresentable {
     let sections: [CodeTableSection]
     /// With what they need from the environment, which cells don't get.
-    let header: @MainActor (Int) -> AnyView
-    let row: @MainActor (Int) -> AnyView
+    let header: (Int) -> AnyView
+    let row: (Int) -> AnyView
     /// Out to the screen's edges; the content stays in the safe area.
-    let rowBackground: @MainActor (Int) -> Color
+    let rowBackground: (Int) -> Color
     /// No height now (a collapsed symbol's code).
-    let isRowEmpty: @MainActor (Int) -> Bool
+    let isRowEmpty: (Int) -> Bool
     /// Asked for only as it opens (SwiftUI's was made every time a row was drawn).
-    let menu: @MainActor (Int, CodeTableMenuPart) -> CodeTableMenu?
+    let menu: (Int, CodeTableMenuPart) -> CodeTableMenu?
     /// Before they're made.
-    let estimatedRowHeight: @MainActor (Int) -> CGFloat
-    let estimatedHeaderHeight: @MainActor (Int) -> CGFloat
+    let estimatedRowHeight: (Int) -> CGFloat
+    let estimatedHeaderHeight: (Int) -> CGFloat
     /// Where the list starts, asked once (`nil`: the top).
-    let initialID: @MainActor () -> Int?
+    let initialID: () -> Int?
     let scrollRequest: CodeTableScrollRequest?
     /// For the bar.
     let bottomInset: CGFloat
     /// Reported once the list is where it starts.
-    let onTopSectionChange: @MainActor (Int) -> Void
+    let onTopSectionChange: (Int) -> Void
     /// Later top sections are the reader's.
-    let onPositioned: @MainActor () -> Void
-    let onScroll: @MainActor (CodeTableScroll) -> Void
-    let onBeginDragging: @MainActor (CGFloat) -> Void
-    let onScrollingChange: (@MainActor (Bool) -> Void)?
+    let onPositioned: () -> Void
+    let onScroll: (CodeTableScroll) -> Void
+    let onBeginDragging: (CGFloat) -> Void
+    let onScrollingChange: ((Bool) -> Void)?
     /// Reads what rows' heights depend on (what's collapsed), to be told when it changes.
-    let observeHeights: @MainActor () -> Void
+    let observeHeights: () -> Void
     /// A drag sideways.
     let peek: Peek
     /// Sections given to the table at a time, more as it nears its end (`nil`: all). UIKit adds up
@@ -83,9 +83,9 @@ struct CodeTable: UIViewRepresentable {
 
     /// See `PeekPan`.
     struct Peek {
-        let shouldBegin: @MainActor (_ startX: CGFloat, _ velocity: CGPoint) -> Bool
-        let onChange: @MainActor (CGFloat) -> Void
-        let onEnd: @MainActor () -> Void
+        let shouldBegin: (_ startX: CGFloat, _ velocity: CGPoint) -> Bool
+        let onChange: (CGFloat) -> Void
+        let onEnd: () -> Void
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -312,7 +312,7 @@ struct CodeTable: UIViewRepresentable {
                                               actionProvider: { _ in menu })
         }
 
-        private var previewTap: (@MainActor () -> Void)?
+        private var previewTap: (() -> Void)?
 
         /// A row's preview tapped: the menu closes, then what it opens.
         func tableView(_ tableView: UITableView,
@@ -528,8 +528,8 @@ final class CodeTableView: UITableView {
     /// it, and would remake its rows every frame.
     private(set) var sideInsets: UIEdgeInsets = .zero
     /// It turned: the rows on screen are made again.
-    var onSideInsetsChange: (@MainActor () -> Void)?
-    var onLayout: (@MainActor () -> Void)?
+    var onSideInsetsChange: (() -> Void)?
+    var onLayout: (() -> Void)?
 
     override func layoutSubviews() {
         let safe = window?.safeAreaInsets ?? .zero

@@ -6,10 +6,10 @@ import UIKit
 final class PeekPan: NSObject, UIGestureRecognizerDelegate {
     let recognizer = UIPanGestureRecognizer()
     /// From where in the window the drag started and which way it's going.
-    var shouldBegin: @MainActor (_ startX: CGFloat, _ velocity: CGPoint) -> Bool = { _, _ in false }
+    var shouldBegin: (_ startX: CGFloat, _ velocity: CGPoint) -> Bool = { _, _ in false }
     /// Left is below 0.
-    var onChange: @MainActor (CGFloat) -> Void = { _ in }
-    var onEnd: @MainActor () -> Void = {}
+    var onChange: (CGFloat) -> Void = { _ in }
+    var onEnd: () -> Void = {}
 
     override init() {
         super.init()

@@ -8,13 +8,13 @@ final class DownloadGuard {
         let id = UUID()
         /// `nil`: couldn't be told.
         let bytes: Int64?
-        let action: @MainActor (_ estimate: Int64?) -> Void
+        let action: (_ estimate: Int64?) -> Void
     }
 
     var pending: Pending?
 
     /// Passes `action` the estimate.
-    func run(estimate: Int64?, action: @escaping @MainActor (_ estimate: Int64?) -> Void) {
+    func run(estimate: Int64?, action: @escaping (_ estimate: Int64?) -> Void) {
         if DownloadPrompt.asks {
             pending = Pending(bytes: estimate, action: action)
         } else {
@@ -64,7 +64,7 @@ struct DownloadProgressRow: View {
 /// At the end of a row that shows a download's progress.
 struct CancelDownloadButton: View {
     var font = Font.title3
-    let action: @MainActor () -> Void
+    let action: () -> Void
 
     var body: some View {
         Button("Cancel", systemImage: "xmark.circle.fill", action: action)

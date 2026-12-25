@@ -59,7 +59,7 @@ struct InfoRow: View {
     let title: LocalizedStringKey
     let systemImage: String
     var detail: String? = nil
-    let action: @MainActor () -> Void
+    let action: () -> Void
 
     var body: some View {
         Button(action: action) {

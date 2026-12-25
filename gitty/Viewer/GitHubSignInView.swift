@@ -4,7 +4,7 @@ import UIKit
 /// Sign in with GitHub: shows a code to enter on github.com, and gitty gets a token that can read only
 /// the repositories you chose for its GitHub app.
 struct GitHubSignInView: View {
-    let onSignedIn: @MainActor () -> Void
+    let onSignedIn: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -18,11 +18,6 @@ struct GitHubSignInView: View {
         case signedIn(String?)
         case expired
         case failed(String)
-    }
-
-    // Not the memberwise one, which warns about converting a `@MainActor` closure to `@Sendable`.
-    init(onSignedIn: @escaping @MainActor () -> Void) {
-        self.onSignedIn = onSignedIn
     }
 
     var body: some View {
