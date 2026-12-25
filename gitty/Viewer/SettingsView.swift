@@ -68,7 +68,7 @@ struct SettingsView: View {
             }
             .frame(height: lineHeight)
             CodePreviewLine(font: codeFont, size: codeFontSize, theme: syntaxTheme)
-                .frame(height: lineHeight * 3)
+                .frame(height: lineHeight * 2)
         }
     }
 
