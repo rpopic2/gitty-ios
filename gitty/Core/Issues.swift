@@ -11,6 +11,7 @@ nonisolated struct Issue: Identifiable, Sendable {
     let title: String
     let text: AttributedString
     let author: String
+    let avatar: URL?
     /// When it last changed: the lists are in this order.
     let date: Date
     /// Of any reaction.
@@ -22,6 +23,7 @@ nonisolated struct Issue: Identifiable, Sendable {
 nonisolated struct IssueComment: Identifiable, Sendable {
     let id: Int
     let author: String
+    let avatar: URL?
     let date: Date
     let text: AttributedString
     let likeCount: Int
@@ -68,7 +70,7 @@ nonisolated struct GitHubIssues: IssueService {
             let reactions: Reactions?
         }
         return try await get([Comment].self, "issues/\(issue.id)/comments", query: paging(page)).map {
-            IssueComment(id: $0.id, author: $0.user?.login ?? "ghost", date: $0.createdAt,
+            IssueComment(id: $0.id, author: $0.user?.login ?? "ghost", avatar: $0.user?.avatarUrl, date: $0.createdAt,
                          text: IssueText.styled($0.body ?? ""), likeCount: $0.reactions?.totalCount ?? 0)
         }
     }
@@ -96,13 +98,16 @@ nonisolated struct GitHubIssues: IssueService {
                 draft == true ? .draft : .open
             }
             return Issue(id: number, isPullRequest: pullRequest != nil, state: state, title: title,
-                         text: IssueText.styled(body ?? ""), author: user?.login ?? "ghost", date: updatedAt,
+                         text: IssueText.styled(body ?? ""), author: user?.login ?? "ghost", avatar: user?.avatarUrl, date: updatedAt,
                          likeCount: reactions?.totalCount ?? 0, commentCount: comments, url: htmlUrl)
         }
     }
 
     /// `nil` for a deleted account, which GitHub shows as "ghost".
-    private struct User: Decodable { let login: String }
+    private struct User: Decodable {
+        let login: String
+        let avatarUrl: URL?
+    }
     private struct Reactions: Decodable { let totalCount: Int }
 
     private func paging(_ page: Int) -> String { "per_page=\(issuePageSize)&page=\(page)" }

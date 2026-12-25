@@ -5,7 +5,8 @@ import SwiftUI
 /// bookmarks. Tap a commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
-    private static let step = 10
+    /// Posts made ready below the one showing.
+    private static let lookahead = 5
 
     let branches: ProjectBranches
     let showsBookmarks: Bool
@@ -19,11 +20,15 @@ struct FeedPage: View {
     /// `nil` until they're read.
     @State private var bookmarks: [Item]?
     @State private var bookmarksError: String?
-    /// Items listed so far.
-    @State private var limit = FeedPage.step
+    @State private var isLoadingMore = false
+    /// By a tap on the status bar.
+    @State private var isRefreshing = false
+    /// How far down the list was as that tap took it to the top.
+    @State private var jumpedFrom: CGFloat = 0
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
     @State private var size = CGSize.zero
+    @Environment(\.codeTextStyle) private var codeTextStyle
     @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
@@ -82,30 +87,38 @@ struct FeedPage: View {
     var body: some View {
         let items = showsBookmarks ? (bookmarks ?? []).filter { branches.bookmarked.contains($0.id) } : self.items
         List {
+            if isRefreshing { spinner }
             ForEach([history.errorMessage, issues?.errorMessage, showsBookmarks ? bookmarksError : nil].compactMap { $0 },
                     id: \.self) {
                 Text($0).foregroundStyle(.red)
             }
-            ForEach(showsBookmarks ? items[...] : items.prefix(limit)) { row($0) }
+            ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, item in
+                VStack { row(item) }  // always one view: the list makes only the rows near the screen
+                    .onAppear { appeared(index, in: items) }
+            }
             if showsBookmarks {
                 if bookmarks == nil {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .listRowSeparator(.hidden)
+                    spinner
                 } else if items.isEmpty {
                     ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
                         .listRowSeparator(.hidden)
                 }
-            } else if !history.hasLoaded || items.count > limit || history.hasMoreHere || hasMoreIssues {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .onAppear { loadMore(isListed: items.count <= limit) }
-                    // A new one each time, made only once it's scrolled to: the same one went on loading.
-                    .id(limit + history.commits.count + (issues?.items.count ?? 0))
-                    .listRowSeparator(.hidden)
+            } else if !history.hasLoaded || history.hasMoreHere || hasMoreIssues {
+                // Seen only when what was loaded ahead had nothing to list yet, or is slow.
+                spinner
+                    .onAppear { loadMore() }
+                    // A new one each time: the same one went on loading.
+                    .id(history.commits.count + (issues?.items.count ?? 0))
             }
         }
         .listStyle(.plain)
+        .scrollIndicators(.hidden)
+        .onScrollPhaseChange { old, phase, context in
+            let place = context.geometry.contentOffset.y + context.geometry.contentInsets.top
+            // Only the status bar's tap moves the list by itself.
+            if phase == .animating { jumpedFrom = place }
+            if old == .animating, phase == .idle, place < 1, jumpedFrom > size.height / 2 { refreshAtTop() }
+        }
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
@@ -117,7 +130,28 @@ struct FeedPage: View {
         }
     }
 
+    private var spinner: some View {
+        ProgressView()
+            .frame(maxWidth: .infinity)
+            .listRowSeparator(.hidden)
+    }
+
     // MARK: Loading
+
+    /// Reads the next posts' changes, and lists more before the end comes on screen.
+    private func appeared(_ index: Int, in items: [Item]) {
+        for item in items.dropFirst(index + 1).prefix(Self.lookahead) {
+            guard case .commit(let commit, let isHere) = item.subject, let project = hunksProject(commit, isHere: isHere)
+            else { continue }
+            Task { await diffs.load(commit.id, project: project, theme: codeTextStyle.theme) }
+        }
+        if !showsBookmarks, index + Self.lookahead >= items.count { loadMore() }
+    }
+
+    /// `nil`: its hunks don't show. Only a clone's do: from GitHub, it'd be a request for each.
+    private func hunksProject(_ commit: GitCommit, isHere: Bool) -> ProjectInfo? {
+        isHere && !commit.isBoundary && branches.clone != nil ? project : nil
+    }
 
     private func loadIssues() async {
         guard issues == nil else { return }
@@ -155,12 +189,21 @@ struct FeedPage: View {
         bookmarks = found.sorted { $0.date > $1.date }
     }
 
-    /// - Parameter isListed: every item known is.
-    private func loadMore(isListed: Bool) {
-        guard isListed else { return limit += Self.step }
-        guard history.hasLoaded else { return }
+    private func loadMore() {
+        guard history.hasLoaded, history.hasMoreHere || hasMoreIssues, !isLoadingMore else { return }
+        isLoadingMore = true
         Task {
             if hasMoreIssues, issuesEnd >= commitsEnd { await issues?.more() } else { await history.showMore() }
+            isLoadingMore = false
+        }
+    }
+
+    private func refreshAtTop() {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        Task {
+            await refresh()
+            isRefreshing = false
         }
     }
 
@@ -188,7 +231,8 @@ struct FeedPage: View {
                 }
             }
             post(item, url: link?.webURL(ofCommit: commit.id), onTap: open) {
-                PostHeader(name: commit.author, detail: commit.shortID, date: commit.date, symbolImage: "plusminus") {
+                PostHeader(name: commit.author, detail: commit.shortID, date: commit.date, symbolImage: "plusminus",
+                           avatar: link?.avatar(ofEmail: commit.email)) {
                     if !isHere {
                         Image(systemName: "icloud.and.arrow.down")
                             .foregroundStyle(.secondary)
@@ -206,10 +250,11 @@ struct FeedPage: View {
                         .lineLimit(4)
                 }
             } media: {
-                // Of a clone only: from GitHub, it'd be a request for each.
-                if isHere, !commit.isBoundary, branches.clone != nil, let project {
+                if let project = hunksProject(commit, isHere: isHere) {
                     FeedHunks(commit: commit.id, project: project, diffs: diffs,
-                              size: CGSize(width: size.width - 40, height: size.height - 330), onTap: open)
+                              size: CGSize(width: size.width - 40, height: size.height - 330)) { hunk in
+                        diffRequests?.showCommit(commit, path: hunk.path, line: hunk.line)
+                    }
                 }
             }
         case .branch(let name):

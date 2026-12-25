@@ -44,15 +44,33 @@ struct PostHeader<Icons: View>: View {
     let date: Date?
     let symbolImage: String
     var color = Color.accentColor
+    /// In the symbol's place, which goes in its corner.
+    var avatar: URL? = nil
     @ViewBuilder let icons: () -> Icons
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: symbolImage)
-                .foregroundStyle(color)
-                .frame(width: 36, height: 36)
-                .background(.quaternary, in: Circle())
-                .accessibilityHidden(true)
+            Group {
+                if let avatar {
+                    AsyncImage(url: avatar) { $0.resizable() } placeholder: { Color(uiColor: .quaternarySystemFill) }
+                        .clipShape(Circle())
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: symbolImage)
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(color)
+                                .frame(width: 17, height: 17)
+                                .background(Color(uiColor: .systemBackground), in: Circle())
+                                .offset(x: 4, y: 4)
+                        }
+                } else {
+                    Image(systemName: symbolImage)
+                        .foregroundStyle(color)
+                        .frame(width: 36, height: 36)
+                        .background(.quaternary, in: Circle())
+                }
+            }
+            .frame(width: 36, height: 36)
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: name)
                     .font(.subheadline.weight(.semibold))
@@ -96,7 +114,7 @@ struct IssueHeader: View {
 
     var body: some View {
         PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.date,
-                   symbolImage: symbolImage, color: color) {}
+                   symbolImage: symbolImage, color: color, avatar: issue.avatar) {}
     }
 
     private var kind: String { issue.isPullRequest ? String(localized: "Pull Request") : String(localized: "Issue") }
@@ -204,7 +222,7 @@ private struct CommentsView: View {
                 ForEach(comments.items) { comment in
                     VStack(alignment: .leading, spacing: 8) {
                         PostHeader(name: comment.author, detail: String(localized: "Comment"), date: comment.date,
-                                   symbolImage: "person.fill") {
+                                   symbolImage: "bubble.right.fill", avatar: comment.avatar) {
                             if comment.likeCount > 0 {
                                 Label("\(comment.likeCount)", systemImage: "heart")
                                     .foregroundStyle(.secondary)

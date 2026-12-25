@@ -102,6 +102,14 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
 
     func webURL(ofBranch name: String) -> URL? { page((forge == .github ? "tree/" : "src/branch/") + name) }
 
+    /// The picture of whoever commits with it: an image's address, not the API. GitHub has the address
+    /// already, with the commit.
+    func avatar(ofEmail email: String) -> URL? {
+        guard forge == .github, let email = email.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
+        else { return nil }
+        return URL(string: "https://avatars.githubusercontent.com/u/e?email=\(email)&s=108")
+    }
+
     private func page(_ path: String) -> URL? {
         URL(string: "https://\(forge.host)/\(owner)/\(repo)")?.appending(path: path)
     }

@@ -15,13 +15,14 @@ nonisolated struct FeedDiff: Sendable {
         let id: Int
         let path: String
         let change: GitChange.Kind
+        /// Its first change, in the newer version. `nil` for a deleted file.
+        let line: Int?
         var lines: [Line]
-        var hiddenLines: Int
     }
 
     let hunks: [Hunk]
-    /// Not read.
-    let moreFiles: Int
+    /// Some files weren't read.
+    let isCut: Bool
 
     /// No more files are read past either.
     private static let maxLines = 120, maxFiles = 10
@@ -41,17 +42,19 @@ nonisolated struct FeedDiff: Sendable {
             let patch = (try? await DiffContents.patch(of: change.path, sides: sides, projectID: project.id)) ?? ""
             let found = DiffContents.hunks(of: UnifiedDiff(patch))
             if found.isEmpty {
-                hunks.append(Hunk(id: hunks.count, path: change.path, change: change.kind, lines: [], hiddenLines: 0))
+                hunks.append(Hunk(id: hunks.count, path: change.path, change: change.kind, line: nil, lines: []))
             }
             for hunk in found where lineCount < maxLines {
+                let first = hunk.lines.firstIndex { $0.kind == .added || $0.kind == .removed } ?? 0
                 let shown = hunk.lines.prefix(maxLines)
                 hunks.append(Hunk(id: hunks.count, path: change.path, change: change.kind,
-                                  lines: lines(of: shown, path: change.path, theme: theme),
-                                  hiddenLines: hunk.lines.count - shown.count))
+                                  line: hunk.lines[first...].lazy.compactMap(\.newNumber).first
+                                      ?? hunk.lines.last?.newNumber,
+                                  lines: lines(of: shown, path: change.path, theme: theme)))
                 lineCount += shown.count
             }
         }
-        return FeedDiff(hunks: hunks, moreFiles: changes.count - fileCount)
+        return FeedDiff(hunks: hunks, isCut: fileCount < changes.count)
     }
 
     /// Colored together: a comment can span lines.
@@ -78,7 +81,9 @@ nonisolated struct FeedDiff: Sendable {
             }
             var shown = hunk
             shown.lines = Array(hunk.lines.prefix(max(1, fitting.count)))
-            shown.hiddenLines += hunk.lines.count - shown.lines.count
+            if shown.lines.count < hunk.lines.count {
+                shown.lines.append(Line(id: -1, kind: .note, text: "…", length: 1))
+            }
             height = min(height, rows)
             if pages.isEmpty || used + height > rows {
                 pages.append([])
@@ -100,7 +105,7 @@ final class FeedDiffs {
     func load(_ commit: String, project: ProjectInfo, theme: SyntaxTheme) async {
         guard started.insert(commit).inserted else { return }
         read[commit] = await Task.detached { await FeedDiff.read(commit: commit, project: project, theme: theme) }.value
-            ?? FeedDiff(hunks: [], moreFiles: 0)
+            ?? FeedDiff(hunks: [], isCut: false)
     }
 }
 
@@ -111,7 +116,7 @@ struct FeedHunks: View {
     let diffs: FeedDiffs
     /// The most it may take.
     let size: CGSize
-    let onTap: () -> Void
+    let onTap: (FeedDiff.Hunk) -> Void
     @State private var page: Int?
     @Environment(\.codeTextStyle) private var codeTextStyle
 
@@ -127,9 +132,7 @@ struct FeedHunks: View {
                         ForEach(pages.indices, id: \.self) { index in
                             VStack(alignment: .leading, spacing: 0) {
                                 ForEach(pages[index]) { hunk($0) }
-                                if index == pages.count - 1, diff.moreFiles > 0 {
-                                    note("\(diff.moreFiles) more files")
-                                }
+                                if diff.isCut, index == pages.count - 1 { Text(verbatim: "…").padding(6) }
                             }
                             .containerRelativeFrame(.horizontal, alignment: .leading)
                         }
@@ -152,9 +155,6 @@ struct FeedHunks: View {
                             .padding(5)
                     }
                 }
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onTap)  // a button would take the swipe
-                .accessibilityAddTraits(.isButton)
             }
         } else {
             ProgressView()
@@ -163,35 +163,31 @@ struct FeedHunks: View {
         }
     }
 
-    @ViewBuilder
     private func hunk(_ hunk: FeedDiff.Hunk) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: hunk.change.systemImage)
-                .foregroundStyle(hunk.change.tint)
-            Text(verbatim: hunk.path)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.head)
-        }
-        .font(.caption2)
-        .padding(.leading, 6)
-        .padding(.trailing, 44)  // under the page's number
-        .padding(.vertical, 5)
-        ForEach(hunk.lines) { line in
-            Text(line.text)
-                .font(codeTextStyle.previewFont)
-                .padding(.horizontal, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(line.kind == .added ? Color.green.opacity(0.16)
-                            : line.kind == .removed ? Color.red.opacity(0.16) : .clear)
-        }
-        if hunk.hiddenLines > 0 { note("\(hunk.hiddenLines) more lines") }
-    }
-
-    private func note(_ text: LocalizedStringKey) -> some View {
-        Text(text)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 5) {
+                Image(systemName: hunk.change.systemImage)
+                    .foregroundStyle(hunk.change.tint)
+                Text(verbatim: hunk.path)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
             .font(.caption2)
-            .foregroundStyle(.secondary)
-            .padding(6)
+            .padding(.leading, 6)
+            .padding(.trailing, 44)  // under the page's number
+            .padding(.vertical, 5)
+            ForEach(hunk.lines) { line in
+                Text(line.text)
+                    .font(codeTextStyle.previewFont)
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(line.kind == .added ? Color.green.opacity(0.16)
+                                : line.kind == .removed ? Color.red.opacity(0.16) : .clear)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onTap(hunk) }  // a button would take the swipe
+        .accessibilityAddTraits(.isButton)
     }
 }
