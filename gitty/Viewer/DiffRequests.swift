@@ -7,8 +7,8 @@ import Observation
 final class DiffRequests {
     private(set) var diffToShow: DiffToShow?
     private(set) var historyToShow: HistoryToShow?
-    /// Up each time the sidebar is asked for (Clone for Blame).
-    private(set) var sideBarCount = 0
+    /// Up each time the project's page is asked for (Clone for Blame).
+    private(set) var projectCount = 0
 
     struct DiffToShow: Identifiable {
         let id = UUID()
@@ -49,8 +49,8 @@ final class DiffRequests {
         historyToShow = HistoryToShow(scope: scope)
     }
 
-    func showSideBar() {
-        sideBarCount += 1
+    func showProject() {
+        projectCount += 1
     }
 
     func didShowDiff() {

@@ -590,24 +590,31 @@ actor CloneStore {
         }
     }
 
-    func log(projectID: String, limit: Int) async throws -> GitFileHistory {
+    /// Of `branch` (`nil`: what's checked out); empty when it isn't downloaded.
+    func log(projectID: String, branch: String?, limit: Int) async throws -> GitFileHistory {
         guard let record = index.record(forProject: projectID) else {
-            return try await GitHubHistory.shared.log(projectID: projectID, limit: limit)
+            return try await GitHubHistory.shared.log(projectID: projectID, branch: branch, limit: limit)
         }
         let folder = index.folder(of: record)
-        return try await serially(projectID) {
-            try GitRepository(at: folder).log(limit: limit)
+        return try await serially(projectID) { () throws -> GitFileHistory in
+            let repository = try GitRepository(at: folder)
+            let tip: String? = if let branch, record.ref != .branch(branch) {
+                record.isLocal ? repository.resolve(.branch(branch)) : repository.originCommit(of: .branch(branch))
+            } else {
+                repository.resolve(.checkedOut)  // it may be behind the one fetched
+            }
+            return try tip.map { try repository.log(from: $0, limit: limit) } ?? GitFileHistory(commits: [])
         }
     }
 
-    /// Fetches `historyStep` older commits of the checked-out branch or tag.
-    func loadMoreHistory(projectID: String,
+    /// Fetches `historyStep` older commits of `branch` (`nil`: what's checked out).
+    func loadMoreHistory(projectID: String, branch: String? = nil,
                          progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws {
         guard var record = index.record(forProject: projectID), let depth = record.depth else { return }
         let folder = index.folder(of: record)
         let token = await GitHubAuth.shared.token()
         let deeper = depth + Self.historyStep
-        let ref = record.ref
+        let ref = branch.map { GitRef.branch($0) } ?? record.ref
         try await serially(projectID) {
             try GitRepository(at: folder).fetch(ref, depth: deeper, token: token, progress: progress,
                                                 isCancelled: { Task.isCancelled })

@@ -29,7 +29,8 @@ struct BrowserView: View {
 
     // In parts: too much for the compiler to type-check as one chain.
     var body: some View {
-        followsProject(on: screen)
+        screen
+            .modifier(FollowsProject(projectID: openProjectID))
             .environment(\.codeTextStyle, codeTextStyle)
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
             .onOpenURL(perform: openShared)
@@ -51,7 +52,10 @@ struct BrowserView: View {
             SideBarView(
                 selectedID: openProjectID,
                 onShowCode: openProjectID.isEmpty ? nil : { isCodeShown = true },
-                onSelect: open(projectID:),
+                onSelect: {
+                    open(projectID: $0)
+                    isCodeShown = true
+                },
                 onDelete: { if $0 == openProjectID { open(projectID: "") } },
                 onSettings: { isShowingSettings = true }
             )
@@ -81,17 +85,6 @@ struct BrowserView: View {
     private func codeScreen(_ screen: Screen?, _ code: CodeScreenState) -> CodeScreen {
         CodeScreen(screen: screen, state: code, pagerNamespace: pagerNamespace, isCodeShown: $isCodeShown,
                    onOpen: open(_:), cardPath: $cardPath)
-    }
-
-    private func showSideBar() {
-        cardPath = []
-        isCodeShown = false
-    }
-
-    private func followsProject<Content: View>(on content: Content) -> some View {
-        content
-            .onChange(of: diffRequests.sideBarCount) { showSideBar() }
-            .modifier(FollowsProject(projectID: openProjectID))
     }
 
     private func openShared(_ link: URL) {

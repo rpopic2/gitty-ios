@@ -457,10 +457,10 @@ struct SymbolsView: View, Equatable {
 
     // MARK: Gestures
 
-    /// Goes to the sidebar, where Clone is.
+    /// Goes to the project's page, where Clone is.
     private var cloneForBlame: (() -> Void)? {
         guard let diffRequests else { return nil }
-        return { diffRequests.showSideBar() }
+        return { diffRequests.showProject() }
     }
 
     /// Left of the code, while it stays open.
@@ -1607,7 +1607,7 @@ private struct BlameStrip: View {
     let peek: CodePeek
     let blames: BlameStore
     let onTap: (CGPoint) -> Void
-    /// Goes to the sidebar, where Clone is.
+    /// Goes to the project's page, where Clone is.
     let onClone: (() -> Void)?
 
     var body: some View {

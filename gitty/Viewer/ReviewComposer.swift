@@ -68,7 +68,7 @@ final class ReviewDraft {
 
     var hasDraft: Bool { reviews[projectID]?.hasDraft ?? false }
 
-    /// Not put away: Review shows in the fan. A new comment, or opening it from the sidebar, shows it
+    /// Not put away: Review shows in the fan. A new comment, or opening it from the project's page, shows it
     /// again.
     var isShown: Bool { hasDraft && !(reviews[projectID]?.isPutAway ?? false) }
 

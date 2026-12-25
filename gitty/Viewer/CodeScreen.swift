@@ -81,7 +81,7 @@ struct CodeScreen: View {
             case .diff(let diff): diffView(diff, route: route)
             case .occurrences(let search): occurrencesView(search, route: route)
             case .history(let history): historyView(history, route: route)
-            case .branches(let projectID): branchesView(projectID: projectID, route: route)
+            case .project(let history): projectView(history, route: route)
             }
         }
     }
@@ -147,7 +147,7 @@ struct CodeScreen: View {
             reopen(stack)
         }
         .onChange(of: codeTextStyle) { model.restyle() }
-        // From History, Branches or a diff's info.
+        // From History, the project's page or a diff's info.
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
             showDiff(shown)
@@ -159,6 +159,7 @@ struct CodeScreen: View {
             showHistory(shown.scope)
             diffRequests?.didShowHistory()
         }
+        .onChange(of: diffRequests?.projectCount) { showProject() }
     }
 
     /// The sheets and alerts.
@@ -198,12 +199,19 @@ struct CodeScreen: View {
             } actions: {
                 Button("Try Again") { model.listFiles() }
                     .buttonStyle(.borderedProminent)
+                // Signing in is there.
+                Button("Show Project") { showProject() }
             }
         } else if let symbols = model.symbols {
             if symbols.isEmpty {
                 placeholder {
-                    ContentUnavailableView("No Files", systemImage: "doc",
-                                           description: Text("The filter leaves them out, or the project isn’t cloned yet: both are in the sidebar."))
+                    ContentUnavailableView {
+                        Label("No Files", systemImage: "doc")
+                    } description: {
+                        Text("The filter leaves them out, or the project isn’t cloned yet.")
+                    } actions: {
+                        Button("Show Project") { showProject() }
+                    }
                 }
             } else {
                 list(of: symbols)
@@ -414,9 +422,9 @@ struct CodeScreen: View {
             case .history(let history):
                 return StackItem(id: route, title: history.title, symbolImage: HistoryPage.symbolName,
                                  detail: String(localized: "History"))
-            case .branches:
-                return StackItem(id: route, title: BranchesPage.title, symbolImage: BranchesPage.symbolName,
-                                 detail: String(localized: "Branches"))
+            case .project:
+                return StackItem(id: route, title: model.title, symbolImage: ProjectInfo.symbolImage(forID: projectID),
+                                 detail: String(localized: "Project"))
             }
         }
     }
@@ -539,7 +547,7 @@ struct CodeScreen: View {
         case .commit(let id):
             UnseenCommits.shared.markSeen(id, in: projectID)
         case .comparison(base: _, head: .branch(let name)):
-            // Wherever it was opened from: read, in Branches too.
+            // Wherever it was opened from: read, on the project's page too.
             ProjectBranches.of(projectID).markRead([name])
         case .comparison:
             break
@@ -564,26 +572,24 @@ struct CodeScreen: View {
                                         showsInfo: true))
     }
 
-    /// The branch's or a file's commits, on top of the stack.
+    /// The default branch's or a file's commits, on top of the stack.
     private func showHistory(_ scope: HistoryScope) {
         let history = HistoryModel(scope: scope, source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)
         cardPath.append(.history(history))
     }
 
     /// A page of the stack, one at most.
-    private func showBranches(of projectID: String) {
-        let route = CardRoute.branches(projectID: projectID)
-        guard !cardPath.contains(route) else { return go(to: route) }
-        // Gone back from, it's the same page again, with those after it.
-        cardPath.append(route)
+    private func showProject() {
+        let shown = cardPath.first { if case .project = $0 { true } else { false } }
+        if let shown { return go(to: shown) }
+        cardPath.append(.project(HistoryModel(scope: .branch(projectID: projectID), source: Self.screenSourceID)))
     }
 
-    private func branchesView(projectID: String, route: CardRoute) -> some View {
-        BranchesPage(branches: ProjectBranches.of(projectID), stackDepth: stackNumber(of: route),
-                  stackActions: stackActions)
-            .id(projectID)  // another project's is a fresh page, though it's in the same place
+    private func projectView(_ history: HistoryModel, route: CardRoute) -> some View {
+        ProjectPage(branches: ProjectBranches.of(projectID), history: history, title: model.title,
+                    stackDepth: stackNumber(of: route), stackActions: stackActions)
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-            .navigationTransition(.zoom(sourceID: Self.screenSourceID, in: pagerNamespace))
+            .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
     }
 
     private func historyView(_ history: HistoryModel, route: CardRoute) -> some View {
@@ -720,9 +726,9 @@ struct CodeScreen: View {
                 if case .file(let url) = history.scope { page.path = path(of: url) }
                 pages.append(page)
                 top = (history.title, HistoryPage.symbolName)
-            case .branches:
-                pages.append(SetAsidePage(kind: .branches))
-                top = (BranchesPage.title, BranchesPage.symbolName)
+            case .project:
+                pages.append(SetAsidePage(kind: .project))
+                top = (model.title, ProjectInfo.symbolImage(forID: projectID))
             }
         }
         guard let top else { return nil }
@@ -752,7 +758,7 @@ struct CodeScreen: View {
             switch page {
             case .card(let card): card.startWhereLeft()
             case .diff(let diff): diff.refilter()  // the filter may have changed since
-            case .results, .occurrences, .history, .branches: break
+            case .results, .occurrences, .history, .project: break
             }
         }
         cardPath = path
@@ -811,8 +817,8 @@ struct CodeScreen: View {
                     scope = .branch(projectID: projectID)
                 }
                 route = .history(HistoryModel(scope: scope, source: source))
-            case .branches:
-                route = .branches(projectID: projectID)
+            case .project:
+                route = .project(HistoryModel(scope: .branch(projectID: projectID), source: source))
             }
             path.append(route)
             source = AnyHashable(route)
@@ -943,13 +949,13 @@ struct CodeScreen: View {
     }
 
     private var bottom: some View {
-        // One capsule, as every page of the stack has: tap to search, hold for Branches, History and
+        // One capsule, as every page of the stack has: tap to search, hold for the project's page and
         // the stacks set aside.
         StackCaption(depth: 0, showsDepth: false, symbolImage: "magnifyingglass", title: model.title,
-                     actions: nil, ownItems: newItems, stacks: setAsideItems,
+                     actions: nil, ownItems: [projectItem], stacks: setAsideItems,
                      isMenuOpen: $state.areStacksFanned,
                      onTap: { searchInStack(for: "", from: nil, startsEditing: true) }) {
-            if newItems.contains(where: \.isNew) { NewDot() }
+            if projectItem.isNew { NewDot() }
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 8)
@@ -959,22 +965,17 @@ struct CodeScreen: View {
         .allowsHitTesting(!model.isBarCollapsed)
     }
 
-    /// Branches and History, for a project with a repository.
-    private var newItems: [FanItem] {
-        guard CloneIndex.shared.record(forProject: projectID).map({ CloneIndex.shared.isRepository($0) }) ?? true
-        else { return [] }
+    /// With how many branches aren't read.
+    private var projectItem: FanItem {
         let unread = ProjectBranches.of(projectID).unread.count
-        return [
-            FanItem(id: "branches", title: unread == 0 ? BranchesPage.title : "\(BranchesPage.title) · \(unread)",
-                    symbolImage: BranchesPage.symbolName, isNew: unread > 0,
-                    action: { showBranches(of: projectID) }),
-            FanItem(id: "history", title: String(localized: "History"), symbolImage: HistoryPage.symbolName,
-                    isNew: UnseenCommits.shared.hasNew(in: projectID),
-                    action: {
-                        UnseenCommits.shared.openedHistory(of: projectID)
-                        showHistory(.branch(projectID: projectID))
-                    }),
-        ]
+        let title = String(localized: "Project")
+        return FanItem(id: "project", title: unread == 0 ? title : "\(title) · \(unread)",
+                       symbolImage: ProjectInfo.symbolImage(forID: projectID),
+                       isNew: unread > 0 || UnseenCommits.shared.hasNew(in: projectID),
+                       action: {
+                           UnseenCommits.shared.openedProject(projectID)
+                           showProject()
+                       })
     }
 
     /// The latest on top (a flick opens it).

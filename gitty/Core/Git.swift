@@ -613,14 +613,14 @@ nonisolated final class GitRepository {
         return Self.commit(commit)
     }
 
-    /// Newest first. A shallow clone's oldest is marked as its boundary.
-    func log(limit: Int) throws -> GitFileHistory {
+    /// Newest first, from `tip`. A shallow clone's oldest is marked as its boundary.
+    func log(from tip: String, limit: Int) throws -> GitFileHistory {
         var walk: OpaquePointer?
         try Git.check(git_revwalk_new(&walk, pointer))
         defer { git_revwalk_free(walk) }
         git_revwalk_sorting(walk, UInt32(truncatingIfNeeded: GIT_SORT_TIME.rawValue))
         var head = git_oid()
-        try Git.check(git_reference_name_to_id(&head, pointer, "HEAD"))
+        try Git.check(git_oid_fromstr(&head, tip))
         try Git.check(git_revwalk_push(walk, &head))
 
         var commits: [GitCommit] = []

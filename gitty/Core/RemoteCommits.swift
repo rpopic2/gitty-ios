@@ -20,9 +20,9 @@ nonisolated enum RemoteCommits {
         }
     }
 
-    /// Newest first, 200 at most.
-    static func new(upTo latest: String, since commit: String, from remote: URL, token: String?) async throws -> [GitCommit] {
-        try await fetch([latest], options: ["have \(commit)\n", "deepen 200\n"], from: remote, token: token) { repository in
+    /// Newest first, 200 at most. `commit`: the latest one here.
+    static func new(upTo latest: String, since commit: String?, from remote: URL, token: String?) async throws -> [GitCommit] {
+        try await fetch([latest], options: (commit.map { ["have \($0)\n"] } ?? []) + ["deepen 200\n"], from: remote, token: token) { repository in
             repository.commitsHere(from: latest)
         }
     }

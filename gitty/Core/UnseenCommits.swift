@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The commits Pull brought whose diffs haven't been opened yet: a blue dot in History, and in the hold
-/// menu until History is opened.
+/// menu until the project's page is opened.
 @MainActor @Observable
 final class UnseenCommits {
     static let shared = UnseenCommits()
@@ -31,7 +31,7 @@ final class UnseenCommits {
         commits[projectID] != nil && !opened.contains(projectID)
     }
 
-    func openedHistory(of projectID: String) {
+    func openedProject(_ projectID: String) {
         if hasNew(in: projectID) { opened.append(projectID) }
     }
 

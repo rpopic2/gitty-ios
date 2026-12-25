@@ -9,9 +9,10 @@ enum CardRoute: Hashable {
     case results(StackSearch)
     case diff(DiffModel)
     case occurrences(OccurrenceSearch)
-    /// The branch's or a file's.
+    /// The default branch's or a file's.
     case history(HistoryModel)
-    case branches(projectID: String)
+    /// The project's page, with its default branch's.
+    case project(HistoryModel)
 }
 
 /// Equal only to itself.
