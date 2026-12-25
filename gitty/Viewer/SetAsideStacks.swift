@@ -9,8 +9,8 @@ nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
     enum Kind: String, Codable, Sendable { case card, search, occurrences, history, project = "diffs" }
 
     var kind: Kind
-    /// From where the project's files are, so it's the same on another branch. `nil` for the
-    /// default branch's History.
+    /// From where the project's files are, so it's the same on another branch. `nil` for a branch's
+    /// History.
     var path: String? = nil
     /// The symbol a card was on (`nil`: the whole file).
     var symbol: SymbolRef? = nil

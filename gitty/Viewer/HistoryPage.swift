@@ -6,8 +6,8 @@ enum HistoryScope: Hashable {
     case file(URL)
 }
 
-/// The default branch's commits or a file's, newest first, from the project's clone (or GitHub). Tap one
-/// for its diff, on top.
+/// The checked-out branch's commits or a file's, newest first, from the project's clone (or GitHub). Tap
+/// one for its diff, on top.
 struct HistoryPage: View {
     static let symbolName = "clock.arrow.circlepath"
 
@@ -50,23 +50,18 @@ struct HistoryPage: View {
         .modifier(HistoryEvents(model: model))
     }
 
-    /// Pull, or Download on another branch than the one checked out. A local folder's always shows: its
-    /// remote's commits aren't known.
+    /// A local folder's always shows: its remote's commits aren't known.
     @ViewBuilder
     private var pullRow: some View {
         if let projectID = model.projectID, model.isRepository {
             if GitDownloads.shared.active.contains(projectID) {
                 DownloadProgressRow(projectID: projectID)
-            } else if model.hasNew || (model.clone?.isLocal == true && !model.isElsewhere) {
-                Button { model.bringNew() } label: {
+            } else if let clone = model.clone, clone.hasNewCommits || clone.isLocal {
+                Button { model.pull() } label: {
                     HStack {
-                        if model.isElsewhere {
-                            Label("Download", systemImage: "arrow.down.circle")
-                        } else {
-                            Label("Pull", systemImage: "arrow.triangle.2.circlepath")
-                        }
+                        Label("Pull", systemImage: "arrow.triangle.2.circlepath")
                         Spacer()
-                        if model.hasNew { Text("New commits").foregroundStyle(.secondary) }
+                        if clone.hasNewCommits { Text("New commits").foregroundStyle(.secondary) }
                     }
                 }
             }
@@ -139,9 +134,9 @@ final class HistoryModel: StackPageContent {
     private(set) var commits: [GitCommit] = []
     /// The remote's, not pulled yet.
     private(set) var newCommits: [GitCommit] = []
-    /// A new commit tapped: asks to download it, for its diff.
-    var toBring: GitCommit?
-    /// The one whose diff opens once it's here, unless you've left.
+    /// A new commit tapped: asks to pull, for its diff.
+    var toPull: GitCommit?
+    /// The one whose diff opens once it's pulled, unless you've left.
     @ObservationIgnored fileprivate var opening: String?
     /// Something Git was asked for failed.
     var problem: Problem?
@@ -166,20 +161,6 @@ final class HistoryModel: StackPageContent {
         problem = Problem(title: title, message: error.localizedDescription, needsSignIn: needsSignIn)
     }
 
-    /// The one listed: the default one (`nil`: not known, so what's checked out).
-    private var branch: String? {
-        guard case .branch(let id) = scope else { return nil }
-        return ProjectBranches.of(id).defaultBranch
-    }
-
-    /// Another branch is checked out: Pull doesn't bring this one's commits.
-    var isElsewhere: Bool {
-        guard let branch, let clone else { return false }
-        return clone.ref != .branch(branch)
-    }
-
-    var hasNew: Bool { isElsewhere ? !newCommits.isEmpty : clone?.hasNewCommits == true }
-
     /// A local folder's may have no Git.
     var isRepository: Bool { clone.map { CloneIndex.shared.isRepository($0) } ?? false }
 
@@ -201,18 +182,14 @@ final class HistoryModel: StackPageContent {
     var title: String {
         switch scope {
         case .file(let url): url.displayFileName
-        case .branch: branch ?? clone?.ref.name ?? project?.ref ?? String(localized: "History")
+        case .branch: clone?.ref.name ?? project?.ref ?? String(localized: "History")
         }
     }
 
     /// Not each time it's gone back to.
     func loadOnce() async {
         guard !hasLoaded, !isLoading else { return }
-        switch scope {
-        case .branch(let id):
-            // They tell the default one.
-            if ProjectBranches.of(id).refs == nil { await ProjectBranches.of(id).load() }
-        case .file(let url):
+        if case .file(let url) = scope {
             let location = ProjectFileLocation.locate(url, in: await ProjectStore.shared.projects())
             projectID = location?.project.id
             filePath = location?.path
@@ -244,39 +221,22 @@ final class HistoryModel: StackPageContent {
         await findNewCommits()
     }
 
-    /// Pulls, or downloads another branch than the one checked out: back to `commit`, or to what's here
-    /// already. `then` once it's done.
-    func bringNew(for commit: GitCommit? = nil, then done: @escaping @MainActor () -> Void = {}) {
+    /// `then` once it's done.
+    func pull(then done: @escaping @MainActor () -> Void = {}) {
         guard let projectID else { return }
-        guard isElsewhere, let branch else {
-            return GitDownloads.shared.pull(projectID: projectID, then: done) { error in
-                await self.failed(String(localized: "Couldn’t Pull"), error)
-            }
-        }
-        let oldest = commit ?? (commits.isEmpty ? nil : newCommits.last)
-        let comparison = GitComparison(base: oldest.map { GitSide.commit($0.id) } ?? .branch(branch), head: .branch(branch))
-        Task {
-            do {
-                try await GitDownloads.shared.run(projectID: projectID, title: String(localized: "Downloading \(branch)…"),
-                                                  branch: branch) {
-                    try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: $0)
-                }
-                done()
-            } catch is CancellationError {
-            } catch {
-                await failed(String(localized: "Couldn’t Download"), error)
-            }
+        GitDownloads.shared.pull(projectID: projectID, then: done) { error in
+            await self.failed(String(localized: "Couldn’t Pull"), error)
         }
     }
 
-    /// The remote's that aren't here, asked over Git's own protocol. Not for a file: which commits
-    /// changed it takes their files.
+    /// What Pull would bring, asked over Git's own protocol. Not for a file: which commits changed it
+    /// takes their files.
     private func findNewCommits() async {
-        guard case .branch = scope, let clone, case .branch(let name) = branch.map({ GitRef.branch($0) }) ?? clone.ref,
-              let latest = clone.remoteRefs?.commits?[name], latest != commits.first?.id,
+        guard case .branch = scope, let clone, clone.hasNewCommits,
+              case .branch(let name) = clone.ref, let latest = clone.remoteRefs?.commits?[name],
               let link = project?.link, let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo)
         else { return newCommits = [] }
-        newCommits = (try? await RemoteCommits.new(upTo: latest, since: commits.first?.id, from: remote,
+        newCommits = (try? await RemoteCommits.new(upTo: latest, since: clone.commit, from: remote,
                                                    token: GitHubAuth.shared.token())) ?? []
     }
 
@@ -290,7 +250,7 @@ final class HistoryModel: StackPageContent {
     func fetchOlder() {
         guard let projectID else { return }
         GitDownloads.shared.start(projectID: projectID, title: String(localized: "Fetching Older…")) { progress in
-            try await CloneStore.shared.loadMoreHistory(projectID: projectID, branch: self.branch, progress: progress)
+            try await CloneStore.shared.loadMoreHistory(projectID: projectID, progress: progress)
             self.limit += CloneStore.historyStep
             await self.loadLog()
         } onError: { error in
@@ -309,7 +269,7 @@ final class HistoryModel: StackPageContent {
             if let filePath {
                 result = try await CloneStore.shared.history(projectID: projectID, path: filePath, limit: limit)
             } else {
-                result = try await CloneStore.shared.log(projectID: projectID, branch: branch, limit: limit)
+                result = try await CloneStore.shared.log(projectID: projectID, limit: limit)
             }
             commits = result.commits
             hasMoreHere = result.hasMoreHere
@@ -330,7 +290,7 @@ struct CommitRows: View {
     var body: some View {
         let new = model.newCommits.prefix(limit)
         ForEach(new) { commit in
-            Button { model.toBring = commit } label: {
+            Button { model.toPull = commit } label: {
                 HStack {
                     CommitRow(commit: commit)
                         .newDot(true)  // not read: it isn't here
@@ -375,7 +335,7 @@ struct CommitRows: View {
     }
 }
 
-/// What goes with `CommitRows`: loading them, downloading a new one for its diff, and what went wrong.
+/// What goes with `CommitRows`: loading them, pulling a new one for its diff, and what went wrong.
 struct HistoryEvents: ViewModifier {
     @Bindable var model: HistoryModel
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
@@ -386,18 +346,16 @@ struct HistoryEvents: ViewModifier {
             .onChange(of: CloneChanges.shared.changes[model.projectID ?? ""]) { Task { await model.reload() } }
             .onDisappear { model.opening = nil }
             .confirmationDialog("This commit isn’t downloaded",
-                                isPresented: Binding(get: { model.toBring != nil }, set: { if !$0 { model.toBring = nil } }),
-                                titleVisibility: .visible, presenting: model.toBring) { commit in
-                Button(model.isElsewhere ? "Download" : "Pull") {
+                                isPresented: Binding(get: { model.toPull != nil }, set: { if !$0 { model.toPull = nil } }),
+                                titleVisibility: .visible, presenting: model.toPull) { commit in
+                Button("Pull") {
                     model.opening = commit.id
-                    model.bringNew(for: commit) {
+                    model.pull {
                         if model.opening == commit.id { diffRequests?.showCommit(commit) }
                     }
                 }
             } message: { _ in
-                Text(model.isElsewhere
-                    ? "Downloads the branch’s new commits and shows its diff. The project stays on the branch checked out."
-                    : "Pull downloads the branch’s new commits and moves your files forward to them. Then its diff opens.")
+                Text("Pull downloads the branch’s new commits and moves your files forward to them. Then its diff opens.")
             }
             .alert(model.problem?.title ?? "",
                    isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } }),

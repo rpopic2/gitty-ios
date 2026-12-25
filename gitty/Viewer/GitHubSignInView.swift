@@ -36,6 +36,7 @@ struct GitHubSignInView: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         // Closing the sheet cancels it.
         .task(id: attempt) { await signIn() }
     }

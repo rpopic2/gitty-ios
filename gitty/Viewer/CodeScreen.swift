@@ -572,7 +572,7 @@ struct CodeScreen: View {
                                         showsInfo: true))
     }
 
-    /// The default branch's or a file's commits, on top of the stack.
+    /// The checked-out branch's or a file's commits, on top of the stack.
     private func showHistory(_ scope: HistoryScope) {
         let history = HistoryModel(scope: scope, source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)
         cardPath.append(.history(history))

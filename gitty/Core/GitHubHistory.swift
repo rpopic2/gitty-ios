@@ -31,10 +31,9 @@ actor GitHubHistory {
 
     // MARK: Commits
 
-    /// Newest first, of `branch` or else the project's; with `path`, those that changed it.
-    func log(projectID: String, branch: String? = nil, path: String? = nil, limit: Int) async throws -> GitFileHistory {
-        let (link, projectRef) = try await repository(projectID)
-        let ref = branch ?? projectRef
+    /// Newest first; with `path`, those that changed it.
+    func log(projectID: String, path: String? = nil, limit: Int) async throws -> GitFileHistory {
+        let (link, ref) = try await repository(projectID)
         let key = projectID + "|" + ref + "|" + (path ?? "")
         var listed = lists[key] ?? []
         while listed.count < limit, !ended.contains(key) {

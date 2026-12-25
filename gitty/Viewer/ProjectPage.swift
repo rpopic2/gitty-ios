@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The Project page: Pull (or Clone), the default branch's latest commits, the other branches, then the
-/// filter and the review. The branches are like an inbox: tap one for its diff with the default branch,
+/// The Project page: Pull (or Clone), the checked-out branch's latest commits, the other branches, then
+/// the filter and the review. The branches are like an inbox: tap one for its diff with the default branch,
 /// swipe left to flag it, right to mark it read or unread, hold it to check it out. With the filter on,
 /// one just read stays until the page is pulled down or filtered again.
 struct ProjectPage: View {
@@ -10,7 +10,7 @@ struct ProjectPage: View {
     private static let latestCount = 3
 
     let branches: ProjectBranches
-    /// The default branch's.
+    /// The checked-out branch's.
     let history: HistoryModel
     let title: String
     let stackDepth: Int
@@ -50,7 +50,7 @@ struct ProjectPage: View {
                     header
                 }
                 if hasBranches {
-                    defaultBranchSection
+                    commitsSection
                     branchesSection
                 }
                 FilterSection(projectID: projectID)
@@ -256,8 +256,9 @@ struct ProjectPage: View {
             .accessibilityLabel("Checked Out")
     }
 
-    /// Its latest commits. They're the default branch's whichever is checked out.
-    private var defaultBranchSection: some View {
+    /// The latest of the branch checked out. The default one is checked out again here: Branches leaves it
+    /// out.
+    private var commitsSection: some View {
         Section {
             if !history.hasLoaded {
                 ProgressView()
@@ -276,13 +277,13 @@ struct ProjectPage: View {
         } header: {
             HStack(spacing: 4) {
                 Text(verbatim: history.title)
-                if let base = branches.defaultBranch {
-                    if branches.current == base { checkmark }
-                    Spacer()
+                checkmark
+                Spacer()
+                if let base = branches.defaultBranch, branches.current != base {
                     if branches.downloading == base {
                         BranchDownloadProgress(projectID: projectID)
-                    } else if branches.current != base {
-                        Button("Check Out") { open(Request(name: base, checksOut: true)) }
+                    } else {
+                        Button("Check Out \(base)") { open(Request(name: base, checksOut: true)) }
                             .font(.footnote)
                             .disabled(isBusy)
                     }
@@ -298,7 +299,7 @@ struct ProjectPage: View {
         let names = branches.diffs(unreadOnly: showsUnreadOnly)
         return Section {
             if branches.refs == nil {
-                Text(history.hasLoaded ? "Couldn’t list the branches. Pull down to try again." : "Loading branches…")
+                Text("Not listed yet. Pull down to list them.")
                     .foregroundStyle(.secondary)
             } else if names.isEmpty {
                 Text(showsUnreadOnly ? "No Unread Branches" : "No Other Branches")

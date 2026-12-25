@@ -9,9 +9,9 @@ enum CardRoute: Hashable {
     case results(StackSearch)
     case diff(DiffModel)
     case occurrences(OccurrenceSearch)
-    /// The default branch's or a file's.
+    /// The checked-out branch's or a file's.
     case history(HistoryModel)
-    /// The project's page, with its default branch's.
+    /// The project's page, with its checked-out branch's.
     case project(HistoryModel)
 }
 
@@ -737,7 +737,6 @@ struct StackSheet: View {
     let openCount: Int
     /// A row, or a result in it.
     let onChoose: (CardRoute, CodeSymbol?) -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -765,11 +764,6 @@ struct StackSheet: View {
             }
             .navigationTitle("Stack")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
         }
     }
 

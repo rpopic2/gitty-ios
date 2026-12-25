@@ -7,7 +7,6 @@ struct InfoSheet<Subject: View, Numbers: View, Rows: View>: View {
     @ViewBuilder let subject: () -> Subject
     @ViewBuilder let numbers: () -> Numbers
     @ViewBuilder let rows: () -> Rows
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -24,11 +23,6 @@ struct InfoSheet<Subject: View, Numbers: View, Rows: View>: View {
             .listStyle(.insetGrouped)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -75,10 +69,7 @@ struct InfoRow: View {
                         .font(.callout.monospaced())
                         .foregroundStyle(.secondary)
                 } else {
-                    Image(systemName: "chevron.forward")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
+                    NavigationChevron()
                 }
             }
             .contentShape(Rectangle())

@@ -182,6 +182,7 @@ struct ReviewComposer: View {
                     }
                 }
         }
+        .presentationDragIndicator(.visible)
     }
 
     /// Once it's shared (not cancelled), the review is done.
@@ -278,7 +279,6 @@ enum TextSharer {
 /// Read it, copy it or share it again.
 struct SharedReviewView: View {
     let review: SharedReview
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -292,9 +292,6 @@ struct SharedReviewView: View {
             .navigationTitle("Last Shared Review")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("Share", systemImage: "square.and.arrow.up") {
                         TextSharer.share(review.text) { _ in }
