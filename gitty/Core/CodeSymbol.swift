@@ -82,6 +82,9 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
     var isIndexed = true
     /// A diff's card: its file's change, and for a hunk its lines.
     var diff: DiffPart? = nil
+    /// Its file's text, told from an older one (`ProjectSymbolIndex.FileSymbols.version`): what's
+    /// kept of a symbol's code or blame is for this one. 0: not in the Code level's list.
+    var fileVersion = 0
 
     /// "Line 12", "Lines 12–30", or "File" for a file's own entry.
     var lineLabel: String {
@@ -128,8 +131,9 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
     }
 
     /// The same symbol at another place in a combined list.
-    func moved(to id: Int) -> CodeSymbol {
+    func moved(to id: Int, fileVersion: Int? = nil) -> CodeSymbol {
         CodeSymbol(id: id, name: name, kind: kind, range: range, line: line, preview: preview, fileURL: fileURL,
-                   endLine: endLine, isDownloaded: isDownloaded, isIndexed: isIndexed, diff: diff)
+                   endLine: endLine, isDownloaded: isDownloaded, isIndexed: isIndexed, diff: diff,
+                   fileVersion: fileVersion ?? self.fileVersion)
     }
 }

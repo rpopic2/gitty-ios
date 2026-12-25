@@ -33,13 +33,14 @@ actor FileTextCache {
         }.value
     }
 
-    /// Forgets every file's text under `prefix` (a clone was pulled: any of them may have changed).
-    func forget(under prefix: String) {
-        for file in texts.keys where file.absoluteString.hasPrefix(prefix) { texts[file] = nil }
-        order.removeAll { $0.absoluteString.hasPrefix(prefix) }
+    /// Forgets every file's text (`DocumentStore`: a clone's files, or a folder's, changed).
+    func forget() {
+        texts = [:]
+        reading = [:]
+        order = []
     }
 
-    /// Forgets a file's text (it was downloaded again).
+    /// Forgets a file's text (`DocumentStore`: it was downloaded, again perhaps).
     func forget(_ file: URL) {
         texts[file] = nil
         reading[file] = nil
@@ -60,6 +61,7 @@ actor FileTextCache {
         }
         reading[file] = read
         let text = await read.value
+        guard reading[file] == read else { return text }  // forgotten meanwhile: not kept
         reading[file] = nil
         if let text {
             texts[file] = text

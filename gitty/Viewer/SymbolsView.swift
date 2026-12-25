@@ -1152,6 +1152,8 @@ private final class CodeBlockStore {
         let kind: CodeSymbol.Kind
         /// The declaration's, which a symbol's block leaves out (the title shows it).
         let line: Int
+        /// The file's text's: changed, it's another block.
+        let fileVersion: Int
     }
 
     /// The list's symbols and the open file's text, set as the list is drawn.
@@ -1185,7 +1187,8 @@ private final class CodeBlockStore {
 
     func block(for symbol: CodeSymbol) -> CodeBlock {
         let range = shownRange(of: symbol)
-        let key = Key(file: symbol.fileURL, range: range, kind: symbol.kind, line: symbol.line)
+        let key = Key(file: symbol.fileURL, range: range, kind: symbol.kind, line: symbol.line,
+                      fileVersion: symbol.fileVersion)
         if let block = blocks[key] { return block }
         let isOwn = symbol.fileURL == openFile
         let block = CodeBlock(symbol: symbol, range: range, ownText: isOwn ? ownText : nil,
@@ -1338,7 +1341,7 @@ private struct SymbolCode: View {
                 SymbolCodeText(block: block, peek: peek, blames: blames, file: symbol.fileURL,
                                layoutKey: store.layoutKey, onTap: onTap, onTapAt: onTapAt)
                     .onAppear { store.appeared(symbol) }
-                    // A new theme's block, while this is on screen.
+                    // A new theme's block, or its file's new text's, while this is on screen.
                     .onChange(of: ObjectIdentifier(block)) { store.appeared(symbol) }
                     // Nothing under the title after all (a one-line symbol): its row closes up.
                     .onChange(of: block.layouts?.isEmpty == true) { _, isEmpty in
@@ -1662,9 +1665,9 @@ private struct SymbolCodeText: View {
                 PeekLineNumber(peek: peek, line: block.symbol.line)
                     .alignmentGuide(.top) { $0[.bottom] + SymbolTitle.minHeight / 2 - $0.height / 2 }
             }
-            // The blame, the first time it shows for this file.
-            .task(id: peek.isBlameShown ? file : nil) {
-                if peek.isBlameShown { await blames.load(file) }
+            // The blame, the first time it shows for this file (and for its text, once that changes).
+            .task(id: peek.isBlameShown ? block.symbol.fileVersion : nil) {
+                if peek.isBlameShown { await blames.load(file, version: block.symbol.fileVersion) }
             }
     }
 
@@ -1705,7 +1708,7 @@ private struct SymbolCodeText: View {
     /// While peeking, slid right with its line numbers.
     private func piece(_ layout: CodePieceLayout) -> some View {
         CodePieceView(layout: layout, firstFileLine: block.firstLine, isPeeking: peek.isActive,
-                      blame: peek.isBlameShown ? blames.blame(for: file) : nil,
+                      blame: peek.isBlameShown ? blames.blame(for: file, version: block.symbol.fileVersion) : nil,
                       mark: codeMark ?? highlights?.current?.name)
             .contentShape(Rectangle())
             // Where in the piece (for the line) and where on screen (for where it goes on the page).

@@ -89,7 +89,13 @@ final class BlameStore {
         case unavailable
     }
 
-    private(set) var states: [URL: State] = [:]
+    /// A file as its text is now: changed (by a pull, say), it's blamed again.
+    private struct Key: Hashable {
+        let file: URL
+        let version: Int
+    }
+
+    private var states: [Key: State] = [:]
     /// Some file on screen is in a project that isn't cloned: the blame offers Clone.
     private(set) var needsClone = false
 
@@ -98,8 +104,9 @@ final class BlameStore {
         states.values.contains(.loading)
     }
 
-    func blame(for file: URL) -> FileBlame? {
-        if case .loaded(let blame) = states[file] { blame } else { nil }
+    /// - Parameter version: the file's text's (`CodeSymbol.fileVersion`).
+    func blame(for file: URL, version: Int) -> FileBlame? {
+        if case .loaded(let blame) = states[Key(file: file, version: version)] { blame } else { nil }
     }
 
     /// Whether a file's blame can show: it's in a GitHub project (cloned, or Clone for Blame
@@ -117,36 +124,37 @@ final class BlameStore {
     /// For a block on screen, until it scrolls away (cancelled): a file only passed by isn't
     /// blamed. They're blamed one at a time, each through its whole history, so the file being
     /// read would wait for them all.
-    func load(_ file: URL) async {
+    func load(_ file: URL, version: Int) async {
+        let key = Key(file: file, version: version)
         do {
             try await Task.sleep(for: .milliseconds(150))
             // Another block of the file asked first. If that one scrolls away, this one asks.
-            while states[file] == .loading { try await Task.sleep(for: .milliseconds(150)) }
+            while states[key] == .loading { try await Task.sleep(for: .milliseconds(150)) }
         } catch {
             return
         }
         // Not cloned last time: it may be now.
-        if let state = states[file], state != .notCloned { return }
-        states[file] = .loading
+        if let state = states[key], state != .notCloned { return }
+        states[key] = .loading
         let projects = await ProjectStore.shared.projects()
         guard let location = ProjectFileLocation.locate(file, in: projects) else {
-            states[file] = .unavailable
+            states[key] = .unavailable
             return
         }
         let projectID = location.project.id
         guard await CloneStore.shared.record(forProject: projectID) != nil else {
-            states[file] = .notCloned
+            states[key] = .notCloned
             needsClone = true
             return
         }
         needsClone = false
         do {
             let hunks = try await CloneStore.shared.blame(projectID: projectID, path: location.path)
-            states[file] = .loaded(FileBlame(projectID: projectID, hunks: hunks, path: location.path))
+            states[key] = .loaded(FileBlame(projectID: projectID, hunks: hunks, path: location.path))
         } catch is CancellationError {
-            states[file] = nil
+            states[key] = nil
         } catch {
-            states[file] = .unavailable
+            states[key] = .unavailable
         }
     }
 }

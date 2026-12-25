@@ -42,8 +42,25 @@ final class CodeDocumentModel {
     /// Where the list's files are, for what's collapsed at the Code level (`CollapsedCodeStore`):
     /// the project's raw address prefix, or the open file's address outside projects.
     private(set) var collapseScope: String
-    /// Other files' text, for their symbols' pages. Loaded when a page needs it; a few are kept.
-    private var otherTexts: [URL: NSAttributedString] = [:]
+    /// Pages' text: another file's (for its symbols' pages), or a file's whole diff. Loaded when a page
+    /// needs it; the last few are kept.
+    private var pageTexts: [PageKey: PageText] = [:]
+    @ObservationIgnored private var pageOrder: [PageKey] = []
+    @ObservationIgnored private var pageLoads: [PageKey: Task<Void, Never>] = [:]
+    private static let keptPageTexts = 8
+
+    private enum PageKey: Hashable {
+        case file(URL)
+        /// A file's whole diff between two commits (by its path).
+        case diff(String, DiffSides)
+    }
+
+    private struct PageText {
+        let text: NSAttributedString
+        /// The diff it shows, line for line (for comments).
+        var diff: UnifiedDiff? = nil
+    }
+
     private(set) var isBarCollapsed = false
 
     /// The file is being downloaded.
@@ -56,6 +73,8 @@ final class CodeDocumentModel {
     @ObservationIgnored private var ownSymbols: SymbolIndexer.Outcome?
     /// The open file's own entry in the list, before its symbols.
     @ObservationIgnored private var ownFileEntry: CodeSymbol?
+    /// The open file's text's (`ProjectSymbolIndex.FileSymbols.version`).
+    @ObservationIgnored private var ownVersion = 0
     @ObservationIgnored private var otherFiles: [ProjectSymbolIndex.FileSymbols] = []
     /// Each of `otherFiles`' place, by its URL.
     @ObservationIgnored private var otherFilePlaces: [URL: Int] = [:]
@@ -91,8 +110,6 @@ final class CodeDocumentModel {
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     /// The project filter the other files were indexed with.
     @ObservationIgnored private var loadedFilter: FileFilter?
-    @ObservationIgnored private var loadingTexts: Set<URL> = []
-    @ObservationIgnored private var textOrder: [URL] = []
 
     init(url: URL, store: DocumentStore) {
         self.url = url
@@ -146,25 +163,22 @@ final class CodeDocumentModel {
         // At another branch's addresses, the open file moves there (`BrowserView`), on a new screen.
         guard record?.checkedOutAt != checkedOutAt, url.absoluteString.hasPrefix(rawPrefix) else { return }
         checkedOutAt = record?.checkedOutAt
-        await FileTextCache.shared.forget(under: rawPrefix)
-        otherTexts.removeAll()
-        textOrder.removeAll()
+        forgetPageTexts()
         if let document = await store.cached(url) { await show(document) }
         loadedFilter = nil  // index the project's files again
         loadProjectSymbols()
     }
 
-    /// The code font changed: style the text again (the same text, so the symbols stay). Other
-    /// files' page texts are styled again when next needed.
+    /// The code font changed: style the text again (the same text, so the symbols stay).
+    /// Pages' texts are styled again when next needed.
     func restyle() async {
+        forgetPageTexts()
         guard case .loaded = phase, let document = await store.cached(url) else { return }
         let rendered = await Task.detached(priority: .userInitiated) {
             RawTextStyle.render(document)
         }.value
         guard case .loaded = phase else { return }
         phase = .loaded(rendered, version: UUID())
-        otherTexts.removeAll()
-        textOrder.removeAll()
     }
 
     /// Pull to refresh on a file's page: downloads that file again. Another project file's
@@ -174,9 +188,7 @@ final class CodeDocumentModel {
         guard await pullIfCloned(file) == nil else { return }
         do {
             _ = try await store.fetch(file)
-            await FileTextCache.shared.forget(file)
-            otherTexts[file] = nil
-            textOrder.removeAll { $0 == file }
+            forgetPageTexts()
             loadedFilter = nil  // index the project's files again (only the changed one is redone)
             loadProjectSymbols()
         } catch {
@@ -227,14 +239,15 @@ final class CodeDocumentModel {
     /// Parses the text off the main thread once per version. A few ms for a typical file.
     private func indexSymbols(of rendered: RenderedText, version: UUID) async {
         let url = url
-        let (outcome, fileEntry) = await Task.detached(priority: .utility) {
+        let (outcome, fileEntry, textVersion) = await Task.detached(priority: .utility) {
             let text = rendered.attributedString.string
             return (SymbolIndexer.index(text, of: url),
-                    SymbolIndexer.fileEntry(of: url, text: text))
+                    SymbolIndexer.fileEntry(of: url, text: text), text.hashValue)
         }.value
         guard case .loaded(_, let current) = phase, current == version else { return }  // newer text arrived
         ownSymbols = outcome
         ownFileEntry = fileEntry
+        ownVersion = textVersion
         publishSymbols()
     }
 
@@ -460,7 +473,7 @@ final class CodeDocumentModel {
         guard let ownSymbols, let ownFileEntry else { return }
         var symbols: [CodeSymbol] = []
         if case .symbols(let found) = ownSymbols { symbols = found }
-        let own = ProjectSymbolIndex.FileSymbols(url: url, file: ownFileEntry, symbols: symbols)
+        let own = ProjectSymbolIndex.FileSymbols(url: url, file: ownFileEntry, symbols: symbols, version: ownVersion)
         let files = otherFiles, notText = notTextFiles, place = ownPlace
         let scope = collapseScope
         publishVersion += 1
@@ -527,9 +540,9 @@ final class CodeDocumentModel {
         // of the project's files read, keeps every symbol's id.
         for file in files where !notText.contains(file.url) {
             let fileHash = CodeSymbol.fileHash(file.url.absoluteString)
-            combined.append(file.file.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: 0)))
+            combined.append(file.file.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: 0), fileVersion: file.version))
             for (place, symbol) in file.symbols.enumerated() {
-                combined.append(symbol.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: place + 1)))
+                combined.append(symbol.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: place + 1), fileVersion: file.version))
             }
         }
         return combined
@@ -542,11 +555,6 @@ final class CodeDocumentModel {
     @ObservationIgnored private var publishCompletions: [@MainActor () -> Void] = []
 
     // MARK: - Diffs
-
-    /// Diff pages' text: a changed file's whole diff (by path), loaded when its page needs it,
-    /// and the diff it shows, line for line (for comments).
-    private var diffTexts: [String: (text: NSAttributedString, diff: UnifiedDiff)] = [:]
-    @ObservationIgnored private var loadingDiffTexts: Set<String> = []
 
     /// A diff's cards of the files the project's filter lets through, like the list's files (by
     /// their path in the project).
@@ -567,10 +575,10 @@ final class CodeDocumentModel {
     /// and after, and the change (the page's text has one line per diff line).
     func diffSelection(for symbol: CodeSymbol, range: NSRange) -> ReviewDiffSelection? {
         guard let part = symbol.diff, let sides = part.sides,
-              let shown = diffTexts[Self.diffTextKey(part.path, sides)],
+              let shown = pageTexts[.diff(part.path, sides)], let diff = shown.diff,
               range.length > 0, NSMaxRange(range) <= shown.text.length else { return nil }
         let lines = ReviewText.lines(of: range, in: shown.text.string as NSString)
-        let picked = shown.diff.selection((lines.start - 1)...(lines.end - 1))
+        let picked = diff.selection((lines.start - 1)...(lines.end - 1))
         return ReviewDiffSelection(path: part.path, oldLine: picked.old, newLine: picked.new, diff: picked.text)
     }
 
@@ -582,35 +590,20 @@ final class CodeDocumentModel {
 
     /// A diff page's text: its file's whole diff, every line with the changes in it (`nil`
     /// until it's loaded; then the page shows it).
-    func diffText(of part: DiffPart) -> NSAttributedString? {
-        guard let sides = part.sides else { return nil }
-        if let known = diffTexts[Self.diffTextKey(part.path, sides)] { return known.text }
-        loadDiffText(part, sides: sides)
-        return nil
-    }
-
-    /// A file's whole diff between two commits (pages of different diffs show different ones).
-    private static func diffTextKey(_ path: String, _ sides: DiffSides) -> String {
-        [sides.commit ?? "", sides.before, sides.after, path].joined(separator: "|")
-    }
-
-    private func loadDiffText(_ part: DiffPart, sides: DiffSides) {
-        let key = Self.diffTextKey(part.path, sides)
-        guard let projectID = symbolsProjectID, !loadingDiffTexts.contains(key) else { return }
-        loadingDiffTexts.insert(key)
-        let style = CodeTextStyle.current
+    private func diffText(of part: DiffPart) -> NSAttributedString? {
+        guard let sides = part.sides, let projectID = symbolsProjectID else { return nil }
         let path = part.path
-        Task {
-            defer { loadingDiffTexts.remove(key) }
+        return pageText(.diff(path, sides)) {
             guard let patch = try? await DiffContents.patch(of: path, sides: sides, projectID: projectID,
-                                                                 wholeFile: true) else { return }
+                                                            wholeFile: true) else { return nil }
             let fileExtension = (path as NSString).pathExtension
+            let style = CodeTextStyle.current
             // `RenderedText` carries it back from the background (it's Sendable).
             let (diff, rendered) = await Task.detached(priority: .userInitiated) { () -> (UnifiedDiff, RenderedText?) in
                 let diff = UnifiedDiff(patch)
                 return (diff, DiffText.render(diff, fileExtension: fileExtension, style: style))
             }.value
-            if let rendered { diffTexts[key] = (rendered.attributedString, diff) }
+            return rendered.map { PageText(text: $0.attributedString, diff: diff) }
         }
     }
 
@@ -688,27 +681,40 @@ final class CodeDocumentModel {
             guard case .loaded(let rendered, _) = phase else { return nil }
             return rendered.attributedString
         }
-        if let text = otherTexts[file] { return text }
-        loadText(of: file)
-        return nil
-    }
-
-    private func loadText(of file: URL) {
-        guard !loadingTexts.contains(file) else { return }
-        loadingTexts.insert(file)
-        Task {
-            defer { loadingTexts.remove(file) }
-            guard let document = await store.cached(file) else { return }
+        let store = store
+        return pageText(.file(file)) {
+            guard let document = await store.cached(file) else { return nil }
             let rendered = await Task.detached(priority: .userInitiated) {
                 RawTextStyle.render(document)
             }.value
-            // Pages show a few files at a time; keep the last few, not the whole project. (The
-            // Code level has its own cache: `FileTextCache`.)
-            textOrder.removeAll { $0 == file }
-            textOrder.append(file)
-            if textOrder.count > 8 { otherTexts[textOrder.removeFirst()] = nil }
-            otherTexts[file] = rendered.attributedString
+            return PageText(text: rendered.attributedString)
         }
+    }
+
+    /// A page's text, or `nil` while `load` gets it (then the page shows it). Pages show a few at
+    /// a time: the last few are kept, not the whole project. (The Code level has its own cache:
+    /// `FileTextCache`.)
+    private func pageText(_ key: PageKey, load: @escaping @MainActor () async -> PageText?) -> NSAttributedString? {
+        if let known = pageTexts[key] { return known.text }
+        guard pageLoads[key] == nil else { return nil }
+        pageLoads[key] = Task {
+            let loaded = await load()
+            guard !Task.isCancelled else { return }  // forgotten meanwhile: another one is loading
+            pageLoads[key] = nil
+            guard let loaded else { return }
+            pageOrder.append(key)
+            if pageOrder.count > Self.keptPageTexts { pageTexts[pageOrder.removeFirst()] = nil }
+            pageTexts[key] = loaded
+        }
+        return nil
+    }
+
+    /// The files changed, or the font: pages' texts are made again as they show.
+    private func forgetPageTexts() {
+        for load in pageLoads.values { load.cancel() }
+        pageLoads = [:]
+        pageOrder = []
+        pageTexts = [:]
     }
 
     // MARK: - Bottom bar

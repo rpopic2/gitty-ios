@@ -99,9 +99,11 @@ actor DocumentStore {
         return list
     }
 
-    /// A project was cloned, switched or its clone deleted: its files changed.
-    func clonesChanged() {
+    /// A project was cloned, pulled, switched or its clone deleted, or a folder's files were read
+    /// again: they changed.
+    func clonesChanged() async {
         savedList = nil
+        await FileTextCache.shared.forget()
     }
 
     /// Deletes the files downloaded one by one under `prefix` (a project just cloned: its files
@@ -189,6 +191,7 @@ actor DocumentStore {
                 fetchedAt: .now
             )
             try save(data, metadata: metadata, for: url)
+            await FileTextCache.shared.forget(url)
             return .updated(StoredDocument(url: url, data: data, metadata: metadata))
         default:
             throw DocumentStoreError.badStatus(http.statusCode)

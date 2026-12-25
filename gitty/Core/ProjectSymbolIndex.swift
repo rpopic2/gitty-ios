@@ -16,6 +16,8 @@ actor ProjectSymbolIndex {
         let url: URL
         let file: CodeSymbol
         let symbols: [CodeSymbol]
+        /// Another for each text the file has had (from `freshnessKey`; not kept across launches).
+        var version = 0
     }
 
     /// What `index` found for a file.
@@ -169,7 +171,11 @@ actor ProjectSymbolIndex {
             }
             let parsed = await parse(toParse.map(\.url))
             for (item, result) in zip(toParse, parsed) {
-                guard let result, let meta = metadata[item.url] else { continue }
+                guard var result, let meta = metadata[item.url] else { continue }
+                if case .indexed(var file) = result {
+                    file.version = item.key.hashValue
+                    result = .indexed(file)
+                }
                 cache[item.url] = Entry(fetchedAt: meta.fetchedAt, result: result)
                 shard[item.url.absoluteString] = SavedFile(key: item.key, result: result)
                 changed += 1
@@ -349,7 +355,8 @@ nonisolated private struct SavedFile: Codable {
     func result(for url: URL) -> ProjectSymbolIndex.Result {
         guard let file else { return .notText(url) }
         return .indexed(ProjectSymbolIndex.FileSymbols(url: url, file: file.symbol(id: 0, in: url),
-                                                       symbols: symbols.enumerated().map { $1.symbol(id: $0, in: url) }))
+                                                       symbols: symbols.enumerated().map { $1.symbol(id: $0, in: url) },
+                                                       version: key.hashValue))
     }
 }
 
