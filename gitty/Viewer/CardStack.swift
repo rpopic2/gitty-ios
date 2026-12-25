@@ -673,6 +673,7 @@ struct StackCaption<Detail: View>: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint(Text("Opens its menu"))
             }
+            .opacity(isMenuOpen && openMenu != .page ? 0 : 1)
             .frame(maxWidth: .infinity)
             ZStack {
                 if let search = onSearch ?? actions?.search {
