@@ -115,7 +115,7 @@ private struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
     }
 }
 
-/// Code, a section of its own, larger than the other rows: on to the code.
+/// Code, a section of its own, as tall as the project's row: on to the code.
 struct CodeSection: View {
     let action: @MainActor () -> Void
 
@@ -125,7 +125,7 @@ struct CodeSection: View {
                 HStack(spacing: 10) {
                     Image(systemName: "chevron.left.forwardslash.chevron.right")
                         .foregroundStyle(.tint)
-                        .frame(width: 32)
+                        .frame(width: 24)
                         .accessibilityHidden(true)
                     Text("Code")
                     Spacer(minLength: 8)
@@ -134,13 +134,12 @@ struct CodeSection: View {
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
                 }
-                .font(.title3.weight(.semibold))
                 .foregroundStyle(.primary)
                 .contentShape(Rectangle())
             }
             .accessibilityHint("Shows the project’s code")
         }
-        .environment(\.defaultMinListRowHeight, 72)
+        .environment(\.defaultMinListRowHeight, 53)  // the project's row's (`ProjectSection`)
     }
 }
 
