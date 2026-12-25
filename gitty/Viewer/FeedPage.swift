@@ -3,7 +3,7 @@ import UIKit
 
 /// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
 /// branches, issues and pull requests as one feed, or only the bookmarks. The new ones are on top, the
-/// oldest first, from where you left off; the rest follow, the latest first, more as you scroll. Tap a
+/// oldest or the latest first; the seen ones follow, the latest first, more as you scroll. Tap a
 /// commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
@@ -13,6 +13,8 @@ struct FeedPage: View {
 
     let branches: ProjectBranches
     let filter: FeedFilter
+    /// The new posts.
+    let oldestFirst: Bool
     /// The checked-out branch's.
     @State private var history: HistoryModel
     @State private var project: ProjectInfo?
@@ -39,9 +41,10 @@ struct FeedPage: View {
     @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(branches: ProjectBranches, filter: FeedFilter) {
+    init(branches: ProjectBranches, filter: FeedFilter, oldestFirst: Bool) {
         self.branches = branches
         self.filter = filter
+        self.oldestFirst = oldestFirst
         _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
     }
 
@@ -62,6 +65,8 @@ struct FeedPage: View {
         let id: String
         let date: Date
         let subject: Subject
+
+        var post: FeedPlace.Post { FeedPlace.Post(id: id, date: date) }
 
         /// `nil`: not a post.
         var kind: FeedFilter.Kind? {
@@ -100,11 +105,13 @@ struct FeedPage: View {
     /// Down to where every list with more to come has got: past it, more would be put in over what's read.
     private var items: [Item] {
         guard isReady else { return [] }
+        // The latest first.
         let listed = known.filter { $0.date >= end && isListed($0) }.sorted { $0.date > $1.date }
-        var items = Array(listed.prefix { $0.date > place.start }.reversed())
-        if showsCommits, !history.newCommits.isEmpty { items.append(Item(id: "pull:", date: .now, subject: .toPull)) }
+        var items = listed.filter { place.isNew($0.post) }
+        if showsCommits, !history.newCommits.isEmpty { items.insert(Item(id: "pull:", date: .now, subject: .toPull), at: 0) }
+        if oldestFirst { items.reverse() }
         items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
-        var seen = Array(listed.drop { $0.date > place.start })
+        var seen = listed.filter { !place.isNew($0.post) }
         if showsCommits, history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
             seen.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
                         at: seen.firstIndex { $0.date < last.date } ?? seen.endIndex)
@@ -274,8 +281,13 @@ struct FeedPage: View {
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there: what's
     /// older than the first page of commits or issues counts as seen.
     private func arrange() {
-        let latest = known.map(\.date).sorted(by: >).dropFirst(Self.lookahead).first
-        place.start = max(place.saved ?? latest ?? .distantPast, end)
+        // Whatever the filter leaves out, and the commits to pull: they're still new.
+        let toPull = history.newCommits.map { FeedPlace.Post(id: "commit:" + $0.id, date: $0.date) }
+        let ends = [history.hasMoreHere ? history.commits.last?.date : nil,
+                    issues?.hasMore == true ? issues?.items.last?.date : nil]
+        place.arrange(known.map(\.post) + toPull, end: ends.compactMap { $0 }.max() ?? .distantPast,
+                      newCount: Self.lookahead,
+                      isComplete: history.errorMessage == nil && issues?.errorMessage == nil)
     }
 
     // MARK: Posts
@@ -355,11 +367,8 @@ struct FeedPage: View {
             .buttonStyle(.plain)
             media()
             actions(id: item.id, issue: issue)
-                // Its end was on screen: a tall post never is whole. Not with a filter: what it leaves out
-                // would count as seen too.
-                .onScrollVisibilityChange(threshold: 0.9) { isVisible in
-                    if isVisible, !filter.isOn, item.date > place.start { place.seen(item.date) }
-                }
+                // Its end was on screen: a tall post never is whole.
+                .onScrollVisibilityChange(threshold: 0.9) { if $0 { place.see(item.post) } }
         }
     }
 

@@ -653,7 +653,7 @@ struct StackCaption<Detail: View>: View {
                     }
                     .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
                 } else if !filterItems.isEmpty {
-                    HoldFan(items: filterItems, lineBefore: 2, edge: .leading, isOpen: isOpen(.filter)) {
+                    HoldFan(items: filterItems, lineBefore: 3, edge: .leading, isOpen: isOpen(.filter)) {
                         sideLabel {
                             Image(systemName: "line.3.horizontal.decrease")
                                 .symbolVariant(isFiltered ? .circle.fill : .none)

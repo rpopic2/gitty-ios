@@ -62,6 +62,8 @@ struct CodeScreen: View {
     @Binding var levels: [Screen]
     @State private var isBarHidden = false
     @State private var feedFilter = FeedFilter()
+    /// The feed's new posts, in every project.
+    @AppStorage("feedOldestFirst") private var feedOldestFirst = true
     let onOpen: (URL) -> Void
     private var projectID: String { model.projectID }
 
@@ -94,7 +96,8 @@ struct CodeScreen: View {
 
     private var feedLevel: some View {
         BarPage(isHidden: $isBarHidden) {
-            FeedPage(branches: ProjectBranches.of(projectID), filter: feedFilter)
+            FeedPage(branches: ProjectBranches.of(projectID), filter: feedFilter,
+                     oldestFirst: feedOldestFirst)
         } bar: { isMenuOpen in
             levelBar(FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
                              action: { levels = [.feed, .code] }),
@@ -984,7 +987,9 @@ struct CodeScreen: View {
                                                    showProject()
                                                })],
                             isMenuOpen: isMenuOpen, isFiltered: filter?.wrappedValue.isOn == true,
-                            filterItems: filter.map { FeedFilter.menu($0, projectID: projectID) } ?? []) {
+                            filterItems: filter.map {
+                                FeedFilter.menu($0, oldestFirst: $feedOldestFirst, projectID: projectID)
+                            } ?? []) {
             if isNew { NewDot() }
         }
     }

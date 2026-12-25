@@ -30,10 +30,12 @@ struct FeedFilter {
     var isOn: Bool { showsOnlyBookmarks || !hidden.isEmpty }
 
     /// Its menu: the kinds from the top down, a line, then the rest, nearest the button.
-    static func menu(_ filter: Binding<FeedFilter>, projectID: String) -> [FanItem] {
+    static func menu(_ filter: Binding<FeedFilter>, oldestFirst: Binding<Bool>, projectID: String) -> [FanItem] {
         [FanItem(id: "bookmarks", title: String(localized: "Only Bookmarks"), symbolImage: "bookmark",
                  isTicked: filter.wrappedValue.showsOnlyBookmarks,
                  action: { filter.wrappedValue.showsOnlyBookmarks.toggle() }),
+         FanItem(id: "order", title: String(localized: "Oldest First"), symbolImage: "arrow.up.arrow.down",
+                 isTicked: oldestFirst.wrappedValue, action: { oldestFirst.wrappedValue.toggle() }),
          FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
                  action: { FeedPlace.of(projectID).markAllSeen() })]
             + Kind.allCases.reversed().map { kind in
