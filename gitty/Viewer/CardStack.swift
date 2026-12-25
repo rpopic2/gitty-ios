@@ -13,7 +13,6 @@ enum CardRoute: Hashable {
     case history(HistoryModel)
     /// The project's page, with its checked-out branch's.
     case project(HistoryModel)
-    case feed(HistoryModel)
 }
 
 /// Equal only to itself.
