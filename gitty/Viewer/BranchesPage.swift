@@ -115,7 +115,7 @@ struct BranchesPage: View {
             Button("Checked Out", systemImage: "checkmark") {}.disabled(true)
         } else {
             Button("Check Out", systemImage: BranchesPage.symbolName) { open(Request(name: name, checksOut: true)) }
-                .disabled(branches.downloading != nil || GitDownloads.shared.active.contains(branches.projectID))
+                .disabled(GitDownloads.shared.active.contains(branches.projectID))
         }
     }
 
@@ -144,7 +144,7 @@ struct BranchesPage: View {
                 }
                 .buttonStyle(.plain)
                 .textCase(nil)
-                if branches.downloading == base { BranchDownloadProgress(branches: branches) }
+                if branches.downloading == base { BranchDownloadProgress(projectID: branches.projectID) }
             }
             Spacer()
             Button {
@@ -183,7 +183,7 @@ struct BranchesPage: View {
                     .accessibilityLabel("Flagged")
             }
             if branches.downloading == name {
-                BranchDownloadProgress(branches: branches)
+                BranchDownloadProgress(projectID: branches.projectID)
             } else if branches.clone != nil, !branches.fetched.contains(name) {
                 Image(systemName: "icloud.and.arrow.down")
                     .font(.footnote)
@@ -210,6 +210,9 @@ struct BranchesPage: View {
             } else {
                 Button { open(Request(name: name)) } label: { label }
                 .accessibilityHint("Shows its diff with the default branch")
+                // It has to be downloaded, and a pull is going on: that first.
+                .disabled(branches.missing(for: name) != nil
+                    && !GitDownloads.shared.canStartBranch(in: branches.projectID))
             }
         }
         .foregroundStyle(.primary)
@@ -277,16 +280,16 @@ struct BranchesPage: View {
 /// How far a row's download has got, worded as Pull's, and Cancel. (Its own view: only it is drawn again as
 /// that changes.)
 private struct BranchDownloadProgress: View {
-    let branches: ProjectBranches
+    let projectID: String
 
     var body: some View {
         HStack(spacing: 4) {
             ProgressView().controlSize(.small)
-            Text(DownloadGuard.progressText(branches.progress, estimate: nil))
+            Text(DownloadGuard.progressText(GitDownloads.shared.download(for: projectID)?.progress ?? .start, estimate: nil))
                 .font(.footnote)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-            CancelDownloadButton(font: .body) { branches.cancelDownload() }
+            CancelDownloadButton(font: .body) { GitDownloads.shared.cancel(projectID: projectID) }
         }
         .fixedSize()
     }

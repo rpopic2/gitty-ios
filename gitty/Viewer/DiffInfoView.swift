@@ -23,9 +23,6 @@ struct DiffInfoView: View {
     /// all of them on GitHub).
     @State private var refs: ProjectRefs?
     @State private var fetched: Set<String>?
-    /// While downloading what's missing.
-    @State private var progress: FetchProgress?
-    @State private var downloadTask: Task<Void, Never>?
     @State private var downloadError: String?
     @Environment(\.dismiss) private var dismiss
     /// A commit in between, or Compare with Checked Out: its diff, on top (this closes).
@@ -157,15 +154,8 @@ struct DiffInfoView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            if let progress {
-                HStack {
-                    ProgressView()
-                    Text(DownloadGuard.progressText(progress, estimate: nil))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    CancelDownloadButton { downloadTask?.cancel() }
-                }
+            if let projectID = search.projectID, GitDownloads.shared.active.contains(projectID) {
+                DownloadProgressRow(projectID: projectID)
             } else {
                 Button("Download", systemImage: "arrow.down.circle") { download(comparison) }
             }
@@ -232,18 +222,16 @@ struct DiffInfoView: View {
     /// until where they split; then the page reads the diff again.
     private func download(_ comparison: GitComparison) {
         guard let projectID = search.projectID else { return }
-        progress = .start
-        downloadTask = Task {
+        Task {
             do {
-                try await FetchProgress.reporting(to: { if progress != nil { progress = $0 } }) {
+                try await GitDownloads.shared.run(projectID: projectID, title: String(localized: "Downloading…")) {
                     try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: $0)
                 }
                 if downloadsAtOnce { dismiss() }
+            } catch is CancellationError {
             } catch {
-                if !Task.isCancelled { downloadError = error.localizedDescription }
+                downloadError = error.localizedDescription
             }
-            progress = nil
-            CloneChanges.shared.didChange(projectID)
             await loadRefs()
             search.reload()
         }

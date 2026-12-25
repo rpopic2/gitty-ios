@@ -116,6 +116,25 @@ struct HistoryPage: View {
         }
     }
 
+    /// Fetch Older, at the end: a shallow clone's older commits come from GitHub only when asked.
+    /// While Git downloads, how far it's got.
+    @ViewBuilder
+    private var olderRow: some View {
+        if let projectID = model.projectID, GitDownloads.shared.active.contains(projectID) {
+            DownloadProgressRow(projectID: projectID)
+        } else {
+            Button { model.fetchOlder() } label: {
+                HStack {
+                    Label("Fetch Older", systemImage: "arrow.down.circle")
+                    Spacer()
+                    Text("\(CloneStore.historyStep) commits")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityHint(Text("Downloads \(CloneStore.historyStep) older commits from GitHub"))
+        }
+    }
+
     private var historySection: some View {
         Section {
             if model.isLoading && model.commits.isEmpty {
@@ -163,7 +182,7 @@ struct HistoryPage: View {
                 Button("Show More") { Task { await model.showMore() } }
                     .disabled(model.isLoading)
             } else if model.canFetchOlder {
-                OlderCommitsRow(fetch: model.olderFetch) { model.fetchOlder() }
+                olderRow
             }
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
@@ -174,7 +193,7 @@ struct HistoryPage: View {
                         Text("The oldest commit here is where the downloaded history starts: Fetch Older downloads \(CloneStore.historyStep) older ones from GitHub.")
                     }
                 }
-                if let error = model.errorMessage ?? model.olderFetch.errorMessage { Text(error).foregroundStyle(.red) }
+                if let error = model.errorMessage { Text(error).foregroundStyle(.red) }
             }
         }
     }
@@ -201,7 +220,6 @@ final class HistoryModel: StackPageContent {
     private(set) var hasMoreHere = false
     /// The list reaches where the clone's history starts: older commits are on GitHub.
     private(set) var canFetchOlder = false
-    let olderFetch = OlderCommitsFetch()
     private(set) var isLoading = false
     private(set) var hasLoaded = false
     private(set) var errorMessage: String?
@@ -304,11 +322,12 @@ final class HistoryModel: StackPageContent {
     /// Fetch Older: older commits from GitHub, then listed.
     func fetchOlder() {
         guard let projectID else { return }
-        errorMessage = nil
-        olderFetch.start(projectID: projectID) { [weak self] in
-            guard let self else { return }
-            limit += CloneStore.historyStep
-            await loadLog()
+        GitDownloads.shared.start(projectID: projectID, title: String(localized: "Fetching Older…")) { progress in
+            try await CloneStore.shared.loadMoreHistory(projectID: projectID, progress: progress)
+            self.limit += CloneStore.historyStep
+            await self.loadLog()
+        } onError: { error in
+            self.problem = Problem(title: String(localized: "Couldn’t Download"), message: error.localizedDescription)
         }
     }
 

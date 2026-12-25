@@ -24,8 +24,8 @@ struct ProjectSection: View {
     /// Its branches and clone, shared with the Branches page.
     private var branches: ProjectBranches { ProjectBranches.of(projectID) }
     private var clone: CloneRecord? { branches.clone }
-    /// A Git download going on (Clone, Pull), in the Pull row with Cancel. Kept for the whole app:
-    /// it goes on while another project shows.
+    /// A Git download going on (Clone, Pull, a branch…), in the Pull row with Cancel. Kept for the
+    /// whole app: it goes on while another project shows.
     private var isBusy: Bool { GitDownloads.shared.active.contains(projectID) }
     /// Asks before cloning, when Settings says so.
     @State private var downloads = DownloadGuard()

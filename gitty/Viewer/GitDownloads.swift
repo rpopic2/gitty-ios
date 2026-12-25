@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// The Git downloads going on (Clone, Pull, pull down, a branch), by project, for the whole app:
-/// switching to another project doesn't stop one, and coming back shows how far it's got.
+/// The Git downloads going on (Clone, Pull, a branch, a comparison, older commits), for the whole
+/// app: one at a time for each project, shown the same wherever it shows. Switching to another
+/// project doesn't stop one, and coming back shows how far it's got.
 @MainActor @Observable
 final class GitDownloads {
     static let shared = GitDownloads()
+
+    typealias Work = @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void
 
     struct Download {
         let id = UUID()
@@ -18,23 +21,33 @@ final class GitDownloads {
     private(set) var downloads: [String: Download] = [:]
     /// The projects downloading: changes only as one starts or ends (the sidebar's marks).
     private(set) var active: Set<String> = []
-    @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+    /// The branch being downloaded for its diff, or checked out, by project.
+    private(set) var branches: [String: String] = [:]
+    @ObservationIgnored private var tasks: [String: Task<Void, any Error>] = [:]
 
     func download(for projectID: String) -> Download? {
         downloads[projectID]
     }
 
-    /// Runs `work` (replacing the project's download, if one is going on). Its error, unless
-    /// it was cancelled, goes to `onError`. However it ends, the views showing the project (perhaps
-    /// new ones) are told, to show what it did.
-    func start(projectID: String, title: String, estimate: Int64?,
-               work: @escaping @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void,
-               onError: @escaping @MainActor (any Error) async -> Void) {
+    /// Whether a branch can be downloaded now: nothing is, or another branch, whose place it takes.
+    func canStartBranch(in projectID: String) -> Bool {
+        !active.contains(projectID) || branches[projectID] != nil
+    }
+
+    /// Runs `work`, unless something else is going on (see `canStartBranch`). Cancelled, or not
+    /// run, it throws `CancellationError`. However it ends, the views showing the project are told,
+    /// to show what it did.
+    /// - Parameter branch: the branch it's for, if it's a branch's.
+    func run(projectID: String, title: String, estimate: Int64? = nil, branch: String? = nil,
+             _ work: @escaping Work) async throws {
+        guard !active.contains(projectID) || (branch != nil && canStartBranch(in: projectID))
+        else { throw CancellationError() }
         tasks[projectID]?.cancel()
         ProjectBranches.of(projectID).stopUpdating()
         let shown = Download(title: title, estimate: estimate)
         downloads[projectID] = shown
         active.insert(projectID)
+        branches[projectID] = branch
         let (updates, continuation) = AsyncStream.makeStream(of: FetchProgress.self, bufferingPolicy: .bufferingNewest(1))
         Task {
             // Not after it's finished (a last update can arrive late).
@@ -42,27 +55,37 @@ final class GitDownloads {
                 downloads[projectID]?.progress = update
             }
         }
-        tasks[projectID] = Task {
+        let task = Task { try await work { continuation.yield($0) } }
+        tasks[projectID] = task
+        let result = await task.result
+        continuation.finish()
+        if downloads[projectID]?.id == shown.id {
+            downloads[projectID] = nil
+            tasks[projectID] = nil
+            active.remove(projectID)
+            branches[projectID] = nil
+        }
+        CloneChanges.shared.didChange(projectID)
+        do { try result.get() } catch { throw task.isCancelled ? CancellationError() as any Error : error }
+    }
+
+    /// `run`, on its own. Its error, unless it was cancelled, goes to `onError`.
+    func start(projectID: String, title: String, estimate: Int64? = nil, work: @escaping Work,
+               onError: @escaping @MainActor (any Error) async -> Void) {
+        Task {
             do {
-                try await work { continuation.yield($0) }
+                try await run(projectID: projectID, title: title, estimate: estimate, work)
+            } catch is CancellationError {
             } catch {
-                if !Task.isCancelled { await onError(error) }
+                await onError(error)
             }
-            continuation.finish()
-            if downloads[projectID]?.id == shown.id {
-                downloads[projectID] = nil
-                tasks[projectID] = nil
-                active.remove(projectID)
-            }
-            CloneChanges.shared.didChange(projectID)
         }
     }
 
     /// Pull, from the sidebar or a History page; `then` once it's done.
     func pull(projectID: String, then done: @escaping @MainActor () -> Void = {},
               onError: @escaping @MainActor (any Error) async -> Void) {
-        guard !active.contains(projectID) else { return }
-        start(projectID: projectID, title: String(localized: "Pulling…"), estimate: nil, work: { progress in
+        start(projectID: projectID, title: String(localized: "Pulling…"), work: { progress in
             try await CloneStore.shared.pull(projectID: projectID, progress: progress)
             _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true)  // its file list now
             done()
@@ -71,17 +94,5 @@ final class GitDownloads {
 
     func cancel(projectID: String) {
         tasks[projectID]?.cancel()
-    }
-}
-
-extension FetchProgress {
-    /// Runs `work`, showing its progress as it goes. (A last update can arrive just after it ends.)
-    @MainActor
-    static func reporting(to show: @escaping @MainActor (FetchProgress) -> Void,
-                          _ work: @MainActor (@escaping @Sendable (FetchProgress) -> Void) async throws -> Void) async throws {
-        let (updates, continuation) = AsyncStream.makeStream(of: FetchProgress.self, bufferingPolicy: .bufferingNewest(1))
-        defer { continuation.finish() }
-        Task { for await update in updates { show(update) } }
-        try await work { continuation.yield($0) }
     }
 }

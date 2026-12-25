@@ -874,7 +874,6 @@ final class CloneChanges {
     }
 
     func didSwitch(_ projectID: String, from oldPrefix: String, to newPrefix: String) {
-        didChange(projectID)
         let count = (switches[projectID]?.count ?? 0) + 1
         switches[projectID] = RefSwitch(count: count, oldPrefix: oldPrefix, newPrefix: newPrefix)
     }

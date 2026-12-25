@@ -49,12 +49,7 @@ final class ProjectBranches {
         didSet { UserDefaults.standard.set(Array(flagged), forKey: "flaggedBranches:" + projectID) }
     }
     /// The branch being downloaded for its diff, or checked out.
-    private(set) var downloading: String? {
-        didSet { progress = .start }
-    }
-    /// How far that's got. Changes ten times a second: read it only where it shows.
-    private(set) var progress = FetchProgress.start
-    @ObservationIgnored private var downloadTask: Task<Void, any Error>?
+    var downloading: String? { GitDownloads.shared.branches[projectID] }
     @ObservationIgnored private var autoTask: Task<Void, Never>?
     @ObservationIgnored private var lastAutoRefresh: Date?
 
@@ -162,10 +157,10 @@ final class ProjectBranches {
     /// Downloads what a branch's diff needs, without switching to it. Cancelled, it throws
     /// `CancellationError`.
     func download(_ name: String) async throws {
-        try await working(on: name) {
-            try await CloneStore.shared.download(for: self.comparison(for: name), projectID: self.projectID, progress: $0)
+        let comparison = comparison(for: name), id = projectID
+        try await GitDownloads.shared.run(projectID: id, title: String(localized: "Downloading \(name)…"), branch: name) {
+            try await CloneStore.shared.download(for: comparison, projectID: id, progress: $0)
         }
-        Task { await findMerged() }
     }
 
     /// Checks out a branch: in the clone (or your folder), downloading its latest commit first if
@@ -178,7 +173,7 @@ final class ProjectBranches {
         guard let oldPrefix = old.rawURL(for: "")?.absoluteString, let prefix = moved.rawURL(for: "")?.absoluteString
         else { return }
         let id = projectID, isCloned = clone != nil, isHere = fetched.contains(name)
-        try await working(on: name) { progress in
+        try await GitDownloads.shared.run(projectID: id, title: String(localized: "Checking Out \(name)…"), branch: name) { progress in
             if isCloned {
                 let tree = try await CloneStore.shared.switchTo(.branch(name), projectID: id, rawPrefix: prefix,
                                                                 pulling: !isHere, progress: progress)
@@ -188,33 +183,12 @@ final class ProjectBranches {
             } else {
                 _ = try await ProjectStore.shared.setRef(name, for: id)
             }
+            RecentNamesStore.refs.add(name, for: id)
+            guard let new = await ProjectStore.shared.project(id: id), let newPrefix = new.rawURL(for: "")?.absoluteString
+            else { return }
+            self.current = new.ref
+            CloneChanges.shared.didSwitch(id, from: oldPrefix, to: newPrefix)
         }
-        RecentNamesStore.refs.add(name, for: id)
-        guard let new = await ProjectStore.shared.project(id: id), let newPrefix = new.rawURL(for: "")?.absoluteString
-        else { return }
-        current = new.ref
-        CloneChanges.shared.didSwitch(id, from: oldPrefix, to: newPrefix)
-    }
-
-    /// Runs Git's work for a branch, with its progress (`downloading`) and Cancel.
-    private func working(on name: String,
-                         _ work: @escaping @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void) async throws {
-        stopUpdating()
-        downloading = name
-        defer { if downloading == name { downloading = nil } }
-        let task = Task {
-            try await FetchProgress.reporting(to: { if self.downloading == name { self.progress = $0 } }, work)
-        }
-        downloadTask = task
-        let result = await task.result
-        // Stopped partway too: one of its branches may be in.
-        ProjectSizes.shared.invalidate(projectID)
-        fetched = await CloneStore.shared.fetchedRefs(projectID: projectID)
-        do { try result.get() } catch { throw task.isCancelled ? CancellationError() as any Error : error }
-    }
-
-    func cancelDownload() {
-        downloadTask?.cancel()
     }
 
     /// Where Git's protocol is asked about commits (`RemoteCommits`); `nil` for a folder.

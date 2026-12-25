@@ -39,7 +39,8 @@ final class DownloadGuard {
     }
 }
 
-/// Pull's or Clone's row while it goes on: what's come down so far, and Cancel.
+/// In place of Pull's, Clone's or another Git download's row while one goes on: what's come down so
+/// far, and Cancel.
 struct DownloadProgressRow: View {
     let projectID: String
 
