@@ -105,6 +105,7 @@ struct HistoryPage: View {
             Button { toPull = commit } label: {
                 HStack {
                     CommitRow(commit: commit)
+                        .newDot(true)  // not read: its diff needs Pull
                     Spacer(minLength: 8)
                     Image(systemName: "icloud.and.arrow.down")
                         .font(.footnote)
