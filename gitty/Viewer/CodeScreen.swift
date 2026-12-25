@@ -481,7 +481,7 @@ struct CodeScreen: View {
             case .results(let search): openStackedCard(at: result, anchor: nil, from: search)
             case .diff(let diff): openDiffCard(at: result, anchor: nil, in: diff)
             case .occurrences(let search): openOccurrence(result, anchor: nil, in: search, route: jump.page)
-            case .card, .history, .branches: break  // no results
+            case .card, .history, .project: break  // no results
             }
         }
     }
