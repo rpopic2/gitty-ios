@@ -7,6 +7,10 @@ final class PagedList<Item: Identifiable & Sendable> {
     private(set) var items: [Item] = []
     private(set) var hasMore = true
     private(set) var errorMessage: String?
+    /// Some pages were skipped.
+    private(set) var hasGap = false
+    /// Each item's.
+    @ObservationIgnored private(set) var pages: [Item.ID: Int] = [:]
     @ObservationIgnored private var page = 0
     @ObservationIgnored private var isLoading = false
     private let load: (Int) async throws -> [Item]
@@ -15,18 +19,29 @@ final class PagedList<Item: Identifiable & Sendable> {
         self.load = load
     }
 
+    /// The next page is this one, unless it's further already.
+    func skip(to next: Int) {
+        guard next > page + 1 else { return }
+        page = next - 1
+        hasGap = true
+    }
+
     /// The next page, or the first one again.
     func more(fromStart: Bool = false) async {
         guard !isLoading, hasMore || fromStart else { return }
         isLoading = true
         defer { isLoading = false }
-        if fromStart { page = 0 }
+        if fromStart {
+            page = 0
+            hasGap = false
+        }
         do {
             let new = try await load(page + 1)
             page += 1
             if page == 1 { items = [] }
             let known = Set(items.map(\.id))  // one that changed meanwhile moves the others a place
             items += new.filter { !known.contains($0.id) }
+            for item in new { pages[item.id] = page }
             hasMore = new.count == issuePageSize
             errorMessage = nil
         } catch {

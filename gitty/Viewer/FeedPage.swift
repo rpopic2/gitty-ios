@@ -3,8 +3,8 @@ import UIKit
 
 /// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
 /// branches, issues and pull requests as one feed, or only the bookmarks. The new ones are on top, the
-/// oldest or the latest first; the seen ones follow, the latest first, more as you scroll. Tap a
-/// commit or a branch for its diff, an issue for all of it.
+/// oldest first; then those never seen, back in time from where you left off. Or all of them, the latest
+/// first. Tap a commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
     private static let margin: CGFloat = 12
@@ -13,8 +13,8 @@ struct FeedPage: View {
 
     let branches: ProjectBranches
     let filter: FeedFilter
-    /// The new posts.
-    let oldestFirst: Bool
+    /// Seen or not.
+    let showsAll: Bool
     /// The checked-out branch's.
     @State private var history: HistoryModel
     @State private var project: ProjectInfo?
@@ -41,10 +41,10 @@ struct FeedPage: View {
     @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(branches: ProjectBranches, filter: FeedFilter, oldestFirst: Bool) {
+    init(branches: ProjectBranches, filter: FeedFilter, showsAll: Bool) {
         self.branches = branches
         self.filter = filter
-        self.oldestFirst = oldestFirst
+        self.showsAll = showsAll
         _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
     }
 
@@ -83,6 +83,7 @@ struct FeedPage: View {
     private var link: RepoLink? { project?.link }
 
     private var showsBookmarks: Bool { filter.showsOnlyBookmarks }
+    private var shownKinds: [FeedFilter.Kind] { FeedFilter.Kind.allCases.filter { !filter.hidden.contains($0) } }
     private var showsCommits: Bool { !filter.hidden.contains(.commits) }
     private var hasMoreCommits: Bool { showsCommits && history.hasMoreHere }
     private var hasMoreIssues: Bool {
@@ -107,16 +108,18 @@ struct FeedPage: View {
         guard isReady else { return [] }
         // The latest first.
         let listed = known.filter { $0.date >= end && isListed($0) }.sorted { $0.date > $1.date }
-        var items = listed.filter { place.isNew($0.post) }
-        if showsCommits, !history.newCommits.isEmpty { items.insert(Item(id: "pull:", date: .now, subject: .toPull), at: 0) }
-        if oldestFirst { items.reverse() }
-        items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
-        var seen = listed.filter { !place.isNew($0.post) }
+        var past = showsAll ? listed : listed.filter { item in item.kind.map { place.isToExplore(item.post, $0) } == true }
         if showsCommits, history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
-            seen.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
-                        at: seen.firstIndex { $0.date < last.date } ?? seen.endIndex)
+            past.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
+                        at: past.firstIndex { $0.date < last.date } ?? past.endIndex)
         }
-        return items + seen
+        let toPull = showsCommits && !history.newCommits.isEmpty ? [Item(id: "pull:", date: .now, subject: .toPull)] : []
+        guard !showsAll else { return toPull + past }
+        var items = Array(listed.filter { place.isNew($0.post) }.reversed())
+        items += toPull
+        items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
+        items += past
+        return items
     }
 
     private var place: FeedPlace { FeedPlace.of(branches.projectID) }
@@ -183,6 +186,9 @@ struct FeedPage: View {
         .onChange(of: history.newCommits.count, initial: true) { _, count in
             if count > 0, !DownloadPrompt.asks, history.clone?.isLocal == false { history.pull() }
         }
+        // The pages skipped are needed now.
+        .onChange(of: showsAll) { if issues?.hasGap == true { Task { await refresh() } } }
+        .onChange(of: filter.hidden) { if issues?.hasGap == true { Task { await refresh() } } }
         .task(id: showsBookmarks) { if showsBookmarks { await loadBookmarks() } }
         .sheet(item: $openIssue) { issue in
             IssueView(issue: issue, actions: actions(id: "issue:\(issue.id)", issue: issue))
@@ -255,10 +261,30 @@ struct FeedPage: View {
         foundNothing = false
         let count = items.count
         Task {
-            if hasMoreIssues, issuesEnd >= commitsEnd { await issues?.more() } else { await history.showMore() }
-            foundNothing = items.count == count
+            if hasMoreIssues, issuesEnd >= commitsEnd {
+                if !showsAll { issues?.skip(to: place.page(of: shownKinds)) }
+                await issues?.more()
+            } else {
+                await history.showMore()
+            }
+            // Not while it's still getting back to where you left off.
+            foundNothing = items.count == count && (showsAll || end < place.exploredEnd(of: shownKinds))
             isLoadingMore = false
         }
+    }
+
+    private func saw(_ item: Item) {
+        place.see(item.post)
+        guard !showsAll, !showsBookmarks, let kind = item.kind, place.isToExplore(item.post, kind) else { return }
+        // Those that may have more before it, not listed yet, stay where they were.
+        var kinds = shownKinds
+        if history.canFetchOlder, let last = history.commits.last, item.date < last.date {
+            kinds.removeAll { $0 == .commits }
+        }
+        if issues?.errorMessage != nil { kinds.removeAll { $0 == .issues || $0 == .pullRequests } }
+        var page: Int?
+        if case .issue(let issue) = item.subject { page = issues?.pages[issue.id] }
+        place.explore(item.post, kinds: kinds, page: page)
     }
 
     /// With the spinner a pull shows: SwiftUI can't start that by itself.
@@ -368,7 +394,7 @@ struct FeedPage: View {
             media()
             actions(id: item.id, issue: issue)
                 // Its end was on screen: a tall post never is whole.
-                .onScrollVisibilityChange(threshold: 0.9) { if $0 { place.see(item.post) } }
+                .onScrollVisibilityChange(threshold: 0.9) { if $0 { saw(item) } }
         }
     }
 

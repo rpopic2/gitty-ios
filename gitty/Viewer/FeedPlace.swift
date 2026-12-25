@@ -1,8 +1,9 @@
 import Foundation
 import Observation
 
-/// How far a project's feed has been seen: everything up to a date, and a few posts after it. The date
-/// moves up to the oldest post that's still new, so there are few.
+/// How far a project's feed has been seen, both ways. Forward: everything up to a date, and a few posts
+/// after it (the date moves up to the oldest post that's still new, so there are few). Back, under You're
+/// All Caught Up: down to a date for each kind of post, as a filter may leave some out.
 @MainActor @Observable
 final class FeedPlace {
     private static var all: [String: FeedPlace] = [:]
@@ -25,6 +26,7 @@ final class FeedPlace {
     /// As the list was last arranged. They stay as posts are seen, so nothing moves while reading.
     private var date = Date.distantPast
     private var seen: Set<String> = []
+    private var explored: [String: Date] = [:]
     @ObservationIgnored private let projectID: String
 
     private init(projectID: String) {
@@ -41,12 +43,50 @@ final class FeedPlace {
         set { UserDefaults.standard.set(Array(newValue), forKey: "feedSeen:" + projectID) }
     }
 
+    private var savedExplored: [String: Date] {
+        get { UserDefaults.standard.dictionary(forKey: "feedExplored:" + projectID) as? [String: Date] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "feedExplored:" + projectID) }
+    }
+
+    /// The page of the last one explored, for issues and pull requests.
+    private var savedPages: [String: Int] {
+        get { UserDefaults.standard.dictionary(forKey: "feedPages:" + projectID) as? [String: Int] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "feedPages:" + projectID) }
+    }
+
     func isNew(_ post: Post) -> Bool {
         post.date > date && !seen.contains(post.key)
     }
 
     func see(_ post: Post) {
         if isNew(post) { savedSeen.insert(post.key) }
+    }
+
+    func isToExplore(_ post: Post, _ kind: FeedFilter.Kind) -> Bool {
+        !isNew(post) && post.date < explored[kind.rawValue] ?? .distantFuture
+    }
+
+    /// Nothing from here on is to explore.
+    func exploredEnd(of kinds: [FeedFilter.Kind]) -> Date {
+        kinds.map { explored[$0.rawValue] ?? .distantFuture }.max() ?? .distantPast
+    }
+
+    /// Where to go on listing them from.
+    func page(of kinds: [FeedFilter.Kind]) -> Int {
+        kinds.filter { $0 == .issues || $0 == .pullRequests }.map { savedPages[$0.rawValue] ?? 1 }.min() ?? 1
+    }
+
+    /// - Parameters:
+    ///   - kinds: those listed down to the post.
+    ///   - page: an issue's.
+    func explore(_ post: Post, kinds: [FeedFilter.Kind], page: Int?) {
+        var explored = savedExplored, pages = savedPages
+        for kind in kinds {
+            explored[kind.rawValue] = min(explored[kind.rawValue] ?? .distantFuture, post.date)
+            if let page { pages[kind.rawValue] = max(pages[kind.rawValue] ?? 1, page) }
+        }
+        savedExplored = explored
+        savedPages = pages
     }
 
     func markAllSeen() {
@@ -64,6 +104,11 @@ final class FeedPlace {
         let dates = posts.map(\.date).sorted(by: >)
         date = max(savedDate ?? dates.dropFirst(newCount).first ?? .distantPast, end)
         seen = savedSeen
+        if savedExplored.isEmpty {
+            let start = date.addingTimeInterval(1)  // from the one at the date on
+            savedExplored = Dictionary(uniqueKeysWithValues: FeedFilter.Kind.allCases.map { ($0.rawValue, start) })
+        }
+        explored = savedExplored
         guard isComplete else { return }
         let oldestNew = posts.filter { isNew($0) }.map(\.date).min() ?? .distantFuture
         date = max(date, dates.first { $0 < oldestNew } ?? .distantPast)
