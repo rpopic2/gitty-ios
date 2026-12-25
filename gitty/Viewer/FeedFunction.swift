@@ -13,10 +13,10 @@ final class FeedFunctions {
         let file = symbol.fileURL
         guard let found = await FileTextCache.shared.code(of: symbol.range, in: file, priority: .utility) else { return }
         read[symbol.id] = await Task.detached(priority: .utility) {
-            let lines = found.code.split(separator: "\n", maxSplits: Self.maxLines, omittingEmptySubsequences: false)
-                .prefix(Self.maxLines)
-                // The first starts at the function, the others at the left of the file.
-                .map { line in line.dropFirst(min(found.indent, line.prefix { $0 == " " }.count)) }
+            // The first starts at the function, the others at the left of the file.
+            let lines: [String] = found.code.components(separatedBy: "\n").prefix(Self.maxLines).map { line in
+                String(line.dropFirst(min(found.indent, line.prefix { $0 == " " }.count)))
+            }
             return theme.attributed(lines.joined(separator: "\n"), fileExtension: file.pathExtension)
         }.value
     }
