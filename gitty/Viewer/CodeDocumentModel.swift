@@ -432,6 +432,15 @@ final class CodeDocumentModel {
 
     var listSymbols: [CodeSymbol] { symbols ?? [] }
 
+    /// Functions to come across in the feed, not the shortest: as many as anyone would scroll through.
+    func randomFunctions() async -> [CodeSymbol] {
+        await listingTask?.value
+        let functions = listSymbols.filter {
+            ($0.kind == .function || $0.kind == .method) && $0.isDownloaded && $0.range.length > 200
+        }
+        return Array(functions.shuffled().prefix(200))
+    }
+
     // MARK: - Symbol search
 
     /// The symbols read so far, prepared for searching. `nil` if the files couldn't be listed.

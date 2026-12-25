@@ -97,7 +97,8 @@ struct CodeScreen: View {
     private var feedLevel: some View {
         BarPage(isHidden: $isBarHidden) {
             FeedPage(branches: ProjectBranches.of(projectID), filter: feedFilter,
-                     showsAll: feedShowsAll)
+                     showsAll: feedShowsAll, randomFunctions: { await model.randomFunctions() },
+                     onOpen: { openPager(at: $0, anchor: nil) })
         } bar: { isMenuOpen in
             levelBar(FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
                              action: { levels = [.feed, .code] }),

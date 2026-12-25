@@ -17,6 +17,8 @@ struct FeedPage: View {
     let filter: FeedFilter
     /// Seen or not.
     let showsAll: Bool
+    let randomFunctions: () async -> [CodeSymbol]
+    let onOpen: (CodeSymbol) -> Void
     /// The checked-out branch's.
     @State private var history: HistoryModel
     @State private var project: ProjectInfo?
@@ -27,6 +29,7 @@ struct FeedPage: View {
     @State private var isReady = false
     @State private var openIssue: Issue?
     @State private var diffs = FeedDiffs()
+    @State private var functions = FeedFunctions()
     /// `nil` until they're read.
     @State private var bookmarks: [Item]?
     @State private var bookmarksError: String?
@@ -45,10 +48,13 @@ struct FeedPage: View {
     @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(branches: ProjectBranches, filter: FeedFilter, showsAll: Bool) {
+    init(branches: ProjectBranches, filter: FeedFilter, showsAll: Bool,
+         randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void) {
         self.branches = branches
         self.filter = filter
         self.showsAll = showsAll
+        self.randomFunctions = randomFunctions
+        self.onOpen = onOpen
         _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
     }
 
@@ -57,6 +63,7 @@ struct FeedPage: View {
         case branch(String)
         case issue(Issue)
         case suggestion(Issue, IssueSuggestion)
+        case function(CodeSymbol)
         /// The commits Pull would bring: without their changes, they aren't posts yet.
         case toPull
         case caughtUp
@@ -83,7 +90,7 @@ struct FeedPage: View {
             case .commit: .commits
             case .branch: .branches
             case .issue(let issue): issue.isPullRequest ? .pullRequests : .issues
-            case .suggestion, .toPull, .caughtUp, .olderCommits: nil
+            case .suggestion, .function, .toPull, .caughtUp, .olderCommits: nil
             }
         }
     }
@@ -134,7 +141,8 @@ struct FeedPage: View {
     private func mixed(_ past: [Item]) -> [Item] {
         let listed = Set(past.map(\.id))
         var left = (suggestions ?? []).filter { item in
-            guard case .suggestion(let issue, _) = item.subject else { return false }
+            // With a filter, only what it's for.
+            guard case .suggestion(let issue, _) = item.subject else { return filter.hidden.isEmpty }
             return !filter.hidden.contains(issue.isPullRequest ? .pullRequests : .issues) && !listed.contains(item.postID)
         }[...]
         var items: [Item] = []
@@ -229,9 +237,14 @@ struct FeedPage: View {
     /// Reads the next posts' changes, and lists more before the end comes on screen.
     private func appeared(_ index: Int, in items: [Item]) {
         for item in items.dropFirst(index + 1).prefix(Self.lookahead) {
-            guard case .commit(let commit) = item.subject, let project = hunksProject(commit)
-            else { continue }
-            Task { await diffs.load(commit.id, project: project, theme: codeTextStyle.theme) }
+            switch item.subject {
+            case .commit(let commit):
+                guard let project = hunksProject(commit) else { continue }
+                Task { await diffs.load(commit.id, project: project, theme: codeTextStyle.theme) }
+            case .function(let symbol):
+                Task { await functions.load(symbol, theme: codeTextStyle.theme) }
+            default: continue
+            }
         }
         if suggestions == nil, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
             suggestions = []
@@ -282,12 +295,14 @@ struct FeedPage: View {
         bookmarks = found.sorted { $0.date > $1.date }
     }
 
-    /// One of each kind in turn. Without a connection there are none.
+    /// One of each kind in turn. Without a connection they're all functions.
     private func loadSuggestions() async {
-        guard let link, let service = link.forge.issues(of: link) else { return }
-        var lists: [[Item]] = []
+        var lists = [await randomFunctions().map { symbol in
+            Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
+        }]
+        let service = link.flatMap { $0.forge.issues(of: $0) }
         for suggestion in IssueSuggestion.allCases {
-            lists.append(((try? await service.issues(suggestion)) ?? []).map { issue in
+            lists.append(((try? await service?.issues(suggestion)) ?? []).map { issue in
                 Item(id: "suggested:\(issue.id)", date: issue.date, subject: .suggestion(issue, suggestion))
             })
         }
@@ -408,15 +423,16 @@ struct FeedPage: View {
             issuePost(item, issue)
         case .suggestion(let issue, let suggestion):
             VStack(alignment: .leading, spacing: 10) {
-                Group {
-                    switch suggestion {
-                    case .forgotten: Label("Forgotten", systemImage: "moon.zzz")
-                    case .discussed: Label("Most Discussed", systemImage: "bubble.left.and.bubble.right")
-                    }
+                switch suggestion {
+                case .forgotten: suggestionLabel("Forgotten", systemImage: "moon.zzz")
+                case .discussed: suggestionLabel("Most Discussed", systemImage: "bubble.left.and.bubble.right")
                 }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
                 issuePost(item, issue)
+            }
+        case .function(let symbol):
+            VStack(alignment: .leading, spacing: 10) {
+                suggestionLabel("Random Function", systemImage: "dice")
+                FeedFunction(symbol: symbol, functions: functions, lineLimit: lineLimit) { onOpen(symbol) }
             }
         case .toPull:
             if GitDownloads.shared.active.contains(branches.projectID) {
@@ -431,6 +447,12 @@ struct FeedPage: View {
         case .olderCommits:
             olderRow
         }
+    }
+
+    private func suggestionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
     }
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
