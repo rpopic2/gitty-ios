@@ -49,8 +49,8 @@ struct SelectableText: UIViewRepresentable {
             var traits = font.fontDescriptor.symbolicTraits
             if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
             if intent.contains(.emphasized) { traits.insert(.traitItalic) }
-            if intent.contains(.code) { traits.insert(.traitMonoSpace) }
-            if let descriptor = font.fontDescriptor.withSymbolicTraits(traits) {
+            let base = intent.contains(.code) ? font.fontDescriptor.withDesign(.monospaced) : font.fontDescriptor
+            if let descriptor = base?.withSymbolicTraits(traits) ?? base {
                 result.addAttribute(.font, value: UIFont(descriptor: descriptor, size: 0), range: range)
             }
             if intent.contains(.strikethrough) {
