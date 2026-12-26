@@ -67,7 +67,8 @@ extension View {
     /// A list's row, with the feed's margins.
     func postRow() -> some View {
         // The lines are as wide as the posts: by themselves they start at the text.
-        alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        frame(maxWidth: .infinity, alignment: .leading)
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
             .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             .listRowInsets(EdgeInsets(top: 12, leading: FeedPage.margin, bottom: 12, trailing: FeedPage.margin))
     }
