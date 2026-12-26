@@ -228,7 +228,7 @@ struct FeedPage: View {
         .task(id: showsBookmarks) { if showsBookmarks { await loadBookmarks() } }
         .sheet(item: $commented) { issue in
             if let service = link.flatMap({ $0.forge.issues(of: $0) }) {
-                CommentsView(comments: PagedList { try await service.comments(on: issue.id, page: $0) })
+                CommentsView(events: PagedList { try await service.events(of: issue.id, page: $0) })
                     .environment(\.openURL, OpenURLAction { url in
                         if Reference(url) != nil { commented = nil }  // it opens under the sheet
                         openURL(url)

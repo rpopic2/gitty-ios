@@ -137,7 +137,7 @@ struct IssueHeader: View {
     let issue: Issue
 
     var body: some View {
-        PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.date,
+        PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.openedAt,
                    symbolImage: issue.symbolImage, color: color, avatar: issue.avatar) {}
     }
 
@@ -228,12 +228,12 @@ struct PostActions: View {
 
 /// An issue's comments, in a sheet over the feed.
 struct CommentsView: View {
-    @State var comments: PagedList<IssueComment>
+    @State var events: PagedList<IssueEvent>
 
     var body: some View {
         NavigationStack {
             List {
-                CommentRows(comments: comments)
+                EventRows(events: events, onlyComments: true)
             }
             .listStyle(.plain)
             .navigationTitle("Comments")
@@ -245,34 +245,67 @@ struct CommentsView: View {
 }
 
 /// A list's: the next page loads as its end is reached.
-struct CommentRows: View {
-    let comments: PagedList<IssueComment>
+struct EventRows: View {
+    let events: PagedList<IssueEvent>
+    var onlyComments = false
 
     var body: some View {
-        ForEach(comments.items) { comment in
-            VStack(alignment: .leading, spacing: 8) {
-                PostHeader(name: comment.author, detail: String(localized: "Comment"), date: comment.date,
-                           symbolImage: "bubble.right.fill", avatar: comment.avatar) {
-                    if comment.likeCount > 0 {
-                        Label("\(comment.likeCount)", systemImage: "heart")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Text(comment.text)
-                    .font(.subheadline)
+        let listed = events.items.filter {
+            switch $0.content {
+            case .comment: true
+            case .action: !onlyComments
+            case .other: false
             }
         }
-        if let message = comments.errorMessage {
+        ForEach(listed) { event in
+            switch event.content {
+            case .comment(let comment): row(comment)
+            case .action(let text, let symbolImage, let date): row(text, symbolImage: symbolImage, date: date)
+            case .other: EmptyView()
+            }
+        }
+        if let message = events.errorMessage {
             Text(message).foregroundStyle(.red)
-        } else if comments.hasMore {
+        } else if events.hasMore {
             ProgressView()
                 .frame(maxWidth: .infinity)
-                .onAppear { Task { await comments.more() } }
-                .id(comments.items.count)  // a new one for each page
+                .onAppear { Task { await events.more() } }
+                .id(events.items.count)  // a new one for each page
                 .listRowSeparator(.hidden)
-        } else if comments.items.isEmpty {
+        } else if listed.isEmpty {
             ContentUnavailableView("No Comments", systemImage: "bubble.right")
                 .listRowSeparator(.hidden)
         }
+    }
+
+    private func row(_ comment: IssueComment) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PostHeader(name: comment.author, detail: comment.title, date: comment.date,
+                       symbolImage: "bubble.right.fill", avatar: comment.avatar) {
+                if comment.likeCount > 0 {
+                    Label("\(comment.likeCount)", systemImage: "heart")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(comment.text)
+                .font(.subheadline)
+        }
+    }
+
+    private func row(_ text: AttributedString, symbolImage: String, date: Date?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbolImage)
+                .frame(width: 36)  // under the pictures
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(text)
+                if let date {
+                    Text(date, format: .relative(presentation: .named))
+                        .font(.caption)
+                }
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
     }
 }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// An issue or a pull request, with its comments: a page of the stack. Its links to others, and to
+/// An issue or a pull request, with what happened to it: a page of the stack. Its links to others, and to
 /// commits, open on top.
 struct IssuePage: View {
     let model: IssueModel
@@ -23,7 +23,7 @@ struct IssuePage: View {
                         PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue)
                     }
                     .padding(.vertical, 8)
-                    CommentRows(comments: model.comments)
+                    EventRows(events: model.events)
                 } else if let message = model.errorMessage {
                     Text(message).foregroundStyle(.red)
                 } else {
@@ -48,7 +48,7 @@ struct IssuePage: View {
 final class IssueModel: StackPageContent {
     let id: Int
     let source: AnyHashable
-    let comments: PagedList<IssueComment>
+    let events: PagedList<IssueEvent>
     private(set) var issue: Issue?
     private(set) var link: RepoLink?
     private(set) var errorMessage: String?
@@ -61,10 +61,10 @@ final class IssueModel: StackPageContent {
         self.issue = issue
         self.projectID = projectID
         self.source = source
-        comments = PagedList { page in
+        events = PagedList { page in
             let link = await ProjectStore.shared.project(id: projectID)?.link
             guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return [] }
-            return try await service.comments(on: id, page: page)
+            return try await service.events(of: id, page: page)
         }
     }
 
@@ -80,7 +80,7 @@ final class IssueModel: StackPageContent {
 
     func refresh() async {
         await load()
-        await comments.more(fromStart: true)
+        await events.more(fromStart: true)
     }
 
     private func load() async {

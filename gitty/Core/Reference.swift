@@ -63,17 +63,18 @@ nonisolated enum Reference: Equatable, Sendable {
                 result[range].link = reference(plain[name])?.url
             }
         }
+        // Not `\w` or `\b`: a Korean particle comes right after what it's about ("#1826은").
         // A hash has both digits and letters, so that a number or a word isn't one.
-        mark(#"(?<![\w/#.@-])(?=[a-f]*[0-9])(?=[0-9]*[a-f])([0-9a-f]{7,40})(?![\w/-])"#, inCode: true) {
+        mark(#"(?<![0-9A-Za-z_/#.@-])(?=[a-f]*[0-9])(?=[0-9]*[a-f])([0-9a-f]{7,40})(?![0-9A-Za-z_/-])"#, inCode: true) {
             .commit(String($0))
         }
         guard let link else { return result }
         // Addresses by themselves: a commit's message isn't Markdown.
-        mark(#"(https://[^\s<>()]+/[0-9a-f]+)(?![\w/])"#, inCode: false) {
+        mark(#"(https://[^\s<>()]+/[0-9a-f]+)(?![0-9A-Za-z_/])"#, inCode: false) {
             URL(string: String($0)).flatMap { Reference($0, of: link) }
         }
         if link.forge.issues(of: link) != nil {
-            mark(#"(?<![\w/#&])#([1-9][0-9]*)\b"#, inCode: false) { Int($0).map { .issue($0) } }
+            mark(#"(?<![0-9A-Za-z_/#&])#([1-9][0-9]*)(?![0-9A-Za-z_])"#, inCode: false) { Int($0).map { .issue($0) } }
         }
         return result
     }
