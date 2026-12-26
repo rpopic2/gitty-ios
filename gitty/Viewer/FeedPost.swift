@@ -214,8 +214,14 @@ struct PostActions: View {
         let isBookmarked = branches.bookmarked.contains(id)
         HStack(spacing: 20) {
             if let issue {
-                count(issue.likeCount, symbolImage: "heart")
-                    .accessibilityLabel("\(issue.likeCount) reactions")
+                let likes = Likes.of(branches.projectID)
+                let isLiked = likes.isLiked(issue)
+                Button { likes.toggle(issue) } label: {
+                    count(likes.count(of: issue), symbolImage: isLiked ? "heart.fill" : "heart")
+                        .foregroundStyle(isLiked ? Color.red : Color.primary)
+                }
+                .accessibilityLabel(isLiked ? "Unlike" : "Like")
+                .accessibilityValue("\(likes.count(of: issue)) reactions")
                 Button { onComments?() } label: { count(issue.commentCount, symbolImage: "bubble.right") }
                     .accessibilityLabel("\(issue.commentCount) comments")
                     .allowsHitTesting(onComments != nil)

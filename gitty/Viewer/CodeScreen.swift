@@ -201,6 +201,12 @@ struct CodeScreen: View {
             DiffInfoView(diff: item.diff, closesOnceDownloaded: item.closesOnceDownloaded)
                 .environment(\.openURL, followsReferences)
         }
+        .alert("Couldn’t Change the Like", isPresented: Binding(get: { Likes.of(projectID).errorMessage != nil },
+                                                               set: { if !$0 { Likes.of(projectID).errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(Likes.of(projectID).errorMessage ?? "")
+        }
         .alert("Couldn’t Open the Commit", isPresented: $state.isMissingCommit) {
             Button("OK", role: .cancel) {}
         } message: {

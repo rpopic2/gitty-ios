@@ -126,7 +126,7 @@ struct SettingsView: View {
         } header: {
             Text("GitHub")
         } footer: {
-            Text("For private repositories. gitty can only read the ones you choose.")
+            Text("For private repositories. gitty can only reach the ones you choose.")
         }
     }
 

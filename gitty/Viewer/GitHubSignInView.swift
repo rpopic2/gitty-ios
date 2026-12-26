@@ -65,7 +65,7 @@ struct GitHubSignInView: View {
                 Text("Waiting for GitHub…")
             }
             .foregroundStyle(.secondary)
-            Text("gitty can only read the repositories you choose for its GitHub app.")
+            Text("gitty can only reach the repositories you choose for its GitHub app. It reads them, and sends your likes.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

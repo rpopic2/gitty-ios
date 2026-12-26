@@ -359,6 +359,7 @@ nonisolated enum ProjectError: LocalizedError, Equatable {
     /// With what the server says about it.
     case badStatus(Int, String)
     case unknownProject
+    case signedOut
 
     var errorDescription: String? {
         switch self {
@@ -366,6 +367,7 @@ nonisolated enum ProjectError: LocalizedError, Equatable {
         case .rateLimited: "GitHub's limit on requests was reached. Try again in a while."
         case .badStatus(let code, let reason): "The server responded with status \(code). \(reason)"
         case .unknownProject: "This project is no longer in the list."
+        case .signedOut: "Sign in to GitHub in Settings first."
         }
     }
 }
@@ -622,7 +624,19 @@ actor ProjectStore {
         return data
     }
 
-    private func get(path: String, query: String? = nil, etag: String?) async throws -> (Data, URLResponse) {
+    /// Changes something on GitHub.
+    /// - Returns: its answer, and whether it's something new.
+    func send(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> (data: Data, isNew: Bool) {
+        let (data, response) = try await get(path: path, etag: nil, method: method,
+                                             body: try body.map { try JSONEncoder().encode($0) })
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 401 { throw ProjectError.signedOut }
+        try check(response, data)
+        return (data, status == 201)
+    }
+
+    private func get(path: String, query: String? = nil, etag: String?, method: String = "GET",
+                     body: Data? = nil) async throws -> (Data, URLResponse) {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "api.github.com"
@@ -630,6 +644,8 @@ actor ProjectStore {
         components.percentEncodedQuery = query
         guard let url = components.url else { throw ProjectError.notFound }
         var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = body
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
@@ -648,7 +664,7 @@ actor ProjectStore {
     private func check(_ response: URLResponse, _ data: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw ProjectError.badStatus(0, "") }
         switch http.statusCode {
-        case 200: return
+        case 200, 201, 204: return
         case 401, 404, 409, 422: throw ProjectError.notFound  // 409: empty repository
         case 429: throw ProjectError.rateLimited
         case 403 where http.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0":

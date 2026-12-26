@@ -76,6 +76,9 @@ nonisolated protocol IssueService: Sendable {
     func events(of id: Int, page: Int) async throws -> [IssueEvent]
     /// The last change of each issue that changed lately, by its number.
     func lastChanges() async throws -> [Int: IssueChange]
+    /// - Returns: the reaction, to take it back, and whether it wasn't there yet.
+    func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool)
+    func unlike(_ id: Int, reaction: Int) async throws
 }
 
 nonisolated extension Forge {
@@ -145,6 +148,18 @@ nonisolated struct GitHubIssues: IssueService {
             add(IssueChange(text: AttributedString(text), date: comment.updatedAt), to: id)
         }
         return changes
+    }
+
+    func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool) {
+        struct Reaction: Decodable { let id: Int }
+        let (data, isNew) = try await ProjectStore.shared.send("POST", path("issues/\(id)/reactions"), body: ["content": "heart"])
+        return (try JSONDecoder().decode(Reaction.self, from: data).id, isNew)
+    }
+
+    func unlike(_ id: Int, reaction: Int) async throws {
+        do {
+            _ = try await ProjectStore.shared.send("DELETE", path("issues/\(id)/reactions/\(reaction)"))
+        } catch ProjectError.notFound {}  // taken back on GitHub already
     }
 
     /// Which of these it has depends on `event`.
@@ -315,10 +330,11 @@ nonisolated struct GitHubIssues: IssueService {
     }
     private struct Reactions: Decodable { let totalCount: Int }
 
+    private func path(_ path: String) -> String { "/repos/\(link.owner)/\(link.repo)/\(path)" }
     private func paging(_ page: Int) -> String { "per_page=\(issuePageSize)&page=\(page)" }
 
     private func get<Answer: Decodable>(_ type: Answer.Type, _ path: String, query: String? = nil) async throws -> Answer {
-        let data = try await ProjectStore.shared.api("/repos/\(link.owner)/\(link.repo)/\(path)", query: query)
+        let data = try await ProjectStore.shared.api(self.path(path), query: query)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         decoder.dateDecodingStrategy = .iso8601
