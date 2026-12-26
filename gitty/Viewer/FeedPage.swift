@@ -90,7 +90,11 @@ struct FeedPage: View {
             if case .suggestion(let issue, _) = subject { "issue:\(issue.id)" } else { id }
         }
 
-        /// `nil`: not a post.
+        var isPost: Bool {
+            if case .suggestion = subject { true } else { kind != nil }
+        }
+
+        /// `nil`: not a post, or one shown again.
         var kind: FeedFilter.Kind? {
             switch subject {
             case .commit: .commits
@@ -176,6 +180,10 @@ struct FeedPage: View {
             ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, item in
                 VStack { row(item) }  // always one view: the list makes only the rows near the screen
                     .onAppear { appeared(index, in: items) }
+                    // Its end went off the top of the screen.
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 40 } action: { was, isPassed in
+                        if isPassed, !was { passed(items[...index]) }
+                    }
                     // The lines are as wide as the posts: by themselves they start at the text.
                     .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                     .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
@@ -349,6 +357,14 @@ struct FeedPage: View {
         }
     }
 
+    /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
+    /// stay seen when you scroll back.
+    private func passed(_ items: ArraySlice<Item>) {
+        let mode = "\(showsAll) \(showsBookmarks) "
+        let new = items.filter(\.isPost).reversed().prefix { place.passed.insert(mode + $0.post.key).inserted }
+        for item in new.reversed() { saw(item) }
+    }
+
     private func saw(_ item: Item) {
         if case .suggestion = item.subject { return place.sawSuggested(item.post) }
         place.see(item.post)
@@ -421,6 +437,7 @@ struct FeedPage: View {
                 if let project = hunksProject(commit) {
                     FeedHunks(commit: commit.id, project: project, diffs: diffs,
                               size: CGSize(width: size.width - 2 * Self.margin, height: size.height - 330)) { hunk in
+                        saw(item)
                         diffRequests?.showCommit(commit, path: hunk.path, line: hunk.line)
                     }
                 }
@@ -460,6 +477,11 @@ struct FeedPage: View {
         case .caughtUp:
             ContentUnavailableView("You’re All Caught Up", systemImage: "checkmark.circle",
                                    description: Text("Pull down to look for new posts."))
+                // The last new ones may not get to scroll off.
+                .onScrollVisibilityChange(threshold: 0.95) { isShown in
+                    let items = self.items
+                    if isShown, let end = items.firstIndex(where: { $0.id == item.id }) { passed(items[..<end]) }
+                }
         case .olderCommits:
             olderRow
         }
@@ -490,12 +512,13 @@ struct FeedPage: View {
             VStack(alignment: .leading, spacing: 10, content: content)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .onTapGesture(perform: onTap)  // a button would take the links' taps
+                .onTapGesture {  // a button would take the links' taps
+                    saw(item)
+                    onTap()
+                }
                 .accessibilityAddTraits(.isButton)
             media()
             PostActions(id: item.postID, branches: branches, issue: issue, onComments: { commented = issue })
-                // Its end was on screen: a tall post never is whole.
-                .onScrollVisibilityChange(threshold: 0.9) { if $0 { saw(item) } }
         }
     }
 

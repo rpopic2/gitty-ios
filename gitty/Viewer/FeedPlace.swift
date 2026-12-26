@@ -27,6 +27,8 @@ final class FeedPlace {
     private var date = Date.distantPast
     private var seen: Set<String> = []
     private var explored: [String: Date] = [:]
+    /// Scrolled past since then.
+    @ObservationIgnored var passed: Set<String> = []
     @ObservationIgnored private let projectID: String
 
     private init(projectID: String) {
@@ -112,6 +114,7 @@ final class FeedPlace {
         let dates = posts.map(\.date).sorted(by: >)
         date = max(savedDate ?? dates.dropFirst(newCount).first ?? .distantPast, end)
         seen = savedSeen
+        passed = []
         if savedExplored.isEmpty {
             let start = date.addingTimeInterval(1)  // from the one at the date on
             savedExplored = Dictionary(uniqueKeysWithValues: FeedFilter.Kind.allCases.map { ($0.rawValue, start) })
