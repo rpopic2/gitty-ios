@@ -9,6 +9,8 @@ nonisolated struct ReviewSelection: Equatable, Sendable {
     var code: String
     /// For the code fence, from the file extension.
     var language: String?
+    /// By hand, on a page: all of it is quoted. A block held in a list is too long: only a line.
+    var isSelected = false
 }
 
 nonisolated struct ReviewDiffSelection: Equatable, Sendable {
@@ -19,25 +21,29 @@ nonisolated struct ReviewDiffSelection: Equatable, Sendable {
     var newLine: Int?
     /// As a unified diff.
     var diff: String
+    /// As above.
+    var isSelected = false
 }
 
-/// The review's Markdown: a heading with the file and line, that line in a fenced block, then the
+/// The review's Markdown: a heading with the file and lines, the lines in a fenced block, then the
 /// comment.
 nonisolated enum ReviewText {
     /// The cursor goes at its end.
     static func block(for selection: ReviewSelection) -> String {
-        // The first line with something on it.
+        // Without the empty lines around it.
         let lines = selection.code.components(separatedBy: "\n")
-        let index = lines.firstIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? 0
-        let line = lines.indices.contains(index) ? trimmingTrailingWhitespace(lines[index]) : ""
-        return block(location: selection.location, line: selection.startLine + index,
-                     preview: line, language: selection.language)
+        func hasText(_ line: String) -> Bool { !line.trimmingCharacters(in: .whitespaces).isEmpty }
+        let first = lines.firstIndex(where: hasText) ?? 0
+        let last = selection.isSelected ? lines.lastIndex(where: hasText) ?? first : first
+        return block(location: selection.location, start: selection.startLine + first, end: selection.startLine + last,
+                     preview: lines[first...last].joined(separator: "\n"), language: selection.language)
     }
 
-    /// `### path:line`, then the line in a fenced block, then room for the comment.
-    private static func block(location: String, line: Int, preview: String, language: String?) -> String {
-        guard !preview.isEmpty else { return "### \(location):\(line)\n\n" }
-        return "### \(location):\(line)\n```\(language ?? "")\n\(preview)\n```\n\n"
+    /// `### path:line` (or `:first-last`), then the lines in a fenced block, then room for the comment.
+    private static func block(location: String, start: Int, end: Int, preview: String, language: String?) -> String {
+        let heading = "### \(location):\(start)" + (end > start ? "-\(end)" : "") + "\n"
+        let preview = trimmingTrailingWhitespace(preview)
+        return preview.isEmpty ? heading + "\n" : heading + "```\(language ?? "")\n\(preview)\n```\n\n"
     }
 
     private static func trimmingTrailingWhitespace(_ text: String) -> String {
@@ -51,9 +57,17 @@ nonisolated enum ReviewText {
         "### \(path)\n\n"
     }
 
-    /// The line of its first change (before the change, for a removed line), in a `diff` fence.
+    /// In a `diff` fence: all of it, or the line of its first change. Numbered as after the change, but
+    /// removed lines by themselves as before it.
     static func block(for selection: ReviewDiffSelection) -> String {
         let lines = selection.diff.components(separatedBy: "\n").filter { !$0.isEmpty }
+        if selection.isSelected {
+            let isRemoved = selection.newLine == nil
+            let start = selection.newLine ?? selection.oldLine ?? 1
+            let count = lines.filter { $0.hasPrefix(" ") || $0.hasPrefix(isRemoved ? "-" : "+") }.count
+            return block(location: selection.path, start: start, end: start + count - 1,
+                         preview: lines.joined(separator: "\n"), language: "diff")
+        }
         let index = lines.firstIndex { $0.hasPrefix("+") || $0.hasPrefix("-") } ?? 0
         guard lines.indices.contains(index) else {
             return "### \(selection.path):\(selection.newLine ?? selection.oldLine ?? 1)\n\n"
@@ -66,8 +80,7 @@ nonisolated enum ReviewText {
         } else {
             line = (selection.newLine ?? 1) + before.filter { !$0.hasPrefix("-") }.count
         }
-        return block(location: selection.path, line: line,
-                     preview: trimmingTrailingWhitespace(lines[index]), language: "diff")
+        return block(location: selection.path, start: line, end: line, preview: lines[index], language: "diff")
     }
 
     /// After a blank line.

@@ -12,6 +12,7 @@ struct DiffInfoView: View {
     @State private var downloadedAtOnce: GitComparison?
 
     @State private var commit: GitCommit?
+    @State private var link: RepoLink?
     @State private var hasCopiedHash = false
     @State private var totals: (added: Int, removed: Int)?
     /// The commits in between.
@@ -41,7 +42,8 @@ struct DiffInfoView: View {
             } else {
                 // The page's title until it's read.
                 let message = commit?.message.trimmingCharacters(in: .whitespacesAndNewlines) ?? diff.query
-                InfoSubject(title: message.isEmpty ? String(localized: "No message") : message,
+                InfoSubject(title: message.isEmpty ? AttributedString(localized: "No message")
+                                : Reference.linked(AttributedString(message), in: link),
                             subtitle: commit.map { "\($0.author) · \($0.date.formatted(date: .abbreviated, time: .shortened))" } ?? "")
             }
         } numbers: {
@@ -76,6 +78,7 @@ struct DiffInfoView: View {
             let projectID = diff.projectID
             totals = nil
             if case .commit(let id) = source {
+                link = await ProjectStore.shared.project(id: projectID)?.link
                 commit = try? await CloneStore.shared.commit(projectID: projectID, id: id)
             } else if let comparison {
                 resolved = try? await CloneStore.shared.compare(comparison, projectID: projectID)

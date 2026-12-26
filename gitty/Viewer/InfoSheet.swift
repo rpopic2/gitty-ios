@@ -31,12 +31,12 @@ struct InfoSheet<Subject: View, Numbers: View, Rows: View>: View {
 
 /// A file's name over its folder, a commit's message over who and when.
 struct InfoSubject: View {
-    let title: String
+    let title: AttributedString
     let subtitle: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: title)
+            Text(title)
                 .textSelection(.enabled)
             if !subtitle.isEmpty {
                 Text(verbatim: subtitle)

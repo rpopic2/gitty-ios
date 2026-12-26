@@ -11,8 +11,8 @@ enum CardRoute: Hashable {
     case occurrences(OccurrenceSearch)
     /// The checked-out branch's or a file's.
     case history(HistoryModel)
-    /// The project's page, with its checked-out branch's.
-    case project(HistoryModel)
+    case issue(IssueModel)
+    case image(ImageModel)
 }
 
 /// Equal only to itself.
@@ -228,7 +228,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
 
     @State private var isEditing: Bool
     @State private var isBarHidden = false
-    @State private var isMenuOpen = false
     @Environment(\.dismiss) private var dismiss
 
     init(search: Search, text: Binding<String>? = nil, stackDepth: Int, stackActions: StackActions?,
@@ -256,25 +255,11 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        BarPage(isHidden: $isBarHidden) {
             content
-            if isMenuOpen {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .ignoresSafeArea()
-                    .onTapGesture { isMenuOpen = false }
-                    .transition(.opacity)
-            }
-            if !isEditing {
-                capsule
-                    .padding(.bottom, 8)
-                    .offset(y: isBarHidden ? 120 : 0)
-                    .opacity(isBarHidden ? 0 : 1)
-                    .allowsHitTesting(!isBarHidden)
-                    .animation(.smooth(duration: 0.25), value: isBarHidden)
-            }
+        } bar: { isMenuOpen in
+            if !isEditing { capsule(isMenuOpen: isMenuOpen) }
         }
-        .animation(.smooth(duration: 0.25), value: isMenuOpen)
         // UIKit's keyboard guide places the field: SwiftUI's own keyboard room, on a pushed page, left
         // it floating.
         .overlay {
@@ -297,7 +282,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                 .ignoresSafeArea(.keyboard)
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
         // Closed before anything was typed: back to where it was.
         .onChange(of: isEditing) {
             if !isEditing, isQueryEmpty { dismiss() }
@@ -345,7 +329,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         return { isEditing = true }
     }
 
-    private var capsule: some View {
+    private func capsule(isMenuOpen: Binding<Bool>) -> some View {
         VStack(spacing: 6) {
             if let note = search.note {
                 Text(note)
@@ -353,13 +337,13 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                     .foregroundStyle(.secondary)
             }
             // Its search is changed (a diff's starts a new one on top).
-            StackCaption(depth: stackDepth, showsDepth: true, symbolImage: search.symbolName, title: search.query,
+            StackCaption(depth: stackDepth, symbolImage: search.symbolName, title: search.query,
                          actions: stackActions,
                          ownItems: onInfo.map { info in
                              [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle",
                                       action: info)]
                          } ?? [],
-                         isMenuOpen: $isMenuOpen,
+                         isMenuOpen: isMenuOpen,
                          onSearch: editAction) {
                 if search.isPending {
                     ProgressView().controlSize(.small)
@@ -369,7 +353,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 24)
         }
     }
 }
@@ -584,18 +567,20 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
 
 /// What the bar at the bottom offers. The Code level's only searches and lists the stacks set aside.
 struct StackActions {
-    /// The stack's pages, in a sheet.
-    var show: (() -> Void)? = nil
+    /// The stack's others, growing up: those under the one on screen, then those gone back from.
+    var pages: [FanItem] = []
+    /// How many are under it.
+    var pagesUnder = 0
     /// The bar's menu brings it back.
     var setAside: (() -> Void)? = nil
     /// Every page closes at once.
     var close: (() -> Void)? = nil
     /// A new search, on top.
     let search: () -> Void
+    /// Holding the search button shows them.
+    let recentSearches: [FanItem]
     /// Sets the stack aside, and goes to the symbol in Code.
     var showInCodeLevel: ((CodeSymbol) -> Void)? = nil
-    /// Under it, or gone back from: a card shows its icon.
-    var hasOtherPages = false
     /// The stacks set aside: choosing one sets the open one aside.
     let stacks: [FanItem]
 }
@@ -603,10 +588,8 @@ struct StackActions {
 /// The bar at the bottom of every screen: the stack's pages on the left, search on the right, and between
 /// them the page's name, for its menu (`HoldFan`).
 struct StackCaption<Detail: View>: View {
-    /// 0: none, the icon alone.
+    /// 0: none, the icon alone. Without other pages it isn't there.
     let depth: Int
-    /// A card's only when it isn't the only page.
-    let showsDepth: Bool
     let symbolImage: String
     let title: String
     let actions: StackActions?
@@ -615,6 +598,9 @@ struct StackCaption<Detail: View>: View {
     @Binding var isMenuOpen: Bool
     /// `nil`: `StackActions.search`.
     var onSearch: (() -> Void)? = nil
+    var isFiltered = false
+    /// The feed filter's menu, in the stack button's place.
+    var filterItems: [FanItem] = []
     /// After the title.
     @ViewBuilder let detail: () -> Detail
 
@@ -622,6 +608,9 @@ struct StackCaption<Detail: View>: View {
     /// The same on both sides, so the name is in the middle.
     private static var sideWidth: CGFloat { 60 }
 
+    private enum Menu { case left, page, search }
+    /// The one `isMenuOpen` is about.
+    @State private var openMenu = Menu.page
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
     /// What can be done here, nearest the capsule first.
@@ -649,32 +638,57 @@ struct StackCaption<Detail: View>: View {
         let menu = self.menu, stacks = actions?.stacks ?? []
         HStack(spacing: 8) {
             ZStack {
-                if showsDepth, let show = actions?.show {
-                    sideButton(action: show) {
-                        HStack(spacing: 2) {
-                            Image(systemName: "square.stack")
-                            // No cards under it.
-                            if depth > 0 {
-                                Text(depth, format: .number)
-                                    .monospacedDigit()
+                if let actions, !actions.pages.isEmpty {
+                    HoldFan(items: actions.pages, lineBefore: actions.pagesUnder < actions.pages.count ? actions.pagesUnder : nil,
+                            edge: .leading, isOpen: isOpen(.left)) {
+                        sideLabel {
+                            HStack(spacing: 2) {
+                                Image(systemName: "square.stack")
+                                // No cards under it.
+                                if depth > 0 {
+                                    Text(depth, format: .number)
+                                        .monospacedDigit()
+                                }
                             }
                         }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
+                        .accessibilityAddTraits(.isButton)
                     }
-                    .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
+                } else if !filterItems.isEmpty {
+                    HoldFan(items: filterItems, lineBefore: 3, edge: .leading, isOpen: isOpen(.left)) {
+                        sideLabel {
+                            Image(systemName: "line.3.horizontal.decrease")
+                                .symbolVariant(isFiltered ? .circle.fill : .none)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Filter")
+                        .accessibilityAddTraits(.isButton)
+                    }
                 }
             }
+            .opacity(isMenuOpen && openMenu != .left ? 0 : 1)
             .frame(width: Self.sideWidth, alignment: .leading)
-            HoldFan(items: menu + stacks, lineBefore: stacks.isEmpty ? nil : menu.count, isOpen: $isMenuOpen) {
+            HoldFan(items: menu + stacks, lineBefore: stacks.isEmpty ? nil : menu.count,
+                    isOpen: isOpen(.page)) {
                 capsule
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint(Text("Opens its menu"))
             }
+            .opacity(isMenuOpen && openMenu != .page ? 0 : 1)
             .frame(maxWidth: .infinity)
             ZStack {
                 if let search = onSearch ?? actions?.search {
-                    sideButton(action: search) { Image(systemName: "magnifyingglass") }
-                        .accessibilityLabel("Search")
+                    HoldFan(items: actions?.recentSearches ?? [], lineBefore: nil, edge: .trailing, onTap: search,
+                            isOpen: isOpen(.search)) {
+                        sideLabel { Image(systemName: "magnifyingglass") }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Search")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { search() }
+                    }
+                    .opacity(isMenuOpen && openMenu != .search ? 0 : 1)
                 }
             }
             .frame(width: Self.sideWidth, alignment: .trailing)
@@ -682,18 +696,23 @@ struct StackCaption<Detail: View>: View {
         .font(.subheadline)
     }
 
-    /// Gone while the menu's out: its chips may reach over it.
-    private func sideButton<Icon: View>(action: @escaping () -> Void, @ViewBuilder icon: () -> Icon) -> some View {
-        Button(action: action) {
-            icon()
-                .foregroundStyle(.tint)
-                .padding(.horizontal, 10)
-                .frame(minWidth: Self.height, minHeight: Self.height, maxHeight: Self.height)
-                .contentShape(Capsule())
-                .barGlass()
+    /// One at a time; the page blurs under either.
+    private func isOpen(_ menu: Menu) -> Binding<Bool> {
+        Binding {
+            isMenuOpen && openMenu == menu
+        } set: { isOpen in
+            openMenu = menu
+            isMenuOpen = isOpen
         }
-        .buttonStyle(.plain)
-        .opacity(isMenuOpen ? 0 : 1)
+    }
+
+    private func sideLabel<Icon: View>(@ViewBuilder icon: () -> Icon) -> some View {
+        icon()
+            .foregroundStyle(.tint)
+            .padding(.horizontal, 10)
+            .frame(minWidth: Self.height, minHeight: Self.height, maxHeight: Self.height)
+            .contentShape(Capsule())
+            .barGlass()
     }
 
     private var capsule: some View {
@@ -720,93 +739,5 @@ private extension View {
         } else {
             background(.bar, in: Capsule())
         }
-    }
-}
-
-/// A page's row in the stack's sheet.
-struct StackItem: Identifiable {
-    let id: CardRoute
-    let title: String
-    let symbolImage: String
-    /// A card's file, or how much a page found.
-    var detail: String? = nil
-    /// A card's, for its first lines of code under the chevron.
-    var symbol: CodeSymbol? = nil
-    /// What a page found, under the chevron.
-    var results: [CodeSymbol] = []
-}
-
-/// The stack's pages, growing up: the first at the bottom, those gone back from dimmed above the open
-/// ones. Tap one to go to it. Its chevron unfolds a card's first lines, or what a page found.
-struct StackSheet: View {
-    let items: [StackItem]
-    /// The rest were gone back from.
-    let openCount: Int
-    /// A row, or a result in it.
-    let onChoose: (CardRoute, CodeSymbol?) -> Void
-
-    var body: some View {
-        NavigationStack {
-            List(items.enumerated().reversed(), id: \.element.id) { index, item in
-                let isOpen = index < openCount
-                if !item.results.isEmpty {
-                    DisclosureGroup {
-                        ForEach(item.results) { result in
-                            row(result.name, image: result.kind.systemImage, detail: place(of: result)) {
-                                onChoose(item.id, result)
-                            }
-                        }
-                    } label: {
-                        row(for: item, isOpen: isOpen)
-                    }
-                } else if let symbol = item.symbol, !symbol.preview.isEmpty {
-                    DisclosureGroup {
-                        CodePreviewText(symbol: symbol, fileExtension: symbol.fileURL.pathExtension)
-                    } label: {
-                        row(for: item, isOpen: isOpen)
-                    }
-                } else {
-                    row(for: item, isOpen: isOpen)
-                }
-            }
-            .navigationTitle("Stack")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-
-    private func row(for item: StackItem, isOpen: Bool) -> some View {
-        row(item.title, image: item.symbolImage, detail: item.detail) { onChoose(item.id, nil) }
-            .opacity(isOpen ? 1 : 0.4)
-            .accessibilityHint(isOpen ? "" : "Goes forward to it")
-    }
-
-    /// Plain-styled, so a tap on it isn't the chevron's.
-    private func row(_ title: String, image: String, detail: String?,
-                     action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title)
-                        .lineLimit(1)
-                    if let detail {
-                        Text(verbatim: detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            } icon: {
-                Image(systemName: image)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// "main.c · Line 12"; a file's own row has its name already.
-    private func place(of symbol: CodeSymbol) -> String? {
-        guard symbol.kind != .file else { return nil }
-        return symbol.fileURL.displayFileName + " · " + symbol.lineLabel
     }
 }

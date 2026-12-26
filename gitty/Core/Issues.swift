@@ -1,0 +1,422 @@
+import Foundation
+
+/// An issue or a pull request.
+nonisolated struct Issue: Identifiable, Sendable {
+    enum State: Sendable { case open, draft, merged, closed }
+
+    /// Its number, unique in the repository.
+    let id: Int
+    let isPullRequest: Bool
+    let state: State
+    let title: String
+    let text: AttributedString
+    let author: String
+    let avatar: URL?
+    let openedAt: Date
+    /// When it last changed: the lists are in this order.
+    let date: Date
+    /// Of any reaction.
+    let likeCount: Int
+    let commentCount: Int
+    let url: URL
+}
+
+nonisolated struct IssueComment: Sendable {
+    /// A review's says what it came to.
+    let title: String
+    let author: String
+    let avatar: URL?
+    let date: Date
+    let text: AttributedString
+    let likeCount: Int
+}
+
+/// Something that happened to an issue or a pull request.
+nonisolated struct IssueEvent: Identifiable, Sendable {
+    enum Content: Sendable {
+        case comment(IssueComment)
+        /// Closed, merged, mentioned somewhere (a link)…
+        case action(AttributedString, symbolImage: String, date: Date?)
+        /// Not listed (who follows it, say), but it counts in its page.
+        case other
+    }
+
+    let id: String
+    let content: Content
+}
+
+/// The last thing that happened to an issue: why it's in the feed again.
+nonisolated struct IssueChange: Sendable {
+    let text: AttributedString
+    let date: Date
+
+    /// Or something else changed it since (its text was edited, say).
+    func explains(_ issue: Issue) -> Bool { abs(date.timeIntervalSince(issue.date)) < 60 }
+}
+
+nonisolated let issuePageSize = 30
+
+/// Why an old issue is worth another look.
+nonisolated enum IssueSuggestion: CaseIterable, Sendable {
+    /// Open, and the longest without a change.
+    case forgotten
+    /// The most comments.
+    case discussed
+}
+
+/// What waits for you, the longest without a change first.
+nonisolated struct ToDoIssues: Sendable {
+    /// Pull requests you're asked to review.
+    var reviews: [Issue] = []
+    /// Issues and pull requests, without those above.
+    var assigned: [Issue] = []
+}
+
+/// Where a repository's issues and pull requests come from: one for each forge that has them
+/// (`Forge.issues(of:)`). Clones use it too, as Git doesn't know them.
+nonisolated protocol IssueService: Sendable {
+    /// `issuePageSize` at a time, from page 1: open or not, the latest to change first.
+    func issues(page: Int) async throws -> [Issue]
+    func issue(_ id: Int) async throws -> Issue
+    /// One page, the best first.
+    func issues(_ suggestion: IssueSuggestion) async throws -> [Issue]
+    /// The open ones that are yours to do.
+    func toDo() async throws -> ToDoIssues
+    /// Comments too. The oldest first.
+    func events(of id: Int, page: Int) async throws -> [IssueEvent]
+    /// The last change of each issue that changed lately, by its number.
+    func lastChanges() async throws -> [Int: IssueChange]
+    func comment(on id: Int, text: String) async throws -> IssueEvent
+    /// - Parameter post: where it is, from `Reference.image`.
+    func image(_ url: URL, in post: String) async throws -> Data
+    /// - Returns: the reaction, to take it back, and whether it wasn't there yet.
+    func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool)
+    func unlike(_ id: Int, reaction: Int) async throws
+}
+
+nonisolated extension Forge {
+    func issues(of link: RepoLink) -> (any IssueService)? {
+        switch self {
+        case .github: GitHubIssues(link: link)
+        case .codeberg: nil
+        }
+    }
+}
+
+nonisolated struct GitHubIssues: IssueService {
+    let link: RepoLink
+
+    func issues(page: Int) async throws -> [Issue] {
+        try await get([Item].self, "issues", query: "state=all&sort=updated&direction=desc&" + paging(page)).map { $0.issue(in: link) }
+    }
+
+    func issue(_ id: Int) async throws -> Issue {
+        try await get(Item.self, "issues/\(id)").issue(in: link)
+    }
+
+    func issues(_ suggestion: IssueSuggestion) async throws -> [Issue] {
+        let query = switch suggestion {
+        case .forgotten: "state=open&sort=updated&direction=asc&"
+        case .discussed: "state=all&sort=comments&direction=desc&"
+        }
+        let found = try await get([Item].self, "issues", query: query + paging(1)).map { $0.issue(in: link) }
+        return switch suggestion {
+        case .forgotten: found.filter { $0.date < .now.addingTimeInterval(-30 * 24 * 60 * 60) }
+        case .discussed: found.filter { $0.commentCount > 2 }
+        }
+    }
+
+    func toDo() async throws -> ToDoIssues {
+        struct Found: Decodable { let items: [Item] }
+        guard let login = await GitHubAuth.shared.login else { throw ProjectError.signedOut }
+        let order = "&sort=updated&per_page=100"
+        async let assigned = get([Item].self, "issues", query: "state=open&assignee=\(login)&direction=asc" + order)
+        // Only the search knows whose review is asked for.
+        async let found = ProjectStore.shared.api("/search/issues", query: "q=is:open+is:pr+review-requested:@me"
+                                                      + "+repo:\(link.owner)/\(link.repo)&order=asc" + order)
+        let reviews = try decode(Found.self, from: try await found).items.map { $0.issue(in: link) }
+        let ids = Set(reviews.map(\.id))
+        return ToDoIssues(reviews: reviews,
+                          assigned: try await assigned.map { $0.issue(in: link) }.filter { !ids.contains($0.id) })
+    }
+
+    func events(of id: Int, page: Int) async throws -> [IssueEvent] {
+        try await get([Event].self, "issues/\(id)/timeline", query: paging(page)).map {
+            IssueEvent(id: $0.key, content: $0.content(in: link, of: id))
+        }
+    }
+
+    /// From all the issues' latest events and comments: a request for each, however many issues.
+    func lastChanges() async throws -> [Int: IssueChange] {
+        struct Comment: Decodable {
+            let user: User?
+            let issueUrl: URL
+            let createdAt: Date
+            let updatedAt: Date
+        }
+        async let events = get([Event].self, "issues/events", query: "per_page=100")
+        async let comments = get([Comment].self, "issues/comments", query: "sort=updated&direction=desc&per_page=100")
+        let (latestEvents, latestComments) = try await (events, comments)
+        var changes: [Int: IssueChange] = [:]
+        func add(_ change: IssueChange, to id: Int) {
+            // At the same moment the earlier one, as they come: merged, which closed it.
+            if changes[id].map({ $0.date <= change.date }) ?? true { changes[id] = change }
+        }
+        for event in latestEvents {
+            if let id = event.issue?.number, case .action(let text, _, let date?) = event.content(in: link, of: id) {
+                add(IssueChange(text: text, date: date), to: id)
+            }
+        }
+        for comment in latestComments {
+            guard let id = Int(comment.issueUrl.lastPathComponent) else { continue }
+            let name = comment.user?.login ?? "ghost"
+            let text = comment.updatedAt > comment.createdAt ? String(localized: "\(name) edited a comment")
+                : String(localized: "\(name) commented")
+            add(IssueChange(text: AttributedString(text), date: comment.updatedAt), to: id)
+        }
+        return changes
+    }
+
+    func comment(on id: Int, text: String) async throws -> IssueEvent {
+        let data = try await ProjectStore.shared.send("POST", path("issues/\(id)/comments"), body: ["body": text]).data
+        let event = try decode(Event.self, from: data)
+        return IssueEvent(id: event.key, content: event.content(in: link, of: id))
+    }
+
+    /// An attachment's own address needs GitHub's cookies in a private repository. Its post as a web page
+    /// has one for a few minutes, with the attachment's id in it.
+    func image(_ url: URL, in post: String) async throws -> Data {
+        struct Page: Decodable { let bodyHtml: String }
+        let parts = url.path().split(separator: "/").map(String.init)
+        guard url.host()?.lowercased() == "github.com", let id = parts.last else { return try await ProjectStore.shared.data(at: url) }
+        // A file of a repository.
+        if parts.count > 4, ["blob", "raw"].contains(parts[2]) {
+            let path = (parts[..<2] + parts[3...]).joined(separator: "/")
+            guard let file = URL(string: "https://raw.githubusercontent.com/" + path) else { throw ProjectError.notFound }
+            return try await ProjectStore.shared.data(at: file)
+        }
+        let page = try decode(Page.self, from: try await ProjectStore.shared.api(path(post), accept: "application/vnd.github.full+json"))
+        let found = page.bodyHtml.components(separatedBy: "src=\"").dropFirst()
+            .compactMap { $0.components(separatedBy: "\"").first }.first { $0.contains(id) }
+        let address = found.flatMap { URL(string: $0.replacingOccurrences(of: "&amp;", with: "&")) }
+        return try await ProjectStore.shared.data(at: address ?? url)
+    }
+
+    func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool) {
+        struct Reaction: Decodable { let id: Int }
+        let (data, isNew) = try await ProjectStore.shared.send("POST", path("issues/\(id)/reactions"), body: ["content": "heart"])
+        return (try JSONDecoder().decode(Reaction.self, from: data).id, isNew)
+    }
+
+    func unlike(_ id: Int, reaction: Int) async throws {
+        do {
+            _ = try await ProjectStore.shared.send("DELETE", path("issues/\(id)/reactions/\(reaction)"))
+        } catch ProjectError.notFound {}  // taken back on GitHub already
+    }
+
+    /// Which of these it has depends on `event`.
+    private struct Event: Decodable {
+        struct Author: Decodable { let name: String?, date: Date? }
+        struct Source: Decodable { let issue: Mention? }
+        struct Mention: Decodable {
+            struct PullRequest: Decodable {}
+            let number: Int
+            let title: String
+            let htmlUrl: URL
+            let pullRequest: PullRequest?
+        }
+        /// `nil`: a comment just sent.
+        private let event: String?
+        private var kind: String { event ?? "commented" }
+        let id: Int?
+        let user: User?
+        let actor: User?
+        let body: String?
+        let state: String?
+        let createdAt: Date?
+        let submittedAt: Date?
+        let reactions: Reactions?
+        /// Where it's mentioned.
+        let source: Source?
+        /// Whose it is, among all the issues' events.
+        let issue: Numbered?
+        struct Numbered: Decodable { let number: Int }
+        /// What mentions, closed or merged it: maybe a fork's.
+        let commitId: String?
+        let commitUrl: String?
+        // A pull request's commit.
+        let sha: String?
+        let message: String?
+        let author: Author?
+        let assignee: User?
+        let label: Named?
+        let issueType: Named?
+        let milestone: Milestone?
+        let rename: Rename?
+        struct Named: Decodable { let name: String }
+        struct Milestone: Decodable { let title: String }
+        struct Rename: Decodable { let to: String }
+
+        var key: String {
+            "\(kind) \(id.map(String.init) ?? sha ?? source?.issue?.htmlUrl.absoluteString ?? "") \(createdAt?.timeIntervalSince1970 ?? 0)"
+        }
+
+        func content(in link: RepoLink, of issue: Int) -> IssueEvent.Content {
+            let name = (user ?? actor)?.login ?? "ghost"
+            func action(_ text: String, _ symbolImage: String, _ target: AttributedString? = nil) -> IssueEvent.Content {
+                .action(AttributedString(text) + (target.map { AttributedString(" ") + $0 } ?? AttributedString()),
+                        symbolImage: symbolImage, date: createdAt ?? submittedAt ?? author?.date)
+            }
+            func target(_ title: String, _ url: URL?) -> AttributedString {
+                var target = AttributedString(title)
+                target.link = url
+                return Reference.linked(target, in: link)
+            }
+            func comment(_ title: String) -> IssueEvent.Content {
+                let post = (kind == "reviewed" ? "pulls/\(issue)/reviews/" : "issues/comments/") + String(id ?? 0)
+                return .comment(IssueComment(title: title, author: name, avatar: user?.avatarUrl,
+                                      date: createdAt ?? submittedAt ?? .distantPast,
+                                      text: IssueText.styled(body ?? "", in: link, post: post), likeCount: reactions?.totalCount ?? 0))
+            }
+            let commit = commitId.map { id in
+                // Its address in the API, made the page's.
+                target(String(id.prefix(7)), commitUrl.flatMap {
+                    URL(string: $0.replacingOccurrences(of: "api.github.com/repos/", with: "github.com/")
+                        .replacingOccurrences(of: "/commits/", with: "/commit/"))
+                })
+            }
+            switch kind {
+            case "commented":
+                return comment(String(localized: "Comment"))
+            case "reviewed":
+                let hasText = body?.isEmpty == false
+                switch state {
+                case "approved":
+                    return hasText ? comment(String(localized: "Approved"))
+                        : action(String(localized: "\(name) approved this"), "checkmark.circle")
+                case "changes_requested":
+                    return hasText ? comment(String(localized: "Requested Changes"))
+                        : action(String(localized: "\(name) requested changes"), "exclamationmark.circle")
+                default:
+                    return hasText ? comment(String(localized: "Review"))
+                        : action(String(localized: "\(name) reviewed this"), "eye")
+                }
+            case "cross-referenced":
+                guard let issue = source?.issue else { return .other }
+                return action(String(localized: "\(name) mentioned this in"),
+                              issue.pullRequest == nil ? "smallcircle.filled.circle" : "arrow.triangle.pull",
+                              target("#\(issue.number) \(issue.title)", issue.htmlUrl))
+            case "referenced":
+                guard let commit else { return .other }
+                return action(String(localized: "\(name) mentioned this in commit"), "arrow.turn.down.right", commit)
+            case "committed":
+                guard let sha else { return .other }
+                return action(String(localized: "\(author?.name ?? "") committed"), "plusminus",
+                              target(String((message ?? sha).prefix { $0 != "\n" }), link.webURL(ofCommit: sha)))
+            case "closed":
+                return commit.map { action(String(localized: "\(name) closed this in commit"), "checkmark.circle", $0) }
+                    ?? action(String(localized: "\(name) closed this"), "checkmark.circle")
+            case "merged":
+                return commit.map { action(String(localized: "\(name) merged this in commit"), "arrow.triangle.merge", $0) }
+                    ?? action(String(localized: "\(name) merged this"), "arrow.triangle.merge")
+            case "reopened":
+                return action(String(localized: "\(name) reopened this"), "arrow.counterclockwise.circle")
+            case "labeled":
+                return action(String(localized: "\(name) added the label \(label?.name ?? "")"), "tag")
+            case "unlabeled":
+                return action(String(localized: "\(name) removed the label \(label?.name ?? "")"), "tag.slash")
+            case "milestoned":
+                return action(String(localized: "\(name) added this to the milestone \(milestone?.title ?? "")"), "flag")
+            case "demilestoned":
+                return action(String(localized: "\(name) removed this from the milestone \(milestone?.title ?? "")"), "flag.slash")
+            case "issue_type_added", "issue_type_changed":
+                return action(String(localized: "\(name) set the type to \(issueType?.name ?? "")"), "tag")
+            case "assigned":
+                return action(String(localized: "\(name) assigned \(assignee?.login ?? "")"), "person")
+            case "unassigned":
+                return action(String(localized: "\(name) unassigned \(assignee?.login ?? "")"), "person.slash")
+            case "renamed":
+                return action(String(localized: "\(name) renamed this to “\(rename?.to ?? "")”"), "pencil")
+            // Someone only follows it now, or the branch went after merging.
+            case "subscribed", "unsubscribed", "mentioned", "head_ref_deleted":
+                return .other
+            default:
+                // GitHub adds kinds: whatever changed the issue shows, in its own words.
+                guard actor != nil else { return .other }
+                return action("\(name): " + kind.replacingOccurrences(of: "_", with: " "), "circle.dotted")
+            }
+        }
+    }
+
+    private struct Item: Decodable {
+        struct PullRequest: Decodable { let mergedAt: Date? }
+        let number: Int
+        let title: String
+        let body: String?
+        let user: User?
+        let state: String
+        let draft: Bool?
+        let createdAt: Date
+        let updatedAt: Date
+        let comments: Int
+        let htmlUrl: URL
+        let reactions: Reactions?
+        let pullRequest: PullRequest?
+
+        func issue(in link: RepoLink) -> Issue {
+            let state: Issue.State = if pullRequest?.mergedAt != nil {
+                .merged
+            } else if self.state != "open" {
+                .closed
+            } else {
+                draft == true ? .draft : .open
+            }
+            return Issue(id: number, isPullRequest: pullRequest != nil, state: state, title: title,
+                         text: IssueText.styled(body ?? "", in: link, post: "issues/\(number)"), author: user?.login ?? "ghost", avatar: user?.avatarUrl,
+                         openedAt: createdAt, date: updatedAt,
+                         likeCount: reactions?.totalCount ?? 0, commentCount: comments, url: htmlUrl)
+        }
+    }
+
+    /// `nil` for a deleted account, which GitHub shows as "ghost".
+    private struct User: Decodable {
+        let login: String
+        let avatarUrl: URL?
+    }
+    private struct Reactions: Decodable { let totalCount: Int }
+
+    private func path(_ path: String) -> String { "/repos/\(link.owner)/\(link.repo)/\(path)" }
+    private func paging(_ page: Int) -> String { "per_page=\(issuePageSize)&page=\(page)" }
+
+    private func get<Answer: Decodable>(_ type: Answer.Type, _ path: String, query: String? = nil) async throws -> Answer {
+        try decode(type, from: try await ProjectStore.shared.api(self.path(path), query: query))
+    }
+
+    private func decode<Answer: Decodable>(_ type: Answer.Type, from data: Data) throws -> Answer {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(type, from: data)
+    }
+}
+
+/// Markdown as one text: bold, links and code as such, headings bold, lists with bullets, images as links.
+nonisolated enum IssueText {
+    /// - Parameter post: for its images (`Reference.image`).
+    static func styled(_ markdown: String, in link: RepoLink, post: String) -> AttributedString {
+        let image = Reference.imagePrefix(post: post)
+        var text = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        for (pattern, replacement) in [
+            (#"(?s)<!--.*?-->"#, ""),  // a template's instructions
+            (#"!\[([^\]]*)\]\(([^)\s]+)[^)]*\)"#, "[Image: $1](\(image)$2)"),
+            (#"<img[^>]*?src="([^"]+)"[^>]*>"#, "[Image](\(image)$1)"),
+            (#"(?m)^#{1,6} +(.+)$"#, "**$1**"),
+            (#"(?m)^( *)[-*] +"#, "$1• "),
+        ] {
+            text = text.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return Reference.linked((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text), in: link)
+    }
+}

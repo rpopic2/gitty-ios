@@ -115,8 +115,8 @@ nonisolated protocol RequestAuthorizer: Sendable {
 
 // MARK: - Sign-in
 
-/// Sign in with GitHub's device flow. The token (a GitHub App's: read only, for the repositories you
-/// install it on) goes only to GitHub's hosts, and works as the password for Git over HTTPS (user
+/// Sign in with GitHub's device flow. The token (a GitHub App's, for the repositories you install
+/// it on: it reads them, and likes and comments on their issues) goes only to GitHub's hosts, and works as the password for Git over HTTPS (user
 /// `x-access-token`).
 actor GitHubAuth: RequestAuthorizer {
     static let shared = GitHubAuth()

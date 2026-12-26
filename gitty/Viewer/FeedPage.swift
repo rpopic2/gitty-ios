@@ -1,0 +1,587 @@
+import SwiftUI
+import UIKit
+
+/// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
+/// branches, issues and pull requests as one feed, or only the bookmarks. The new ones are on top, the
+/// oldest first; then those never seen, back in time from where you left off. Or all of them, the latest
+/// first. Tap a commit or a branch for its diff, an issue for all of it.
+struct FeedPage: View {
+    static let symbolName = "newspaper"
+    static let margin: CGFloat = 12
+    /// Posts made ready below the one showing, and those new in a new project.
+    private static let lookahead = 5
+    /// Old posts between two suggestions.
+    private static let suggestionStep = 5
+
+    let branches: ProjectBranches
+    let filter: FeedFilter
+    /// Seen or not.
+    let showsAll: Bool
+    let randomFunctions: () async -> [CodeSymbol]
+    let onOpen: (CodeSymbol) -> Void
+    let onOpenIssue: (Issue) -> Void
+    let onToDo: () -> Void
+    /// The checked-out branch's.
+    @State private var history: HistoryModel
+    @State private var project: ProjectInfo?
+    /// `nil` if the forge has none.
+    @State private var issues: PagedList<Issue>?
+    @State private var hasLoadedIssues = false
+    /// What last happened to each issue.
+    @State private var changes: [Int: IssueChange] = [:]
+    /// The first pages are loaded, so the new posts are known: they're listed from the oldest.
+    @State private var isReady = false
+    /// Whose comments show, in a sheet.
+    @State private var commented: Issue?
+    @State private var diffs = FeedDiffs()
+    @State private var functions = FeedFunctions()
+    /// `nil` until they're read.
+    @State private var bookmarks: [Item]?
+    @State private var bookmarksError: String?
+    /// Under You're All Caught Up, among the old posts. `nil` until it's near the screen.
+    @State private var suggestions: [Item]?
+    @State private var isLoadingMore = false
+    /// The last page had nothing the filter lists: the next waits for a tap, or it'd go through them all.
+    @State private var foundNothing = false
+    @State private var finder = ListFinder()
+    /// How far down the list was as that tap took it to the top.
+    @State private var jumpedFrom: CGFloat = 0
+    /// How many commits there were when older ones were last fetched by themselves: not again if none came.
+    @State private var fetchedAt = 0
+    @State private var size = CGSize.zero
+    @Environment(\.codeTextStyle) private var codeTextStyle
+    @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
+    @Environment(ReviewDraft.self) private var review: ReviewDraft?
+
+    init(branches: ProjectBranches, filter: FeedFilter, showsAll: Bool,
+         randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
+         onOpenIssue: @escaping (Issue) -> Void, onToDo: @escaping () -> Void) {
+        self.branches = branches
+        self.filter = filter
+        self.showsAll = showsAll
+        self.randomFunctions = randomFunctions
+        self.onOpen = onOpen
+        self.onOpenIssue = onOpenIssue
+        self.onToDo = onToDo
+        _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
+    }
+
+    private enum Subject {
+        case commit(GitCommit)
+        case branch(String)
+        case issue(Issue)
+        case suggestion(Issue, IssueSuggestion)
+        case function(CodeSymbol)
+        /// The commits Pull would bring: without their changes, they aren't posts yet.
+        case toPull
+        case caughtUp
+        /// Where the downloaded commits end.
+        case olderCommits
+    }
+
+    private struct Item: Identifiable {
+        /// A branch's name, or with a colon, which no branch's has.
+        let id: String
+        let date: Date
+        let subject: Subject
+
+        var post: FeedPlace.Post { FeedPlace.Post(id: postID, date: date) }
+
+        /// What it's bookmarked by (`ProjectBranches.bookmarked`).
+        var postID: String {
+            if case .suggestion(let issue, _) = subject { "issue:\(issue.id)" } else { id }
+        }
+
+        var isPost: Bool {
+            if case .suggestion = subject { true } else { kind != nil }
+        }
+
+        /// `nil`: not a post, or one shown again.
+        var kind: FeedFilter.Kind? {
+            switch subject {
+            case .commit: .commits
+            case .branch: .branches
+            case .issue(let issue): issue.isPullRequest ? .pullRequests : .issues
+            case .suggestion, .function, .toPull, .caughtUp, .olderCommits: nil
+            }
+        }
+    }
+
+    /// `nil` for a local folder.
+    private var link: RepoLink? { project?.link }
+
+    private var showsBookmarks: Bool { filter.showsOnlyBookmarks }
+    private var shownKinds: [FeedFilter.Kind] { FeedFilter.Kind.allCases.filter { !filter.hidden.contains($0) } }
+    private var showsCommits: Bool { !filter.hidden.contains(.commits) }
+    private var hasMoreCommits: Bool { showsCommits && history.hasMoreHere }
+    private var hasMoreIssues: Bool {
+        guard let issues, !filter.hidden.isSuperset(of: [.issues, .pullRequests]) else { return false }
+        return issues.hasMore && !issues.items.isEmpty
+    }
+
+    private func isListed(_ item: Item) -> Bool {
+        item.kind.map { !filter.hidden.contains($0) } ?? true
+    }
+
+    /// All that's known, in no order.
+    private var known: [Item] {
+        var items = history.commits.map { Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0)) }
+        items += branches.names.map { Item(id: $0, date: branches.dates[$0] ?? .distantPast, subject: .branch($0)) }
+        items += (issues?.items ?? []).map { Item(id: "issue:\($0.id)", date: $0.date, subject: .issue($0)) }
+        return items
+    }
+
+    /// Down to where every list with more to come has got: past it, more would be put in over what's read.
+    private var items: [Item] {
+        guard isReady else { return [] }
+        // The latest first.
+        let listed = known.filter { $0.date >= end && isListed($0) }.sorted { $0.date > $1.date }
+        var past = showsAll ? listed : listed.filter { item in item.kind.map { place.isToExplore(item.post, $0) } == true }
+        if showsCommits, history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
+            past.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
+                        at: past.firstIndex { $0.date < last.date } ?? past.endIndex)
+        }
+        let toPull = showsCommits && !history.newCommits.isEmpty ? [Item(id: "pull:", date: .now, subject: .toPull)] : []
+        guard !showsAll else { return toPull + past }
+        var items = Array(listed.filter { place.isNew($0.post) }.reversed())
+        items += toPull
+        items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
+        return items + mixed(past)
+    }
+
+    /// With a suggestion after every few posts, and the rest of them once there are no more posts.
+    private func mixed(_ past: [Item]) -> [Item] {
+        let listed = Set(past.map(\.id))
+        var left = (suggestions ?? []).filter { item in
+            // With a filter, only what it's for.
+            guard case .suggestion(let issue, _) = item.subject else { return filter.hidden.isEmpty }
+            return !filter.hidden.contains(issue.isPullRequest ? .pullRequests : .issues) && !listed.contains(item.postID)
+        }[...]
+        var items: [Item] = []
+        for (index, item) in past.enumerated() {
+            items.append(item)
+            if (index + 1) % Self.suggestionStep == 0, let next = left.popFirst() { items.append(next) }
+        }
+        return items + (hasMoreCommits || hasMoreIssues ? [] : left)
+    }
+
+    private var place: FeedPlace { FeedPlace.of(branches.projectID) }
+    private var end: Date { max(commitsEnd, issuesEnd) }
+    private var commitsEnd: Date { hasMoreCommits ? history.commits.last?.date ?? .distantPast : .distantPast }
+    private var issuesEnd: Date { hasMoreIssues ? issues?.items.last?.date ?? .distantPast : .distantPast }
+
+    var body: some View {
+        let items = showsBookmarks
+            ? (bookmarks ?? []).filter { branches.bookmarked.contains($0.id) && isListed($0) }
+            : self.items
+        List {
+            ForEach([history.errorMessage, issues?.errorMessage, showsBookmarks ? bookmarksError : nil].compactMap { $0 },
+                    id: \.self) {
+                Text($0).foregroundStyle(.red)
+            }
+            ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, item in
+                VStack { row(item) }  // always one view: the list makes only the rows near the screen
+                    .onAppear { appeared(index, in: items) }
+                    // Its end went off the top of the screen.
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 40 } action: { was, isPassed in
+                        if isPassed, !was { passed(items[...index]) }
+                    }
+                    .postRow()
+            }
+            if showsBookmarks {
+                if bookmarks == nil {
+                    spinner
+                } else if items.isEmpty {
+                    ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
+                        .listRowSeparator(.hidden)
+                }
+            } else if foundNothing, hasMoreCommits || hasMoreIssues {
+                Button("Look Further Back", systemImage: "arrow.down.circle") { loadMore() }
+                    .frame(maxWidth: .infinity)
+                    .listRowSeparator(.hidden)
+            } else if !isReady || hasMoreCommits || hasMoreIssues {
+                // Seen only when what was loaded ahead had nothing to list yet, or is slow.
+                spinner
+                    .onAppear { loadMore() }
+                    // A new one each time: the same one went on loading.
+                    .id(history.commits.count + (issues?.items.count ?? 0))
+            }
+        }
+        .listStyle(.plain)
+        .scrollIndicators(.hidden)
+        .background(ListFinderView(finder: finder))
+        .onScrollPhaseChange { old, phase, context in
+            let place = context.geometry.contentOffset.y + context.geometry.contentInsets.top
+            // Only the status bar's tap moves the list by itself.
+            if phase == .animating { jumpedFrom = place }
+            if old == .animating, phase == .idle, place < 1, jumpedFrom > size.height / 2 { refreshAtTop() }
+        }
+        .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
+        .modifier(HistoryEvents(model: history))
+        .task { await Task { await loadIssues() }.value }
+        .onChange(of: history.hasLoaded && hasLoadedIssues) { _, hasLoaded in
+            guard hasLoaded, !isReady else { return }
+            arrange()
+            isReady = true
+        }
+        // A local folder's files are yours: only the button moves them.
+        .onChange(of: history.newCommits.count, initial: true) { _, count in
+            if count > 0, !DownloadPrompt.asks, history.clone?.isLocal == false { history.pull() }
+        }
+        // The pages skipped are needed now.
+        .onChange(of: showsAll) { if issues?.hasGap == true { Task { await refresh() } } }
+        .onChange(of: filter.hidden) { if issues?.hasGap == true { Task { await refresh() } } }
+        .task(id: showsBookmarks) { if showsBookmarks { await loadBookmarks() } }
+        .sheet(item: $commented) { issue in
+            if let service = link.flatMap({ $0.forge.issues(of: $0) }) {
+                CommentsView(issue: issue.id, projectID: branches.projectID, service: service)
+            }
+        }
+    }
+
+    private var spinner: some View {
+        ProgressView()
+            .frame(maxWidth: .infinity)
+            .listRowSeparator(.hidden)
+    }
+
+    // MARK: Loading
+
+    /// Reads the next posts' changes, and lists more before the end comes on screen.
+    private func appeared(_ index: Int, in items: [Item]) {
+        for item in items.dropFirst(index + 1).prefix(Self.lookahead) {
+            switch item.subject {
+            case .commit(let commit):
+                guard let project = hunksProject(commit) else { continue }
+                Task { await diffs.load(commit.id, project: project, theme: codeTextStyle.theme) }
+            case .function(let symbol):
+                Task { await functions.load(symbol, theme: codeTextStyle.theme) }
+            default: continue
+            }
+        }
+        if suggestions == nil, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
+            suggestions = []
+            Task { await loadSuggestions() }
+            Task { await ToDoList.of(branches.projectID).load() }
+        }
+        if !showsBookmarks, !foundNothing, index + Self.lookahead >= items.count { loadMore() }
+    }
+
+    /// `nil`: its hunks don't show. Only a clone's do: from GitHub, it'd be a request for each.
+    private func hunksProject(_ commit: GitCommit) -> ProjectInfo? {
+        !commit.isBoundary && !commit.isMerge && branches.clone != nil ? project : nil
+    }
+
+    private func loadIssues() async {
+        guard issues == nil else { return }
+        defer { hasLoadedIssues = true }
+        project = await ProjectStore.shared.project(id: branches.projectID)
+        guard let link, let service = link.forge.issues(of: link) else { return }
+        let list = PagedList { try await service.issues(page: $0) }
+        issues = list
+        async let changes: Void = loadChanges()
+        await list.more()
+        await changes  // before the posts show, or they'd move
+    }
+
+    private func loadChanges() async {
+        guard let link, let service = link.forge.issues(of: link) else { return }
+        changes = (try? await service.lastChanges()) ?? changes
+    }
+
+    /// All of them, however far down the feed: those not listed yet are read one by one.
+    private func loadBookmarks() async {
+        bookmarks = nil
+        bookmarksError = nil
+        let known = Dictionary(self.known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var found: [Item] = []
+        for id in branches.bookmarked {
+            do {
+                if let item = known[id] {
+                    found.append(item)
+                    continue
+                }
+                switch try await Bookmark.read(id, projectID: branches.projectID) {
+                case .commit(let commit): found.append(Item(id: id, date: commit.date, subject: .commit(commit)))
+                case .issue(let issue): found.append(Item(id: id, date: issue.date, subject: .issue(issue)))
+                case .branch, nil: break  // a branch that's gone
+                }
+            } catch {
+                bookmarksError = error.localizedDescription
+            }
+        }
+        guard !Task.isCancelled else { return }
+        bookmarks = found.sorted { $0.date > $1.date }
+    }
+
+    /// One of each kind in turn. Without a connection they're all functions.
+    private func loadSuggestions() async {
+        var lists = [await randomFunctions().map { symbol in
+            Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
+        }]
+        let service = link.flatMap { $0.forge.issues(of: $0) }
+        for suggestion in IssueSuggestion.allCases {
+            lists.append(((try? await service?.issues(suggestion)) ?? []).map { issue in
+                Item(id: "suggested:\(issue.id)", date: issue.date, subject: .suggestion(issue, suggestion))
+            })
+        }
+        var known = place.suggested
+        var found: [Item] = []
+        for index in 0..<(lists.map(\.count).max() ?? 0) {
+            for list in lists where index < list.count {
+                if known.insert(list[index].post.key).inserted { found.append(list[index]) }
+            }
+        }
+        suggestions = found
+    }
+
+    private func loadMore() {
+        guard isReady, hasMoreCommits || hasMoreIssues, !isLoadingMore else { return }
+        isLoadingMore = true
+        foundNothing = false
+        let count = items.count
+        Task {
+            if hasMoreIssues, issuesEnd >= commitsEnd {
+                if !showsAll { issues?.skip(to: place.page(of: shownKinds)) }
+                await issues?.more()
+            } else {
+                await history.showMore()
+            }
+            // Not while it's still getting back to where you left off.
+            foundNothing = items.count == count && (showsAll || end < place.exploredEnd(of: shownKinds))
+            isLoadingMore = false
+        }
+    }
+
+    /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
+    /// stay seen when you scroll back.
+    private func passed(_ items: ArraySlice<Item>) {
+        let mode = "\(showsAll) \(showsBookmarks) "
+        let new = items.filter(\.isPost).reversed().prefix { place.passed.insert(mode + $0.post.key).inserted }
+        for item in new.reversed() { saw(item) }
+    }
+
+    private func saw(_ item: Item) {
+        if case .suggestion = item.subject { return place.sawSuggested(item.post) }
+        place.see(item.post)
+        guard !showsAll, !showsBookmarks, let kind = item.kind, place.isToExplore(item.post, kind) else { return }
+        // Those that may have more before it, not listed yet, stay where they were.
+        var kinds = shownKinds
+        if history.canFetchOlder, let last = history.commits.last, item.date < last.date {
+            kinds.removeAll { $0 == .commits }
+        }
+        if issues?.errorMessage != nil { kinds.removeAll { $0 == .issues || $0 == .pullRequests } }
+        var page: Int?
+        if case .issue(let issue) = item.subject { page = issues?.pages[issue.id] }
+        place.explore(item.post, kinds: kinds, page: page)
+    }
+
+    /// With the spinner a pull shows: SwiftUI can't start that by itself.
+    private func refreshAtTop() {
+        guard let list = finder.list, let spinner = list.refreshControl, !spinner.isRefreshing else { return }
+        spinner.beginRefreshing()
+        list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: true)
+        Task {
+            await refresh()
+            spinner.endRefreshing()
+        }
+    }
+
+    private func refresh() async {
+        await history.refresh()
+        async let changes: Void = loadChanges()
+        await issues?.more(fromStart: true)
+        await changes
+        arrange()
+        if suggestions != nil {
+            let list = ToDoList.of(branches.projectID)
+            async let toDo: Void = list.load()
+            await loadSuggestions()
+            await toDo
+        }
+    }
+
+    /// Lists what's after where you left off as new. Nothing more is loaded to get back there: what's
+    /// older than the first page of commits or issues counts as seen.
+    private func arrange() {
+        // Whatever the filter leaves out, and the commits to pull: they're still new.
+        let toPull = history.newCommits.map { FeedPlace.Post(id: "commit:" + $0.id, date: $0.date) }
+        let ends = [history.hasMoreHere ? history.commits.last?.date : nil,
+                    issues?.hasMore == true ? issues?.items.last?.date : nil]
+        place.arrange(known.map(\.post) + toPull, end: ends.compactMap { $0 }.max() ?? .distantPast,
+                      newCount: Self.lookahead,
+                      isComplete: history.errorMessage == nil && issues?.errorMessage == nil)
+    }
+
+    // MARK: Posts
+
+    /// What fits on the screen with the header, the title, the buttons and the bar.
+    private var lineLimit: Int { max(4, Int((size.height - 240) / lineHeight)) }
+
+    @ViewBuilder
+    private func row(_ item: Item) -> some View {
+        switch item.subject {
+        case .commit(let commit):
+            post(item, url: link?.webURL(ofCommit: commit.id), onTap: { diffRequests?.showCommit(commit) }) {
+                PostHeader(name: commit.author, detail: commit.shortID, date: commit.date, symbolImage: "plusminus",
+                           avatar: link?.avatar(ofEmail: commit.email)) {}
+            } content: {
+                Text(Reference.linked(AttributedString(commit.summary), in: link))
+                    .font(.headline)
+                let details = commit.message.dropFirst(commit.summary.count)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !details.isEmpty {
+                    CutText(text: Reference.linked(AttributedString(details), in: link), lineLimit: 4)
+                        .font(.subheadline)
+                }
+            } media: {
+                if let project = hunksProject(commit) {
+                    FeedHunks(commit: commit.id, project: project, diffs: diffs,
+                              size: CGSize(width: size.width - 2 * Self.margin, height: size.height - 330)) { hunk in
+                        saw(item)
+                        diffRequests?.showCommit(commit, path: hunk.path, line: hunk.line)
+                    }
+                }
+            }
+        case .branch(let name):
+            post(item, url: link?.webURL(ofBranch: name),
+                 onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
+                PostHeader(name: String(localized: "Branch"),
+                           detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Updated"),
+                           date: branches.dates[name], symbolImage: "arrow.triangle.branch") {}
+            } content: {
+                Text(verbatim: name)
+                    .font(.headline.monospaced())
+            } media: {}
+        case .issue(let issue):
+            issuePost(item, issue)
+        case .suggestion(let issue, let suggestion):
+            VStack(alignment: .leading, spacing: 10) {
+                switch suggestion {
+                case .forgotten: suggestionLabel("Forgotten", systemImage: "moon.zzz")
+                case .discussed: suggestionLabel("Most Discussed", systemImage: "bubble.left.and.bubble.right")
+                }
+                issuePost(item, issue)
+            }
+        case .function(let symbol):
+            VStack(alignment: .leading, spacing: 10) {
+                suggestionLabel("Random Function", systemImage: "dice")
+                FeedFunction(symbol: symbol, functions: functions, lineLimit: lineLimit) { onOpen(symbol) }
+            }
+        case .toPull:
+            if GitDownloads.shared.active.contains(branches.projectID) {
+                DownloadProgressRow(projectID: branches.projectID)
+            } else {
+                Button("Pull \(history.newCommits.count) New Commits", systemImage: "arrow.down.circle") { history.pull() }
+                    .frame(maxWidth: .infinity)
+            }
+        case .caughtUp:
+            let toDoCount = ToDoList.of(branches.projectID).count(review)
+            ContentUnavailableView {
+                Label("You’re All Caught Up", systemImage: "checkmark.circle")
+            } description: {
+                Text("Pull down to look for new posts.")
+            } actions: {
+                if toDoCount > 0 {
+                    Button("\(toDoCount) To Do", systemImage: ToDoPage.symbolName, action: onToDo)
+                        .buttonStyle(.borderless)  // only the button, not the whole row
+                }
+            }
+                // The last new ones may not get to scroll off.
+                .onScrollVisibilityChange(threshold: 0.95) { isShown in
+                    let items = self.items
+                    if isShown, let end = items.firstIndex(where: { $0.id == item.id }) { passed(items[..<end]) }
+                }
+        case .olderCommits:
+            olderRow
+        }
+    }
+
+    private func suggestionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+    }
+
+    private func issuePost(_ item: Item, _ issue: Issue) -> some View {
+        post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue) }) {
+            IssueHeader(issue: issue, change: changes[issue.id])
+        } content: {
+            IssueContent(issue: issue, lineLimit: lineLimit)
+        } media: {}
+    }
+
+    private func post(_ item: Item, url: URL?, issue: Issue? = nil, onTap: @escaping () -> Void,
+                      @ViewBuilder header: () -> some View, @ViewBuilder content: () -> some View,
+                      @ViewBuilder media: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                header()
+                OpenOnForge(link: link, url: url)
+            }
+            VStack(alignment: .leading, spacing: 10, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {  // a button would take the links' taps
+                    saw(item)
+                    onTap()
+                }
+                .accessibilityAddTraits(.isButton)
+            media()
+            PostActions(id: item.postID, branches: branches, issue: issue, onComments: { commented = issue })
+        }
+    }
+
+    /// Fetched by themselves only if Settings doesn't ask before downloading.
+    @ViewBuilder
+    private var olderRow: some View {
+        if GitDownloads.shared.active.contains(branches.projectID) {
+            DownloadProgressRow(projectID: branches.projectID)
+        } else {
+            Button("Fetch Older Commits", systemImage: "arrow.down.circle") { history.fetchOlder() }
+                .frame(maxWidth: .infinity)
+                .onAppear {
+                    guard !DownloadPrompt.asks, fetchedAt != history.commits.count else { return }
+                    fetchedAt = history.commits.count
+                    history.fetchOlder()
+                }
+        }
+    }
+}
+
+/// The UIKit list under a SwiftUI one.
+@MainActor
+private final class ListFinder {
+    weak var view: UIView?
+
+    /// The nearest one around the view, which is behind it.
+    var list: UIScrollView? {
+        var place = view?.superview
+        while let around = place {
+            if let found = Self.list(in: around) { return found }
+            place = around.superview
+        }
+        return nil
+    }
+
+    private static func list(in view: UIView) -> UIScrollView? {
+        if let list = view as? UIScrollView, list.refreshControl != nil { return list }
+        return view.subviews.lazy.compactMap { Self.list(in: $0) }.first
+    }
+}
+
+private struct ListFinderView: UIViewRepresentable {
+    let finder: ListFinder
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        finder.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+}

@@ -17,7 +17,7 @@ struct FileInfoView: View {
 
     var body: some View {
         InfoSheet(title: "File") {
-            InfoSubject(title: url.displayFileName,
+            InfoSubject(title: AttributedString(url.displayFileName),
                         subtitle: location.map { ($0.path as NSString).deletingLastPathComponent } ?? "")
                 .contextMenu {
                     Button("Copy Path", systemImage: "doc.on.doc") {

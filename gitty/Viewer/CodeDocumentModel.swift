@@ -44,8 +44,6 @@ final class CodeDocumentModel {
         var diff: UnifiedDiff? = nil
     }
 
-    private(set) var isBarCollapsed = false
-
     /// While text is on screen.
     var refreshError: String?
 
@@ -405,7 +403,8 @@ final class CodeDocumentModel {
               range.length > 0, NSMaxRange(range) <= shown.text.length else { return nil }
         let lines = ReviewText.lines(of: range, in: shown.text.string as NSString)
         let picked = diff.selection((lines.start - 1)...(lines.end - 1))
-        return ReviewDiffSelection(path: part.path, oldLine: picked.old, newLine: picked.new, diff: picked.text)
+        return ReviewDiffSelection(path: part.path, oldLine: picked.old, newLine: picked.new, diff: picked.text,
+                                   isSelected: true)
     }
 
     /// On a whole hunk.
@@ -433,6 +432,15 @@ final class CodeDocumentModel {
     }
 
     var listSymbols: [CodeSymbol] { symbols ?? [] }
+
+    /// Functions to come across in the feed, not the shortest: as many as anyone would scroll through.
+    func randomFunctions() async -> [CodeSymbol] {
+        await listingTask?.value
+        let functions = listSymbols.filter {
+            ($0.kind == .function || $0.kind == .method) && $0.isDownloaded && $0.range.length > 200
+        }
+        return Array(functions.shuffled().prefix(200))
+    }
 
     // MARK: - Symbol search
 
@@ -522,14 +530,5 @@ final class CodeDocumentModel {
         pageLoads = [:]
         pageOrder = []
         pageTexts = [:]
-    }
-
-    // MARK: - Bottom bar
-
-    /// Not animated here: an animation around this change would run through the scrolling list and stop
-    /// a fling.
-    func setBarCollapsed(_ collapsed: Bool) {
-        guard collapsed != isBarCollapsed else { return }
-        isBarCollapsed = collapsed
     }
 }

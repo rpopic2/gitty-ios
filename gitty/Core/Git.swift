@@ -48,6 +48,8 @@ nonisolated struct GitCommit: Identifiable, Hashable, Sendable {
     let date: Date
     /// The oldest commit downloaded: what it changed isn't known (its parent isn't here).
     var isBoundary = false
+    /// Its changes are those of the commits it brings in. Known in a clone only.
+    var isMerge = false
 
     var shortID: String { String(id.prefix(7)) }
 }
@@ -781,7 +783,8 @@ nonisolated final class GitRepository {
             message: git_commit_message(commit).map { String(cString: $0) } ?? "",
             author: author?.name.map { String(cString: $0) } ?? "",
             email: author?.email.map { String(cString: $0) } ?? "",
-            date: Date(timeIntervalSince1970: TimeInterval(author?.when.time ?? 0))
+            date: Date(timeIntervalSince1970: TimeInterval(author?.when.time ?? 0)),
+            isMerge: git_commit_parentcount(commit) > 1
         )
     }
 

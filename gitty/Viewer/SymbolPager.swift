@@ -298,8 +298,7 @@ private struct SymbolCaption: View {
 
     var body: some View {
         // A diff's file: what happened to it, in place of the file's icon.
-        StackCaption(depth: stackDepth, showsDepth: stackActions?.hasOtherPages == true,
-                     symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
+        StackCaption(depth: stackDepth, symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
                      title: symbol.name, actions: stackActions, ownItems: ownItems,
                      isMenuOpen: $isMenuOpen) {
             // A file's own page needs nothing more than its name.
@@ -800,31 +799,17 @@ struct ReadOnlyTextView: UIViewRepresentable {
         // MARK: Scrolling down hides the caption
 
         var onScrollDown: ((Bool) -> Void)?
-        private var lastY: CGFloat?
-        private var isScrolledDown = false
+        private var tracker = BarCollapseTracker()
 
-        /// Scrolling down hides the caption; scrolling back up, or reaching the end, shows it. Only the
-        /// reader's own scrolling counts.
         private func reportScrollDirection(_ scrollView: UIScrollView) {
-            guard let onScrollDown else { return }
-            let y = scrollView.contentOffset.y
-            defer { lastY = y }
-            guard scrollView.isTracking || scrollView.isDecelerating, let lastY else { return }
             let inset = scrollView.adjustedContentInset
-            let end = scrollView.contentSize.height + inset.bottom - scrollView.bounds.height
-            let down: Bool
-            if y >= end - 1 || y <= -inset.top {
-                down = false
-            } else if y - lastY > 4 {
-                down = true
-            } else if lastY - y > 4 {
-                down = false
-            } else {
-                return
-            }
-            guard down != isScrolledDown else { return }
-            isScrolledDown = down
-            onScrollDown(down)
+            let change = tracker.scrolled(
+                to: scrollView.contentOffset.y, top: -inset.top,
+                bottom: scrollView.contentSize.height + inset.bottom - scrollView.bounds.height,
+                isUserScrolling: scrollView.isTracking || scrollView.isDecelerating,
+                isCoasting: scrollView.isDecelerating, contentHeight: scrollView.contentSize.height
+            )
+            if let change { onScrollDown?(change) }
         }
 
         // MARK: The page's place

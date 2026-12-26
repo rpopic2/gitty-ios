@@ -3,22 +3,19 @@ import UIKit
 
 /// The Project page: Pull (or Clone), the checked-out branch's latest commits, the branches, then
 /// the filter and the review. The branches are like an inbox: tap one for its diff with the default branch,
-/// swipe left to flag it, right to mark it read or unread, hold it to check it out. With the filter on,
+/// swipe left to bookmark it, right to mark it read or unread, hold it to check it out. With the filter on,
 /// one just read stays until the page is pulled down or filtered again.
 struct ProjectPage: View {
     /// Commits listed before All Commits.
     private static let latestCount = 3
 
     let branches: ProjectBranches
-    /// The checked-out branch's.
-    let history: HistoryModel
     let title: String
-    let stackDepth: Int
-    let stackActions: StackActions?
+    /// The checked-out branch's.
+    @State private var history: HistoryModel
     private var projectID: String { branches.projectID }
     private var clone: CloneRecord? { branches.clone }
 
-    @State private var isMenuOpen = false
     @State private var project: ProjectInfo?
     /// The repository's files' size, roughly what Clone downloads (compressed, less). `nil` until the
     /// files are listed.
@@ -38,38 +35,28 @@ struct ProjectPage: View {
     }
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
+    init(branches: ProjectBranches, title: String) {
+        self.branches = branches
+        self.title = title
+        _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: "project"))
+    }
+
     var body: some View {
-        ZStack(alignment: .bottom) {
-            List {
-                Section {} header: {
-                    header
-                }
-                .listSectionSpacing(.compact)
-                if hasBranches {
-                    commitsSection
-                    branchesSection
-                }
-                FilterSection(projectID: projectID)
-                ReviewSection(projectID: projectID)
+        List {
+            Section {} header: {
+                header
             }
-            .listStyle(.insetGrouped)
-            .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
-            .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
-            if isMenuOpen {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .ignoresSafeArea()
-                    .onTapGesture { isMenuOpen = false }
-                    .transition(.opacity)
+            .listSectionSpacing(.compact)
+            if hasBranches {
+                commitsSection
+                branchesSection
             }
-            StackCaption(depth: stackDepth, showsDepth: true, symbolImage: ProjectInfo.symbolImage(forID: projectID),
-                         title: title, actions: stackActions, isMenuOpen: $isMenuOpen) {}
-                .padding(.horizontal, 24)
-                .padding(.bottom, 8)
+            FilterSection(projectID: projectID)
+            ReviewSection(projectID: projectID)
         }
-        .animation(.smooth(duration: 0.25), value: isMenuOpen)
-        .background(Color(uiColor: .systemGroupedBackground))
-        .toolbar(.hidden, for: .navigationBar)
+        .listStyle(.insetGrouped)
+        .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
+        .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         // Not cancelled when a screen covers it right away.
         .task { await Task { await load(refresh: false) }.value }
         .onChange(of: CloneChanges.shared.changes[projectID]) { Task { await load(refresh: false) } }
@@ -261,7 +248,7 @@ struct ProjectPage: View {
 
     private func row(_ name: String) -> some View {
         let isUnread = branches.unread.contains(name)
-        let isFlagged = branches.flagged.contains(name)
+        let isBookmarked = branches.bookmarked.contains(name)
         let label = HStack(spacing: 3) {
             Text(verbatim: name)
                 .font(.body.monospaced())
@@ -269,11 +256,11 @@ struct ProjectPage: View {
                 .truncationMode(.middle)
             if branches.current == name { checkmark }
             Spacer(minLength: 4)
-            if isFlagged {
-                Image(systemName: "flag.fill")
+            if isBookmarked {
+                Image(systemName: "bookmark.fill")
                     .font(.footnote)
                     .foregroundStyle(.orange)
-                    .accessibilityLabel("Flagged")
+                    .accessibilityLabel("Bookmarked")
             }
             if branches.downloading == name {
                 BranchDownloadProgress(projectID: branches.projectID)
@@ -312,8 +299,8 @@ struct ProjectPage: View {
         // The dot, 8 wide, has 10 on both sides.
         .listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
         .swipeActions(edge: .trailing) {
-            Button(isFlagged ? "Unflag" : "Flag", systemImage: isFlagged ? "flag.slash" : "flag") {
-                branches.toggleFlag(name)
+            Button(isBookmarked ? "Remove Bookmark" : "Bookmark", systemImage: isBookmarked ? "bookmark.slash" : "bookmark") {
+                branches.toggleBookmark(name)
             }
             .tint(.orange)
         }
@@ -339,8 +326,7 @@ struct ProjectPage: View {
         }
     }
 
-    /// Shows its diff, or checks it out, downloading it first if needed. A checkout closes the page:
-    /// files' addresses have the branch in them.
+    /// Shows its diff, or checks it out, downloading it first if needed.
     private func open(_ request: Request, isAsked: Bool = false) {
         let name = request.name
         let isHere = request.checksOut ? branches.clone == nil || branches.fetched.contains(name)
