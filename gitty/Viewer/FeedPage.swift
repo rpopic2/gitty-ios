@@ -304,7 +304,7 @@ struct FeedPage: View {
                     found.append(item)
                     continue
                 }
-                switch try await Bookmark.read(id, projectID: branches.projectID) {
+                switch try await PostItem.read(id, projectID: branches.projectID) {
                 case .commit(let commit): found.append(Item(id: id, date: commit.date, subject: .commit(commit)))
                 case .issue(let issue): found.append(Item(id: id, date: issue.date, subject: .issue(issue)))
                 case .branch, nil: break  // a branch that's gone

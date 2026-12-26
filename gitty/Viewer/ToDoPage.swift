@@ -9,7 +9,7 @@ struct ToDoPage: View {
     let onOpenIssue: (Issue) -> Void
     /// Loaded once for each time the page is opened, not on coming back to it.
     @State private var hasLoaded = false
-    @State private var bookmarks: [String: Bookmark] = [:]
+    @State private var bookmarks: [String: PostItem] = [:]
     @State private var bookmarksError: String?
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
@@ -27,8 +27,8 @@ struct ToDoPage: View {
             section("Waiting for Your Review", issues?.reviews ?? [])
             if let draft, draft.hasDraft {
                 Section("Your Review") {
-                    row(String(localized: "In Progress"), detail: ReviewSection.comments(draft.commentCount),
-                        symbolImage: "text.bubble", color: .accentColor) { review?.open(projectID: projectID) }
+                    PostRow(title: String(localized: "In Progress"), detail: ReviewSection.comments(draft.commentCount),
+                            symbolImage: "text.bubble", color: .accentColor) { review?.open(projectID: projectID) }
                 }
             }
             section("Assigned to You", issues?.assigned ?? [])
@@ -72,15 +72,15 @@ struct ToDoPage: View {
     }
 
     /// The latest first.
-    private var shownBookmarks: [(id: String, bookmark: Bookmark, date: Date)] {
+    private var shownBookmarks: [(id: String, bookmark: PostItem, date: Date)] {
         let ids = toDo.bookmarkIDs
         return bookmarks.filter { ids.contains($0.key) }
             .map { (id: $0.key, bookmark: $0.value, date: date(of: $0.value) ?? .distantPast) }
             .sorted { ($0.date, $0.id) > ($1.date, $1.id) }
     }
 
-    private func date(of bookmark: Bookmark) -> Date? {
-        switch bookmark {
+    private func date(of item: PostItem) -> Date? {
+        switch item {
         case .commit(let commit): commit.date
         case .branch(let name): branches.dates[name]
         case .issue(let issue): issue.date
@@ -92,7 +92,7 @@ struct ToDoPage: View {
         var failure: String?
         for id in branches.bookmarked where again || bookmarks[id] == nil {
             do {
-                bookmarks[id] = try await Bookmark.read(id, projectID: projectID)
+                bookmarks[id] = try await PostItem.read(id, projectID: projectID)
             } catch {
                 failure = error.localizedDescription
             }
@@ -106,52 +106,17 @@ struct ToDoPage: View {
     private func section(_ title: LocalizedStringKey, _ issues: [Issue]) -> some View {
         if !issues.isEmpty {
             Section(title) {
-                ForEach(issues) { row($0) }
+                ForEach(issues) { row(.issue($0)) }
             }
         }
     }
 
-    private func row(_ issue: Issue) -> some View {
-        row(issue.title, detail: "#\(issue.id) · " + Self.ago(issue.date), symbolImage: issue.symbolImage,
-            color: issue.color) { onOpenIssue(issue) }
-    }
-
-    @ViewBuilder
-    private func row(_ bookmark: Bookmark) -> some View {
-        switch bookmark {
-        case .commit(let commit):
-            row(commit.summary, detail: commit.shortID + " · " + Self.ago(commit.date), symbolImage: "plusminus",
-                color: .secondary) { diffRequests?.showCommit(commit) }
-        case .branch(let name):
-            row(name, detail: branches.dates[name].map { Self.ago($0) } ?? String(localized: "Branch"),
-                symbolImage: "arrow.triangle.branch", color: .secondary) {
-                diffRequests?.showComparison(branches.comparison(for: name))
-            }
-        case .issue(let issue): row(issue)
-        }
-    }
-
-    private static func ago(_ date: Date) -> String { date.formatted(.relative(presentation: .named)) }
-
-    private func row(_ title: String, detail: String, symbolImage: String, color: Color,
-                     action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: symbolImage)
-                    .foregroundStyle(color)
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(2)
-                    Text(verbatim: detail)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                Spacer(minLength: 8)
-                NavigationChevron()
+    private func row(_ item: PostItem) -> some View {
+        PostRow(item, date: date(of: item)) {
+            switch item {
+            case .commit(let commit): diffRequests?.showCommit(commit)
+            case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name))
+            case .issue(let issue): onOpenIssue(issue)
             }
         }
     }
@@ -197,24 +162,5 @@ final class ToDoList {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-}
-
-/// What a bookmark's id is of (`ProjectBranches.bookmarked`).
-enum Bookmark {
-    case commit(GitCommit)
-    case branch(String)
-    case issue(Issue)
-
-    static func read(_ id: String, projectID: String) async throws -> Bookmark? {
-        let parts = id.split(separator: ":", maxSplits: 1).map(String.init)
-        guard parts.count == 2 else { return .branch(id) }
-        if parts[0] == "commit" {
-            return .commit(try await CloneStore.shared.commit(projectID: projectID, id: parts[1]))
-        }
-        guard parts[0] == "issue", let number = Int(parts[1]),
-              let link = await ProjectStore.shared.project(id: projectID)?.link,
-              let service = link.forge.issues(of: link) else { return nil }
-        return .issue(try await service.issue(number))
     }
 }

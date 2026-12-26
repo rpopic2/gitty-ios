@@ -13,6 +13,7 @@ enum CardRoute: Hashable {
     case history(HistoryModel)
     case issue(IssueModel)
     case image(ImageModel)
+    case find(FindModel)
 }
 
 /// Equal only to itself.
@@ -418,7 +419,7 @@ enum ExactMatch: Equatable {
 }
 
 /// On an empty search's page.
-private struct RecentQueriesList: View {
+struct RecentQueriesList: View {
     let queries: [String]
     let onChoose: (String) -> Void
 
@@ -577,8 +578,8 @@ struct StackActions {
     var close: (() -> Void)? = nil
     /// A new search, on top.
     let search: () -> Void
-    /// Holding the search button shows them.
-    let recentSearches: [FanItem]
+    /// Holding the search button shows what else can be searched.
+    let searchKinds: [FanItem]
     /// Sets the stack aside, and goes to the symbol in Code.
     var showInCodeLevel: ((CodeSymbol) -> Void)? = nil
     /// The stacks set aside: choosing one sets the open one aside.
@@ -680,7 +681,7 @@ struct StackCaption<Detail: View>: View {
             .frame(maxWidth: .infinity)
             ZStack {
                 if let search = onSearch ?? actions?.search {
-                    HoldFan(items: actions?.recentSearches ?? [], lineBefore: nil, edge: .trailing, onTap: search,
+                    HoldFan(items: actions?.searchKinds ?? [], lineBefore: nil, edge: .trailing, onTap: search,
                             isOpen: isOpen(.search)) {
                         sideLabel { Image(systemName: "magnifyingglass") }
                             .accessibilityElement(children: .combine)

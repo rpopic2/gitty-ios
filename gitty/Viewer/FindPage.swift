@@ -1,0 +1,279 @@
+import SwiftUI
+
+/// What can be searched besides symbols (`StackSearch`).
+nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
+    case issue, commit, branch
+
+    var title: String {
+        switch self {
+        case .issue: String(localized: "PR / Issue")
+        case .commit: String(localized: "Commit")
+        case .branch: String(localized: "Branch")
+        }
+    }
+
+    var symbolImage: String {
+        switch self {
+        case .issue: "smallcircle.filled.circle"
+        case .commit: "plusminus"
+        case .branch: "arrow.triangle.branch"
+        }
+    }
+
+    var placeholder: String {
+        switch self {
+        case .issue: String(localized: "Words or Number")
+        case .commit: String(localized: "Message, Author or Hash")
+        case .branch: String(localized: "Branch")
+        }
+    }
+
+    var recent: RecentNamesStore { RecentNamesStore(prefix: "recentSearches.\(rawValue):") }
+
+    /// Those the project has.
+    static func kinds(for projectID: String) -> [FindKind] {
+        let record = CloneIndex.shared.record(forProject: projectID)
+        let link = projectID.hasPrefix("local/") ? nil : RepoLink.typed(projectID)
+        return allCases.filter { kind in
+            switch kind {
+            case .issue: link.flatMap { $0.forge.issues(of: $0) } != nil
+            case .commit, .branch: record.map { CloneIndex.shared.isRepository($0) } ?? (link?.forge.hasWebAPI == true)
+            }
+        }
+    }
+}
+
+/// A search's page: commits and branches as it's typed, issues on Return, a request each time.
+struct FindPage: View {
+    @Bindable var model: FindModel
+    let branches: ProjectBranches
+    let stackDepth: Int
+    let stackActions: StackActions?
+    /// With what's known of it.
+    let onOpenIssue: (Int, Issue?) -> Void
+    /// Not listed: it may be new.
+    let onLookUpBranch: (String) -> Void
+    @State private var isEditing: Bool
+    @State private var isBarHidden = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
+
+    init(model: FindModel, branches: ProjectBranches, stackDepth: Int, stackActions: StackActions?,
+         onOpenIssue: @escaping (Int, Issue?) -> Void, onLookUpBranch: @escaping (String) -> Void) {
+        self.model = model
+        self.branches = branches
+        self.stackDepth = stackDepth
+        self.stackActions = stackActions
+        self.onOpenIssue = onOpenIssue
+        self.onLookUpBranch = onLookUpBranch
+        // Come forward to again, it's not being typed anymore.
+        _isEditing = State(initialValue: model.text.isEmpty)
+    }
+
+    var body: some View {
+        BarPage(isHidden: $isBarHidden) {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: .systemGroupedBackground))
+        } bar: { isMenuOpen in
+            if !isEditing {
+                StackCaption(depth: stackDepth, symbolImage: model.kind.symbolImage, title: model.title,
+                             actions: stackActions, isMenuOpen: isMenuOpen, onSearch: { isEditing = true }) {
+                    if model.isPending { ProgressView().controlSize(.small) }
+                }
+            }
+        }
+        .overlay {
+            if isEditing {
+                KeyboardDocked {
+                    SymbolSearchEditor(query: $model.query, isSearching: model.isPending,
+                                       placeholder: model.kind.placeholder, isCode: false,
+                                       onClose: { isEditing = false }, onSubmit: submit, selectsAll: true)
+                }
+                .ignoresSafeArea(.keyboard)
+            }
+        }
+        // Closed before anything was typed: back to where it was.
+        .onChange(of: isEditing) {
+            if !isEditing, model.text.isEmpty { dismiss() }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if model.text.isEmpty {
+            RecentQueriesList(queries: model.kind.recent.names(for: branches.projectID)) {
+                model.query = $0
+                model.submit()
+            }
+        } else if let message = model.errorMessage {
+            ContentUnavailableView("Couldn’t Search", systemImage: model.kind.symbolImage, description: Text(message))
+        } else if !model.results.isEmpty {
+            List {
+                Section {
+                    ForEach(model.results) { item in
+                        PostRow(item, date: date(of: item)) { open(item) }
+                    }
+                } footer: {
+                    if model.results.count == FindModel.limit { Text("Only the first \(FindModel.limit) are listed.") }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollDismissesKeyboard(.immediately)
+            .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
+            .id(model.searched)  // from the top again
+        } else if model.isPending {
+            ProgressView()
+        } else if model.searched == model.text {
+            ContentUnavailableView.search(text: model.text)
+        } else {
+            ContentUnavailableView("Press Return to Search", systemImage: "magnifyingglass")
+        }
+    }
+
+    private func date(of item: PostItem) -> Date? {
+        switch item {
+        case .commit(let commit): commit.date
+        case .branch(let name): branches.dates[name]
+        case .issue(let issue): issue.date
+        }
+    }
+
+    private func submit() {
+        noteSearched()
+        isEditing = false
+        let text = model.text
+        if model.kind == .issue, let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) {
+            onOpenIssue(number, nil)
+        } else if model.kind == .branch, model.results.isEmpty, !model.isPending {
+            onLookUpBranch(text)
+        } else {
+            model.submit()
+        }
+    }
+
+    private func open(_ item: PostItem) {
+        noteSearched()
+        isEditing = false
+        switch item {
+        case .commit(let commit): diffRequests?.showCommit(commit)
+        case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name))
+        case .issue(let issue): onOpenIssue(issue.id, issue)
+        }
+    }
+
+    private func noteSearched() {
+        if !model.text.isEmpty { model.kind.recent.add(model.text, for: branches.projectID) }
+    }
+}
+
+/// Kept with its page.
+@MainActor @Observable
+final class FindModel: StackPageContent {
+    static let limit = 300
+    /// A Web project's are a request for each hundred.
+    private static let webCommits = 100
+    private static let clonedCommits = 20_000
+
+    let kind: FindKind
+    let source: AnyHashable
+    var query: String {
+        didSet { if query != oldValue { changed() } }
+    }
+    private(set) var results: [PostItem] = []
+    /// What `results` are for.
+    private(set) var searched = ""
+    private(set) var isPending = false
+    private(set) var errorMessage: String?
+    private let projectID: String
+    @ObservationIgnored private var task: Task<Void, Never>?
+    /// The checked-out branch's, read once.
+    @ObservationIgnored private var commits: Task<[GitCommit], any Error>?
+
+    init(kind: FindKind, query: String = "", projectID: String, source: AnyHashable) {
+        self.kind = kind
+        self.query = query
+        self.projectID = projectID
+        self.source = source
+        if !text.isEmpty { search() }
+    }
+
+    deinit { task?.cancel() }
+
+    var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var title: String { text.isEmpty ? kind.title : text }
+
+    /// Return.
+    func submit() {
+        if kind == .issue, !text.isEmpty { search() }
+    }
+
+    private func changed() {
+        task?.cancel()
+        // Back to what's listed (another one may have been on its way).
+        guard text != searched else { return isPending = false }
+        if kind != .issue, !text.isEmpty { return search() }
+        results = []
+        searched = ""
+        isPending = false
+        errorMessage = nil
+    }
+
+    private func search() {
+        task?.cancel()
+        isPending = true
+        let text = text
+        task = Task {
+            do {
+                let found = try await find(text)
+                guard !Task.isCancelled else { return }
+                results = found
+                errorMessage = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                results = []
+                errorMessage = error.localizedDescription
+            }
+            searched = text
+            isPending = false
+        }
+    }
+
+    private func find(_ text: String) async throws -> [PostItem] {
+        switch kind {
+        case .issue:
+            guard let link = await ProjectStore.shared.project(id: projectID)?.link,
+                  let service = link.forge.issues(of: link) else { return [] }
+            return try await service.search(text).map { .issue($0) }
+        case .commit:
+            let commits = try await loadCommits(), limit = Self.limit
+            let found = await Task.detached(priority: .userInitiated) { () -> [GitCommit] in
+                let hash = text.lowercased()
+                return Array(commits.lazy.filter { commit in
+                    commit.message.localizedCaseInsensitiveContains(text)
+                        || commit.author.localizedCaseInsensitiveContains(text) || commit.id.hasPrefix(hash)
+                }.prefix(limit))
+            }.value
+            return found.map { .commit($0) }
+        case .branch:
+            let branches = ProjectBranches.of(projectID)
+            if branches.refs == nil { await branches.load() }
+            let dates = branches.dates
+            let newest = (branches.refs?.branches ?? []).sorted { dates[$0] ?? .distantPast > dates[$1] ?? .distantPast }
+            return SymbolSearch.matchingNames(text, in: newest).prefix(Self.limit).map { .branch($0) }
+        }
+    }
+
+    private func loadCommits() async throws -> [GitCommit] {
+        let projectID = projectID
+        let limit = CloneIndex.shared.record(forProject: projectID) == nil ? Self.webCommits : Self.clonedCommits
+        let loading = commits ?? Task { try await CloneStore.shared.log(projectID: projectID, limit: limit).commits }
+        commits = loading
+        do {
+            return try await loading.value
+        } catch {
+            commits = nil  // the next one tries again
+            throw error
+        }
+    }
+}

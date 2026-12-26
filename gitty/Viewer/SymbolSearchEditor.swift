@@ -8,6 +8,8 @@ private struct BarTextField: UIViewRepresentable {
     @Binding var text: String
     let onSubmit: () -> Void
     let placeholder: String
+    /// Names in code. `false`: any language's keyboard.
+    let isCode: Bool
     /// So typing replaces the text. `false`: the caret goes at its end (a search that's being typed).
     let selectsAll: Bool
 
@@ -25,7 +27,7 @@ private struct BarTextField: UIViewRepresentable {
         field.spellCheckingType = .no
         field.clearButtonMode = .whileEditing
         field.placeholder = placeholder
-        field.keyboardType = .asciiCapable  // symbol names
+        field.keyboardType = isCode ? .asciiCapable : .default
         field.returnKeyType = .search
         field.delegate = context.coordinator
         field.addTarget(context.coordinator, action: #selector(Coordinator.textChanged(_:)), for: .editingChanged)
@@ -74,6 +76,7 @@ struct SymbolSearchEditor: View {
     /// A small spinner at the end of the field.
     let isSearching: Bool
     let placeholder: String
+    var isCode = true
     let onClose: () -> Void
     let onSubmit: () -> Void
     /// See `BarTextField.selectsAll`.
@@ -94,7 +97,8 @@ struct SymbolSearchEditor: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            BarTextField(text: $query, onSubmit: onSubmit, placeholder: placeholder, selectsAll: selectsAll)
+            BarTextField(text: $query, onSubmit: onSubmit, placeholder: placeholder, isCode: isCode,
+                         selectsAll: selectsAll)
             if isSearching {
                 ProgressView()
                     .controlSize(.small)

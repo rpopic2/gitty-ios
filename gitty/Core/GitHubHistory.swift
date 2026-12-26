@@ -198,7 +198,7 @@ actor GitHubHistory {
         text.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? text
     }
 
-    private static func queryValue(_ text: String) -> String {
+    nonisolated static func queryValue(_ text: String) -> String {
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "&+=?#")
         return text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text

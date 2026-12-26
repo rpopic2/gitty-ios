@@ -1,0 +1,76 @@
+import SwiftUI
+
+/// A commit, a branch or an issue. As a bookmark, its `id` is in `ProjectBranches.bookmarked`.
+enum PostItem: Identifiable {
+    case commit(GitCommit)
+    case branch(String)
+    case issue(Issue)
+
+    var id: String {
+        switch self {
+        case .commit(let commit): "commit:" + commit.id
+        case .branch(let name): name
+        case .issue(let issue): "issue:\(issue.id)"
+        }
+    }
+
+    static func read(_ id: String, projectID: String) async throws -> PostItem? {
+        let parts = id.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return .branch(id) }
+        if parts[0] == "commit" {
+            return .commit(try await CloneStore.shared.commit(projectID: projectID, id: parts[1]))
+        }
+        guard parts[0] == "issue", let number = Int(parts[1]),
+              let link = await ProjectStore.shared.project(id: projectID)?.link,
+              let service = link.forge.issues(of: link) else { return nil }
+        return .issue(try await service.issue(number))
+    }
+}
+
+/// In a list of things to open: To Do, or what a search found.
+struct PostRow: View {
+    let title: String
+    let detail: String
+    let symbolImage: String
+    var color = Color.secondary
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbolImage)
+                    .foregroundStyle(color)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: title)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(2)
+                    Text(verbatim: detail)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                NavigationChevron()
+            }
+        }
+    }
+}
+
+extension PostRow {
+    init(_ item: PostItem, date: Date?, action: @escaping () -> Void) {
+        let ago = date?.formatted(.relative(presentation: .named))
+        switch item {
+        case .commit(let commit):
+            self.init(title: commit.summary, detail: [commit.author, commit.shortID, ago].compactMap { $0 }.joined(separator: " · "),
+                      symbolImage: "plusminus", action: action)
+        case .branch(let name):
+            self.init(title: name, detail: ago ?? String(localized: "Branch"), symbolImage: "arrow.triangle.branch", action: action)
+        case .issue(let issue):
+            self.init(title: issue.title, detail: ["#\(issue.id)", ago].compactMap { $0 }.joined(separator: " · "),
+                      symbolImage: issue.symbolImage, color: issue.color, action: action)
+        }
+    }
+}

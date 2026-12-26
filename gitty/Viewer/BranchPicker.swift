@@ -3,6 +3,7 @@ import SwiftUI
 /// Names used lately in each project, newest first: branches checked out, and searches.
 nonisolated struct RecentNamesStore: @unchecked Sendable {
     static let refs = RecentNamesStore(prefix: "recentRefs:")
+    /// For symbols; the others' are `FindKind.recent`.
     static let searches = RecentNamesStore(prefix: "recentSearches:")
     static let limit = 5
 

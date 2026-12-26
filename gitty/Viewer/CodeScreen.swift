@@ -85,6 +85,7 @@ struct CodeScreen: View {
                 case .history(let history): historyView(history, route: route)
                 case .issue(let issue): issueView(issue, route: route)
                 case .image(let image): imageView(image, route: route)
+                case .find(let find): findView(find, route: route)
                 }
             }
             .environment(\.openURL, followsReferences)
@@ -159,8 +160,12 @@ struct CodeScreen: View {
             guard !cardPath.isEmpty else { return state.keptPages = [] }
             // A search closed before anything was typed isn't one to go forward to.
             state.keptPages = stackPages.enumerated().filter { index, page in
-                guard index >= cardPath.count, case .results(let search) = page else { return true }
-                return !search.query.isEmpty
+                guard index >= cardPath.count else { return true }
+                return switch page {
+                case .results(let search): !search.query.isEmpty
+                case .find(let find): !find.text.isEmpty
+                default: true
+                }
             }.map(\.element)
         }
         .task { model.listFiles() }
@@ -455,6 +460,7 @@ struct CodeScreen: View {
         case .history(let history): (history.title, HistoryPage.symbolName)
         case .issue(let issue): (issue.title, issue.symbolImage)
         case .image(let image): (image.title, ImageModel.symbolName)
+        case .find(let find): (find.title, find.kind.symbolImage)
         }
     }
 
@@ -478,7 +484,7 @@ struct CodeScreen: View {
             setAside: { setAsideStack() },
             close: { cardPath = [] },
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
-            recentSearches: recentSearches,
+            searchKinds: searchKinds,
             showInCodeLevel: { showInCodeLevel($0) },
             stacks: setAsideItems
         )
@@ -682,12 +688,23 @@ struct CodeScreen: View {
         cardPath.append(.results(search))
     }
 
-    /// The latest nearest the button.
-    private var recentSearches: [FanItem] {
-        RecentNamesStore.searches.names(for: projectID).map { query in
-            FanItem(id: query, title: query, symbolImage: "clock",
-                    action: { searchInStack(for: query, from: cardPath.last) })
-        }
+    /// Each starts a new search, on top.
+    private var searchKinds: [FanItem] {
+        [FanItem(id: "symbol", title: String(localized: "Symbol"), symbolImage: "curlybraces",
+                 action: { searchInStack(for: "", from: cardPath.last, startsEditing: true) })]
+            + FindKind.kinds(for: projectID).map { kind in
+                FanItem(id: kind.rawValue, title: kind.title, symbolImage: kind.symbolImage, action: {
+                    let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
+                    cardPath.append(.find(FindModel(kind: kind, projectID: projectID, source: source)))
+                })
+            }
+    }
+
+    private func findView(_ find: FindModel, route: CardRoute) -> some View {
+        FindPage(model: find, branches: ProjectBranches.of(projectID), stackDepth: stackNumber(of: route),
+                 stackActions: stackActions, onOpenIssue: { showIssue($0, known: $1) }, onLookUpBranch: { lookUpBranch($0) })
+            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
+            .navigationTransition(.zoom(sourceID: find.source, in: pagerNamespace))
     }
 
     // MARK: Stacks set aside
@@ -768,6 +785,8 @@ struct CodeScreen: View {
             case .image(let image):
                 let reference = Reference.image(image.url, post: image.post)
                 pages.append(SetAsidePage(kind: .image, query: reference.url?.absoluteString))
+            case .find(let find):
+                pages.append(SetAsidePage(kind: .find, query: find.text, find: find.kind))
             }
         }
         let stack = SetAsideStack(id: UUID(), pages: pages, title: top.title, symbolImage: top.image,
@@ -797,7 +816,7 @@ struct CodeScreen: View {
             switch page {
             case .card(let card): card.startWhereLeft()
             case .diff(let diff): diff.refilter()  // the filter may have changed since
-            case .results, .occurrences, .history, .issue, .image: break
+            case .results, .occurrences, .history, .issue, .image, .find: break
             }
         }
         cardPath = path
@@ -864,6 +883,9 @@ struct CodeScreen: View {
                 guard case .image(let url, let post)? = page.query.flatMap({ URL(string: $0) }).flatMap({ Reference($0) })
                 else { continue }
                 route = .image(ImageModel(url: url, post: post, projectID: projectID, source: source))
+            case .find:
+                guard let kind = page.find, let query = page.query else { continue }
+                route = .find(FindModel(kind: kind, query: query, projectID: projectID, source: source))
             }
             path.append(route)
             source = AnyHashable(route)
@@ -1010,7 +1032,7 @@ struct CodeScreen: View {
         ]
         return StackCaption(depth: 0, symbolImage: symbolImage, title: model.title,
                             actions: StackActions(search: { searchInStack(for: "", from: nil, startsEditing: true) },
-                                                  recentSearches: recentSearches, stacks: setAsideItems),
+                                                  searchKinds: searchKinds, stacks: setAsideItems),
                             ownItems: levels.filter { $0.level != level }.map(\.item),
                             isMenuOpen: isMenuOpen, isFiltered: filter?.wrappedValue.isOn == true,
                             filterItems: filter.map {

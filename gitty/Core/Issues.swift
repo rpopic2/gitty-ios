@@ -80,6 +80,8 @@ nonisolated protocol IssueService: Sendable {
     func issue(_ id: Int) async throws -> Issue
     /// One page, the best first.
     func issues(_ suggestion: IssueSuggestion) async throws -> [Issue]
+    /// Open or not, the best matches first.
+    func search(_ text: String) async throws -> [Issue]
     /// The open ones that are yours to do.
     func toDo() async throws -> ToDoIssues
     /// Comments too. The oldest first.
@@ -126,8 +128,16 @@ nonisolated struct GitHubIssues: IssueService {
         }
     }
 
+    private struct Found: Decodable { let items: [Item] }
+
+    func search(_ text: String) async throws -> [Issue] {
+        let query = GitHubHistory.queryValue(text + " repo:\(link.owner)/\(link.repo) (is:issue OR is:pr)")
+        // Without `advanced_search`, no "or".
+        let found = try await ProjectStore.shared.api("/search/issues", query: "q=\(query)&advanced_search=true&per_page=50")
+        return try decode(Found.self, from: found).items.map { $0.issue(in: link) }
+    }
+
     func toDo() async throws -> ToDoIssues {
-        struct Found: Decodable { let items: [Item] }
         guard let login = await GitHubAuth.shared.login else { throw ProjectError.signedOut }
         let order = "&sort=updated&per_page=100"
         async let assigned = get([Item].self, "issues", query: "state=open&assignee=\(login)&direction=asc" + order)
