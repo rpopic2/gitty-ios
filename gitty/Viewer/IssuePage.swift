@@ -38,7 +38,7 @@ struct IssuePage: View {
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
             .refreshable { await Task { await model.refresh() }.value }  // not cancelled as the list changes
         } bar: { isMenuOpen in
-            StackCaption(depth: stackDepth, showsDepth: true, symbolImage: model.symbolImage,
+            StackCaption(depth: stackDepth, symbolImage: model.symbolImage,
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {}
         }
         .task { await Task { await model.loadOnce() }.value }

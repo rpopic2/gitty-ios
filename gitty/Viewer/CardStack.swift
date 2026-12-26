@@ -337,7 +337,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                     .foregroundStyle(.secondary)
             }
             // Its search is changed (a diff's starts a new one on top).
-            StackCaption(depth: stackDepth, showsDepth: true, symbolImage: search.symbolName, title: search.query,
+            StackCaption(depth: stackDepth, symbolImage: search.symbolName, title: search.query,
                          actions: stackActions,
                          ownItems: onInfo.map { info in
                              [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle",
@@ -567,10 +567,7 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
 
 /// What the bar at the bottom offers. The Code level's only searches and lists the stacks set aside.
 struct StackActions {
-    /// The stack's pages, in a sheet.
-    var show: (() -> Void)? = nil
-    /// Holding its button shows them, growing up as in the sheet: those under the one on screen, then
-    /// those gone back from.
+    /// The stack's others, growing up: those under the one on screen, then those gone back from.
     var pages: [FanItem] = []
     /// How many are under it.
     var pagesUnder = 0
@@ -584,8 +581,6 @@ struct StackActions {
     let recentSearches: [FanItem]
     /// Sets the stack aside, and goes to the symbol in Code.
     var showInCodeLevel: ((CodeSymbol) -> Void)? = nil
-    /// Under it, or gone back from: a card shows its icon.
-    var hasOtherPages = false
     /// The stacks set aside: choosing one sets the open one aside.
     let stacks: [FanItem]
 }
@@ -593,10 +588,8 @@ struct StackActions {
 /// The bar at the bottom of every screen: the stack's pages on the left, search on the right, and between
 /// them the page's name, for its menu (`HoldFan`).
 struct StackCaption<Detail: View>: View {
-    /// 0: none, the icon alone.
+    /// 0: none, the icon alone. Without other pages it isn't there.
     let depth: Int
-    /// A card's only when it isn't the only page.
-    let showsDepth: Bool
     let symbolImage: String
     let title: String
     let actions: StackActions?
@@ -645,10 +638,9 @@ struct StackCaption<Detail: View>: View {
         let menu = self.menu, stacks = actions?.stacks ?? []
         HStack(spacing: 8) {
             ZStack {
-                if showsDepth, let show = actions?.show {
-                    let pages = actions?.pages ?? [], under = actions?.pagesUnder ?? 0
-                    HoldFan(items: pages, lineBefore: under < pages.count ? under : nil, edge: .leading, onTap: show,
-                            isOpen: isOpen(.left)) {
+                if let actions, !actions.pages.isEmpty {
+                    HoldFan(items: actions.pages, lineBefore: actions.pagesUnder < actions.pages.count ? actions.pagesUnder : nil,
+                            edge: .leading, isOpen: isOpen(.left)) {
                         sideLabel {
                             HStack(spacing: 2) {
                                 Image(systemName: "square.stack")
@@ -662,7 +654,6 @@ struct StackCaption<Detail: View>: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
                         .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { show() }
                     }
                 } else if !filterItems.isEmpty {
                     HoldFan(items: filterItems, lineBefore: 3, edge: .leading, isOpen: isOpen(.left)) {
@@ -748,93 +739,5 @@ private extension View {
         } else {
             background(.bar, in: Capsule())
         }
-    }
-}
-
-/// A page's row in the stack's sheet.
-struct StackItem: Identifiable {
-    let id: CardRoute
-    let title: String
-    let symbolImage: String
-    /// A card's file, or how much a page found.
-    var detail: String? = nil
-    /// A card's, for its first lines of code under the chevron.
-    var symbol: CodeSymbol? = nil
-    /// What a page found, under the chevron.
-    var results: [CodeSymbol] = []
-}
-
-/// The stack's pages, growing up: the first at the bottom, those gone back from dimmed above the open
-/// ones. Tap one to go to it. Its chevron unfolds a card's first lines, or what a page found.
-struct StackSheet: View {
-    let items: [StackItem]
-    /// The rest were gone back from.
-    let openCount: Int
-    /// A row, or a result in it.
-    let onChoose: (CardRoute, CodeSymbol?) -> Void
-
-    var body: some View {
-        NavigationStack {
-            List(items.enumerated().reversed(), id: \.element.id) { index, item in
-                let isOpen = index < openCount
-                if !item.results.isEmpty {
-                    DisclosureGroup {
-                        ForEach(item.results) { result in
-                            row(result.name, image: result.kind.systemImage, detail: place(of: result)) {
-                                onChoose(item.id, result)
-                            }
-                        }
-                    } label: {
-                        row(for: item, isOpen: isOpen)
-                    }
-                } else if let symbol = item.symbol, !symbol.preview.isEmpty {
-                    DisclosureGroup {
-                        CodePreviewText(symbol: symbol, fileExtension: symbol.fileURL.pathExtension)
-                    } label: {
-                        row(for: item, isOpen: isOpen)
-                    }
-                } else {
-                    row(for: item, isOpen: isOpen)
-                }
-            }
-            .navigationTitle("Stack")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-
-    private func row(for item: StackItem, isOpen: Bool) -> some View {
-        row(item.title, image: item.symbolImage, detail: item.detail) { onChoose(item.id, nil) }
-            .opacity(isOpen ? 1 : 0.4)
-            .accessibilityHint(isOpen ? "" : "Goes forward to it")
-    }
-
-    /// Plain-styled, so a tap on it isn't the chevron's.
-    private func row(_ title: String, image: String, detail: String?,
-                     action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title)
-                        .lineLimit(1)
-                    if let detail {
-                        Text(verbatim: detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            } icon: {
-                Image(systemName: image)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// "main.c · Line 12"; a file's own row has its name already.
-    private func place(of symbol: CodeSymbol) -> String? {
-        guard symbol.kind != .file else { return nil }
-        return symbol.fileURL.displayFileName + " · " + symbol.lineLabel
     }
 }

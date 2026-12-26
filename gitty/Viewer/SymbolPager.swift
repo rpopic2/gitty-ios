@@ -298,8 +298,7 @@ private struct SymbolCaption: View {
 
     var body: some View {
         // A diff's file: what happened to it, in place of the file's icon.
-        StackCaption(depth: stackDepth, showsDepth: stackActions?.hasOtherPages == true,
-                     symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
+        StackCaption(depth: stackDepth, symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
                      title: symbol.name, actions: stackActions, ownItems: ownItems,
                      isMenuOpen: $isMenuOpen) {
             // A file's own page needs nothing more than its name.

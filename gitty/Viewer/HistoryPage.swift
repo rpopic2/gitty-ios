@@ -25,7 +25,7 @@ struct HistoryPage: View {
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
             .refreshable { await Task { await model.refresh() }.value }  // not cancelled as the list changes
         } bar: { isMenuOpen in
-            StackCaption(depth: stackDepth, showsDepth: true, symbolImage: Self.symbolName,
+            StackCaption(depth: stackDepth, symbolImage: Self.symbolName,
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {
                 if model.isLoading && model.commits.isEmpty {
                     ProgressView().controlSize(.small)

@@ -30,7 +30,7 @@ struct ImagePage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemBackground))
         } bar: { isMenuOpen in
-            StackCaption(depth: stackDepth, showsDepth: true, symbolImage: ImageModel.symbolName,
+            StackCaption(depth: stackDepth, symbolImage: ImageModel.symbolName,
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {}
         }
         .task { await Task { await model.load() }.value }

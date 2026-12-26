@@ -18,17 +18,6 @@ final class CodeScreenState {
     /// `cardPath`, then the pages gone back from, until another opens in their place or the stack is
     /// closed. Read `stackPages`.
     fileprivate var keptPages: [CardRoute] = []
-    /// The stack's pages, in a sheet.
-    fileprivate var isShowingStack = false
-    /// Where to go once that sheet has closed.
-    fileprivate var stackJump: StackJump?
-
-    fileprivate struct StackJump {
-        let page: CardRoute
-        /// Its card opens on the page.
-        let result: CodeSymbol?
-    }
-
     /// A diff page's Show Info.
     fileprivate var diffInfo: DiffInfoItem?
 
@@ -221,14 +210,6 @@ struct CodeScreen: View {
     /// The sheets and alerts.
     private func dialogs<Content: View>(on screen: Content) -> some View {
         screen
-        .sheet(isPresented: $state.isShowingStack, onDismiss: {
-            if let jump = state.stackJump {
-                state.stackJump = nil
-                follow(jump)
-            }
-        }) {
-            stackSheet
-        }
         .sheet(item: $state.diffInfo) { item in
             DiffInfoView(diff: item.diff, closesOnceDownloaded: item.closesOnceDownloaded)
                 .environment(\.openURL, followsReferences)
@@ -458,7 +439,7 @@ struct CodeScreen: View {
         .equatable()
     }
 
-    // MARK: The stack's sheet
+    // MARK: The stack
 
     /// The open pages, then the ones gone back from.
     private var stackPages: [CardRoute] {
@@ -477,37 +458,6 @@ struct CodeScreen: View {
         }
     }
 
-    private var stackItems: [StackItem] {
-        stackPages.map { route in
-            let named = label(of: route)
-            switch route {
-            case .card(let card):
-                let symbol = card.symbol
-                return StackItem(id: route, title: named.title, symbolImage: named.image,
-                                 detail: symbol.kind == .file ? nil : symbol.fileURL.displayFileName,
-                                 symbol: symbol)
-            case .results(let search):
-                return StackItem(id: route, title: named.title, symbolImage: named.image,
-                                 detail: String(localized: "Search · \(search.results.count)"), results: search.results)
-            case .diff(let diff):
-                return StackItem(id: route, title: named.title, symbolImage: named.image,
-                                 detail: String(localized: "Diff · \(diff.files.count)"), results: diff.files)
-            case .occurrences(let search):
-                // No rows for the files: each line names its own.
-                return StackItem(id: route, title: named.title, symbolImage: named.image,
-                                 detail: String(localized: "Occurrences · \(search.count)"),
-                                 results: search.results.filter { $0.kind != .file })
-            case .history:
-                return StackItem(id: route, title: named.title, symbolImage: named.image,
-                                 detail: String(localized: "History"))
-            case .issue(let issue):
-                return StackItem(id: route, title: named.title, symbolImage: named.image, detail: "#\(issue.id)")
-            case .image:
-                return StackItem(id: route, title: named.title, symbolImage: named.image, detail: nil)
-            }
-        }
-    }
-
     /// The cards up to it: results pages don't count.
     private func stackNumber(of route: CardRoute) -> Int {
         let index = cardPath.firstIndex(of: route) ?? cardPath.count - 1
@@ -515,12 +465,11 @@ struct CodeScreen: View {
     }
 
     private var stackActions: StackActions {
-        // As many as fit: the sheet has them all.
+        // As many as fit: the furthest one's has those beyond it.
         let pages = stackPages
         let under = pages.indices.prefix(max(0, cardPath.count - 1)).suffix(6)
         let over = pages.indices.dropFirst(cardPath.count).prefix(3)
         return StackActions(
-            show: { state.isShowingStack = true },
             pages: (Array(under) + Array(over)).map { index in
                 let page = pages[index], named = label(of: page)
                 return FanItem(id: "page\(index)", title: named.title, symbolImage: named.image, action: { go(to: page) })
@@ -531,7 +480,6 @@ struct CodeScreen: View {
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
             recentSearches: recentSearches,
             showInCodeLevel: { showInCodeLevel($0) },
-            hasOtherPages: pages.count > 1,
             stacks: setAsideItems
         )
     }
@@ -547,33 +495,6 @@ struct CodeScreen: View {
                             if let scope = URL(string: model.collapseScope) { comment(onPathOf: scope, folder: path) }
                         },
                         onCommentOnDiff: { comment(onDiff: model.diffSelection(forHunk: $0)) })
-    }
-
-    private var stackSheet: some View {
-        StackSheet(items: stackItems, openCount: cardPath.count) { page, result in
-            state.stackJump = CodeScreenState.StackJump(page: page, result: result)
-            state.isShowingStack = false
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    /// Chosen in the stack's sheet: to the page, then the result's card on top of it.
-    private func follow(_ jump: CodeScreenState.StackJump) {
-        let isOnTop = cardPath.last == jump.page
-        go(to: jump.page)
-        guard let result = jump.result else { return }
-        Task {
-            // A card pushed as the others close wouldn't zoom out of it.
-            if !isOnTop { try? await Task.sleep(for: .milliseconds(450)) }
-            guard cardPath.last == jump.page else { return }
-            switch jump.page {
-            case .results(let search): openStackedCard(at: result, anchor: nil, from: search)
-            case .diff(let diff): openDiffCard(at: result, anchor: nil, in: diff)
-            case .occurrences(let search): openOccurrence(result, anchor: nil, in: search, route: jump.page)
-            case .card, .history, .issue, .image: break  // no results
-            }
-        }
     }
 
     /// What's typed is exactly a branch the remote has (downloaded or not), an address, or a commit the
@@ -1087,7 +1008,7 @@ struct CodeScreen: View {
             (.project, FanItem(id: "project", title: String(localized: "Project"), symbolImage: symbolImage, isNew: isNew,
                                action: { go(to: .project) })),
         ]
-        return StackCaption(depth: 0, showsDepth: false, symbolImage: symbolImage, title: model.title,
+        return StackCaption(depth: 0, symbolImage: symbolImage, title: model.title,
                             actions: StackActions(search: { searchInStack(for: "", from: nil, startsEditing: true) },
                                                   recentSearches: recentSearches, stacks: setAsideItems),
                             ownItems: levels.filter { $0.level != level }.map(\.item),
