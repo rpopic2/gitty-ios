@@ -26,6 +26,8 @@ struct FeedPage: View {
     /// `nil` if the forge has none.
     @State private var issues: PagedList<Issue>?
     @State private var hasLoadedIssues = false
+    /// What last happened to each issue.
+    @State private var changes: [Int: IssueChange] = [:]
     /// The first pages are loaded, so the new posts are known: they're listed from the oldest.
     @State private var isReady = false
     /// Whose comments show, in a sheet.
@@ -277,7 +279,14 @@ struct FeedPage: View {
         guard let link, let service = link.forge.issues(of: link) else { return }
         let list = PagedList { try await service.issues(page: $0) }
         issues = list
+        async let changes: Void = loadChanges()
         await list.more()
+        await changes  // before the posts show, or they'd move
+    }
+
+    private func loadChanges() async {
+        guard let link, let service = link.forge.issues(of: link) else { return }
+        changes = (try? await service.lastChanges()) ?? changes
     }
 
     /// All of them, however far down the feed: those not listed yet are read one by one.
@@ -374,7 +383,9 @@ struct FeedPage: View {
 
     private func refresh() async {
         await history.refresh()
+        async let changes: Void = loadChanges()
         await issues?.more(fromStart: true)
+        await changes
         arrange()
         if suggestions != nil { await loadSuggestions() }
     }
@@ -469,7 +480,7 @@ struct FeedPage: View {
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
         post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue) }) {
-            IssueHeader(issue: issue)
+            IssueHeader(issue: issue, change: changes[issue.id])
         } content: {
             IssueContent(issue: issue, lineLimit: lineLimit)
         } media: {}

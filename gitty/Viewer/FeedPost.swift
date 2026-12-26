@@ -140,11 +140,23 @@ extension Issue {
 
 struct IssueHeader: View {
     let issue: Issue
+    /// Shows if it's what updated the issue; else only when it was.
+    var change: IssueChange? = nil
 
     var body: some View {
-        PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.openedAt,
-                   updated: issue.date.timeIntervalSince(issue.openedAt) > 60 ? issue.date : nil,
-                   symbolImage: issue.symbolImage, color: color, avatar: issue.avatar) {}
+        let updated = issue.date.timeIntervalSince(issue.openedAt) > 60 ? issue.date : nil
+        let change = updated != nil && self.change?.explains(issue) == true ? self.change : nil
+        VStack(alignment: .leading, spacing: 8) {
+            PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.openedAt,
+                       updated: change == nil ? updated : nil,
+                       symbolImage: issue.symbolImage, color: color, avatar: issue.avatar) {}
+            if let change {
+                Text("\(Text(change.text)) · \(Text(change.date, format: .relative(presentation: .named)))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
     }
 
     private var kind: String { issue.isPullRequest ? String(localized: "Pull Request") : String(localized: "Issue") }

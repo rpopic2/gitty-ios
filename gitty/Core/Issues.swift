@@ -45,6 +45,15 @@ nonisolated struct IssueEvent: Identifiable, Sendable {
     let content: Content
 }
 
+/// The last thing that happened to an issue: why it's in the feed again.
+nonisolated struct IssueChange: Sendable {
+    let text: AttributedString
+    let date: Date
+
+    /// Or something else changed it since (its text was edited, say).
+    func explains(_ issue: Issue) -> Bool { abs(date.timeIntervalSince(issue.date)) < 60 }
+}
+
 nonisolated let issuePageSize = 30
 
 /// Why an old issue is worth another look.
@@ -65,6 +74,8 @@ nonisolated protocol IssueService: Sendable {
     func issues(_ suggestion: IssueSuggestion) async throws -> [Issue]
     /// Comments too. The oldest first.
     func events(of id: Int, page: Int) async throws -> [IssueEvent]
+    /// The last change of each issue that changed lately, by its number.
+    func lastChanges() async throws -> [Int: IssueChange]
 }
 
 nonisolated extension Forge {
@@ -105,6 +116,37 @@ nonisolated struct GitHubIssues: IssueService {
         }
     }
 
+    /// From all the issues' latest events and comments: a request for each, however many issues.
+    func lastChanges() async throws -> [Int: IssueChange] {
+        struct Comment: Decodable {
+            let user: User?
+            let issueUrl: URL
+            let createdAt: Date
+            let updatedAt: Date
+        }
+        async let events = get([Event].self, "issues/events", query: "per_page=100")
+        async let comments = get([Comment].self, "issues/comments", query: "sort=updated&direction=desc&per_page=100")
+        let (latestEvents, latestComments) = try await (events, comments)
+        var changes: [Int: IssueChange] = [:]
+        func add(_ change: IssueChange, to id: Int) {
+            // At the same moment the earlier one, as they come: merged, which closed it.
+            if changes[id].map({ $0.date <= change.date }) ?? true { changes[id] = change }
+        }
+        for event in latestEvents {
+            if let id = event.issue?.number, case .action(let text, _, let date?) = event.content(in: link) {
+                add(IssueChange(text: text, date: date), to: id)
+            }
+        }
+        for comment in latestComments {
+            guard let id = Int(comment.issueUrl.lastPathComponent) else { continue }
+            let name = comment.user?.login ?? "ghost"
+            let text = comment.updatedAt > comment.createdAt ? String(localized: "\(name) edited a comment")
+                : String(localized: "\(name) commented")
+            add(IssueChange(text: AttributedString(text), date: comment.updatedAt), to: id)
+        }
+        return changes
+    }
+
     /// Which of these it has depends on `event`.
     private struct Event: Decodable {
         struct Author: Decodable { let name: String?, date: Date? }
@@ -127,6 +169,9 @@ nonisolated struct GitHubIssues: IssueService {
         let reactions: Reactions?
         /// Where it's mentioned.
         let source: Source?
+        /// Whose it is, among all the issues' events.
+        let issue: Numbered?
+        struct Numbered: Decodable { let number: Int }
         /// What mentions, closed or merged it: maybe a fork's.
         let commitId: String?
         let commitUrl: String?
@@ -222,7 +267,8 @@ nonisolated struct GitHubIssues: IssueService {
                 return action(String(localized: "\(name) unassigned \(assignee?.login ?? "")"), "person.slash")
             case "renamed":
                 return action(String(localized: "\(name) renamed this to “\(rename?.to ?? "")”"), "pencil")
-            case "subscribed", "unsubscribed", "mentioned":  // someone only follows it now
+            // Someone only follows it now, or the branch went after merging.
+            case "subscribed", "unsubscribed", "mentioned", "head_ref_deleted":
                 return .other
             default:
                 // GitHub adds kinds: whatever changed the issue shows, in its own words.
