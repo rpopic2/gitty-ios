@@ -1139,14 +1139,16 @@ struct CodeScreen: View {
         }
     }
 
-    /// Added at the end of the review, which opens.
+    /// On what's selected on a page. Added at the end of the review, which opens.
     private func comment(on range: NSRange, inFile file: URL) {
-        guard let full = model.fullText(of: file) else { return }
-        comment(on: range, inFile: file, text: full.string as NSString)
+        guard let text = model.fullText(of: file)?.string as NSString?, NSMaxRange(range) <= text.length else { return }
+        // Several lines are quoted whole, wherever in them the selection starts and ends.
+        let lines = ReviewText.lines(of: range, in: text)
+        comment(on: lines.end > lines.start ? text.lineRange(for: range) : range, inFile: file, text: text, isSelected: true)
     }
 
     /// - Parameter text: the file's.
-    private func comment(on range: NSRange, inFile file: URL, text: NSString) {
+    private func comment(on range: NSRange, inFile file: URL, text: NSString, isSelected: Bool = false) {
         guard range.length > 0, NSMaxRange(range) <= text.length else { return }
         let line = ReviewText.lineNumber(at: range.location, in: text)
         let code = text.substring(with: range)
@@ -1155,7 +1157,7 @@ struct CodeScreen: View {
             let projects = await ProjectStore.shared.projects()
             let selection = ReviewSelection(
                 location: ReviewText.location(for: file, projects: projects),
-                startLine: line, code: code, language: ReviewText.language(for: file)
+                startLine: line, code: code, language: ReviewText.language(for: file), isSelected: isSelected
             )
             let project = ProjectSymbolIndex.project(containing: file, in: projects)
             // "" for files outside projects.

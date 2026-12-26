@@ -403,7 +403,8 @@ final class CodeDocumentModel {
               range.length > 0, NSMaxRange(range) <= shown.text.length else { return nil }
         let lines = ReviewText.lines(of: range, in: shown.text.string as NSString)
         let picked = diff.selection((lines.start - 1)...(lines.end - 1))
-        return ReviewDiffSelection(path: part.path, oldLine: picked.old, newLine: picked.new, diff: picked.text)
+        return ReviewDiffSelection(path: part.path, oldLine: picked.old, newLine: picked.new, diff: picked.text,
+                                   isSelected: true)
     }
 
     /// On a whole hunk.
