@@ -35,29 +35,29 @@ final class FeedPlace {
 
     private var savedDate: Date? {
         get { UserDefaults.standard.object(forKey: "feedPlace:" + projectID) as? Date }
-        set { UserDefaults.standard.set(newValue, forKey: "feedPlace:" + projectID) }
+        set { CloudSync.save(newValue, forKey: "feedPlace:" + projectID) }
     }
 
     private var savedSeen: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: "feedSeen:" + projectID) ?? []) }
-        set { UserDefaults.standard.set(Array(newValue), forKey: "feedSeen:" + projectID) }
+        set { CloudSync.save(Array(newValue), forKey: "feedSeen:" + projectID) }
     }
 
     private var savedExplored: [String: Date] {
         get { UserDefaults.standard.dictionary(forKey: "feedExplored:" + projectID) as? [String: Date] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "feedExplored:" + projectID) }
+        set { CloudSync.save(newValue, forKey: "feedExplored:" + projectID) }
     }
 
     /// The page of the last one explored, for issues and pull requests.
     private var savedPages: [String: Int] {
         get { UserDefaults.standard.dictionary(forKey: "feedPages:" + projectID) as? [String: Int] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "feedPages:" + projectID) }
+        set { CloudSync.save(newValue, forKey: "feedPages:" + projectID) }
     }
 
     /// Suggested issues, each once unless it changes.
     private(set) var suggested: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: "feedSuggested:" + projectID) ?? []) }
-        set { UserDefaults.standard.set(Array(newValue), forKey: "feedSuggested:" + projectID) }
+        set { CloudSync.save(Array(newValue), forKey: "feedSuggested:" + projectID) }
     }
 
     func sawSuggested(_ post: Post) { suggested.insert(post.key) }

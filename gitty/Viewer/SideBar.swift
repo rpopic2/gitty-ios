@@ -200,7 +200,7 @@ struct SideBarView: View {
             let defaults = UserDefaults.standard
             for key in defaults.dictionaryRepresentation().keys
             where key.hasSuffix(":" + project.id) || prefix.map({ key.hasPrefix("readingPosition:" + $0) }) == true {
-                defaults.removeObject(forKey: key)
+                CloudSync.remove(key)
             }
         }
     }

@@ -45,9 +45,7 @@ final class ProjectBranches {
         didSet { UserDefaults.standard.set(Array(justRead), forKey: "justReadBranches:" + projectID) }
     }
     /// In the list until its bookmark is taken off. The feed's other posts are here too, by their ids.
-    private(set) var bookmarked: Set<String> = [] {
-        didSet { UserDefaults.standard.set(Array(bookmarked), forKey: "flaggedBranches:" + projectID) }
-    }
+    private(set) var bookmarked: Set<String> = []
     var downloading: String? { GitDownloads.shared.branches[projectID] }
     @ObservationIgnored private var autoTask: Task<Void, Never>?
     @ObservationIgnored private var lastAutoRefresh: Date?
@@ -55,7 +53,19 @@ final class ProjectBranches {
     private init(projectID: String) {
         self.projectID = projectID
         justRead = Set(UserDefaults.standard.stringArray(forKey: "justReadBranches:" + projectID) ?? [])
+        readBookmarks()
+    }
+
+    private func readBookmarks() {
         bookmarked = Set(UserDefaults.standard.stringArray(forKey: "flaggedBranches:" + projectID) ?? [])
+    }
+
+    /// Another device's came.
+    static func reloadSaved() {
+        for branches in all.values {
+            branches.readBookmarks()
+            branches.update()
+        }
     }
 
     /// All, or the unread, just read and bookmarked ones.
@@ -84,7 +94,7 @@ final class ProjectBranches {
     /// The commit each branch was read at ("" when the list had none): elsewhere now, it's unread.
     private var readCommits: [String: String] {
         get { UserDefaults.standard.dictionary(forKey: "readRefs:" + projectID) as? [String: String] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "readRefs:" + projectID) }
+        set { CloudSync.save(newValue, forKey: "readRefs:" + projectID) }
     }
 
     func markRead(_ names: [String]) {
@@ -94,12 +104,13 @@ final class ProjectBranches {
     }
 
     func markUnread(_ name: String) {
-        readCommits[name] = nil
+        readCommits[name] = "unread"  // not taken out: another device's would come back
         update()
     }
 
     func toggleBookmark(_ name: String) {
         bookmarked.formSymmetricDifference([name])
+        CloudSync.save(Array(bookmarked), forKey: "flaggedBranches:" + projectID)
     }
 
     func forgetJustRead() {
