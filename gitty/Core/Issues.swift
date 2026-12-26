@@ -87,6 +87,8 @@ nonisolated protocol IssueService: Sendable {
     /// The last change of each issue that changed lately, by its number.
     func lastChanges() async throws -> [Int: IssueChange]
     func comment(on id: Int, text: String) async throws -> IssueEvent
+    /// - Parameter post: where it is, from `Reference.image`.
+    func image(_ url: URL, in post: String) async throws -> Data
     /// - Returns: the reaction, to take it back, and whether it wasn't there yet.
     func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool)
     func unlike(_ id: Int, reaction: Int) async throws
@@ -140,7 +142,7 @@ nonisolated struct GitHubIssues: IssueService {
 
     func events(of id: Int, page: Int) async throws -> [IssueEvent] {
         try await get([Event].self, "issues/\(id)/timeline", query: paging(page)).map {
-            IssueEvent(id: $0.key, content: $0.content(in: link))
+            IssueEvent(id: $0.key, content: $0.content(in: link, of: id))
         }
     }
 
@@ -161,7 +163,7 @@ nonisolated struct GitHubIssues: IssueService {
             if changes[id].map({ $0.date <= change.date }) ?? true { changes[id] = change }
         }
         for event in latestEvents {
-            if let id = event.issue?.number, case .action(let text, _, let date?) = event.content(in: link) {
+            if let id = event.issue?.number, case .action(let text, _, let date?) = event.content(in: link, of: id) {
                 add(IssueChange(text: text, date: date), to: id)
             }
         }
@@ -178,7 +180,26 @@ nonisolated struct GitHubIssues: IssueService {
     func comment(on id: Int, text: String) async throws -> IssueEvent {
         let data = try await ProjectStore.shared.send("POST", path("issues/\(id)/comments"), body: ["body": text]).data
         let event = try decode(Event.self, from: data)
-        return IssueEvent(id: event.key, content: event.content(in: link))
+        return IssueEvent(id: event.key, content: event.content(in: link, of: id))
+    }
+
+    /// An attachment's own address needs GitHub's cookies in a private repository. Its post as a web page
+    /// has one for a few minutes, with the attachment's id in it.
+    func image(_ url: URL, in post: String) async throws -> Data {
+        struct Page: Decodable { let bodyHtml: String }
+        let parts = url.path().split(separator: "/").map(String.init)
+        guard url.host()?.lowercased() == "github.com", let id = parts.last else { return try await ProjectStore.shared.data(at: url) }
+        // A file of a repository.
+        if parts.count > 4, ["blob", "raw"].contains(parts[2]) {
+            let path = (parts[..<2] + parts[3...]).joined(separator: "/")
+            guard let file = URL(string: "https://raw.githubusercontent.com/" + path) else { throw ProjectError.notFound }
+            return try await ProjectStore.shared.data(at: file)
+        }
+        let page = try decode(Page.self, from: try await ProjectStore.shared.api(path(post), accept: "application/vnd.github.full+json"))
+        let found = page.bodyHtml.components(separatedBy: "src=\"").dropFirst()
+            .compactMap { $0.components(separatedBy: "\"").first }.first { $0.contains(id) }
+        let address = found.flatMap { URL(string: $0.replacingOccurrences(of: "&amp;", with: "&")) }
+        return try await ProjectStore.shared.data(at: address ?? url)
     }
 
     func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool) {
@@ -240,7 +261,7 @@ nonisolated struct GitHubIssues: IssueService {
             "\(kind) \(id.map(String.init) ?? sha ?? source?.issue?.htmlUrl.absoluteString ?? "") \(createdAt?.timeIntervalSince1970 ?? 0)"
         }
 
-        func content(in link: RepoLink) -> IssueEvent.Content {
+        func content(in link: RepoLink, of issue: Int) -> IssueEvent.Content {
             let name = (user ?? actor)?.login ?? "ghost"
             func action(_ text: String, _ symbolImage: String, _ target: AttributedString? = nil) -> IssueEvent.Content {
                 .action(AttributedString(text) + (target.map { AttributedString(" ") + $0 } ?? AttributedString()),
@@ -252,9 +273,10 @@ nonisolated struct GitHubIssues: IssueService {
                 return Reference.linked(target, in: link)
             }
             func comment(_ title: String) -> IssueEvent.Content {
-                .comment(IssueComment(title: title, author: name, avatar: user?.avatarUrl,
+                let post = (kind == "reviewed" ? "pulls/\(issue)/reviews/" : "issues/comments/") + String(id ?? 0)
+                return .comment(IssueComment(title: title, author: name, avatar: user?.avatarUrl,
                                       date: createdAt ?? submittedAt ?? .distantPast,
-                                      text: IssueText.styled(body ?? "", in: link), likeCount: reactions?.totalCount ?? 0))
+                                      text: IssueText.styled(body ?? "", in: link, post: post), likeCount: reactions?.totalCount ?? 0))
             }
             let commit = commitId.map { id in
                 // Its address in the API, made the page's.
@@ -350,7 +372,7 @@ nonisolated struct GitHubIssues: IssueService {
                 draft == true ? .draft : .open
             }
             return Issue(id: number, isPullRequest: pullRequest != nil, state: state, title: title,
-                         text: IssueText.styled(body ?? "", in: link), author: user?.login ?? "ghost", avatar: user?.avatarUrl,
+                         text: IssueText.styled(body ?? "", in: link, post: "issues/\(number)"), author: user?.login ?? "ghost", avatar: user?.avatarUrl,
                          openedAt: createdAt, date: updatedAt,
                          likeCount: reactions?.totalCount ?? 0, commentCount: comments, url: htmlUrl)
         }
@@ -380,12 +402,14 @@ nonisolated struct GitHubIssues: IssueService {
 
 /// Markdown as one text: bold, links and code as such, headings bold, lists with bullets, images as links.
 nonisolated enum IssueText {
-    static func styled(_ markdown: String, in link: RepoLink) -> AttributedString {
+    /// - Parameter post: for its images (`Reference.image`).
+    static func styled(_ markdown: String, in link: RepoLink, post: String) -> AttributedString {
+        let image = Reference.imagePrefix(post: post)
         var text = markdown.replacingOccurrences(of: "\r\n", with: "\n")
         for (pattern, replacement) in [
             (#"(?s)<!--.*?-->"#, ""),  // a template's instructions
-            (#"!\[([^\]]*)\]\(([^)\s]+)[^)]*\)"#, "[Image: $1]($2)"),
-            (#"<img[^>]*?src="([^"]+)"[^>]*>"#, "[Image]($1)"),
+            (#"!\[([^\]]*)\]\(([^)\s]+)[^)]*\)"#, "[Image: $1](\(image)$2)"),
+            (#"<img[^>]*?src="([^"]+)"[^>]*>"#, "[Image](\(image)$1)"),
             (#"(?m)^#{1,6} +(.+)$"#, "**$1**"),
             (#"(?m)^( *)[-*] +"#, "$1• "),
         ] {

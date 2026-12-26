@@ -1,10 +1,13 @@
 import Foundation
 
 /// What a text mentions, made a link: an issue or a pull request ("#1558"), or a commit by its hash.
+/// Its images are too.
 nonisolated enum Reference: Equatable, Sendable {
     /// GitHub numbers issues and pull requests together.
     case issue(Int)
     case commit(String)
+    /// `post`: where it is, as the forge's API has it (`IssueService.image`).
+    case image(URL, post: String)
 
     private static let scheme = "gitty-reference"
 
@@ -15,6 +18,11 @@ nonisolated enum Reference: Equatable, Sendable {
             self = .issue(id)
         } else if text.hasPrefix("commit/") {
             self = .commit(String(text.dropFirst("commit/".count)))
+        } else if text.hasPrefix("image/") {
+            let parts = text.dropFirst("image/".count).split(separator: "?", maxSplits: 1)
+            guard parts.count == 2, let image = URL(string: String(parts[1])), image.scheme?.hasPrefix("http") == true
+            else { return nil }
+            self = .image(image, post: String(parts[0]))
         } else {
             return nil
         }
@@ -35,10 +43,14 @@ nonisolated enum Reference: Equatable, Sendable {
         }
     }
 
-    private var url: URL? {
+    /// Before the image's address.
+    static func imagePrefix(post: String) -> String { "\(scheme):image/\(post)?" }
+
+    var url: URL? {
         switch self {
         case .issue(let id): URL(string: "\(Self.scheme):issue/\(id)")
         case .commit(let hash): URL(string: "\(Self.scheme):commit/\(hash)")
+        case .image(let image, let post): URL(string: Self.imagePrefix(post: post) + image.absoluteString)
         }
     }
 

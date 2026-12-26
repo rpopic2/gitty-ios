@@ -618,11 +618,20 @@ actor ProjectStore {
     }
 
     /// For `GitHubHistory`.
-    func api(_ path: String, query: String? = nil) async throws -> Data {
-        let (data, response) = try await get(path: path, query: query, etag: nil)
+    func api(_ path: String, query: String? = nil, accept: String = jsonType) async throws -> Data {
+        let (data, response) = try await get(path: path, query: query, accept: accept, etag: nil)
         try check(response, data)
         return data
     }
+
+    /// Any address. Signed in only for GitHub's own.
+    func data(at url: URL) async throws -> Data {
+        let (data, response) = try await fetch(URLRequest(url: url), url: url)
+        try check(response, data)
+        return data
+    }
+
+    nonisolated static let jsonType = "application/vnd.github+json"
 
     /// Changes something on GitHub.
     /// - Returns: its answer, and whether it's something new.
@@ -635,7 +644,7 @@ actor ProjectStore {
         return (data, status == 201)
     }
 
-    private func get(path: String, query: String? = nil, etag: String?, method: String = "GET",
+    private func get(path: String, query: String? = nil, accept: String = jsonType, etag: String?, method: String = "GET",
                      body: Data? = nil) async throws -> (Data, URLResponse) {
         var components = URLComponents()
         components.scheme = "https"
@@ -646,9 +655,13 @@ actor ProjectStore {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        return try await fetch(request, url: url)
+    }
+
+    private func fetch(_ request: URLRequest, url: URL) async throws -> (Data, URLResponse) {
         guard let authorization = await authorizer?.authorization(for: url) else {
             return try await session.data(for: request)
         }

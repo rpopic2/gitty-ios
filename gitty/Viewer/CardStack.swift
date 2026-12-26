@@ -12,6 +12,7 @@ enum CardRoute: Hashable {
     /// The checked-out branch's or a file's.
     case history(HistoryModel)
     case issue(IssueModel)
+    case image(ImageModel)
 }
 
 /// Equal only to itself.

@@ -7,7 +7,7 @@ import UIKit
 /// the pages themselves are kept; see `CodeScreen`.)
 nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
     /// `project`: from before it was a level. Without it, none of the stacks kept could be read.
-    enum Kind: String, Codable, Sendable { case card, search, occurrences, history, project = "diffs", issue }
+    enum Kind: String, Codable, Sendable { case card, search, occurrences, history, project = "diffs", issue, image }
 
     var kind: Kind
     /// From where the project's files are, so it's the same on another branch. `nil` for a branch's
@@ -16,7 +16,7 @@ nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
     /// The symbol a card was on (`nil`: the whole file).
     var symbol: SymbolRef? = nil
     var part: DiffPart? = nil
-    /// A search's or Occurrences' text, a diff's name, or an issue's number.
+    /// A search's or Occurrences' text, a diff's name, an issue's number, or an image's `Reference`.
     var query: String? = nil
     /// A diff's page: what it compares.
     var diff: DiffSpec? = nil

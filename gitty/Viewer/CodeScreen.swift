@@ -95,6 +95,7 @@ struct CodeScreen: View {
                 case .occurrences(let search): occurrencesView(search, route: route)
                 case .history(let history): historyView(history, route: route)
                 case .issue(let issue): issueView(issue, route: route)
+                case .image(let image): imageView(image, route: route)
                 }
             }
             .environment(\.openURL, followsReferences)
@@ -472,6 +473,7 @@ struct CodeScreen: View {
         case .occurrences(let search): (search.query, search.symbolName)
         case .history(let history): (history.title, HistoryPage.symbolName)
         case .issue(let issue): (issue.title, issue.symbolImage)
+        case .image(let image): (image.title, ImageModel.symbolName)
         }
     }
 
@@ -500,6 +502,8 @@ struct CodeScreen: View {
                                  detail: String(localized: "History"))
             case .issue(let issue):
                 return StackItem(id: route, title: named.title, symbolImage: named.image, detail: "#\(issue.id)")
+            case .image:
+                return StackItem(id: route, title: named.title, symbolImage: named.image, detail: nil)
             }
         }
     }
@@ -567,7 +571,7 @@ struct CodeScreen: View {
             case .results(let search): openStackedCard(at: result, anchor: nil, from: search)
             case .diff(let diff): openDiffCard(at: result, anchor: nil, in: diff)
             case .occurrences(let search): openOccurrence(result, anchor: nil, in: search, route: jump.page)
-            case .card, .history, .issue: break  // no results
+            case .card, .history, .issue, .image: break  // no results
             }
         }
     }
@@ -677,6 +681,12 @@ struct CodeScreen: View {
             .navigationTransition(.zoom(sourceID: issue.source, in: pagerNamespace))
     }
 
+    private func imageView(_ image: ImageModel, route: CardRoute) -> some View {
+        ImagePage(model: image, stackDepth: stackNumber(of: route), stackActions: stackActions)
+            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
+            .navigationTransition(.zoom(sourceID: image.source, in: pagerNamespace))
+    }
+
     /// `Reference`'s links open on top of the stack, others as ever.
     private var followsReferences: OpenURLAction {
         OpenURLAction { url in
@@ -690,6 +700,9 @@ struct CodeScreen: View {
                         state.isMissingCommit = true
                     }
                 }
+            case .image(let image, let post):
+                let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
+                cardPath.append(.image(ImageModel(url: image, post: post, projectID: projectID, source: source)))
             case nil: return .systemAction
             }
             return .handled
@@ -831,6 +844,9 @@ struct CodeScreen: View {
                 pages.append(page)
             case .issue(let issue):
                 pages.append(SetAsidePage(kind: .issue, query: String(issue.id)))
+            case .image(let image):
+                let reference = Reference.image(image.url, post: image.post)
+                pages.append(SetAsidePage(kind: .image, query: reference.url?.absoluteString))
             }
         }
         let stack = SetAsideStack(id: UUID(), pages: pages, title: top.title, symbolImage: top.image,
@@ -860,7 +876,7 @@ struct CodeScreen: View {
             switch page {
             case .card(let card): card.startWhereLeft()
             case .diff(let diff): diff.refilter()  // the filter may have changed since
-            case .results, .occurrences, .history, .issue: break
+            case .results, .occurrences, .history, .issue, .image: break
             }
         }
         cardPath = path
@@ -923,6 +939,10 @@ struct CodeScreen: View {
             case .issue:
                 guard let id = page.query.flatMap({ Int($0) }) else { continue }
                 route = .issue(IssueModel(id: id, projectID: projectID, source: source))
+            case .image:
+                guard case .image(let url, let post)? = page.query.flatMap({ URL(string: $0) }).flatMap({ Reference($0) })
+                else { continue }
+                route = .image(ImageModel(url: url, post: post, projectID: projectID, source: source))
             }
             path.append(route)
             source = AnyHashable(route)
