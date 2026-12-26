@@ -58,7 +58,7 @@ final class IssueModel: StackPageContent {
     /// - Parameter issue: as the feed has it.
     init(id: Int, issue: Issue? = nil, projectID: String, source: AnyHashable) {
         self.id = id
-        self.issue = issue.map(Self.linked)
+        self.issue = issue
         self.projectID = projectID
         self.source = source
         comments = PagedList { page in
@@ -66,7 +66,7 @@ final class IssueModel: StackPageContent {
             guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return [] }
             return try await service.comments(on: id, page: page).map { comment in
                 var comment = comment
-                comment.text = Reference.linked(comment.text)
+                comment.text = Reference.linked(comment.text, in: link)
                 return comment
             }
         }
@@ -79,7 +79,7 @@ final class IssueModel: StackPageContent {
         guard !hasLoaded else { return }
         hasLoaded = true
         link = await ProjectStore.shared.project(id: projectID)?.link
-        if issue == nil { await load() }
+        if let issue { show(issue) } else { await load() }
     }
 
     func refresh() async {
@@ -90,16 +90,16 @@ final class IssueModel: StackPageContent {
     private func load() async {
         guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return }
         do {
-            issue = Self.linked(try await service.issue(id))
+            show(try await service.issue(id))
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private static func linked(_ issue: Issue) -> Issue {
+    private func show(_ issue: Issue) {
         var issue = issue
-        issue.text = Reference.linked(issue.text)
-        return issue
+        issue.text = Reference.linked(issue.text, in: link)
+        self.issue = issue
     }
 }
