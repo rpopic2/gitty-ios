@@ -35,12 +35,11 @@ struct FeedFunction: View {
             VStack(alignment: .leading, spacing: 12) {
                 PostHeader(name: symbol.name, detail: symbol.fileURL.displayFileName + " · " + symbol.lineLabel, date: nil,
                            symbolImage: symbol.kind.systemImage) {}
-                Text(functions.read[symbol.id] ?? AttributedString(symbol.preview))
+                CutText(text: functions.read[symbol.id] ?? AttributedString(symbol.preview), lineLimit: lineLimit,
+                        background: Color(uiColor: .secondarySystemBackground))
                     .font(codeTextStyle.previewFont)
-                    .lineLimit(lineLimit)
                     .multilineTextAlignment(.leading)
                     .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
             }
             .contentShape(Rectangle())

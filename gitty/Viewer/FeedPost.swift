@@ -112,6 +112,40 @@ struct PostHeader<Icons: View>: View {
     }
 }
 
+/// With "…" at the end of its last line when there's more: a `Text` cut where a line ends anyway shows
+/// none.
+struct CutText: View {
+    let text: AttributedString
+    /// `nil`: all of it.
+    let lineLimit: Int?
+    var background = Color(uiColor: .systemBackground)
+    @State private var height: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+
+    var body: some View {
+        Text(text)
+            .lineLimit(lineLimit)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .background {
+                if lineLimit != nil {
+                    Text(text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                        .hidden()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottomTrailing) {
+                if lineLimit != nil, fullHeight > height + 1 {
+                    Text(verbatim: "…")
+                        .padding(.leading, 16)  // over the `Text`'s own
+                        .background(background)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
 /// An issue's title and text: in the feed, no taller than the screen.
 struct IssueContent: View {
     let issue: Issue
@@ -122,9 +156,8 @@ struct IssueContent: View {
         Text(verbatim: issue.title)
             .font(.headline)
         if !issue.text.characters.isEmpty {
-            Text(issue.text)
+            CutText(text: issue.text, lineLimit: lineLimit)
                 .font(.subheadline)
-                .lineLimit(lineLimit)
         }
     }
 }

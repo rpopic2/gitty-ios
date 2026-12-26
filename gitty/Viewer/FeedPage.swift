@@ -420,9 +420,8 @@ struct FeedPage: View {
                 let details = commit.message.dropFirst(commit.summary.count)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !details.isEmpty {
-                    Text(Reference.linked(AttributedString(details), in: link))
+                    CutText(text: Reference.linked(AttributedString(details), in: link), lineLimit: 4)
                         .font(.subheadline)
-                        .lineLimit(4)
                 }
             } media: {
                 if let project = hunksProject(commit) {
