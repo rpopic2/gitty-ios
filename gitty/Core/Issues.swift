@@ -37,7 +37,7 @@ nonisolated struct IssueEvent: Identifiable, Sendable {
         case comment(IssueComment)
         /// Closed, merged, mentioned somewhere (a link)…
         case action(AttributedString, symbolImage: String, date: Date?)
-        /// Not listed (labels, say), but it counts in its page.
+        /// Not listed (who follows it, say), but it counts in its page.
         case other
     }
 
@@ -134,6 +134,14 @@ nonisolated struct GitHubIssues: IssueService {
         let sha: String?
         let message: String?
         let author: Author?
+        let assignee: User?
+        let label: Named?
+        let issueType: Named?
+        let milestone: Milestone?
+        let rename: Rename?
+        struct Named: Decodable { let name: String }
+        struct Milestone: Decodable { let title: String }
+        struct Rename: Decodable { let to: String }
 
         var key: String {
             "\(event) \(id.map(String.init) ?? sha ?? source?.issue?.htmlUrl.absoluteString ?? "") \(createdAt?.timeIntervalSince1970 ?? 0)"
@@ -198,8 +206,28 @@ nonisolated struct GitHubIssues: IssueService {
                     ?? action(String(localized: "\(name) merged this"), "arrow.triangle.merge")
             case "reopened":
                 return action(String(localized: "\(name) reopened this"), "arrow.counterclockwise.circle")
-            default:
+            case "labeled":
+                return action(String(localized: "\(name) added the label \(label?.name ?? "")"), "tag")
+            case "unlabeled":
+                return action(String(localized: "\(name) removed the label \(label?.name ?? "")"), "tag.slash")
+            case "milestoned":
+                return action(String(localized: "\(name) added this to the milestone \(milestone?.title ?? "")"), "flag")
+            case "demilestoned":
+                return action(String(localized: "\(name) removed this from the milestone \(milestone?.title ?? "")"), "flag.slash")
+            case "issue_type_added", "issue_type_changed":
+                return action(String(localized: "\(name) set the type to \(issueType?.name ?? "")"), "tag")
+            case "assigned":
+                return action(String(localized: "\(name) assigned \(assignee?.login ?? "")"), "person")
+            case "unassigned":
+                return action(String(localized: "\(name) unassigned \(assignee?.login ?? "")"), "person.slash")
+            case "renamed":
+                return action(String(localized: "\(name) renamed this to “\(rename?.to ?? "")”"), "pencil")
+            case "subscribed", "unsubscribed", "mentioned":  // someone only follows it now
                 return .other
+            default:
+                // GitHub adds kinds: whatever changed the issue shows, in its own words.
+                guard actor != nil else { return .other }
+                return action("\(name): " + event.replacingOccurrences(of: "_", with: " "), "circle.dotted")
             }
         }
     }
