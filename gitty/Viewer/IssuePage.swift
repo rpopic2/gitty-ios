@@ -24,7 +24,7 @@ struct IssuePage: View {
                         PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
                                     onComments: { isShowingComments = true })
                     }
-                    .padding(.vertical, 8)
+                    .postRow()
                     EventRows(events: model.events)
                 } else if let message = model.errorMessage {
                     Text(message).foregroundStyle(.red)

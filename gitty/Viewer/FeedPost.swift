@@ -63,6 +63,16 @@ final class PagedList<Item: Identifiable & Sendable> {
     }
 }
 
+extension View {
+    /// A list's row, with the feed's margins.
+    func postRow() -> some View {
+        // The lines are as wide as the posts: by themselves they start at the text.
+        alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+            .listRowInsets(EdgeInsets(top: 12, leading: FeedPage.margin, bottom: 12, trailing: FeedPage.margin))
+    }
+}
+
 /// Who or what a post is from, and when, as over a photo.
 struct PostHeader<Icons: View>: View {
     let name: String
@@ -295,7 +305,7 @@ struct PostActions: View {
     }
 }
 
-/// An issue's comments, in a sheet, and a field to add one.
+/// An issue's comments and what else happened to it, in a sheet, and a field to add a comment.
 struct CommentsView: View {
     let issue: Int
     let projectID: String
@@ -321,7 +331,7 @@ struct CommentsView: View {
         NavigationStack {
             ScrollViewReader { list in
                 List {
-                    EventRows(events: events, onlyComments: true)
+                    EventRows(events: events)
                 }
                 .listStyle(.plain)
                 .scrollDismissesKeyboard(.interactively)
@@ -397,22 +407,18 @@ struct CommentsView: View {
 /// A list's: the next page loads as its end is reached.
 struct EventRows: View {
     let events: PagedList<IssueEvent>
-    var onlyComments = false
 
     var body: some View {
-        let listed = events.items.filter {
-            switch $0.content {
-            case .comment: true
-            case .action: !onlyComments
-            case .other: false
-            }
-        }
+        let listed = events.items.filter { if case .other = $0.content { false } else { true } }
         ForEach(listed) { event in
-            switch event.content {
-            case .comment(let comment): row(comment)
-            case .action(let text, let symbolImage, let date): row(text, symbolImage: symbolImage, date: date)
-            case .other: EmptyView()
+            Group {
+                switch event.content {
+                case .comment(let comment): row(comment)
+                case .action(let text, let symbolImage, let date): row(text, symbolImage: symbolImage, date: date)
+                case .other: EmptyView()
+                }
             }
+            .postRow()
         }
         if let message = events.errorMessage {
             Text(message).foregroundStyle(.red)

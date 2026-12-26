@@ -7,7 +7,7 @@ import UIKit
 /// first. Tap a commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
-    private static let margin: CGFloat = 12
+    static let margin: CGFloat = 12
     /// Posts made ready below the one showing, and those new in a new project.
     private static let lookahead = 5
     /// Old posts between two suggestions.
@@ -184,10 +184,7 @@ struct FeedPage: View {
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 40 } action: { was, isPassed in
                         if isPassed, !was { passed(items[...index]) }
                     }
-                    // The lines are as wide as the posts: by themselves they start at the text.
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                    .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-                    .listRowInsets(EdgeInsets(top: 12, leading: Self.margin, bottom: 12, trailing: Self.margin))
+                    .postRow()
             }
             if showsBookmarks {
                 if bookmarks == nil {
