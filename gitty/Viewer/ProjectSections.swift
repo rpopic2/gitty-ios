@@ -101,7 +101,7 @@ struct ReviewSection: View {
         }
     }
 
-    private static func comments(_ count: Int) -> String {
+    static func comments(_ count: Int) -> String {
         count == 1 ? String(localized: "1 comment") : String(localized: "\(count) comments")
     }
 

@@ -20,6 +20,7 @@ struct FeedPage: View {
     let randomFunctions: () async -> [CodeSymbol]
     let onOpen: (CodeSymbol) -> Void
     let onOpenIssue: (Issue) -> Void
+    let onToDo: () -> Void
     /// The checked-out branch's.
     @State private var history: HistoryModel
     @State private var project: ProjectInfo?
@@ -51,16 +52,18 @@ struct FeedPage: View {
     @Environment(\.codeTextStyle) private var codeTextStyle
     @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
+    @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
     init(branches: ProjectBranches, filter: FeedFilter, showsAll: Bool,
          randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
-         onOpenIssue: @escaping (Issue) -> Void) {
+         onOpenIssue: @escaping (Issue) -> Void, onToDo: @escaping () -> Void) {
         self.branches = branches
         self.filter = filter
         self.showsAll = showsAll
         self.randomFunctions = randomFunctions
         self.onOpen = onOpen
         self.onOpenIssue = onOpenIssue
+        self.onToDo = onToDo
         _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
     }
 
@@ -262,6 +265,7 @@ struct FeedPage: View {
         if suggestions == nil, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
             suggestions = []
             Task { await loadSuggestions() }
+            Task { await ToDoList.of(branches.projectID).load() }
         }
         if !showsBookmarks, !foundNothing, index + Self.lookahead >= items.count { loadMore() }
     }
@@ -298,14 +302,12 @@ struct FeedPage: View {
             do {
                 if let item = known[id] {
                     found.append(item)
-                } else if id.hasPrefix("commit:") {
-                    let commit = try await CloneStore.shared.commit(projectID: branches.projectID,
-                                                                    id: String(id.dropFirst("commit:".count)))
-                    found.append(Item(id: id, date: commit.date, subject: .commit(commit)))
-                } else if id.hasPrefix("issue:"), let number = Int(id.dropFirst("issue:".count)),
-                          let link = await ProjectStore.shared.project(id: branches.projectID)?.link,
-                          let issue = try await link.forge.issues(of: link)?.issue(number) {
-                    found.append(Item(id: id, date: issue.date, subject: .issue(issue)))
+                    continue
+                }
+                switch try await Bookmark.read(id, projectID: branches.projectID) {
+                case .commit(let commit): found.append(Item(id: id, date: commit.date, subject: .commit(commit)))
+                case .issue(let issue): found.append(Item(id: id, date: issue.date, subject: .issue(issue)))
+                case .branch, nil: break  // a branch that's gone
                 }
             } catch {
                 bookmarksError = error.localizedDescription
@@ -394,7 +396,12 @@ struct FeedPage: View {
         await issues?.more(fromStart: true)
         await changes
         arrange()
-        if suggestions != nil { await loadSuggestions() }
+        if suggestions != nil {
+            let list = ToDoList.of(branches.projectID)
+            async let toDo: Void = list.load()
+            await loadSuggestions()
+            await toDo
+        }
     }
 
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there: what's
@@ -472,8 +479,17 @@ struct FeedPage: View {
                     .frame(maxWidth: .infinity)
             }
         case .caughtUp:
-            ContentUnavailableView("You’re All Caught Up", systemImage: "checkmark.circle",
-                                   description: Text("Pull down to look for new posts."))
+            let toDoCount = ToDoList.of(branches.projectID).count(review)
+            ContentUnavailableView {
+                Label("You’re All Caught Up", systemImage: "checkmark.circle")
+            } description: {
+                Text("Pull down to look for new posts.")
+            } actions: {
+                if toDoCount > 0 {
+                    Button("\(toDoCount) To Do", systemImage: ToDoPage.symbolName, action: onToDo)
+                        .buttonStyle(.borderless)  // only the button, not the whole row
+                }
+            }
                 // The last new ones may not get to scroll off.
                 .onScrollVisibilityChange(threshold: 0.95) { isShown in
                     let items = self.items

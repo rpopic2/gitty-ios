@@ -64,6 +64,14 @@ nonisolated enum IssueSuggestion: CaseIterable, Sendable {
     case discussed
 }
 
+/// What waits for you, the longest without a change first.
+nonisolated struct ToDoIssues: Sendable {
+    /// Pull requests you're asked to review.
+    var reviews: [Issue] = []
+    /// Issues and pull requests, without those above.
+    var assigned: [Issue] = []
+}
+
 /// Where a repository's issues and pull requests come from: one for each forge that has them
 /// (`Forge.issues(of:)`). Clones use it too, as Git doesn't know them.
 nonisolated protocol IssueService: Sendable {
@@ -72,6 +80,8 @@ nonisolated protocol IssueService: Sendable {
     func issue(_ id: Int) async throws -> Issue
     /// One page, the best first.
     func issues(_ suggestion: IssueSuggestion) async throws -> [Issue]
+    /// The open ones that are yours to do.
+    func toDo() async throws -> ToDoIssues
     /// Comments too. The oldest first.
     func events(of id: Int, page: Int) async throws -> [IssueEvent]
     /// The last change of each issue that changed lately, by its number.
@@ -112,6 +122,20 @@ nonisolated struct GitHubIssues: IssueService {
         case .forgotten: found.filter { $0.date < .now.addingTimeInterval(-30 * 24 * 60 * 60) }
         case .discussed: found.filter { $0.commentCount > 2 }
         }
+    }
+
+    func toDo() async throws -> ToDoIssues {
+        struct Found: Decodable { let items: [Item] }
+        guard let login = await GitHubAuth.shared.login else { throw ProjectError.signedOut }
+        let order = "&sort=updated&per_page=100"
+        async let assigned = get([Item].self, "issues", query: "state=open&assignee=\(login)&direction=asc" + order)
+        // Only the search knows whose review is asked for.
+        async let found = ProjectStore.shared.api("/search/issues", query: "q=is:open+is:pr+review-requested:@me"
+                                                      + "+repo:\(link.owner)/\(link.repo)&order=asc" + order)
+        let reviews = try decode(Found.self, from: try await found).items.map { $0.issue(in: link) }
+        let ids = Set(reviews.map(\.id))
+        return ToDoIssues(reviews: reviews,
+                          assigned: try await assigned.map { $0.issue(in: link) }.filter { !ids.contains($0.id) })
     }
 
     func events(of id: Int, page: Int) async throws -> [IssueEvent] {

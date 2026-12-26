@@ -194,6 +194,16 @@ extension Issue {
         case .open, .draft, .closed: isPullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle"
         }
     }
+
+    /// GitHub's.
+    var color: Color {
+        switch state {
+        case .open: .green
+        case .draft: .gray
+        case .merged: .purple
+        case .closed: isPullRequest ? .red : .purple
+        }
+    }
 }
 
 struct IssueHeader: View {
@@ -207,7 +217,7 @@ struct IssueHeader: View {
         VStack(alignment: .leading, spacing: 8) {
             PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.openedAt,
                        updated: change == nil ? updated : nil,
-                       symbolImage: issue.symbolImage, color: color, avatar: issue.avatar) {}
+                       symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar) {}
             if let change {
                 Text("\(Text(change.text)) · \(Text(change.date, format: .relative(presentation: .named)))")
                     .font(.footnote)
@@ -225,17 +235,6 @@ struct IssueHeader: View {
         case .draft: String(localized: "Draft")
         case .merged: String(localized: "Merged")
         case .closed: String(localized: "Closed")
-        }
-    }
-
-
-    /// GitHub's.
-    private var color: Color {
-        switch issue.state {
-        case .open: .green
-        case .draft: .gray
-        case .merged: .purple
-        case .closed: issue.isPullRequest ? .red : .purple
         }
     }
 }

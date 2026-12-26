@@ -5,6 +5,7 @@ import UIKit
 enum Screen: Hashable {
     case feed
     case code
+    case toDo
     case page(CardRoute)
 }
 
@@ -82,6 +83,7 @@ struct CodeScreen: View {
         case nil: dialogs(on: events(on: Color.clear))
         case .feed: feedLevel
         case .code: codeLevel
+        case .toDo: toDoLevel
         case .page(let route):
             Group {
                 switch route {
@@ -104,14 +106,13 @@ struct CodeScreen: View {
             FeedPage(branches: ProjectBranches.of(projectID), filter: feedFilter,
                      showsAll: feedShowsAll, randomFunctions: { await model.randomFunctions() },
                      onOpen: { openPager(at: $0, anchor: nil) },
-                     onOpenIssue: { showIssue($0.id, known: $0) })
+                     onOpenIssue: { showIssue($0.id, known: $0) },
+                     onToDo: { go(to: .toDo) })
         } bar: { isMenuOpen in
-            levelBar(FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
-                             action: { levels = [.feed, .code] }),
-                     filter: $feedFilter, isMenuOpen: isMenuOpen)
+            levelBar(from: .feed, filter: $feedFilter, isMenuOpen: isMenuOpen)
         }
         .environment(\.openURL, followsReferences)
-        .gesture(RightEdgeSwipe { levels = [.feed, .code] })
+        .gesture(RightEdgeSwipe { go(to: .code) })
         .levelBack { levels = [] }
         .id(ObjectIdentifier(state))
     }
@@ -125,13 +126,27 @@ struct CodeScreen: View {
                 content
             }
         } bar: { isMenuOpen in
-            levelBar(FanItem(id: "feed", title: String(localized: "Feed"), symbolImage: FeedPage.symbolName,
-                             action: { levels = [.feed] }),
-                     isMenuOpen: isMenuOpen)
+            levelBar(from: .code, isMenuOpen: isMenuOpen)
         }
         .overlay(alignment: .top) { StatusBarBackdrop() }
-        .levelBack { levels = [.feed] }
+        .levelBack { go(to: .feed) }
         .id(ObjectIdentifier(state))  // another project: a fresh list
+    }
+
+    private var toDoLevel: some View {
+        BarPage(isHidden: $isBarHidden) {
+            ToDoPage(branches: ProjectBranches.of(projectID), onOpenIssue: { showIssue($0.id, known: $0) })
+        } bar: { isMenuOpen in
+            levelBar(from: .toDo, isMenuOpen: isMenuOpen)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .levelBack { go(to: .feed) }
+        .id(ObjectIdentifier(state))
+    }
+
+    /// The feed is under the others.
+    private func go(to level: Screen) {
+        levels = level == .feed ? [.feed] : [.feed, level]
     }
 
     /// What's followed whichever screen shows.
@@ -760,7 +775,7 @@ struct CodeScreen: View {
             await model.read([symbol.fileURL])
             let entry = codeLevelEntry(for: symbol)
             setAsideStack()
-            levels = [.feed, .code]
+            go(to: .code)
             if let entry { scrollList(to: entry) }
         }
     }
@@ -1042,21 +1057,29 @@ struct CodeScreen: View {
             .background(Color(uiColor: .systemGroupedBackground))
     }
 
-    /// - Parameter other: to the other level.
-    private func levelBar(_ other: FanItem, filter: Binding<FeedFilter>? = nil,
+    /// - Parameter level: its menu has the others.
+    private func levelBar(from level: Screen, filter: Binding<FeedFilter>? = nil,
                           isMenuOpen: Binding<Bool>) -> some View {
+        let levels: [(level: Screen, item: FanItem)] = [
+            (.feed, FanItem(id: "feed", title: String(localized: "Feed"), symbolImage: FeedPage.symbolName,
+                            action: { go(to: .feed) })),
+            (.code, FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
+                            action: { go(to: .code) })),
+            (.toDo, FanItem(id: "toDo", title: String(localized: "To Do"), symbolImage: ToDoPage.symbolName,
+                            action: { go(to: .toDo) })),
+        ]
         let isNew = !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID)
         let symbolImage = ProjectInfo.symbolImage(forID: projectID)
         return StackCaption(depth: 0, showsDepth: false, symbolImage: symbolImage, title: model.title,
                             actions: StackActions(search: { searchInStack(for: "", from: nil, startsEditing: true) },
                                                   recentSearches: recentSearches, stacks: setAsideItems),
-                            ownItems: [other,
-                                       FanItem(id: "project", title: String(localized: "Project"),
-                                               symbolImage: symbolImage, isNew: isNew,
-                                               action: {
-                                                   UnseenCommits.shared.openedProject(projectID)
-                                                   showProject()
-                                               })],
+                            ownItems: levels.filter { $0.level != level }.map(\.item)
+                                + [FanItem(id: "project", title: String(localized: "Project"),
+                                           symbolImage: symbolImage, isNew: isNew,
+                                           action: {
+                                               UnseenCommits.shared.openedProject(projectID)
+                                               showProject()
+                                           })],
                             isMenuOpen: isMenuOpen, isFiltered: filter?.wrappedValue.isOn == true,
                             filterItems: filter.map {
                                 FeedFilter.menu($0, showsAll: $feedShowsAll, projectID: projectID)
