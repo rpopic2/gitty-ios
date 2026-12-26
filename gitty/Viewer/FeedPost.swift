@@ -91,11 +91,12 @@ struct PostHeader<Icons: View>: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: name)
                     .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
                 times
                     .font(.caption)
-                .foregroundStyle(.secondary)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
-            .lineLimit(1)
             Spacer(minLength: 8)
             icons()
                 .font(.footnote)
