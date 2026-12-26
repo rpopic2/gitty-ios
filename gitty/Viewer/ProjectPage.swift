@@ -10,15 +10,12 @@ struct ProjectPage: View {
     private static let latestCount = 3
 
     let branches: ProjectBranches
-    /// The checked-out branch's.
-    let history: HistoryModel
     let title: String
-    let stackDepth: Int
-    let stackActions: StackActions?
+    /// The checked-out branch's.
+    @State private var history: HistoryModel
     private var projectID: String { branches.projectID }
     private var clone: CloneRecord? { branches.clone }
 
-    @State private var isBarHidden = false
     @State private var project: ProjectInfo?
     /// The repository's files' size, roughly what Clone downloads (compressed, less). `nil` until the
     /// files are listed.
@@ -38,28 +35,28 @@ struct ProjectPage: View {
     }
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
+    init(branches: ProjectBranches, title: String) {
+        self.branches = branches
+        self.title = title
+        _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: "project"))
+    }
+
     var body: some View {
-        BarPage(isHidden: $isBarHidden) {
-            List {
-                Section {} header: {
-                    header
-                }
-                .listSectionSpacing(.compact)
-                if hasBranches {
-                    commitsSection
-                    branchesSection
-                }
-                FilterSection(projectID: projectID)
-                ReviewSection(projectID: projectID)
+        List {
+            Section {} header: {
+                header
             }
-            .listStyle(.insetGrouped)
-            .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
-            .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
-        } bar: { isMenuOpen in
-            StackCaption(depth: stackDepth, showsDepth: true, symbolImage: ProjectInfo.symbolImage(forID: projectID),
-                         title: title, actions: stackActions, isMenuOpen: isMenuOpen) {}
+            .listSectionSpacing(.compact)
+            if hasBranches {
+                commitsSection
+                branchesSection
+            }
+            FilterSection(projectID: projectID)
+            ReviewSection(projectID: projectID)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .listStyle(.insetGrouped)
+        .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
+        .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         // Not cancelled when a screen covers it right away.
         .task { await Task { await load(refresh: false) }.value }
         .onChange(of: CloneChanges.shared.changes[projectID]) { Task { await load(refresh: false) } }
@@ -329,8 +326,7 @@ struct ProjectPage: View {
         }
     }
 
-    /// Shows its diff, or checks it out, downloading it first if needed. A checkout closes the page:
-    /// files' addresses have the branch in them.
+    /// Shows its diff, or checks it out, downloading it first if needed.
     private func open(_ request: Request, isAsked: Bool = false) {
         let name = request.name
         let isHere = request.checksOut ? branches.clone == nil || branches.fetched.contains(name)

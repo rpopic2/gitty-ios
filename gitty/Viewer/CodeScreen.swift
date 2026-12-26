@@ -6,6 +6,7 @@ enum Screen: Hashable {
     case feed
     case code
     case toDo
+    case project
     case page(CardRoute)
 }
 
@@ -84,6 +85,7 @@ struct CodeScreen: View {
         case .feed: feedLevel
         case .code: codeLevel
         case .toDo: toDoLevel
+        case .project: projectLevel
         case .page(let route):
             Group {
                 switch route {
@@ -92,7 +94,6 @@ struct CodeScreen: View {
                 case .diff(let diff): diffView(diff, route: route)
                 case .occurrences(let search): occurrencesView(search, route: route)
                 case .history(let history): historyView(history, route: route)
-                case .project(let history): projectView(history, route: route)
                 case .issue(let issue): issueView(issue, route: route)
                 }
             }
@@ -144,8 +145,20 @@ struct CodeScreen: View {
         .id(ObjectIdentifier(state))
     }
 
+    private var projectLevel: some View {
+        BarPage(isHidden: $isBarHidden) {
+            ProjectPage(branches: ProjectBranches.of(projectID), title: model.title)
+        } bar: { isMenuOpen in
+            levelBar(from: .project, isMenuOpen: isMenuOpen)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .levelBack { go(to: .feed) }
+        .id(ObjectIdentifier(state))
+    }
+
     /// The feed is under the others.
     private func go(to level: Screen) {
+        if level == .project { UnseenCommits.shared.openedProject(projectID) }
         levels = level == .feed ? [.feed] : [.feed, level]
     }
 
@@ -198,7 +211,10 @@ struct CodeScreen: View {
             showHistory(shown.scope)
             diffRequests?.didShowHistory()
         }
-        .onChange(of: diffRequests?.projectCount) { showProject() }
+        .onChange(of: diffRequests?.projectCount) {
+            setAsideStack()
+            go(to: .project)
+        }
     }
 
     /// The sheets and alerts.
@@ -259,7 +275,7 @@ struct CodeScreen: View {
                     } description: {
                         Text("The filter leaves them out, or the project isn’t cloned yet.")
                     } actions: {
-                        Button("Show Project") { showProject() }
+                        Button("Show Project") { go(to: .project) }
                     }
                 }
             } else {
@@ -455,7 +471,6 @@ struct CodeScreen: View {
         case .diff(let diff): (diff.query, diff.symbolName)
         case .occurrences(let search): (search.query, search.symbolName)
         case .history(let history): (history.title, HistoryPage.symbolName)
-        case .project: (model.title, ProjectInfo.symbolImage(forID: projectID))
         case .issue(let issue): (issue.title, issue.symbolImage)
         }
     }
@@ -483,9 +498,6 @@ struct CodeScreen: View {
             case .history:
                 return StackItem(id: route, title: named.title, symbolImage: named.image,
                                  detail: String(localized: "History"))
-            case .project:
-                return StackItem(id: route, title: named.title, symbolImage: named.image,
-                                 detail: String(localized: "Project"))
             case .issue(let issue):
                 return StackItem(id: route, title: named.title, symbolImage: named.image, detail: "#\(issue.id)")
             }
@@ -555,7 +567,7 @@ struct CodeScreen: View {
             case .results(let search): openStackedCard(at: result, anchor: nil, from: search)
             case .diff(let diff): openDiffCard(at: result, anchor: nil, in: diff)
             case .occurrences(let search): openOccurrence(result, anchor: nil, in: search, route: jump.page)
-            case .card, .history, .project, .issue: break  // no results
+            case .card, .history, .issue: break  // no results
             }
         }
     }
@@ -650,20 +662,6 @@ struct CodeScreen: View {
     private func showHistory(_ scope: HistoryScope) {
         let history = HistoryModel(scope: scope, source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)
         cardPath.append(.history(history))
-    }
-
-    /// A page of the stack, one at most.
-    private func showProject() {
-        let shown = cardPath.first { if case .project = $0 { true } else { false } }
-        if let shown { return go(to: shown) }
-        cardPath.append(.project(HistoryModel(scope: .branch(projectID: projectID), source: Self.screenSourceID)))
-    }
-
-    private func projectView(_ history: HistoryModel, route: CardRoute) -> some View {
-        ProjectPage(branches: ProjectBranches.of(projectID), history: history, title: model.title,
-                    stackDepth: stackNumber(of: route), stackActions: stackActions)
-            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-            .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
     }
 
     private func showIssue(_ id: Int, known: Issue? = nil) {
@@ -831,8 +829,6 @@ struct CodeScreen: View {
                 var page = SetAsidePage(kind: .history)
                 if case .file(let url) = history.scope { page.path = path(of: url) }
                 pages.append(page)
-            case .project:
-                pages.append(SetAsidePage(kind: .project))
             case .issue(let issue):
                 pages.append(SetAsidePage(kind: .issue, query: String(issue.id)))
             }
@@ -864,7 +860,7 @@ struct CodeScreen: View {
             switch page {
             case .card(let card): card.startWhereLeft()
             case .diff(let diff): diff.refilter()  // the filter may have changed since
-            case .results, .occurrences, .history, .project, .issue: break
+            case .results, .occurrences, .history, .issue: break
             }
         }
         cardPath = path
@@ -923,8 +919,7 @@ struct CodeScreen: View {
                     scope = .branch(projectID: projectID)
                 }
                 route = .history(HistoryModel(scope: scope, source: source))
-            case .project:
-                route = .project(HistoryModel(scope: .branch(projectID: projectID), source: source))
+            case .project: continue
             case .issue:
                 guard let id = page.query.flatMap({ Int($0) }) else { continue }
                 route = .issue(IssueModel(id: id, projectID: projectID, source: source))
@@ -1060,6 +1055,8 @@ struct CodeScreen: View {
     /// - Parameter level: its menu has the others.
     private func levelBar(from level: Screen, filter: Binding<FeedFilter>? = nil,
                           isMenuOpen: Binding<Bool>) -> some View {
+        let isNew = !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID)
+        let symbolImage = ProjectInfo.symbolImage(forID: projectID)
         let levels: [(level: Screen, item: FanItem)] = [
             (.feed, FanItem(id: "feed", title: String(localized: "Feed"), symbolImage: FeedPage.symbolName,
                             action: { go(to: .feed) })),
@@ -1067,24 +1064,18 @@ struct CodeScreen: View {
                             action: { go(to: .code) })),
             (.toDo, FanItem(id: "toDo", title: String(localized: "To Do"), symbolImage: ToDoPage.symbolName,
                             action: { go(to: .toDo) })),
+            (.project, FanItem(id: "project", title: String(localized: "Project"), symbolImage: symbolImage, isNew: isNew,
+                               action: { go(to: .project) })),
         ]
-        let isNew = !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID)
-        let symbolImage = ProjectInfo.symbolImage(forID: projectID)
         return StackCaption(depth: 0, showsDepth: false, symbolImage: symbolImage, title: model.title,
                             actions: StackActions(search: { searchInStack(for: "", from: nil, startsEditing: true) },
                                                   recentSearches: recentSearches, stacks: setAsideItems),
-                            ownItems: levels.filter { $0.level != level }.map(\.item)
-                                + [FanItem(id: "project", title: String(localized: "Project"),
-                                           symbolImage: symbolImage, isNew: isNew,
-                                           action: {
-                                               UnseenCommits.shared.openedProject(projectID)
-                                               showProject()
-                                           })],
+                            ownItems: levels.filter { $0.level != level }.map(\.item),
                             isMenuOpen: isMenuOpen, isFiltered: filter?.wrappedValue.isOn == true,
                             filterItems: filter.map {
                                 FeedFilter.menu($0, showsAll: $feedShowsAll, projectID: projectID)
                             } ?? []) {
-            if isNew { NewDot() }
+            if isNew, level != .project { NewDot() }
         }
     }
 

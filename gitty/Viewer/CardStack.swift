@@ -11,8 +11,6 @@ enum CardRoute: Hashable {
     case occurrences(OccurrenceSearch)
     /// The checked-out branch's or a file's.
     case history(HistoryModel)
-    /// The project's page, with its checked-out branch's.
-    case project(HistoryModel)
     case issue(IssueModel)
 }
 

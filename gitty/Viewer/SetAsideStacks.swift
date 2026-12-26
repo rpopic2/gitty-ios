@@ -6,6 +6,7 @@ import UIKit
 /// A page of a stack set aside, as kept across launches: enough to make it again. (While the app runs,
 /// the pages themselves are kept; see `CodeScreen`.)
 nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
+    /// `project`: from before it was a level. Without it, none of the stacks kept could be read.
     enum Kind: String, Codable, Sendable { case card, search, occurrences, history, project = "diffs", issue }
 
     var kind: Kind
