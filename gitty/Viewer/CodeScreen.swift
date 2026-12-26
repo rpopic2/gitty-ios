@@ -433,34 +433,46 @@ struct CodeScreen: View {
         state.keptPages.starts(with: cardPath) ? state.keptPages : cardPath
     }
 
+    private func label(of page: CardRoute) -> (title: String, image: String) {
+        switch page {
+        case .card(let card): (card.symbol.name, card.symbol.kind.systemImage)
+        case .results(let search): (search.query.isEmpty ? String(localized: "New Search") : search.query, search.symbolName)
+        case .diff(let diff): (diff.query, diff.symbolName)
+        case .occurrences(let search): (search.query, search.symbolName)
+        case .history(let history): (history.title, HistoryPage.symbolName)
+        case .project: (model.title, ProjectInfo.symbolImage(forID: projectID))
+        case .issue(let issue): (issue.title, issue.symbolImage)
+        }
+    }
+
     private var stackItems: [StackItem] {
         stackPages.map { route in
+            let named = label(of: route)
             switch route {
             case .card(let card):
                 let symbol = card.symbol
-                return StackItem(id: route, title: symbol.name, symbolImage: symbol.kind.systemImage,
+                return StackItem(id: route, title: named.title, symbolImage: named.image,
                                  detail: symbol.kind == .file ? nil : symbol.fileURL.displayFileName,
                                  symbol: symbol)
             case .results(let search):
-                return StackItem(id: route, title: search.query.isEmpty ? String(localized: "New Search") : search.query,
-                                 symbolImage: search.symbolName,
+                return StackItem(id: route, title: named.title, symbolImage: named.image,
                                  detail: String(localized: "Search · \(search.results.count)"), results: search.results)
             case .diff(let diff):
-                return StackItem(id: route, title: diff.query, symbolImage: diff.symbolName,
+                return StackItem(id: route, title: named.title, symbolImage: named.image,
                                  detail: String(localized: "Diff · \(diff.files.count)"), results: diff.files)
             case .occurrences(let search):
                 // No rows for the files: each line names its own.
-                return StackItem(id: route, title: search.query, symbolImage: search.symbolName,
+                return StackItem(id: route, title: named.title, symbolImage: named.image,
                                  detail: String(localized: "Occurrences · \(search.count)"),
                                  results: search.results.filter { $0.kind != .file })
             case .history(let history):
-                return StackItem(id: route, title: history.title, symbolImage: HistoryPage.symbolName,
+                return StackItem(id: route, title: named.title, symbolImage: named.image,
                                  detail: String(localized: "History"))
             case .project:
-                return StackItem(id: route, title: model.title, symbolImage: ProjectInfo.symbolImage(forID: projectID),
+                return StackItem(id: route, title: named.title, symbolImage: named.image,
                                  detail: String(localized: "Project"))
             case .issue(let issue):
-                return StackItem(id: route, title: issue.title, symbolImage: issue.symbolImage, detail: "#\(issue.id)")
+                return StackItem(id: route, title: named.title, symbolImage: named.image, detail: "#\(issue.id)")
             }
         }
     }
@@ -472,14 +484,23 @@ struct CodeScreen: View {
     }
 
     private var stackActions: StackActions {
-        StackActions(
+        // As many as fit: the sheet has them all.
+        let pages = stackPages
+        let under = pages.indices.prefix(max(0, cardPath.count - 1)).suffix(6)
+        let over = pages.indices.dropFirst(cardPath.count).prefix(3)
+        return StackActions(
             show: { state.isShowingStack = true },
+            pages: (Array(under) + Array(over)).map { index in
+                let page = pages[index], named = label(of: page)
+                return FanItem(id: "page\(index)", title: named.title, symbolImage: named.image, action: { go(to: page) })
+            },
+            pagesUnder: under.count,
             setAside: { setAsideStack() },
             close: { cardPath = [] },
             search: { searchInStack(for: "", from: cardPath.last, startsEditing: true) },
             recentSearches: recentSearches,
             showInCodeLevel: { showInCodeLevel($0) },
-            hasOtherPages: stackPages.count > 1,
+            hasOtherPages: pages.count > 1,
             stacks: setAsideItems
         )
     }
@@ -779,38 +800,28 @@ struct CodeScreen: View {
 
     /// Keeps the open stack, as it is and as what makes it again.
     private func keepStack() -> SetAsideStack? {
-        guard !cardPath.isEmpty else { return nil }
+        guard let top = cardPath.last.map(label(of:)) else { return nil }
         var pages: [SetAsidePage] = []
-        var top: (title: String, image: String)?
         for route in cardPath {
             switch route {
             case .card(let card):
-                let symbol = card.symbol
-                pages.append(page(for: symbol, at: card.leftAnchor))
-                top = (symbol.name, symbol.kind.systemImage)
+                pages.append(page(for: card.symbol, at: card.leftAnchor))
             case .results(let search):
                 pages.append(SetAsidePage(kind: .search, query: search.query))
-                top = (search.query, search.symbolName)
             case .diff(let diff):
                 pages.append(SetAsidePage(kind: .search, query: diff.query, diff: diff.spec))
-                top = (diff.query, diff.symbolName)
             case .occurrences(let search):
                 pages.append(SetAsidePage(kind: .occurrences, query: search.query))
-                top = (search.query, search.symbolName)
             case .history(let history):
                 var page = SetAsidePage(kind: .history)
                 if case .file(let url) = history.scope { page.path = path(of: url) }
                 pages.append(page)
-                top = (history.title, HistoryPage.symbolName)
             case .project:
                 pages.append(SetAsidePage(kind: .project))
-                top = (model.title, ProjectInfo.symbolImage(forID: projectID))
             case .issue(let issue):
                 pages.append(SetAsidePage(kind: .issue, query: String(issue.id)))
-                top = (issue.title, issue.symbolImage)
             }
         }
-        guard let top else { return nil }
         let stack = SetAsideStack(id: UUID(), pages: pages, title: top.title, symbolImage: top.image,
                                   cardCount: cardPath.filter { if case .card = $0 { true } else { false } }.count)
         state.liveStacks[stack.id] = cardPath

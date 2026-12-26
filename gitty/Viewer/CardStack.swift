@@ -570,6 +570,11 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
 struct StackActions {
     /// The stack's pages, in a sheet.
     var show: (() -> Void)? = nil
+    /// Holding its button shows them, growing up as in the sheet: those under the one on screen, then
+    /// those gone back from.
+    var pages: [FanItem] = []
+    /// How many are under it.
+    var pagesUnder = 0
     /// The bar's menu brings it back.
     var setAside: (() -> Void)? = nil
     /// Every page closes at once.
@@ -611,7 +616,7 @@ struct StackCaption<Detail: View>: View {
     /// The same on both sides, so the name is in the middle.
     private static var sideWidth: CGFloat { 60 }
 
-    private enum Menu { case filter, page, search }
+    private enum Menu { case left, page, search }
     /// The one `isMenuOpen` is about.
     @State private var openMenu = Menu.page
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
@@ -642,19 +647,26 @@ struct StackCaption<Detail: View>: View {
         HStack(spacing: 8) {
             ZStack {
                 if showsDepth, let show = actions?.show {
-                    sideButton(action: show) {
-                        HStack(spacing: 2) {
-                            Image(systemName: "square.stack")
-                            // No cards under it.
-                            if depth > 0 {
-                                Text(depth, format: .number)
-                                    .monospacedDigit()
+                    let pages = actions?.pages ?? [], under = actions?.pagesUnder ?? 0
+                    HoldFan(items: pages, lineBefore: under < pages.count ? under : nil, edge: .leading, onTap: show,
+                            isOpen: isOpen(.left)) {
+                        sideLabel {
+                            HStack(spacing: 2) {
+                                Image(systemName: "square.stack")
+                                // No cards under it.
+                                if depth > 0 {
+                                    Text(depth, format: .number)
+                                        .monospacedDigit()
+                                }
                             }
                         }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { show() }
                     }
-                    .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
                 } else if !filterItems.isEmpty {
-                    HoldFan(items: filterItems, lineBefore: 3, edge: .leading, isOpen: isOpen(.filter)) {
+                    HoldFan(items: filterItems, lineBefore: 3, edge: .leading, isOpen: isOpen(.left)) {
                         sideLabel {
                             Image(systemName: "line.3.horizontal.decrease")
                                 .symbolVariant(isFiltered ? .circle.fill : .none)
@@ -663,9 +675,9 @@ struct StackCaption<Detail: View>: View {
                         .accessibilityLabel("Filter")
                         .accessibilityAddTraits(.isButton)
                     }
-                    .opacity(isMenuOpen && openMenu != .filter ? 0 : 1)
                 }
             }
+            .opacity(isMenuOpen && openMenu != .left ? 0 : 1)
             .frame(width: Self.sideWidth, alignment: .leading)
             HoldFan(items: menu + stacks, lineBefore: stacks.isEmpty ? nil : menu.count,
                     isOpen: isOpen(.page)) {
@@ -702,13 +714,6 @@ struct StackCaption<Detail: View>: View {
             openMenu = menu
             isMenuOpen = isOpen
         }
-    }
-
-    /// Gone while the menu's out: its chips may reach over it.
-    private func sideButton<Icon: View>(action: @escaping () -> Void, @ViewBuilder icon: () -> Icon) -> some View {
-        Button(action: action) { sideLabel(icon: icon) }
-            .buttonStyle(.plain)
-            .opacity(isMenuOpen ? 0 : 1)
     }
 
     private func sideLabel<Icon: View>(@ViewBuilder icon: () -> Icon) -> some View {
