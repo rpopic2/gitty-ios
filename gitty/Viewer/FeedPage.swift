@@ -46,6 +46,7 @@ struct FeedPage: View {
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
     @State private var size = CGSize.zero
+    @Environment(\.openURL) private var openURL
     @Environment(\.codeTextStyle) private var codeTextStyle
     @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
@@ -228,6 +229,11 @@ struct FeedPage: View {
         .sheet(item: $commented) { issue in
             if let service = link.flatMap({ $0.forge.issues(of: $0) }) {
                 CommentsView(comments: PagedList { try await service.comments(on: issue.id, page: $0) })
+                    .environment(\.openURL, OpenURLAction { url in
+                        if Reference(url) != nil { commented = nil }  // it opens under the sheet
+                        openURL(url)
+                        return .handled
+                    })
             }
         }
     }
@@ -398,12 +404,12 @@ struct FeedPage: View {
                 PostHeader(name: commit.author, detail: commit.shortID, date: commit.date, symbolImage: "plusminus",
                            avatar: link?.avatar(ofEmail: commit.email)) {}
             } content: {
-                Text(verbatim: commit.summary)
+                Text(Reference.linked(AttributedString(commit.summary), in: link))
                     .font(.headline)
                 let details = commit.message.dropFirst(commit.summary.count)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !details.isEmpty {
-                    Text(verbatim: details)
+                    Text(Reference.linked(AttributedString(details), in: link))
                         .font(.subheadline)
                         .lineLimit(4)
                 }
@@ -477,17 +483,11 @@ struct FeedPage: View {
                 header()
                 OpenOnForge(link: link, url: url)
             }
-            Button(action: onTap) {
-                VStack(alignment: .leading, spacing: 10, content: content)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            // Links are followed in the stack: here a tap opens the post, wherever it is.
-            .environment(\.openURL, OpenURLAction { _ in
-                onTap()
-                return .handled
-            })
+            VStack(alignment: .leading, spacing: 10, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)  // a button would take the links' taps
+                .accessibilityAddTraits(.isButton)
             media()
             PostActions(id: item.postID, branches: branches, issue: issue, onComments: { commented = issue })
                 // Its end was on screen: a tall post never is whole.

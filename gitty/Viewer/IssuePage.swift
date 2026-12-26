@@ -64,11 +64,7 @@ final class IssueModel: StackPageContent {
         comments = PagedList { page in
             let link = await ProjectStore.shared.project(id: projectID)?.link
             guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return [] }
-            return try await service.comments(on: id, page: page).map { comment in
-                var comment = comment
-                comment.text = Reference.linked(comment.text, in: link)
-                return comment
-            }
+            return try await service.comments(on: id, page: page)
         }
     }
 
@@ -79,7 +75,7 @@ final class IssueModel: StackPageContent {
         guard !hasLoaded else { return }
         hasLoaded = true
         link = await ProjectStore.shared.project(id: projectID)?.link
-        if let issue { show(issue) } else { await load() }
+        if issue == nil { await load() }
     }
 
     func refresh() async {
@@ -90,16 +86,10 @@ final class IssueModel: StackPageContent {
     private func load() async {
         guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return }
         do {
-            show(try await service.issue(id))
+            issue = try await service.issue(id)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    private func show(_ issue: Issue) {
-        var issue = issue
-        issue.text = Reference.linked(issue.text, in: link)
-        self.issue = issue
     }
 }

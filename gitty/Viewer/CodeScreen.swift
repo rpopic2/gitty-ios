@@ -110,6 +110,7 @@ struct CodeScreen: View {
                              action: { levels = [.feed, .code] }),
                      filter: $feedFilter, isMenuOpen: isMenuOpen)
         }
+        .environment(\.openURL, followsReferences)
         .gesture(RightEdgeSwipe { levels = [.feed, .code] })
         .levelBack { levels = [] }
         .id(ObjectIdentifier(state))

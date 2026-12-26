@@ -9,7 +9,7 @@ nonisolated struct Issue: Identifiable, Sendable {
     let isPullRequest: Bool
     let state: State
     let title: String
-    var text: AttributedString
+    let text: AttributedString
     let author: String
     let avatar: URL?
     /// When it last changed: the lists are in this order.
@@ -25,7 +25,7 @@ nonisolated struct IssueComment: Identifiable, Sendable {
     let author: String
     let avatar: URL?
     let date: Date
-    var text: AttributedString
+    let text: AttributedString
     let likeCount: Int
 }
 
@@ -64,11 +64,11 @@ nonisolated struct GitHubIssues: IssueService {
     let link: RepoLink
 
     func issues(page: Int) async throws -> [Issue] {
-        try await get([Item].self, "issues", query: "state=all&sort=updated&direction=desc&" + paging(page)).map(\.issue)
+        try await get([Item].self, "issues", query: "state=all&sort=updated&direction=desc&" + paging(page)).map { $0.issue(in: link) }
     }
 
     func issue(_ id: Int) async throws -> Issue {
-        try await get(Item.self, "issues/\(id)").issue
+        try await get(Item.self, "issues/\(id)").issue(in: link)
     }
 
     func issues(_ suggestion: IssueSuggestion) async throws -> [Issue] {
@@ -76,7 +76,7 @@ nonisolated struct GitHubIssues: IssueService {
         case .forgotten: "state=open&sort=updated&direction=asc&"
         case .discussed: "state=all&sort=comments&direction=desc&"
         }
-        let found = try await get([Item].self, "issues", query: query + paging(1)).map(\.issue)
+        let found = try await get([Item].self, "issues", query: query + paging(1)).map { $0.issue(in: link) }
         return switch suggestion {
         case .forgotten: found.filter { $0.date < .now.addingTimeInterval(-30 * 24 * 60 * 60) }
         case .discussed: found.filter { $0.commentCount > 2 }
@@ -93,7 +93,7 @@ nonisolated struct GitHubIssues: IssueService {
         }
         return try await get([Comment].self, "issues/\(id)/comments", query: paging(page)).map {
             IssueComment(id: $0.id, author: $0.user?.login ?? "ghost", avatar: $0.user?.avatarUrl, date: $0.createdAt,
-                         text: IssueText.styled($0.body ?? ""), likeCount: $0.reactions?.totalCount ?? 0)
+                         text: IssueText.styled($0.body ?? "", in: link), likeCount: $0.reactions?.totalCount ?? 0)
         }
     }
 
@@ -111,7 +111,7 @@ nonisolated struct GitHubIssues: IssueService {
         let reactions: Reactions?
         let pullRequest: PullRequest?
 
-        var issue: Issue {
+        func issue(in link: RepoLink) -> Issue {
             let state: Issue.State = if pullRequest?.mergedAt != nil {
                 .merged
             } else if self.state != "open" {
@@ -120,7 +120,7 @@ nonisolated struct GitHubIssues: IssueService {
                 draft == true ? .draft : .open
             }
             return Issue(id: number, isPullRequest: pullRequest != nil, state: state, title: title,
-                         text: IssueText.styled(body ?? ""), author: user?.login ?? "ghost", avatar: user?.avatarUrl, date: updatedAt,
+                         text: IssueText.styled(body ?? "", in: link), author: user?.login ?? "ghost", avatar: user?.avatarUrl, date: updatedAt,
                          likeCount: reactions?.totalCount ?? 0, commentCount: comments, url: htmlUrl)
         }
     }
@@ -145,7 +145,7 @@ nonisolated struct GitHubIssues: IssueService {
 
 /// Markdown as one text: bold, links and code as such, headings bold, lists with bullets, images as links.
 nonisolated enum IssueText {
-    static func styled(_ markdown: String) -> AttributedString {
+    static func styled(_ markdown: String, in link: RepoLink) -> AttributedString {
         var text = markdown.replacingOccurrences(of: "\r\n", with: "\n")
         for (pattern, replacement) in [
             (#"(?s)<!--.*?-->"#, ""),  // a template's instructions
@@ -158,6 +158,6 @@ nonisolated enum IssueText {
         }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        return Reference.linked((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text), in: link)
     }
 }
