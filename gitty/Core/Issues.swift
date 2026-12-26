@@ -76,6 +76,7 @@ nonisolated protocol IssueService: Sendable {
     func events(of id: Int, page: Int) async throws -> [IssueEvent]
     /// The last change of each issue that changed lately, by its number.
     func lastChanges() async throws -> [Int: IssueChange]
+    func comment(on id: Int, text: String) async throws -> IssueEvent
     /// - Returns: the reaction, to take it back, and whether it wasn't there yet.
     func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool)
     func unlike(_ id: Int, reaction: Int) async throws
@@ -150,6 +151,12 @@ nonisolated struct GitHubIssues: IssueService {
         return changes
     }
 
+    func comment(on id: Int, text: String) async throws -> IssueEvent {
+        let data = try await ProjectStore.shared.send("POST", path("issues/\(id)/comments"), body: ["body": text]).data
+        let event = try decode(Event.self, from: data)
+        return IssueEvent(id: event.key, content: event.content(in: link))
+    }
+
     func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool) {
         struct Reaction: Decodable { let id: Int }
         let (data, isNew) = try await ProjectStore.shared.send("POST", path("issues/\(id)/reactions"), body: ["content": "heart"])
@@ -173,7 +180,9 @@ nonisolated struct GitHubIssues: IssueService {
             let htmlUrl: URL
             let pullRequest: PullRequest?
         }
-        let event: String
+        /// `nil`: a comment just sent.
+        private let event: String?
+        private var kind: String { event ?? "commented" }
         let id: Int?
         let user: User?
         let actor: User?
@@ -204,7 +213,7 @@ nonisolated struct GitHubIssues: IssueService {
         struct Rename: Decodable { let to: String }
 
         var key: String {
-            "\(event) \(id.map(String.init) ?? sha ?? source?.issue?.htmlUrl.absoluteString ?? "") \(createdAt?.timeIntervalSince1970 ?? 0)"
+            "\(kind) \(id.map(String.init) ?? sha ?? source?.issue?.htmlUrl.absoluteString ?? "") \(createdAt?.timeIntervalSince1970 ?? 0)"
         }
 
         func content(in link: RepoLink) -> IssueEvent.Content {
@@ -230,7 +239,7 @@ nonisolated struct GitHubIssues: IssueService {
                         .replacingOccurrences(of: "/commits/", with: "/commit/"))
                 })
             }
-            switch event {
+            switch kind {
             case "commented":
                 return comment(String(localized: "Comment"))
             case "reviewed":
@@ -288,7 +297,7 @@ nonisolated struct GitHubIssues: IssueService {
             default:
                 // GitHub adds kinds: whatever changed the issue shows, in its own words.
                 guard actor != nil else { return .other }
-                return action("\(name): " + event.replacingOccurrences(of: "_", with: " "), "circle.dotted")
+                return action("\(name): " + kind.replacingOccurrences(of: "_", with: " "), "circle.dotted")
             }
         }
     }
@@ -334,7 +343,10 @@ nonisolated struct GitHubIssues: IssueService {
     private func paging(_ page: Int) -> String { "per_page=\(issuePageSize)&page=\(page)" }
 
     private func get<Answer: Decodable>(_ type: Answer.Type, _ path: String, query: String? = nil) async throws -> Answer {
-        let data = try await ProjectStore.shared.api(self.path(path), query: query)
+        try decode(type, from: try await ProjectStore.shared.api(self.path(path), query: query))
+    }
+
+    private func decode<Answer: Decodable>(_ type: Answer.Type, from data: Data) throws -> Answer {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         decoder.dateDecodingStrategy = .iso8601

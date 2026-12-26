@@ -19,7 +19,7 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 - Open `gitty.xcodeproj`. The Swift packages (tree-sitter grammars, libgit2) resolve by themselves.
 - `gitty/` is a synchronized folder: new files join the target automatically. The default actor isolation is `MainActor`; code that runs off the main thread is `nonisolated`.
 - **Between devices**, how far each feed was read, the read branches and the bookmarks go through iCloud's key-value storage (`CloudSync`). It needs the iCloud capability with Key-value storage on, so a paid developer account; without it they stay on the device.
-- **Private repositories** use gitty's GitHub App, signed in with the device flow. Its client ID and name are in `GitHubAppConfig` (`gitty/Core/GitHubAuth.swift`). For your own app, create a GitHub App with Device Flow on and read-only Contents, and read and write Issues and Pull requests (for likes), and put its values there.
+- **Private repositories** use gitty's GitHub App, signed in with the device flow. Its client ID and name are in `GitHubAppConfig` (`gitty/Core/GitHubAuth.swift`). For your own app, create a GitHub App with Device Flow on and read-only Contents, and read and write Issues and Pull requests (for likes and comments), and put its values there.
 
 ## Adding a language
 

@@ -8,6 +8,8 @@ struct IssuePage: View {
     let stackDepth: Int
     let stackActions: StackActions?
     @State private var isBarHidden = false
+    /// To add one.
+    @State private var isShowingComments = false
 
     var body: some View {
         BarPage(isHidden: $isBarHidden) {
@@ -19,8 +21,8 @@ struct IssuePage: View {
                             OpenOnForge(link: model.link, url: issue.url)
                         }
                         VStack(alignment: .leading, spacing: 10) { IssueContent(issue: issue) }
-                            .textSelection(.enabled)
-                        PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue)
+                        PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
+                                    onComments: { isShowingComments = true })
                     }
                     .padding(.vertical, 8)
                     EventRows(events: model.events)
@@ -40,6 +42,11 @@ struct IssuePage: View {
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {}
         }
         .task { await Task { await model.loadOnce() }.value }
+        .sheet(isPresented: $isShowingComments) {
+            if let service = model.link.flatMap({ $0.forge.issues(of: $0) }) {
+                CommentsView(issue: model.id, projectID: branches.projectID, service: service, events: model.events)
+            }
+        }
     }
 }
 

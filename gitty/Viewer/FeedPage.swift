@@ -48,7 +48,6 @@ struct FeedPage: View {
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
     @State private var size = CGSize.zero
-    @Environment(\.openURL) private var openURL
     @Environment(\.codeTextStyle) private var codeTextStyle
     @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
@@ -230,12 +229,7 @@ struct FeedPage: View {
         .task(id: showsBookmarks) { if showsBookmarks { await loadBookmarks() } }
         .sheet(item: $commented) { issue in
             if let service = link.flatMap({ $0.forge.issues(of: $0) }) {
-                CommentsView(events: PagedList { try await service.events(of: issue.id, page: $0) })
-                    .environment(\.openURL, OpenURLAction { url in
-                        if Reference(url) != nil { commented = nil }  // it opens under the sheet
-                        openURL(url)
-                        return .handled
-                    })
+                CommentsView(issue: issue.id, projectID: branches.projectID, service: service)
             }
         }
     }

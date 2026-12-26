@@ -4,7 +4,14 @@ import SwiftUI
 /// A list read a page at a time.
 @MainActor @Observable
 final class PagedList<Item: Identifiable & Sendable> {
-    private(set) var items: [Item] = []
+    private var loaded: [Item] = []
+    /// Put at the end by hand, until its page is loaded.
+    private var added: [Item] = []
+    var items: [Item] {
+        guard !added.isEmpty else { return loaded }
+        let known = Set(loaded.map(\.id))
+        return loaded + added.filter { !known.contains($0.id) }
+    }
     private(set) var hasMore = true
     private(set) var errorMessage: String?
     /// Some pages were skipped.
@@ -18,6 +25,8 @@ final class PagedList<Item: Identifiable & Sendable> {
     init(load: @escaping (Int) async throws -> [Item]) {
         self.load = load
     }
+
+    func add(_ item: Item) { added.append(item) }
 
     /// The next page is this one, unless it's further already.
     func skip(to next: Int) {
@@ -38,9 +47,12 @@ final class PagedList<Item: Identifiable & Sendable> {
         do {
             let new = try await load(page + 1)
             page += 1
-            if page == 1 { items = [] }
-            let known = Set(items.map(\.id))  // one that changed meanwhile moves the others a place
-            items += new.filter { !known.contains($0.id) }
+            if page == 1 {
+                loaded = []
+                added = []
+            }
+            let known = Set(loaded.map(\.id))  // one that changed meanwhile moves the others a place
+            loaded += new.filter { !known.contains($0.id) }
             for item in new { pages[item.id] = page }
             hasMore = new.count == issuePageSize
             errorMessage = nil
@@ -116,8 +128,7 @@ struct PostHeader<Icons: View>: View {
 /// none.
 struct CutText: View {
     let text: AttributedString
-    /// `nil`: all of it.
-    let lineLimit: Int?
+    let lineLimit: Int
     var background = Color(uiColor: .systemBackground)
     @State private var height: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
@@ -127,16 +138,14 @@ struct CutText: View {
             .lineLimit(lineLimit)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .background {
-                if lineLimit != nil {
-                    Text(text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                        .hidden()
-                }
+                Text(text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    .hidden()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .bottomTrailing) {
-                if lineLimit != nil, fullHeight > height + 1 {
+                if fullHeight > height + 1 {
                     Text(verbatim: "…")
                         .padding(.leading, 16)  // over the `Text`'s own
                         .background(background)
@@ -149,15 +158,20 @@ struct CutText: View {
 /// An issue's title and text: in the feed, no taller than the screen.
 struct IssueContent: View {
     let issue: Issue
-    /// `nil`: all of it.
+    /// `nil`: all of it, to select from.
     var lineLimit: Int? = nil
 
     var body: some View {
-        Text(verbatim: issue.title)
-            .font(.headline)
-        if !issue.text.characters.isEmpty {
-            CutText(text: issue.text, lineLimit: lineLimit)
-                .font(.subheadline)
+        if let lineLimit {
+            Text(verbatim: issue.title)
+                .font(.headline)
+            if !issue.text.characters.isEmpty {
+                CutText(text: issue.text, lineLimit: lineLimit)
+                    .font(.subheadline)
+            }
+        } else {
+            SelectableText(text: AttributedString(issue.title), textStyle: .headline)
+            if !issue.text.characters.isEmpty { SelectableText(text: issue.text) }
         }
     }
 }
@@ -240,7 +254,6 @@ struct PostActions: View {
     let branches: ProjectBranches
     /// `nil` for a commit or a branch: they have no likes or comments.
     var issue: Issue? = nil
-    /// `nil`: they're below already.
     var onComments: (() -> Void)? = nil
 
     var body: some View {
@@ -257,7 +270,6 @@ struct PostActions: View {
                 .accessibilityValue("\(likes.count(of: issue)) reactions")
                 Button { onComments?() } label: { count(issue.commentCount, symbolImage: "bubble.right") }
                     .accessibilityLabel("\(issue.commentCount) comments")
-                    .allowsHitTesting(onComments != nil)
             }
             Spacer()
             Button { branches.toggleBookmark(id) } label: {
@@ -283,21 +295,102 @@ struct PostActions: View {
     }
 }
 
-/// An issue's comments, in a sheet over the feed.
+/// An issue's comments, in a sheet, and a field to add one.
 struct CommentsView: View {
-    @State var events: PagedList<IssueEvent>
+    let issue: Int
+    let projectID: String
+    let service: any IssueService
+    @State private var events: PagedList<IssueEvent>
+    /// Kept until it's sent.
+    @AppStorage private var draft: String
+    @State private var isSending = false
+    @State private var errorMessage: String?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    /// - Parameter events: the issue's page's.
+    init(issue: Int, projectID: String, service: any IssueService, events: PagedList<IssueEvent>? = nil) {
+        self.issue = issue
+        self.projectID = projectID
+        self.service = service
+        _events = State(initialValue: events ?? PagedList { try await service.events(of: issue, page: $0) })
+        _draft = AppStorage(wrappedValue: "", "commentDraft:\(issue):" + projectID)
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                EventRows(events: events, onlyComments: true)
+            ScrollViewReader { list in
+                List {
+                    EventRows(events: events, onlyComments: true)
+                }
+                .listStyle(.plain)
+                .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom) { field(in: list) }
             }
-            .listStyle(.plain)
             .navigationTitle("Comments")
             .navigationBarTitleDisplayMode(.inline)
         }
+        .environment(\.openURL, OpenURLAction { url in
+            if Reference(url) != nil { dismiss() }  // it opens under the sheet
+            openURL(url)
+            return .handled
+        })
+        .alert("Couldn’t Send the Comment", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
+               presenting: errorMessage) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    private func field(in list: ScrollViewProxy) -> some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            TextField("Add a comment…", text: $draft, axis: .vertical)
+                .lineLimit(1...6)
+                .disabled(isSending)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+            Button { send(in: list) } label: {
+                Group {
+                    if isSending {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.up.circle.fill").font(.title)
+                    }
+                }
+                .frame(width: 36, height: 36)
+            }
+            .disabled(isSending || text.isEmpty)
+            .accessibilityLabel("Send")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func send(in list: ScrollViewProxy) {
+        isSending = true
+        Task {
+            defer { isSending = false }
+            do {
+                let sent = try await service.comment(on: issue, text: text)
+                draft = ""
+                events.add(sent)
+                // Your own comment doesn't make the issue new.
+                if case .comment(let comment) = sent.content {
+                    FeedPlace.of(projectID).see(FeedPlace.Post(id: "issue:\(issue)", date: comment.date))
+                }
+                try? await Task.sleep(for: .milliseconds(100))  // until it's in the list
+                withAnimation { list.scrollTo(sent.id, anchor: .bottom) }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 }
 
@@ -344,8 +437,7 @@ struct EventRows: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Text(comment.text)
-                .font(.subheadline)
+            SelectableText(text: comment.text)
         }
     }
 
