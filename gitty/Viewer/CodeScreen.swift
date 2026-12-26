@@ -465,7 +465,7 @@ struct CodeScreen: View {
                 return StackItem(id: route, title: named.title, symbolImage: named.image,
                                  detail: String(localized: "Occurrences · \(search.count)"),
                                  results: search.results.filter { $0.kind != .file })
-            case .history(let history):
+            case .history:
                 return StackItem(id: route, title: named.title, symbolImage: named.image,
                                  detail: String(localized: "History"))
             case .project:
