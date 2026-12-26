@@ -9,7 +9,7 @@ nonisolated struct Issue: Identifiable, Sendable {
     let isPullRequest: Bool
     let state: State
     let title: String
-    let text: AttributedString
+    var text: AttributedString
     let author: String
     let avatar: URL?
     /// When it last changed: the lists are in this order.
@@ -25,7 +25,7 @@ nonisolated struct IssueComment: Identifiable, Sendable {
     let author: String
     let avatar: URL?
     let date: Date
-    let text: AttributedString
+    var text: AttributedString
     let likeCount: Int
 }
 
@@ -48,7 +48,7 @@ nonisolated protocol IssueService: Sendable {
     /// One page, the best first.
     func issues(_ suggestion: IssueSuggestion) async throws -> [Issue]
     /// The oldest first.
-    func comments(on issue: Issue, page: Int) async throws -> [IssueComment]
+    func comments(on id: Int, page: Int) async throws -> [IssueComment]
 }
 
 nonisolated extension Forge {
@@ -83,7 +83,7 @@ nonisolated struct GitHubIssues: IssueService {
         }
     }
 
-    func comments(on issue: Issue, page: Int) async throws -> [IssueComment] {
+    func comments(on id: Int, page: Int) async throws -> [IssueComment] {
         struct Comment: Decodable {
             let id: Int
             let body: String?
@@ -91,7 +91,7 @@ nonisolated struct GitHubIssues: IssueService {
             let createdAt: Date
             let reactions: Reactions?
         }
-        return try await get([Comment].self, "issues/\(issue.id)/comments", query: paging(page)).map {
+        return try await get([Comment].self, "issues/\(id)/comments", query: paging(page)).map {
             IssueComment(id: $0.id, author: $0.user?.login ?? "ghost", avatar: $0.user?.avatarUrl, date: $0.createdAt,
                          text: IssueText.styled($0.body ?? ""), likeCount: $0.reactions?.totalCount ?? 0)
         }

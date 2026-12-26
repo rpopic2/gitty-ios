@@ -19,6 +19,7 @@ struct FeedPage: View {
     let showsAll: Bool
     let randomFunctions: () async -> [CodeSymbol]
     let onOpen: (CodeSymbol) -> Void
+    let onOpenIssue: (Issue) -> Void
     /// The checked-out branch's.
     @State private var history: HistoryModel
     @State private var project: ProjectInfo?
@@ -27,7 +28,8 @@ struct FeedPage: View {
     @State private var hasLoadedIssues = false
     /// The first pages are loaded, so the new posts are known: they're listed from the oldest.
     @State private var isReady = false
-    @State private var openIssue: Issue?
+    /// Whose comments show, in a sheet.
+    @State private var commented: Issue?
     @State private var diffs = FeedDiffs()
     @State private var functions = FeedFunctions()
     /// `nil` until they're read.
@@ -49,12 +51,14 @@ struct FeedPage: View {
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     init(branches: ProjectBranches, filter: FeedFilter, showsAll: Bool,
-         randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void) {
+         randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
+         onOpenIssue: @escaping (Issue) -> Void) {
         self.branches = branches
         self.filter = filter
         self.showsAll = showsAll
         self.randomFunctions = randomFunctions
         self.onOpen = onOpen
+        self.onOpenIssue = onOpenIssue
         _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
     }
 
@@ -221,8 +225,10 @@ struct FeedPage: View {
         .onChange(of: showsAll) { if issues?.hasGap == true { Task { await refresh() } } }
         .onChange(of: filter.hidden) { if issues?.hasGap == true { Task { await refresh() } } }
         .task(id: showsBookmarks) { if showsBookmarks { await loadBookmarks() } }
-        .sheet(item: $openIssue) { issue in
-            IssueView(issue: issue, actions: actions(id: "issue:\(issue.id)", issue: issue))
+        .sheet(item: $commented) { issue in
+            if let service = link.flatMap({ $0.forge.issues(of: $0) }) {
+                CommentsView(comments: PagedList { try await service.comments(on: issue.id, page: $0) })
+            }
         }
     }
 
@@ -456,7 +462,7 @@ struct FeedPage: View {
     }
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
-        post(item, url: issue.url, issue: issue, onTap: { openIssue = issue }) {
+        post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue) }) {
             IssueHeader(issue: issue)
         } content: {
             IssueContent(issue: issue, lineLimit: lineLimit)
@@ -477,15 +483,16 @@ struct FeedPage: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // Links are followed in the stack: here a tap opens the post, wherever it is.
+            .environment(\.openURL, OpenURLAction { _ in
+                onTap()
+                return .handled
+            })
             media()
-            actions(id: item.postID, issue: issue)
+            PostActions(id: item.postID, branches: branches, issue: issue, onComments: { commented = issue })
                 // Its end was on screen: a tall post never is whole.
                 .onScrollVisibilityChange(threshold: 0.9) { if $0 { saw(item) } }
         }
-    }
-
-    private func actions(id: String, issue: Issue? = nil) -> PostActions {
-        PostActions(id: id, branches: branches, link: link, issue: issue)
     }
 
     /// Fetched by themselves only if Settings doesn't ask before downloading.

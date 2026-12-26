@@ -124,12 +124,21 @@ struct IssueContent: View {
     }
 }
 
+extension Issue {
+    var symbolImage: String {
+        switch state {
+        case .merged: "arrow.triangle.merge"
+        case .open, .draft, .closed: isPullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle"
+        }
+    }
+}
+
 struct IssueHeader: View {
     let issue: Issue
 
     var body: some View {
         PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.date,
-                   symbolImage: symbolImage, color: color, avatar: issue.avatar) {}
+                   symbolImage: issue.symbolImage, color: color, avatar: issue.avatar) {}
     }
 
     private var kind: String { issue.isPullRequest ? String(localized: "Pull Request") : String(localized: "Issue") }
@@ -143,12 +152,6 @@ struct IssueHeader: View {
         }
     }
 
-    private var symbolImage: String {
-        switch issue.state {
-        case .merged: "arrow.triangle.merge"
-        case .open, .draft, .closed: issue.isPullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle"
-        }
-    }
 
     /// GitHub's.
     private var color: Color {
@@ -184,10 +187,10 @@ struct OpenOnForge: View {
 struct PostActions: View {
     let id: String
     let branches: ProjectBranches
-    let link: RepoLink?
     /// `nil` for a commit or a branch: they have no likes or comments.
     var issue: Issue? = nil
-    @State private var isShowingComments = false
+    /// `nil`: they're below already.
+    var onComments: (() -> Void)? = nil
 
     var body: some View {
         let isBookmarked = branches.bookmarked.contains(id)
@@ -195,8 +198,9 @@ struct PostActions: View {
             if let issue {
                 count(issue.likeCount, symbolImage: "heart")
                     .accessibilityLabel("\(issue.likeCount) reactions")
-                Button { isShowingComments = true } label: { count(issue.commentCount, symbolImage: "bubble.right") }
+                Button { onComments?() } label: { count(issue.commentCount, symbolImage: "bubble.right") }
                     .accessibilityLabel("\(issue.commentCount) comments")
+                    .allowsHitTesting(onComments != nil)
             }
             Spacer()
             Button { branches.toggleBookmark(id) } label: {
@@ -208,11 +212,6 @@ struct PostActions: View {
         .font(.title3)
         .foregroundStyle(.primary)
         .buttonStyle(.borderless)  // each button, not the whole row
-        .sheet(isPresented: $isShowingComments) {
-            if let issue, let service = link.flatMap({ $0.forge.issues(of: $0) }) {
-                CommentsView(comments: PagedList { try await service.comments(on: issue, page: $0) })
-            }
-        }
     }
 
     private func count(_ count: Int, symbolImage: String) -> some View {
@@ -227,38 +226,14 @@ struct PostActions: View {
     }
 }
 
-/// An issue's comments, in a sheet over it.
-private struct CommentsView: View {
+/// An issue's comments, in a sheet over the feed.
+struct CommentsView: View {
     @State var comments: PagedList<IssueComment>
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(comments.items) { comment in
-                    VStack(alignment: .leading, spacing: 8) {
-                        PostHeader(name: comment.author, detail: String(localized: "Comment"), date: comment.date,
-                                   symbolImage: "bubble.right.fill", avatar: comment.avatar) {
-                            if comment.likeCount > 0 {
-                                Label("\(comment.likeCount)", systemImage: "heart")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Text(comment.text)
-                            .font(.subheadline)
-                    }
-                }
-                if let message = comments.errorMessage {
-                    Text(message).foregroundStyle(.red)
-                } else if comments.hasMore {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .onAppear { Task { await comments.more() } }
-                        .id(comments.items.count)  // a new one for each page
-                        .listRowSeparator(.hidden)
-                } else if comments.items.isEmpty {
-                    ContentUnavailableView("No Comments", systemImage: "bubble.right")
-                        .listRowSeparator(.hidden)
-                }
+                CommentRows(comments: comments)
             }
             .listStyle(.plain)
             .navigationTitle("Comments")
@@ -269,25 +244,35 @@ private struct CommentsView: View {
     }
 }
 
-/// All of an issue, in a sheet over the feed.
-struct IssueView: View {
-    let issue: Issue
-    let actions: PostActions
+/// A list's: the next page loads as its end is reached.
+struct CommentRows: View {
+    let comments: PagedList<IssueComment>
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    IssueHeader(issue: issue)
-                    OpenOnForge(link: actions.link, url: issue.url)
+        ForEach(comments.items) { comment in
+            VStack(alignment: .leading, spacing: 8) {
+                PostHeader(name: comment.author, detail: String(localized: "Comment"), date: comment.date,
+                           symbolImage: "bubble.right.fill", avatar: comment.avatar) {
+                    if comment.likeCount > 0 {
+                        Label("\(comment.likeCount)", systemImage: "heart")
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                VStack(alignment: .leading, spacing: 10) { IssueContent(issue: issue) }
-                    .textSelection(.enabled)
-                actions
+                Text(comment.text)
+                    .font(.subheadline)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .presentationDragIndicator(.visible)
+        if let message = comments.errorMessage {
+            Text(message).foregroundStyle(.red)
+        } else if comments.hasMore {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .onAppear { Task { await comments.more() } }
+                .id(comments.items.count)  // a new one for each page
+                .listRowSeparator(.hidden)
+        } else if comments.items.isEmpty {
+            ContentUnavailableView("No Comments", systemImage: "bubble.right")
+                .listRowSeparator(.hidden)
+        }
     }
 }

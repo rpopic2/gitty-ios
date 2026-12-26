@@ -36,6 +36,9 @@ final class CodeScreenState {
         var id: ObjectIdentifier { ObjectIdentifier(diff) }
     }
 
+    /// A link's.
+    fileprivate var isMissingCommit = false
+
     /// A file just opened: the Code list goes to it once it's listed.
     var fileToShow: URL?
     fileprivate var listScrollRequest: SymbolScrollRequest?
@@ -88,8 +91,10 @@ struct CodeScreen: View {
                 case .occurrences(let search): occurrencesView(search, route: route)
                 case .history(let history): historyView(history, route: route)
                 case .project(let history): projectView(history, route: route)
+                case .issue(let issue): issueView(issue, route: route)
                 }
             }
+            .environment(\.openURL, followsReferences)
             .id(route)  // another stack's page in the same place is a fresh one
         }
     }
@@ -98,7 +103,8 @@ struct CodeScreen: View {
         BarPage(isHidden: $isBarHidden) {
             FeedPage(branches: ProjectBranches.of(projectID), filter: feedFilter,
                      showsAll: feedShowsAll, randomFunctions: { await model.randomFunctions() },
-                     onOpen: { openPager(at: $0, anchor: nil) })
+                     onOpen: { openPager(at: $0, anchor: nil) },
+                     onOpenIssue: { showIssue($0.id, known: $0) })
         } bar: { isMenuOpen in
             levelBar(FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
                              action: { levels = [.feed, .code] }),
@@ -192,6 +198,12 @@ struct CodeScreen: View {
         }
         .sheet(item: $state.diffInfo) { item in
             DiffInfoView(diff: item.diff, closesOnceDownloaded: item.closesOnceDownloaded)
+                .environment(\.openURL, followsReferences)
+        }
+        .alert("Couldn’t Open the Commit", isPresented: $state.isMissingCommit) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("It may be older than the downloaded history, or on a branch that isn’t downloaded.")
         }
         .alert("Couldn’t Refresh", isPresented: refreshAlertIsPresented, presenting: model.refreshError) { _ in
             Button("OK", role: .cancel) {}
@@ -440,6 +452,8 @@ struct CodeScreen: View {
             case .project:
                 return StackItem(id: route, title: model.title, symbolImage: ProjectInfo.symbolImage(forID: projectID),
                                  detail: String(localized: "Project"))
+            case .issue(let issue):
+                return StackItem(id: route, title: issue.title, symbolImage: issue.symbolImage, detail: "#\(issue.id)")
             }
         }
     }
@@ -498,7 +512,7 @@ struct CodeScreen: View {
             case .results(let search): openStackedCard(at: result, anchor: nil, from: search)
             case .diff(let diff): openDiffCard(at: result, anchor: nil, in: diff)
             case .occurrences(let search): openOccurrence(result, anchor: nil, in: search, route: jump.page)
-            case .card, .history, .project: break  // no results
+            case .card, .history, .project, .issue: break  // no results
             }
         }
     }
@@ -607,6 +621,38 @@ struct CodeScreen: View {
                     stackDepth: stackNumber(of: route), stackActions: stackActions)
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
             .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
+    }
+
+    private func showIssue(_ id: Int, known: Issue? = nil) {
+        state.diffInfo = nil  // a link in it
+        let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
+        cardPath.append(.issue(IssueModel(id: id, issue: known, projectID: projectID, source: source)))
+    }
+
+    private func issueView(_ issue: IssueModel, route: CardRoute) -> some View {
+        IssuePage(model: issue, branches: ProjectBranches.of(projectID),
+                  stackDepth: stackNumber(of: route), stackActions: stackActions)
+            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
+            .navigationTransition(.zoom(sourceID: issue.source, in: pagerNamespace))
+    }
+
+    /// `Reference`'s links open on top of the stack, others as ever.
+    private var followsReferences: OpenURLAction {
+        OpenURLAction { url in
+            switch Reference(url) {
+            case .issue(let id): showIssue(id)
+            case .commit(let hash):
+                Task {
+                    if let commit = try? await CloneStore.shared.commit(projectID: projectID, id: hash) {
+                        showCommit(commit)
+                    } else {
+                        state.isMissingCommit = true
+                    }
+                }
+            case nil: return .systemAction
+            }
+            return .handled
+        }
     }
 
     private func historyView(_ history: HistoryModel, route: CardRoute) -> some View {
@@ -752,6 +798,9 @@ struct CodeScreen: View {
             case .project:
                 pages.append(SetAsidePage(kind: .project))
                 top = (model.title, ProjectInfo.symbolImage(forID: projectID))
+            case .issue(let issue):
+                pages.append(SetAsidePage(kind: .issue, query: String(issue.id)))
+                top = (issue.title, issue.symbolImage)
             }
         }
         guard let top else { return nil }
@@ -782,7 +831,7 @@ struct CodeScreen: View {
             switch page {
             case .card(let card): card.startWhereLeft()
             case .diff(let diff): diff.refilter()  // the filter may have changed since
-            case .results, .occurrences, .history, .project: break
+            case .results, .occurrences, .history, .project, .issue: break
             }
         }
         cardPath = path
@@ -843,6 +892,9 @@ struct CodeScreen: View {
                 route = .history(HistoryModel(scope: scope, source: source))
             case .project:
                 route = .project(HistoryModel(scope: .branch(projectID: projectID), source: source))
+            case .issue:
+                guard let id = page.query.flatMap({ Int($0) }) else { continue }
+                route = .issue(IssueModel(id: id, projectID: projectID, source: source))
             }
             path.append(route)
             source = AnyHashable(route)
