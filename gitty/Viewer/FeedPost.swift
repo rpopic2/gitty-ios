@@ -57,6 +57,8 @@ struct PostHeader<Icons: View>: View {
     let detail: String
     /// `nil`: not known.
     let date: Date?
+    /// `nil`: not since.
+    var updated: Date? = nil
     let symbolImage: String
     var color = Color.accentColor
     /// In the symbol's place, which goes in its corner.
@@ -89,14 +91,8 @@ struct PostHeader<Icons: View>: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: name)
                     .font(.subheadline.weight(.semibold))
-                HStack(spacing: 4) {
-                    Text(verbatim: detail)
-                    if let date {
-                        Text(verbatim: "·")
-                        Text(date, format: .relative(presentation: .named))
-                    }
-                }
-                .font(.caption)
+                times
+                    .font(.caption)
                 .foregroundStyle(.secondary)
             }
             .lineLimit(1)
@@ -104,6 +100,14 @@ struct PostHeader<Icons: View>: View {
             icons()
                 .font(.footnote)
         }
+    }
+
+    /// One text, so that it wraps as one.
+    private var times: Text {
+        var text = Text(verbatim: detail)
+        if let date { text = Text("\(text) · \(Text(date, format: .relative(presentation: .named)))") }
+        if let updated { text = Text("\(text) · updated \(Text(updated, format: .relative(presentation: .named)))") }
+        return text
     }
 }
 
@@ -138,6 +142,7 @@ struct IssueHeader: View {
 
     var body: some View {
         PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.openedAt,
+                   updated: issue.date.timeIntervalSince(issue.openedAt) > 60 ? issue.date : nil,
                    symbolImage: issue.symbolImage, color: color, avatar: issue.avatar) {}
     }
 
