@@ -55,8 +55,7 @@ struct PullBranchLine: View {
                         NavigationChevron()
                     }
                 }
-                .buttonStyle(.bordered)  // only the button, not the whole post
-                .controlSize(.small)
+                .buttonStyle(.borderless)  // only the button, not the whole post
                 .accessibilityHint("Shows its changes")
             } else {
                 label(branch)

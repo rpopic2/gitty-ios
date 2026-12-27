@@ -80,8 +80,6 @@ struct PostHeader<Icons: View>: View {
     let detail: String
     /// `nil`: not known.
     let date: Date?
-    /// `nil`: not since.
-    var updated: Date? = nil
     let symbolImage: String
     var color = Color.accentColor
     /// In the symbol's place, which goes in its corner.
@@ -128,10 +126,8 @@ struct PostHeader<Icons: View>: View {
 
     /// One text, so that it wraps as one.
     private var times: Text {
-        var text = Text(verbatim: detail)
-        if let date { text = Text("\(text) · \(Text(date, format: .relative(presentation: .named)))") }
-        if let updated { text = Text("\(text) · updated \(Text(updated, format: .relative(presentation: .named)))") }
-        return text
+        guard let date else { return Text(verbatim: detail) }
+        return Text("\(detail) · \(Text(date, format: .relative(presentation: .named)))")
     }
 }
 
@@ -211,22 +207,20 @@ extension Issue {
 
 struct IssueHeader: View {
     let issue: Issue
-    /// Shows if it's what updated the issue; else only when it was.
+    /// Shows if it's what updated the issue; else just that something did.
     var change: IssueChange? = nil
 
     var body: some View {
-        let updated = issue.date.timeIntervalSince(issue.openedAt) > 60 ? issue.date : nil
-        let change = updated != nil && self.change?.explains(issue) == true ? self.change : nil
         VStack(alignment: .leading, spacing: 8) {
-            PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.openedAt,
-                       updated: change == nil ? updated : nil,
-                       symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar) {}
-            if let change {
-                Text("\(Text(change.text)) · \(Text(change.date, format: .relative(presentation: .named)))")
+            if issue.date.timeIntervalSince(issue.openedAt) > 60 {
+                let reason = change?.explains(issue) == true ? change?.text : nil
+                Text("\(reason.map { Text($0) } ?? Text("Updated")) · \(Text(issue.date, format: .relative(presentation: .named)))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
+            PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.openedAt,
+                       symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar) {}
         }
     }
 
