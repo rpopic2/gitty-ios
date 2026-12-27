@@ -20,6 +20,8 @@ nonisolated struct CloneRecord: Codable, Equatable, Sendable {
     var localFolder: LocalFolder? = nil
     /// Its files when last read (`LocalFiles.signature`), to tell whether anything changed.
     var localSignature: String? = nil
+    /// Its `origin`, if that's on a forge.
+    var origin: RepoLink? = nil
 
     var isLocal: Bool { localFolder != nil }
 
@@ -321,37 +323,34 @@ actor CloneStore {
     func addLocal(_ project: ProjectInfo) async throws {
         guard let local = project.localFolder, let rawPrefix = project.rawURL(for: "")?.absoluteString else { return }
         guard let root = LocalFolderAccess.shared.url(of: local) else { throw LocalFolderError.unreachable(local.name) }
-        let (branch, commit, refs, signature) = try await serially(project.id) { () -> (String?, String?, ProjectRefs?, String) in
+        let empty = CloneRecord(projectID: project.id, ref: .branch(""), commit: "", depth: nil, rawPrefix: rawPrefix,
+                                checkedOutAt: .now, folderName: "", localFolder: local)
+        index.save(try await reading(root, empty))
+        await documents.clonesChanged()
+    }
+
+    /// What's in a local folder now.
+    private func reading(_ root: URL, _ record: CloneRecord) async throws -> CloneRecord {
+        try await serially(record.projectID) {
+            var record = record
             let repository = try? GitRepository(at: root)
             let head = repository?.head()
-            let items = LocalFiles.list(at: root, repository: repository)
-            return (head?.branch, head?.commit, repository?.allRefs(), LocalFiles.signature(of: items))
+            record.ref = .branch(head?.branch ?? "")
+            record.commit = head?.commit ?? ""
+            record.remoteRefs = repository?.allRefs()
+            record.origin = repository?.originAddress().flatMap { RepoLink(remote: $0) }
+            record.localSignature = LocalFiles.signature(of: LocalFiles.list(at: root, repository: repository))
+            return record
         }
-        index.save(CloneRecord(projectID: project.id, ref: .branch(branch ?? ""), commit: commit ?? "", depth: nil,
-                               rawPrefix: rawPrefix, checkedOutAt: .now, folderName: "", remoteRefs: refs,
-                               localFolder: local, localSignature: signature))
-        await documents.clonesChanged()
     }
 
     /// Reads a local folder again. Returns whether anything changed.
     @discardableResult
     func refreshLocal(projectID: String) async throws -> Bool {
-        guard var record = index.record(forProject: projectID), let local = record.localFolder else { return false }
+        guard let old = index.record(forProject: projectID), let local = old.localFolder else { return false }
         guard let root = LocalFolderAccess.shared.url(of: local) else { throw LocalFolderError.unreachable(local.name) }
-        let (branch, commit, refs, signature) = try await serially(projectID) { () -> (String?, String?, ProjectRefs?, String) in
-            let repository = try? GitRepository(at: root)
-            let head = repository?.head()
-            let items = LocalFiles.list(at: root, repository: repository)
-            return (head?.branch, head?.commit, repository?.allRefs(), LocalFiles.signature(of: items))
-        }
-        let ref = GitRef.branch(branch ?? "")
-        guard signature != record.localSignature || ref != record.ref || (commit ?? "") != record.commit
-                || refs != record.remoteRefs
-        else { return false }
-        record.ref = ref
-        record.commit = commit ?? ""
-        record.remoteRefs = refs
-        record.localSignature = signature
+        var record = try await reading(root, old)
+        guard record != old else { return false }
         record.checkedOutAt = .now
         index.save(record)  // its file list is read again
         await documents.clonesChanged()

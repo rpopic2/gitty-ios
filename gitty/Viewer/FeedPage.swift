@@ -108,8 +108,8 @@ struct FeedPage: View {
         }
     }
 
-    /// `nil` for a local folder.
-    private var link: RepoLink? { project?.link }
+    /// `nil` for a folder that isn't on a forge.
+    private var link: RepoLink? { project?.forgeLink }
 
     private var showsBookmarks: Bool { filter.showsOnlyBookmarks }
     private var shownKinds: [FeedFilter.Kind] { FeedFilter.Kind.allCases.filter { !filter.hidden.contains($0) } }
@@ -394,9 +394,13 @@ struct FeedPage: View {
 
     private func refresh() async {
         await history.refresh()
-        async let changes: Void = loadChanges()
-        await issues?.more(fromStart: true)
-        await changes
+        if let issues {
+            async let changes: Void = loadChanges()
+            await issues.more(fromStart: true)
+            await changes
+        } else {
+            await loadIssues()  // a folder's `origin` may be known by now
+        }
         arrange()
         if suggestions != nil {
             let list = ToDoList.of(branches.projectID)

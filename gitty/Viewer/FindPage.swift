@@ -33,7 +33,7 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
     /// Those the project has.
     static func kinds(for projectID: String) -> [FindKind] {
         let record = CloneIndex.shared.record(forProject: projectID)
-        let link = projectID.hasPrefix("local/") ? nil : RepoLink.typed(projectID)
+        let link = projectID.hasPrefix("local/") ? record?.origin : RepoLink.typed(projectID)
         return allCases.filter { kind in
             switch kind {
             case .issue: link.flatMap { $0.forge.issues(of: $0) } != nil
@@ -242,7 +242,7 @@ final class FindModel: StackPageContent {
     private func find(_ text: String) async throws -> [PostItem] {
         switch kind {
         case .issue:
-            guard let link = await ProjectStore.shared.project(id: projectID)?.link,
+            guard let link = await ProjectStore.shared.project(id: projectID)?.forgeLink,
                   let service = link.forge.issues(of: link) else { return [] }
             return try await service.search(text).map { .issue($0) }
         case .commit:

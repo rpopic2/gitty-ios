@@ -61,7 +61,7 @@ final class ImageModel: StackPageContent {
     var title: String { url.pathExtension.isEmpty ? String(localized: "Image") : url.lastPathComponent }
 
     func load() async {
-        guard image == nil, let link = await ProjectStore.shared.project(id: projectID)?.link,
+        guard image == nil, let link = await ProjectStore.shared.project(id: projectID)?.forgeLink,
               let service = link.forge.issues(of: link) else { return }
         do {
             let data = try await service.image(url, in: post)

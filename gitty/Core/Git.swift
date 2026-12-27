@@ -358,6 +358,14 @@ nonisolated final class GitRepository {
                            tags: names("refs/tags/*", "refs/tags/"))
     }
 
+    /// Where `origin` is, as written in the repository's settings.
+    func originAddress() -> String? {
+        var remote: OpaquePointer?
+        guard git_remote_lookup(&remote, pointer, "origin") == 0 else { return nil }
+        defer { git_remote_free(remote) }
+        return git_remote_url(remote).map { String(cString: $0) }
+    }
+
     /// `branch` is `nil` with HEAD detached, or before the first commit.
     func head() -> (branch: String?, commit: String?) {
         var reference: OpaquePointer?

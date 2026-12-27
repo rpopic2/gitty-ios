@@ -78,7 +78,7 @@ struct DiffInfoView: View {
             let projectID = diff.projectID
             totals = nil
             if case .commit(let id) = source {
-                link = await ProjectStore.shared.project(id: projectID)?.link
+                link = await ProjectStore.shared.project(id: projectID)?.forgeLink
                 commit = try? await CloneStore.shared.commit(projectID: projectID, id: id)
             } else if let comparison {
                 resolved = try? await CloneStore.shared.compare(comparison, projectID: projectID)

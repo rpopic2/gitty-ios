@@ -129,6 +129,18 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         return URL(string: address).flatMap { RepoLink($0) }
     }
 
+    /// A Git remote's address, SSH ones too (`git@github.com:owner/repo.git`).
+    init?(remote: String) {
+        var address = remote
+        if !address.contains("://"), let colon = address.firstIndex(of: ":") {
+            address = "ssh://\(address[..<colon])/\(address[address.index(after: colon)...])"
+        }
+        guard let url = URL(string: address), ["https", "ssh"].contains(url.scheme?.lowercased()),
+              let host = url.host(), let page = URL(string: "https://\(host)\(url.path())")
+        else { return nil }
+        self.init(page)
+    }
+
     /// The repository a raw file link is in.
     init?(rawFile url: URL) {
         guard url.host()?.lowercased() == "raw.githubusercontent.com" else { return nil }
@@ -187,6 +199,9 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
     var link: RepoLink? {
         if case .repository(let link) = source { link } else { nil }
     }
+
+    /// Where its issues are: a local folder's `origin` too.
+    var forgeLink: RepoLink? { link ?? CloneIndex.shared.record(forProject: id)?.origin }
 
     /// `nil` when it can only be read from a clone.
     var webLink: RepoLink? {

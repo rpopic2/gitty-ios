@@ -69,7 +69,7 @@ final class IssueModel: StackPageContent {
         self.projectID = projectID
         self.source = source
         events = PagedList { page in
-            let link = await ProjectStore.shared.project(id: projectID)?.link
+            let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
             guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return [] }
             return try await service.events(of: id, page: page)
         }
@@ -81,7 +81,7 @@ final class IssueModel: StackPageContent {
     func loadOnce() async {
         guard !hasLoaded else { return }
         hasLoaded = true
-        link = await ProjectStore.shared.project(id: projectID)?.link
+        link = await ProjectStore.shared.project(id: projectID)?.forgeLink
         if issue == nil { await load() }
         if PullBranches.of(projectID).known[id] == nil { await loadBranch() }
     }

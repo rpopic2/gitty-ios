@@ -21,7 +21,7 @@ enum PostItem: Identifiable {
             return .commit(try await CloneStore.shared.commit(projectID: projectID, id: parts[1]))
         }
         guard parts[0] == "issue", let number = Int(parts[1]),
-              let link = await ProjectStore.shared.project(id: projectID)?.link,
+              let link = await ProjectStore.shared.project(id: projectID)?.forgeLink,
               let service = link.forge.issues(of: link) else { return nil }
         return .issue(try await service.issue(number))
     }

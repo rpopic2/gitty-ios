@@ -32,7 +32,7 @@ final class PullBranches {
     }
 
     private func service() async -> (any IssueService)? {
-        let link = await ProjectStore.shared.project(id: projectID)?.link
+        let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
         return link.flatMap { $0.forge.issues(of: $0) }
     }
 }
@@ -81,7 +81,9 @@ struct PullBranchLine: View {
         // Merged, its branch has nothing the base doesn't, if it's still there.
         if let commit = branch.mergeCommit { return .commit(commit) }
         // One just made may not be listed yet, but it's there while the pull request is open.
-        guard !branch.isFork, issue.state != .closed || branches.refs?.branches.contains(branch.name) == true
+        // (A folder lists `origin/x`.)
+        let names = [branch.name, "origin/" + branch.name]
+        guard !branch.isFork, issue.state != .closed || branches.refs?.branches.contains(where: names.contains) == true
         else { return nil }
         return .comparison(base: .branch(branch.base), head: .branch(branch.name))
     }
