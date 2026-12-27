@@ -1039,7 +1039,7 @@ struct CodeScreen: View {
                             actions: StackActions(search: { searchInStack(for: "", from: nil, startsEditing: true) },
                                                   searchKinds: searchKinds, stacks: setAsideItems),
                             ownItems: levels.filter { $0.level != level }.map(\.item),
-                            isMenuOpen: isMenuOpen, isFiltered: filter?.wrappedValue.isOn == true,
+                            isMenuOpen: isMenuOpen, isFiltered: filter.map { $0.wrappedValue.isOn || feedShowsAll } == true,
                             filterItems: filter.map {
                                 FeedFilter.menu($0, showsAll: $feedShowsAll, projectID: projectID)
                             } ?? []) {
