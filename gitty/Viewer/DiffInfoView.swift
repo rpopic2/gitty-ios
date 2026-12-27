@@ -1,15 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// A diff page's info. A commit's: its message, author and date. A comparison's: its two sides (tap one
-/// to change it, which changes the page under it), what's missing to show it (Download), and the
-/// commits in between.
+/// A diff page's info. A commit's: its message, author and date, or Fetch when it isn't here. A
+/// comparison's: its two sides (tap one to change it, which changes the page under it), what's missing
+/// to show it (Download), and the commits in between.
 struct DiffInfoView: View {
     let diff: DiffModel
     /// It came up only for the download.
     var closesOnceDownloaded = false
     /// By itself, as Settings says not to ask: not again when it's cancelled or fails.
-    @State private var downloadedAtOnce: GitComparison?
+    @State private var downloadedAtOnce: DiffSpec.Source?
 
     @State private var commit: GitCommit?
     @State private var link: RepoLink?
@@ -49,10 +49,10 @@ struct DiffInfoView: View {
         } numbers: {
             totalsLine
         } rows: {
+            problemRows
             if case .commit(let id) = source {
                 commitRows(id: id)
-            } else if let comparison {
-                problemRows(comparison)
+            } else {
                 commitsRow
             }
         }
@@ -71,9 +71,9 @@ struct DiffInfoView: View {
         // Each time the diff's read.
         .task(id: diff.version) {
             await diff.loaded()
-            if diff.needsDownload, !DownloadPrompt.asks, let comparison, comparison != downloadedAtOnce {
-                downloadedAtOnce = comparison
-                download(comparison)
+            if diff.needsDownload, !DownloadPrompt.asks, source != downloadedAtOnce {
+                downloadedAtOnce = source
+                download()
             }
             let projectID = diff.projectID
             totals = nil
@@ -137,24 +137,22 @@ struct DiffInfoView: View {
         .accessibilityHint(which == .base ? Text("Changes the base") : Text("Changes what’s compared"))
     }
 
-    /// A side isn't downloaded, or where they split isn't.
+    /// A side isn't downloaded, or where they split isn't; or the commit isn't.
     @ViewBuilder
-    private func problemRows(_ comparison: GitComparison) -> some View {
-        switch diff.failure as? CloneError {
-        case .notFetched?, .historyTooShort?:
+    private var problemRows: some View {
+        if diff.needsDownload {
             VStack(alignment: .leading, spacing: 4) {
                 Text(diff.failure?.localizedDescription ?? "")
-                Text("Downloads what’s missing: the branches’ latest commits, and older history until where they split is found.")
+                Text(comparison == nil ? "Fetch downloads every branch’s new commits. The first time, it can be big."
+                     : "Downloads what’s missing: the branches’ latest commits, and older history until where they split is found.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             if GitDownloads.shared.active.contains(diff.projectID) {
                 DownloadProgressRow(projectID: diff.projectID)
             } else {
-                Button("Download", systemImage: "arrow.down.circle") { download(comparison) }
+                Button(comparison == nil ? "Fetch" : "Download", systemImage: "arrow.down.circle") { download() }
             }
-        default:
-            EmptyView()
         }
     }
 
@@ -201,15 +199,23 @@ struct DiffInfoView: View {
     // MARK: Loading
 
     /// Fetches what's missing (nothing is checked out); then the page reads the diff again.
-    private func download(_ comparison: GitComparison) {
-        let projectID = diff.projectID
+    private func download() {
+        let projectID = diff.projectID, source = source, comparison = comparison
+        let title = comparison == nil ? String(localized: "Fetching…") : String(localized: "Downloading…")
         Task {
             do {
-                try await GitDownloads.shared.run(projectID: projectID, title: String(localized: "Downloading…")) {
-                    try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: $0)
+                try await GitDownloads.shared.run(projectID: projectID, title: title) { progress in
+                    if let comparison {
+                        try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: progress)
+                    } else if case .commit(let id) = source {
+                        try await CloneStore.shared.fetchAll(projectID: projectID, progress: progress)
+                        _ = try await CloneStore.shared.commit(projectID: projectID, id: id)
+                    }
                 }
                 if closesOnceDownloaded { dismiss() }
             } catch is CancellationError {
+            } catch CloneError.missingCommit(_) {
+                downloadError = String(localized: "Fetched, but the commit isn’t there. It may be older than the downloaded history, or its branch was deleted.")
             } catch {
                 downloadError = error.localizedDescription
             }

@@ -27,9 +27,6 @@ final class CodeScreenState {
         var id: ObjectIdentifier { ObjectIdentifier(diff) }
     }
 
-    /// A link's.
-    fileprivate var isMissingCommit = false
-
     /// A file just opened: the Code list goes to it once it's listed.
     var fileToShow: URL?
     fileprivate var listScrollRequest: SymbolScrollRequest?
@@ -224,11 +221,6 @@ struct CodeScreen: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(Likes.of(projectID).errorMessage ?? "")
-        }
-        .alert("Couldn’t Open the Commit", isPresented: $state.isMissingCommit) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("It may be older than the downloaded history, or on a branch that isn’t downloaded.")
         }
         .alert("Couldn’t Refresh", isPresented: refreshAlertIsPresented, presenting: model.refreshError) { _ in
             Button("OK", role: .cancel) {}
@@ -624,7 +616,9 @@ struct CodeScreen: View {
                     if let commit = try? await CloneStore.shared.commit(projectID: projectID, id: hash) {
                         showCommit(commit)
                     } else {
-                        state.isMissingCommit = true
+                        // Its page says why, and offers Fetch.
+                        let source = DiffSpec.Source.commit(hash)
+                        showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source), diff: DiffSpec(source: source)))
                     }
                 }
             case .image(let image, let post):

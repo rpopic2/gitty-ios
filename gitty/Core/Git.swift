@@ -144,6 +144,20 @@ nonisolated final class GitRepository {
     func fetch(_ ref: GitRef, depth: Int?, token: String?,
                progress: @escaping @Sendable (FetchProgress) -> Void = { _ in },
                isCancelled: @escaping @Sendable () -> Bool = { false }) throws {
+        try fetch(ref.refspec, depth: depth.map { Int32(clamping: $0) }
+                      ?? Int32(truncatingIfNeeded: GIT_FETCH_DEPTH_UNSHALLOW.rawValue),
+                  token: token, progress: progress, isCancelled: isCancelled)
+    }
+
+    /// `git fetch`: every branch's new commits. How far back the branches here go doesn't change.
+    func fetchAll(token: String?, progress: @escaping @Sendable (FetchProgress) -> Void,
+                  isCancelled: @escaping @Sendable () -> Bool) throws {
+        try fetch("+refs/heads/*:refs/remotes/origin/*", depth: 0, token: token, progress: progress, isCancelled: isCancelled)
+    }
+
+    private func fetch(_ refspec: String, depth: Int32, token: String?,
+                       progress: @escaping @Sendable (FetchProgress) -> Void,
+                       isCancelled: @escaping @Sendable () -> Bool) throws {
         var remote: OpaquePointer?
         try Git.check(git_remote_lookup(&remote, pointer, "origin"))
         defer { git_remote_free(remote) }
@@ -152,8 +166,7 @@ nonisolated final class GitRepository {
                                    isCancelled: isCancelled)
         var options = git_fetch_options()
         git_fetch_options_init(&options, UInt32(GIT_FETCH_OPTIONS_VERSION))
-        options.depth = depth.map { Int32(clamping: $0) }
-            ?? Int32(truncatingIfNeeded: GIT_FETCH_DEPTH_UNSHALLOW.rawValue)
+        options.depth = depth
         options.download_tags = GIT_REMOTE_DOWNLOAD_TAGS_NONE
         options.callbacks.payload = Unmanaged.passUnretained(context).toOpaque()
         options.callbacks.credentials = { out, _, _, allowed, payload in
@@ -186,7 +199,7 @@ nonisolated final class GitRepository {
         // would run into parents that aren't here. So every boundary still missing a parent is kept.
         let boundaries = shallowCommits()
         try withExtendedLifetime(context) {
-            try Git.withStrArray([ref.refspec]) { refspecs in
+            try Git.withStrArray([refspec]) { refspecs in
                 try Git.check(git_remote_fetch(remote, refspecs, &options, nil))
             }
         }

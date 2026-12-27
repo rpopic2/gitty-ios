@@ -213,6 +213,8 @@ nonisolated enum CloneError: LocalizedError, Equatable {
     case notCloned
     /// Not downloaded: pull it first.
     case notFetched(String)
+    /// Its hash.
+    case missingCommit(String)
     /// Not back to where two branches split.
     case historyTooShort
     /// The one checked out; what was downloaded stays.
@@ -226,6 +228,8 @@ nonisolated enum CloneError: LocalizedError, Equatable {
             "This project isn’t cloned."
         case .notFetched(let ref):
             "“\(ref)”’s latest commit isn’t downloaded."
+        case .missingCommit(let id):
+            "Commit \(String(id.prefix(7))) isn’t downloaded."
         case .historyTooShort:
             "The downloaded history doesn’t go back to where they split. Load more history to compare them."
         case .deletedOnRemote(let ref):
@@ -685,6 +689,18 @@ actor CloneStore {
         await noteFetched([ref], projectID: projectID)
     }
 
+    /// `git fetch --prune`. Nothing is checked out.
+    func fetchAll(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
+        let refs = try await refreshRefs(projectID: projectID)
+        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        let folder = index.folder(of: record)
+        let token = await GitHubAuth.shared.token()
+        try await serially(projectID) {
+            try GitRepository(at: folder).fetchAll(token: token, progress: progress, isCancelled: { Task.isCancelled })
+        }
+        await noteFetched(refs.branches.map { .branch($0) }, projectID: projectID)
+    }
+
     /// Downloads what a comparison needs: each side, then older history until where they split is in.
     func download(for comparison: GitComparison, projectID: String,
                   progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
@@ -746,7 +762,11 @@ actor CloneStore {
             return try await GitHubHistory.shared.commit(projectID: projectID, id: id)
         }
         let folder = index.folder(of: record)
-        return try await serially(projectID) { try GitRepository(at: folder).commit(id) }
+        return try await serially(projectID) {
+            let repository = try GitRepository(at: folder)
+            guard let commit = try? repository.commit(id) else { throw CloneError.missingCommit(id) }
+            return commit
+        }
     }
 
     func changes(projectID: String, commit: String) async throws -> [GitChange] {

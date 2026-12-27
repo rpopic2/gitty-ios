@@ -59,7 +59,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
     /// Its info has the button.
     var needsDownload: Bool {
         switch failure as? CloneError {
-        case .notFetched?, .historyTooShort?: true
+        case .notFetched?, .historyTooShort?, .missingCommit?: true
         default: false
         }
     }

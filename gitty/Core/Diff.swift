@@ -95,7 +95,11 @@ nonisolated enum DiffContents {
         let sides: DiffSides
         let changes: [GitChange]
         switch diff.source {
-        case .commit(let id):
+        case .commit(var id):
+            // A link's hash may be short, or not here. (GitHub takes a short one.)
+            if CloneIndex.shared.record(forProject: projectID) != nil {
+                id = try await store.commit(projectID: projectID, id: id).id
+            }
             sides = DiffSides(commit: id, before: id, after: id)
             changes = try await store.changes(projectID: projectID, commit: id)
         case .comparison(let base, let head):
