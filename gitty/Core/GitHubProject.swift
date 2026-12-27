@@ -129,6 +129,11 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         return URL(string: address).flatMap { RepoLink($0) }
     }
 
+    /// A forge ignores case in names.
+    func isSameRepository(as other: RepoLink) -> Bool {
+        forge == other.forge && owner.lowercased() == other.owner.lowercased() && repo.lowercased() == other.repo.lowercased()
+    }
+
     /// A Git remote's address, SSH ones too (`git@github.com:owner/repo.git`).
     init?(remote: String) {
         var address = remote

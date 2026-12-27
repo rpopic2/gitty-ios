@@ -51,7 +51,7 @@ struct BrowserView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("This isn’t a link to a repository on GitHub or Codeberg, or one of its files. Folders on this device are added from the sidebar.")
+                Text("This isn’t a link to a repository on GitHub or Codeberg, or one of its files, commits, issues or pull requests. Folders on this device are added from the sidebar.")
             }
     }
 
@@ -122,10 +122,11 @@ struct BrowserView: View {
         }
     }
 
-    /// A repository's link opens it, a file's its project at that file, adding the project if it's new.
-    /// Anything else is refused.
+    /// A repository's link opens it, a file's its project at that file, a commit's or an issue's its page,
+    /// adding the project if it's new. Anything else is refused.
     private func open(_ url: URL) {
         Task {
+            if let page = Reference.page(url) { return await open(page.reference, in: page.repository) }
             if let project = ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) {
                 open(projectID: project.id)
                 code?.fileToShow = url
@@ -139,6 +140,20 @@ struct BrowserView: View {
             cardPath = []
             levels = RepoLink(url) == nil ? [.feed, .code] : [.feed]  // a file shows in Code
         }
+    }
+}
+
+extension BrowserView {
+    /// On top of the stack, if its project is on screen. A local folder's `origin` counts too.
+    private func open(_ reference: Reference, in repository: RepoLink) async {
+        let projects = await ProjectStore.shared.projects().filter { $0.forgeLink?.isSameRepository(as: repository) == true }
+        var project = projects.first { $0.id == openProjectID } ?? projects.first
+        if project == nil { project = await add(repository) }
+        guard let project else { return }
+        let isOnScreen = project.id == openProjectID && !levels.isEmpty
+        open(projectID: project.id)
+        if !isOnScreen { levels = [.feed] }
+        code?.referenceToShow = reference
     }
 }
 

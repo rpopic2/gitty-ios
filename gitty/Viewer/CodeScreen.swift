@@ -29,6 +29,8 @@ final class CodeScreenState {
 
     /// A file just opened: the Code list goes to it once it's listed.
     var fileToShow: URL?
+    /// A link just opened: its page goes on top.
+    var referenceToShow: Reference?
     fileprivate var listScrollRequest: SymbolScrollRequest?
     /// As they were. (`SetAsideStore` keeps what makes them again after a relaunch.)
     fileprivate var liveStacks: [UUID: [CardRoute]] = [:]
@@ -183,6 +185,11 @@ struct CodeScreen: View {
             cardPath = []
         }
         .onChange(of: state.fileToShow, initial: true) { showOpenedFile() }
+        .onChange(of: state.referenceToShow, initial: true) {
+            guard let reference = state.referenceToShow else { return }
+            state.referenceToShow = nil
+            follow(reference)
+        }
         // A file opened, or a stack reopened, before the files were listed.
         .onChange(of: model.symbols != nil) {
             showOpenedFile()
@@ -609,24 +616,28 @@ struct CodeScreen: View {
     /// `Reference`'s links open on top of the stack, others as ever.
     private var followsReferences: OpenURLAction {
         OpenURLAction { url in
-            switch Reference(url) {
-            case .issue(let id): showIssue(id)
-            case .commit(let hash):
-                Task {
-                    if let commit = try? await CloneStore.shared.commit(projectID: projectID, id: hash) {
-                        showCommit(commit)
-                    } else {
-                        // Its page says why, and offers Fetch.
-                        let source = DiffSpec.Source.commit(hash)
-                        showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source), diff: DiffSpec(source: source)))
-                    }
-                }
-            case .image(let image, let post):
-                let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
-                cardPath.append(.image(ImageModel(url: image, post: post, projectID: projectID, source: source)))
-            case nil: return .systemAction
-            }
+            guard let reference = Reference(url) else { return .systemAction }
+            follow(reference)
             return .handled
+        }
+    }
+
+    private func follow(_ reference: Reference) {
+        switch reference {
+        case .issue(let id): showIssue(id)
+        case .commit(let hash):
+            Task {
+                if let commit = try? await CloneStore.shared.commit(projectID: projectID, id: hash) {
+                    showCommit(commit)
+                } else {
+                    // Its page says why, and offers Fetch.
+                    let source = DiffSpec.Source.commit(hash)
+                    showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source), diff: DiffSpec(source: source)))
+                }
+            }
+        case .image(let image, let post):
+            let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
+            cardPath.append(.image(ImageModel(url: image, post: post, projectID: projectID, source: source)))
         }
     }
 
