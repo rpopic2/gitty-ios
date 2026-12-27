@@ -446,7 +446,7 @@ struct FeedPage: View {
             } media: {
                 if let project = hunksProject(commit) {
                     FeedHunks(commit: commit.id, project: project, diffs: diffs,
-                              size: CGSize(width: size.width - 2 * Self.margin, height: size.height - 330)) { hunk in
+                              size: CGSize(width: size.width - 2 * Self.margin, height: size.height - 346)) { hunk in
                         saw(item)
                         diffRequests?.showCommit(commit, path: hunk.path, line: hunk.line)
                     }

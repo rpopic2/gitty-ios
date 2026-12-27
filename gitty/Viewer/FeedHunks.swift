@@ -127,32 +127,45 @@ struct FeedHunks: View {
             let pages = diff.pages(columns: max(10, Int((size.width - 12) / letter)),
                                    rows: max(6, Int(size.height / font.lineHeight)))
             if !pages.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 0) {
-                        ForEach(pages.indices, id: \.self) { index in
-                            VStack(alignment: .leading, spacing: 0) {
-                                ForEach(pages[index]) { hunk($0) }
-                                if diff.isCut, index == pages.count - 1 { Text(verbatim: "…").padding(6) }
+                VStack(spacing: 10) {
+                    ScrollView(.horizontal) {
+                        HStack(alignment: .top, spacing: 0) {
+                            ForEach(pages.indices, id: \.self) { index in
+                                VStack(alignment: .leading, spacing: 0) {
+                                    ForEach(pages[index]) { hunk($0) }
+                                    if diff.isCut, index == pages.count - 1 { Text(verbatim: "…").padding(6) }
+                                }
+                                .containerRelativeFrame(.horizontal, alignment: .leading)
                             }
-                            .containerRelativeFrame(.horizontal, alignment: .leading)
+                        }
+                        .scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.paging)
+                    .scrollPosition(id: $page)
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .background(Color(uiColor: .secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(alignment: .topTrailing) {
+                        if pages.count > 1 {
+                            Text(verbatim: "\((page ?? 0) + 1)/\(pages.count)")
+                                .font(.caption2.monospacedDigit())
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(.regularMaterial, in: Capsule())
+                                .padding(5)
                         }
                     }
-                    .scrollTargetLayout()
-                }
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $page)
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .background(Color(uiColor: .secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(alignment: .topTrailing) {
                     if pages.count > 1 {
-                        Text(verbatim: "\((page ?? 0) + 1)/\(pages.count)")
-                            .font(.caption2.monospacedDigit())
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(.regularMaterial, in: Capsule())
-                            .padding(5)
+                        HStack(spacing: 4) {
+                            ForEach(pages.indices, id: \.self) { index in
+                                Circle()
+                                    .fill(index == page ?? 0 ? Color.accentColor : Color(uiColor: .systemGray4))
+                                    .frame(width: 6, height: 6)
+                            }
+                        }
+                        .animation(.default, value: page)
+                        .accessibilityHidden(true)  // the number says it
                     }
                 }
             }
