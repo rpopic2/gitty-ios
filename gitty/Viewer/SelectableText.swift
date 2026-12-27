@@ -2,9 +2,44 @@ import SwiftUI
 import UIKit
 
 /// A text whose parts can be selected: SwiftUI's own copies only all of it, and in a list not even that.
-struct SelectableText: UIViewRepresentable {
+struct SelectableText: View {
     let text: AttributedString
     var textStyle = UIFont.TextStyle.subheadline
+
+    var body: some View {
+        MeasuredOnce { SelectableTextView(text: text, textStyle: textStyle) }
+    }
+}
+
+/// A list asks for a row's size many times over, and each time a text view lays out all of its text.
+/// Kept by width until the view inside changes.
+private nonisolated struct MeasuredOnce: Layout {
+    func makeCache(subviews: Subviews) -> [CGFloat: CGSize] { [:] }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: CGSize]) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        guard let width = proposal.width, width > 0, width.isFinite else { return view.sizeThatFits(proposal) }
+        if let size = cache[width] { return size }
+        let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        cache[width] = size
+        return size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: CGSize]) {
+        // As it was measured, or it would be again.
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+
+    // None: finding the text's baseline lays it out too.
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout [CGFloat: CGSize]) -> CGFloat? { nil }
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout [CGFloat: CGSize]) -> CGFloat? { nil }
+}
+
+private struct SelectableTextView: UIViewRepresentable {
+    let text: AttributedString
+    let textStyle: UIFont.TextStyle
     @Environment(\.openURL) private var openURL
     /// Made again when it changes.
     @Environment(\.dynamicTypeSize) private var typeSize
