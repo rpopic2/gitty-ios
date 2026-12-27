@@ -31,9 +31,16 @@ nonisolated enum Reference: Equatable, Sendable {
     /// The page of one on `link`'s own site.
     private init?(_ url: URL, of link: RepoLink) {
         let path = url.pathComponents.dropFirst()  // "/"
-        guard url.host()?.lowercased() == link.forge.host, path.count == 4,
+        guard url.host()?.lowercased() == link.forge.host, path.count >= 4,
               path[1].lowercased() == link.owner.lowercased(), path[2].lowercased() == link.repo.lowercased()
         else { return nil }
+        // A pull request's commit: /pull/1/commits/<hash>, or /changes/ from its Files tab.
+        if path.count == 6, path[3] == "pull", ["commits", "changes"].contains(path[5]),
+           let hash = GitSide.commitHash(in: path[6]) {
+            self = .commit(hash)
+            return
+        }
+        guard path.count == 4 else { return nil }
         switch path[3] {
         case "issues", "pull":
             guard link.forge.issues(of: link) != nil, let id = Int(path[4]) else { return nil }
@@ -46,7 +53,7 @@ nonisolated enum Reference: Equatable, Sendable {
     /// A commit's, an issue's or a pull request's page on a forge, and its repository.
     static func page(_ url: URL) -> (repository: RepoLink, reference: Reference)? {
         let path = url.pathComponents.dropFirst()
-        guard path.count == 4, let forge = url.host().flatMap(Forge.at(host:)) else { return nil }
+        guard path.count >= 4, let forge = url.host().flatMap(Forge.at(host:)) else { return nil }
         let repository = RepoLink(forge: forge, owner: path[1], repo: path[2])
         return Reference(url, of: repository).map { (repository, $0) }
     }

@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -13,7 +14,7 @@ struct ImagePage: View {
         BarPage(isHidden: $isBarHidden) {
             Group {
                 if let image = model.image {
-                    ZoomableImage(image: image)
+                    ZoomableImage(image: image, animation: model.animation)
                         .padding(.bottom, StackCaption<EmptyView>.height + 8)
                 } else if let message = model.errorMessage {
                     ContentUnavailableView {
@@ -47,6 +48,8 @@ final class ImageModel: StackPageContent {
     let post: String
     let source: AnyHashable
     private(set) var image: UIImage?
+    /// The file, if it's an animated one (GIF, APNG).
+    private(set) var animation: Data?
     private(set) var errorMessage: String?
     private let projectID: String
 
@@ -65,6 +68,7 @@ final class ImageModel: StackPageContent {
               let service = link.forge.issues(of: link) else { return }
         do {
             let data = try await service.image(url, in: post)
+            if let file = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(file) > 1 { animation = data }
             image = await UIImage(data: data)?.byPreparingForDisplay()
             errorMessage = image == nil ? String(localized: "It isn’t in a format gitty can show.") : nil
         } catch {
@@ -75,16 +79,20 @@ final class ImageModel: StackPageContent {
 
 private struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
+    let animation: Data?
 
-    func makeUIView(context: Context) -> ZoomView { ZoomView(image: image) }
+    func makeUIView(context: Context) -> ZoomView { ZoomView(image: image, animation: animation) }
     func updateUIView(_ view: ZoomView, context: Context) {}
 }
 
 private final class ZoomView: UIScrollView, UIScrollViewDelegate {
     private let imageView: UIImageView
     private var fittedSize = CGSize.zero
+    private let animation: Data?
+    private var isAnimating = false
 
-    init(image: UIImage) {
+    init(image: UIImage, animation: Data?) {
+        self.animation = animation
         imageView = UIImageView(image: image)
         super.init(frame: .zero)
         addSubview(imageView)
@@ -99,6 +107,21 @@ private final class ZoomView: UIScrollView, UIScrollViewDelegate {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// Frame by frame: all of them decoded at once can take hundreds of megabytes. Only on screen.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, !isAnimating, let animation else { return }
+        isAnimating = true
+        CGAnimateImageDataWithBlock(animation as CFData, nil) { [weak self] _, frame, stop in
+            guard let self, window != nil else {
+                stop.pointee = true
+                self?.isAnimating = false
+                return
+            }
+            imageView.image = UIImage(cgImage: frame)
+        }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
