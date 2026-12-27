@@ -169,6 +169,7 @@ struct CutText: View {
 /// An issue's title and text: in the feed, no taller than the screen.
 struct IssueContent: View {
     let issue: Issue
+    let branches: ProjectBranches
     /// `nil`: all of it, to select from.
     var lineLimit: Int? = nil
 
@@ -176,12 +177,14 @@ struct IssueContent: View {
         if let lineLimit {
             Text(verbatim: issue.title)
                 .font(.headline)
+            PullBranchLine(issue: issue, branches: branches)
             if !issue.text.characters.isEmpty {
                 CutText(text: issue.text, lineLimit: lineLimit)
                     .font(.subheadline)
             }
         } else {
             SelectableText(text: AttributedString(issue.title), textStyle: .headline)
+            PullBranchLine(issue: issue, branches: branches)
             if !issue.text.characters.isEmpty { SelectableText(text: issue.text) }
         }
     }

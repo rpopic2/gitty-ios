@@ -20,7 +20,7 @@ struct IssuePage: View {
                             IssueHeader(issue: issue)
                             OpenOnForge(link: model.link, url: issue.url)
                         }
-                        VStack(alignment: .leading, spacing: 10) { IssueContent(issue: issue) }
+                        VStack(alignment: .leading, spacing: 10) { IssueContent(issue: issue, branches: branches) }
                         PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
                                     onComments: { isShowingComments = true })
                     }
@@ -83,10 +83,16 @@ final class IssueModel: StackPageContent {
         hasLoaded = true
         link = await ProjectStore.shared.project(id: projectID)?.link
         if issue == nil { await load() }
+        if PullBranches.of(projectID).known[id] == nil { await loadBranch() }
+    }
+
+    private func loadBranch() async {
+        if issue?.isPullRequest == true { await PullBranches.of(projectID).load(id) }
     }
 
     func refresh() async {
         await load()
+        await loadBranch()
         await events.more(fromStart: true)
     }
 

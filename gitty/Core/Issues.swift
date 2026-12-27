@@ -54,6 +54,17 @@ nonisolated struct IssueChange: Sendable {
     func explains(_ issue: Issue) -> Bool { abs(date.timeIntervalSince(issue.date)) < 60 }
 }
 
+/// Where a pull request's changes are.
+nonisolated struct PullBranch: Sendable {
+    let name: String
+    /// What it goes into.
+    let base: String
+    /// Once it's merged.
+    let mergeCommit: String?
+    /// Its branch is in another repository.
+    let isFork: Bool
+}
+
 nonisolated let issuePageSize = 30
 
 /// Why an old issue is worth another look.
@@ -88,6 +99,9 @@ nonisolated protocol IssueService: Sendable {
     func events(of id: Int, page: Int) async throws -> [IssueEvent]
     /// The last change of each issue that changed lately, by its number.
     func lastChanges() async throws -> [Int: IssueChange]
+    /// Of the 100 pull requests that changed last, by number.
+    func pullBranches() async throws -> [Int: PullBranch]
+    func pullBranch(of id: Int) async throws -> PullBranch
     func comment(on id: Int, text: String) async throws -> IssueEvent
     /// - Parameter post: where it is, from `Reference.image`.
     func image(_ url: URL, in post: String) async throws -> Data
@@ -386,6 +400,35 @@ nonisolated struct GitHubIssues: IssueService {
                          openedAt: createdAt, date: updatedAt,
                          likeCount: reactions?.totalCount ?? 0, commentCount: comments, url: htmlUrl)
         }
+    }
+
+    private struct Pull: Decodable {
+        struct Side: Decodable {
+            struct Repository: Decodable { let id: Int }
+            let ref: String
+            /// `nil`: a fork that's gone.
+            let repo: Repository?
+        }
+        let number: Int
+        let head: Side
+        let base: Side
+        let mergedAt: Date?
+        /// Before it's merged, GitHub's own try at it.
+        let mergeCommitSha: String?
+
+        var branch: PullBranch {
+            PullBranch(name: head.ref, base: base.ref, mergeCommit: mergedAt == nil ? nil : mergeCommitSha,
+                       isFork: head.repo?.id != base.repo?.id)
+        }
+    }
+
+    func pullBranches() async throws -> [Int: PullBranch] {
+        let pulls = try await get([Pull].self, "pulls", query: "state=all&sort=updated&direction=desc&per_page=100")
+        return Dictionary(pulls.map { ($0.number, $0.branch) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func pullBranch(of id: Int) async throws -> PullBranch {
+        try await get(Pull.self, "pulls/\(id)").branch
     }
 
     /// `nil` for a deleted account, which GitHub shows as "ghost".

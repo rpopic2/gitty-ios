@@ -1,0 +1,88 @@
+import SwiftUI
+
+/// The branches of a project's pull requests, which the forge's list of issues leaves out. One for each
+/// project.
+@MainActor @Observable
+final class PullBranches {
+    private static var all: [String: PullBranches] = [:]
+
+    static func of(_ projectID: String) -> PullBranches {
+        if let branches = all[projectID] { return branches }
+        let branches = PullBranches(projectID: projectID)
+        all[projectID] = branches
+        return branches
+    }
+
+    /// By number.
+    private(set) var known: [Int: PullBranch] = [:]
+    private let projectID: String
+
+    private init(projectID: String) {
+        self.projectID = projectID
+    }
+
+    /// Those that changed lately. Failing, the line just doesn't show.
+    func loadLatest() async {
+        guard let latest = try? await service()?.pullBranches() else { return }
+        known.merge(latest) { $1 }
+    }
+
+    func load(_ id: Int) async {
+        if let branch = try? await service()?.pullBranch(of: id) { known[id] = branch }
+    }
+
+    private func service() async -> (any IssueService)? {
+        let link = await ProjectStore.shared.project(id: projectID)?.link
+        return link.flatMap { $0.forge.issues(of: $0) }
+    }
+}
+
+/// Under a pull request's title: its branch. Tapped, it shows what the pull request changes.
+struct PullBranchLine: View {
+    let issue: Issue
+    let branches: ProjectBranches
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
+
+    var body: some View {
+        if issue.isPullRequest, let branch = PullBranches.of(branches.projectID).known[issue.id] {
+            if let source = source(of: branch) {
+                Button {
+                    let name = if case .commit = source { issue.title } else { DiffSpec.name(for: source) }
+                    diffRequests?.showDiff(named: name, diff: DiffSpec(source: source))
+                } label: {
+                    HStack(spacing: 6) {
+                        label(branch)
+                        NavigationChevron()
+                    }
+                }
+                .buttonStyle(.bordered)  // only the button, not the whole post
+                .controlSize(.small)
+                .accessibilityHint("Shows its changes")
+            } else {
+                label(branch)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func label(_ branch: PullBranch) -> some View {
+        Label {
+            Text(verbatim: branch.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        } icon: {
+            Image(systemName: "arrow.triangle.branch")
+        }
+        .font(.footnote.monospaced())
+    }
+
+    /// `nil`: nothing here to compare.
+    private func source(of branch: PullBranch) -> DiffSpec.Source? {
+        // Merged, its branch has nothing the base doesn't, if it's still there.
+        if let commit = branch.mergeCommit { return .commit(commit) }
+        // One just made may not be listed yet, but it's there while the pull request is open.
+        guard !branch.isFork, issue.state != .closed || branches.refs?.branches.contains(branch.name) == true
+        else { return nil }
+        return .comparison(base: .branch(branch.base), head: .branch(branch.name))
+    }
+}

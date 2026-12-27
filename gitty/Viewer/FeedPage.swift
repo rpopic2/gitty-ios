@@ -289,7 +289,9 @@ struct FeedPage: View {
 
     private func loadChanges() async {
         guard let link, let service = link.forge.issues(of: link) else { return }
+        async let pulls: Void = PullBranches.of(branches.projectID).loadLatest()
         changes = (try? await service.lastChanges()) ?? changes
+        await pulls
     }
 
     /// All of them, however far down the feed: those not listed yet are read one by one.
@@ -510,7 +512,7 @@ struct FeedPage: View {
         post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue) }) {
             IssueHeader(issue: issue, change: changes[issue.id])
         } content: {
-            IssueContent(issue: issue, lineLimit: lineLimit)
+            IssueContent(issue: issue, branches: branches, lineLimit: lineLimit)
         } media: {}
     }
 
