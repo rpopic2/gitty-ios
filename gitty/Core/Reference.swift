@@ -35,14 +35,14 @@ nonisolated enum Reference: Equatable, Sendable {
               path[1].lowercased() == link.owner.lowercased(), path[2].lowercased() == link.repo.lowercased()
         else { return nil }
         // A pull request's commit: /pull/1/commits/<hash>, or /changes/ from its Files tab.
-        if path.count == 6, path[3] == "pull", ["commits", "changes"].contains(path[5]),
+        if path.count == 6, ["pull", "pulls"].contains(path[3]), ["commits", "changes"].contains(path[5]),
            let hash = GitSide.commitHash(in: path[6]) {
             self = .commit(hash)
             return
         }
         guard path.count == 4 else { return nil }
         switch path[3] {
-        case "issues", "pull":
+        case "issues", "pull", "pulls":
             guard link.forge.issues(of: link) != nil, let id = Int(path[4]) else { return nil }
             self = .issue(id)
         case "commit": self = .commit(path[4])

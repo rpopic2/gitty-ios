@@ -15,8 +15,8 @@ nonisolated struct Issue: Identifiable, Sendable {
     let openedAt: Date
     /// When it last changed: the lists are in this order.
     let date: Date
-    /// Of any reaction.
-    let likeCount: Int
+    /// Of any reaction. `nil`: it can't be liked here.
+    let likeCount: Int?
     let commentCount: Int
     let url: URL
 }
@@ -106,12 +106,16 @@ nonisolated protocol IssueService: Sendable {
     func events(of id: Int, page: Int) async throws -> [IssueEvent]
     /// What last happened to each issue that changed lately, by its number.
     func lastChanges() async throws -> [Int: IssueChange]
-    /// Of the 100 pull requests that changed last, by number.
+    /// Of the pull requests that changed last (in one request), by number.
     func pullBranches() async throws -> [Int: PullBranch]
     func pullBranch(of id: Int) async throws -> PullBranch
-    func comment(on id: Int, text: String) async throws -> IssueEvent
     /// - Parameter post: where it is, from `Reference.image`.
     func image(_ url: URL, in post: String) async throws -> Data
+}
+
+/// One that gitty can sign in to.
+nonisolated protocol IssueWriter: IssueService {
+    func comment(on id: Int, text: String) async throws -> IssueEvent
     /// - Returns: the reaction, to take it back, and whether it wasn't there yet.
     func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool)
     func unlike(_ id: Int, reaction: Int) async throws
@@ -121,12 +125,12 @@ nonisolated extension Forge {
     func issues(of link: RepoLink) -> (any IssueService)? {
         switch self {
         case .github: GitHubIssues(link: link)
-        case .codeberg: nil
+        case .codeberg: CodebergIssues(link: link)
         }
     }
 }
 
-nonisolated struct GitHubIssues: IssueService {
+nonisolated struct GitHubIssues: IssueWriter {
     let link: RepoLink
 
     func issues(page: Int, onlyOpen: Bool) async throws -> [Issue] {
@@ -470,6 +474,7 @@ nonisolated enum IssueText {
         var text = markdown.replacingOccurrences(of: "\r\n", with: "\n")
         for (pattern, replacement) in [
             (#"(?s)<!--.*?-->"#, ""),  // a template's instructions
+            (#"(\]\(|src=")/(?!/)"#, "$1https://\(link.forge.host)/"),  // Codeberg's attachments
             (#"!\[([^\]]*)\]\(([^)\s]+)[^)]*\)"#, "[Image: $1](\(image)$2)"),
             (#"<img[^>]*?src="([^"]+)"[^>]*>"#, "[Image](\(image)$1)"),
             (#"(?m)^#{1,6} +(.+)$"#, "**$1**"),

@@ -20,7 +20,7 @@ final class Likes {
     /// They show as if they were sent already.
     private var sending: Set<Int> = []
     /// Until the issue is loaded again with another count.
-    private var counts: [Int: (loaded: Int, now: Int)] = [:]
+    private var counts: [Int: (loaded: Int?, now: Int)] = [:]
     @ObservationIgnored private let projectID: String
 
     private init(projectID: String) {
@@ -39,7 +39,7 @@ final class Likes {
     }
 
     private func sentCount(of issue: Issue) -> Int {
-        if let count = counts[issue.id], count.loaded == issue.likeCount { count.now } else { issue.likeCount }
+        if let count = counts[issue.id], count.loaded == issue.likeCount { count.now } else { issue.likeCount ?? 0 }
     }
 
     func toggle(_ issue: Issue) {
@@ -47,7 +47,7 @@ final class Likes {
         Task {
             defer { sending.remove(issue.id) }
             let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
-            guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return }
+            guard let service = link.flatMap({ $0.forge.issues(of: $0) as? any IssueWriter }) else { return }
             let key = String(issue.id)
             let count = sentCount(of: issue)
             do {

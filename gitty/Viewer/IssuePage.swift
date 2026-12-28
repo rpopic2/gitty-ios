@@ -30,15 +30,17 @@ struct IssuePage: View {
                     }
                     .postRow()
                     EventRows(events: model.events)
-                    if let service = model.link.flatMap({ $0.forge.issues(of: $0) }) {
-                        CommentField(issue: model.id, projectID: branches.projectID, service: service) { sent in
-                            model.events.add(sent)
-                            jumpToEnd(of: list)
+                    VStack {
+                        if let service = model.link.flatMap({ $0.forge.issues(of: $0) as? any IssueWriter }) {
+                            CommentField(issue: model.id, projectID: branches.projectID, service: service) { sent in
+                                model.events.add(sent)
+                                jumpToEnd(of: list)
+                            }
                         }
-                        .postRow()
-                        .listRowSeparator(.hidden)
-                        .id(Self.end)
                     }
+                    .postRow()
+                    .listRowSeparator(.hidden)
+                    .id(Self.end)
                 } else if let message = model.errorMessage {
                     Text(message).foregroundStyle(.red)
                 } else {

@@ -384,7 +384,7 @@ nonisolated enum ProjectError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notFound: "This repository, branch or folder couldn't be found. If it's private on GitHub, check your sign-in in Settings."
-        case .rateLimited: "GitHub's limit on requests was reached. Try again in a while."
+        case .rateLimited: "The server's limit on requests was reached. Try again in a while."
         case .badStatus(let code, let reason): "The server responded with status \(code). \(reason)"
         case .unknownProject: "This project is no longer in the list."
         case .signedOut: "Sign in to GitHub in Settings first."

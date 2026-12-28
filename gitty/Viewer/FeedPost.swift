@@ -318,14 +318,16 @@ struct PostActions: View {
         let isBookmarked = branches.bookmarked.contains(id)
         HStack(spacing: 20) {
             if let issue {
-                let likes = Likes.of(branches.projectID)
-                let isLiked = likes.isLiked(issue)
-                Button { likes.toggle(issue) } label: {
-                    count(likes.count(of: issue), symbolImage: isLiked ? "heart.fill" : "heart")
-                        .foregroundStyle(isLiked ? Color.red : Color.primary)
+                if issue.likeCount != nil {
+                    let likes = Likes.of(branches.projectID)
+                    let isLiked = likes.isLiked(issue)
+                    Button { likes.toggle(issue) } label: {
+                        count(likes.count(of: issue), symbolImage: isLiked ? "heart.fill" : "heart")
+                            .foregroundStyle(isLiked ? Color.red : Color.primary)
+                    }
+                    .accessibilityLabel(isLiked ? "Unlike" : "Like")
+                    .accessibilityValue("\(likes.count(of: issue)) reactions")
                 }
-                .accessibilityLabel(isLiked ? "Unlike" : "Like")
-                .accessibilityValue("\(likes.count(of: issue)) reactions")
                 Button { onComments?() } label: { count(issue.commentCount, symbolImage: "bubble.right") }
                     .accessibilityLabel("\(issue.commentCount) comments")
             }
@@ -357,14 +359,14 @@ struct PostActions: View {
 struct CommentField: View {
     let issue: Int
     let projectID: String
-    let service: any IssueService
+    let service: any IssueWriter
     let onSent: (IssueEvent) -> Void
     /// Kept until it's sent.
     @AppStorage private var draft: String
     @State private var isSending = false
     @State private var errorMessage: String?
 
-    init(issue: Int, projectID: String, service: any IssueService, onSent: @escaping (IssueEvent) -> Void) {
+    init(issue: Int, projectID: String, service: any IssueWriter, onSent: @escaping (IssueEvent) -> Void) {
         self.issue = issue
         self.projectID = projectID
         self.service = service
