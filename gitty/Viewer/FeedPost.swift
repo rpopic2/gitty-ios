@@ -522,6 +522,7 @@ struct FeedComment: View {
                 .font(.subheadline)
                 .fixedSize(horizontal: false, vertical: isExpanded)
         }
+        .padding(10)
         .contentShape(Rectangle())
         .onTapGesture { isExpanded = true }
     }
