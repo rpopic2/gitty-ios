@@ -308,7 +308,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     private var content: some View {
         if isQueryEmpty {
             // Nothing typed yet.
-            RecentQueriesList(queries: recentQueries()) { text?.wrappedValue = $0 }
+            RecentQueriesList(queries: recentQueries(), onChoose: { text?.wrappedValue = $0 }) {}
+                .scrollDismissesKeyboard(.never)
         } else {
             VStack(spacing: 0) {
                 if let match, let onOpenMatch {
@@ -345,7 +346,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                                       action: info)]
                          } ?? [],
                          isMenuOpen: isMenuOpen,
-                         onSearch: editAction) {
+                         onEditSearch: editAction) {
                 if search.isPending {
                     ProgressView().controlSize(.small)
                 } else {
@@ -419,9 +420,11 @@ enum ExactMatch: Equatable {
 }
 
 /// On an empty search's page.
-struct RecentQueriesList: View {
+struct RecentQueriesList<More: View>: View {
     let queries: [String]
     let onChoose: (String) -> Void
+    /// Under them.
+    @ViewBuilder let more: () -> More
 
     var body: some View {
         List {
@@ -439,9 +442,9 @@ struct RecentQueriesList: View {
                     }
                 }
             }
+            more()
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.never)
     }
 }
 
@@ -576,9 +579,7 @@ struct StackActions {
     var setAside: (() -> Void)? = nil
     /// Every page closes at once.
     var close: (() -> Void)? = nil
-    /// A new search, on top.
-    let search: () -> Void
-    /// Holding the search button shows what else can be searched.
+    /// The search button's menu: each starts a new one, on top.
     let searchKinds: [FanItem]
     /// Sets the stack aside, and goes to the symbol in Code.
     var showInCodeLevel: ((CodeSymbol) -> Void)? = nil
@@ -597,8 +598,8 @@ struct StackCaption<Detail: View>: View {
     /// The page's own actions.
     var ownItems: [FanItem] = []
     @Binding var isMenuOpen: Bool
-    /// `nil`: `StackActions.search`.
-    var onSearch: (() -> Void)? = nil
+    /// A search's page: in the search button's menu too.
+    var onEditSearch: (() -> Void)? = nil
     var isFiltered = false
     /// The feed filter's menu, in the stack button's place.
     var filterItems: [FanItem] = []
@@ -680,14 +681,16 @@ struct StackCaption<Detail: View>: View {
             .opacity(isMenuOpen && openMenu != .page ? 0 : 1)
             .frame(maxWidth: .infinity)
             ZStack {
-                if let search = onSearch ?? actions?.search {
-                    HoldFan(items: actions?.searchKinds ?? [], lineBefore: nil, edge: .trailing, onTap: search,
+                if let kinds = actions?.searchKinds {
+                    let edit = onEditSearch.map {
+                        FanItem(id: "edit", title: String(localized: "Edit Search"), symbolImage: "pencil", action: $0)
+                    }
+                    HoldFan(items: (edit.map { [$0] } ?? []) + kinds, lineBefore: edit == nil ? nil : 1, edge: .trailing,
                             isOpen: isOpen(.search)) {
                         sideLabel { Image(systemName: "magnifyingglass") }
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel("Search")
                             .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { search() }
                     }
                     .opacity(isMenuOpen && openMenu != .search ? 0 : 1)
                 }

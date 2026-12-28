@@ -74,6 +74,8 @@ nonisolated let eventPageSize = 100
 
 /// Why an old issue is worth another look.
 nonisolated enum IssueSuggestion: CaseIterable, Sendable {
+    /// Open, in any order.
+    case random
     /// Open, and the longest without a change.
     case forgotten
     /// The most comments.
@@ -91,10 +93,10 @@ nonisolated struct ToDoIssues: Sendable {
 /// Where a repository's issues and pull requests come from: one for each forge that has them
 /// (`Forge.issues(of:)`). Clones use it too, as Git doesn't know them.
 nonisolated protocol IssueService: Sendable {
-    /// `issuePageSize` at a time, from page 1: open or not, the latest to change first.
-    func issues(page: Int) async throws -> [Issue]
+    /// `issuePageSize` at a time, from page 1, the latest to change first.
+    func issues(page: Int, onlyOpen: Bool) async throws -> [Issue]
     func issue(_ id: Int) async throws -> Issue
-    /// One page, the best first.
+    /// The best first.
     func issues(_ suggestion: IssueSuggestion) async throws -> [Issue]
     /// Open or not, the best matches first.
     func search(_ text: String) async throws -> [Issue]
@@ -127,8 +129,9 @@ nonisolated extension Forge {
 nonisolated struct GitHubIssues: IssueService {
     let link: RepoLink
 
-    func issues(page: Int) async throws -> [Issue] {
-        try await get([Item].self, "issues", query: "state=all&sort=updated&direction=desc&" + paging(page)).map { $0.issue(in: link) }
+    func issues(page: Int, onlyOpen: Bool) async throws -> [Issue] {
+        let query = "state=\(onlyOpen ? "open" : "all")&sort=updated&direction=desc&"
+        return try await get([Item].self, "issues", query: query + paging(page)).map { $0.issue(in: link) }
     }
 
     func issue(_ id: Int) async throws -> Issue {
@@ -137,11 +140,14 @@ nonisolated struct GitHubIssues: IssueService {
 
     func issues(_ suggestion: IssueSuggestion) async throws -> [Issue] {
         let query = switch suggestion {
-        case .forgotten: "state=open&sort=updated&direction=asc&"
-        case .discussed: "state=all&sort=comments&direction=desc&"
+        // As many as GitHub gives at once: nearly always all of them.
+        case .random: "state=open&per_page=100"
+        case .forgotten: "state=open&sort=updated&direction=asc&" + paging(1)
+        case .discussed: "state=all&sort=comments&direction=desc&" + paging(1)
         }
-        let found = try await get([Item].self, "issues", query: query + paging(1)).map { $0.issue(in: link) }
+        let found = try await get([Item].self, "issues", query: query).map { $0.issue(in: link) }
         return switch suggestion {
+        case .random: found.shuffled()
         case .forgotten: found.filter { $0.date < .now.addingTimeInterval(-30 * 24 * 60 * 60) }
         case .discussed: found.filter { $0.commentCount > 2 }
         }

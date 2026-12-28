@@ -283,7 +283,7 @@ struct FeedPage: View {
     private func loadIssues() async {
         project = await ProjectStore.shared.project(id: branches.projectID)
         guard let link, let service = link.forge.issues(of: link) else { return }
-        let list = issues ?? PagedList { try await service.issues(page: $0) }
+        let list = issues ?? PagedList { try await service.issues(page: $0, onlyOpen: false) }
         kept.list = list
         async let changes: Void = loadChanges()
         await list.more(fromStart: true)
@@ -333,11 +333,15 @@ struct FeedPage: View {
                 Item(id: "suggested:\(issue.id)", date: issue.date, subject: .suggestion(issue, suggestion))
             })
         }
-        var known = place.suggested
+        let seen = place.suggested
+        var listed: Set<String> = []
         var found: [Item] = []
         for index in 0..<(lists.map(\.count).max() ?? 0) {
             for list in lists where index < list.count {
-                if known.insert(list[index].post.key).inserted { found.append(list[index]) }
+                let key = list[index].post.key
+                // An open one comes back until it's closed, the others don't.
+                let isRandom = if case .suggestion(_, .random) = list[index].subject { true } else { false }
+                if isRandom || !seen.contains(key), listed.insert(key).inserted { found.append(list[index]) }
             }
         }
         suggestions = found
@@ -461,6 +465,7 @@ struct FeedPage: View {
         case .suggestion(let issue, let suggestion):
             VStack(alignment: .leading, spacing: 10) {
                 switch suggestion {
+                case .random: suggestionLabel("Still Open", systemImage: "smallcircle.filled.circle")
                 case .forgotten: suggestionLabel("Forgotten", systemImage: "moon.zzz")
                 case .discussed: suggestionLabel("Most Discussed", systemImage: "bubble.left.and.bubble.right")
                 }

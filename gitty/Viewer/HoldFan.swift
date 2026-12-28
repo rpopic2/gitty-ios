@@ -28,8 +28,6 @@ struct HoldFan<Base: View>: View {
     let lineBefore: Int?
     /// Where the chips line up with the capsule.
     var edge = HorizontalAlignment.center
-    /// Instead of fanning them out: that takes a hold.
-    var onTap: (() -> Void)? = nil
     @Binding var isOpen: Bool
     @ViewBuilder let base: () -> Base
 
@@ -197,7 +195,7 @@ struct HoldFan<Base: View>: View {
                 } else if ended.wasOpen || !baseFrame.insetBy(dx: -8, dy: -8).contains(value.location) {
                     isOpen = false  // let go off them, or a tap on the capsule while they're out
                 } else if isTap {
-                    if let onTap { onTap() } else { open() }
+                    open()
                 }
                 // Let go back on the capsule: they stay out.
             }
