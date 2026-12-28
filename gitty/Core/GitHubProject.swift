@@ -115,8 +115,10 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
     }
 
     /// `owner/repo`, `github.com/owner/repo`, or a whole link. `nil` for anything else.
-    static func typed(_ text: String) -> RepoLink? {
+    /// - Parameter owner: of just `repo`.
+    static func typed(_ text: String, owner: String? = nil) -> RepoLink? {
         var address = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let owner, !address.isEmpty, !address.contains("/") { address = owner + "/" + address }
         let lowered = address.lowercased()
         if lowered.hasPrefix("http://") {
             address = "https://" + address.dropFirst("http://".count)

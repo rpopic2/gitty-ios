@@ -16,6 +16,8 @@ struct SideBarView: View {
     @State private var isChoosingSource = false
     @State private var isAddingProject = false
     @State private var newProjectAddress = ""
+    /// Yours on GitHub: the owner, if none is typed. `nil`: signed out.
+    @State private var login: String?
     @State private var isPickingFolder = false
     /// Asks first.
     @State private var toDelete: ProjectInfo?
@@ -42,7 +44,10 @@ struct SideBarView: View {
                     .confirmationDialog("Add Project", isPresented: $isChoosingSource) {
                         Button("Link") {
                             newProjectAddress = ""
-                            isAddingProject = true
+                            Task {
+                                login = await GitHubAuth.shared.login
+                                isAddingProject = true
+                            }
                         }
                         Button("Add Local Folder") { isPickingFolder = true }
                     }
@@ -91,9 +96,9 @@ struct SideBarView: View {
                 .keyboardType(.URL)
             Button("Cancel", role: .cancel) {}
             Button("Add") { addProject() }
-                .disabled(RepoLink.typed(newProjectAddress) == nil)
+                .disabled(RepoLink.typed(newProjectAddress, owner: login) == nil)
         } message: {
-            Text("Enter a GitHub repository, like apple/swift, or a link to one (or to a folder of one), or to a repository on Codeberg.")
+            Text("Enter a GitHub repository, like apple/swift, or a link to one (or to a folder of one), or to a repository on Codeberg.\(login == nil ? "" : " For one of yours, just its name.")")
         }
     }
 
@@ -144,7 +149,7 @@ struct SideBarView: View {
     }
 
     private func addProject() {
-        if let link = RepoLink.typed(newProjectAddress) { onAdd(link) }
+        if let link = RepoLink.typed(newProjectAddress, owner: login) { onAdd(link) }
     }
 
     /// Read where it is, edits included.
