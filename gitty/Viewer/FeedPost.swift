@@ -65,12 +65,12 @@ final class PagedList<Item: Identifiable & Sendable> {
 
 extension View {
     /// A list's row, with the feed's margins.
-    func postRow() -> some View {
+    func postRow(vertical: CGFloat = 12) -> some View {
         // The lines are as wide as the posts: by themselves they start at the text.
         frame(maxWidth: .infinity, alignment: .leading)
             .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
             .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-            .listRowInsets(EdgeInsets(top: 12, leading: FeedPage.margin, bottom: 12, trailing: FeedPage.margin))
+            .listRowInsets(EdgeInsets(top: vertical, leading: FeedPage.margin, bottom: vertical, trailing: FeedPage.margin))
     }
 }
 
@@ -83,8 +83,8 @@ private struct Avatar: View {
     }
 }
 
-/// What a post is about, or who a comment is from; under it the rest, and when.
-struct PostHeader<Icons: View>: View {
+/// What a post is about; under it who, which and when.
+struct PostHeader: View {
     let title: AttributedString
     var font = Font.headline
     /// The title: as `SelectableText`, in its own font.
@@ -96,7 +96,6 @@ struct PostHeader<Icons: View>: View {
     var color = Color.accentColor
     /// In the symbol's place, which goes in its corner.
     var avatar: URL? = nil
-    @ViewBuilder let icons: () -> Icons
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -134,8 +133,6 @@ struct PostHeader<Icons: View>: View {
                     .lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            icons()
-                .font(.footnote)
         }
     }
 
@@ -255,7 +252,7 @@ struct IssueHeader: View {
         PostHeader(title: AttributedString(issue.title), isSelectable: isWhole,
                    detail: "\(issue.author) · #\(issue.id) · \(state)" + update,
                    date: !showsUpdate ? issue.openedAt : isExplained ? nil : issue.date,
-                   symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar) {}
+                   symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(kind)
     }
@@ -444,14 +441,9 @@ struct EventRows: View {
     var body: some View {
         let listed = events.items.filter { if case .other = $0.content { false } else { true } }
         ForEach(listed) { event in
-            Group {
-                switch event.content {
-                case .comment(let comment): row(comment)
-                case .action(let text, let symbolImage, let date): row(text, symbolImage: symbolImage, date: date)
-                case .other: EmptyView()
-                }
-            }
-            .postRow()
+            EventRow(event: event, isNew: !events.hasMore && event.id == listed.last?.id)
+                .postRow(vertical: 2)
+                .listRowSeparator(.hidden)
         }
         if let message = events.errorMessage {
             Text(message).foregroundStyle(.red)
@@ -466,59 +458,45 @@ struct EventRows: View {
                 .listRowSeparator(.hidden)
         }
     }
-
-    private func row(_ comment: IssueComment) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PostHeader(title: AttributedString(comment.author), font: .subheadline.weight(.semibold), detail: comment.title,
-                       date: comment.date, symbolImage: "bubble.right.fill", avatar: comment.avatar) {
-                if comment.likeCount > 0 {
-                    Label("\(comment.likeCount)", systemImage: "heart")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            SelectableText(text: comment.text)
-        }
-    }
-
-    private func row(_ text: AttributedString, symbolImage: String, date: Date?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: symbolImage)
-                .frame(width: 36)  // under the pictures
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(text)
-                if let date {
-                    Text(date, format: .relative(presentation: .named))
-                        .font(.caption)
-                }
-            }
-        }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-    }
 }
 
-/// Something that last happened to an issue, under its post: with a small header, or a comment looks like
-/// the next post.
-struct FeedEvent: View {
+/// Something that happened to an issue: with a small header, or a comment looks like the next post.
+struct EventRow: View {
     let event: IssueEvent
-    /// It's what brought the post back.
+    /// The last thing: highlighted.
     let isNew: Bool
+    /// In the feed. Else all of it, to select from.
+    var isCut = false
     /// Tapped: all of it, not only what the height it's given has room for.
     @State private var isExpanded = false
 
     var body: some View {
-        let background = Color(uiColor: isNew ? .secondarySystemBackground : .systemBackground)
+        // Not see-through: it covers the text under the "…".
+        let background = Color(uiColor: .systemBackground).mix(with: .accentColor, by: isNew ? 0.12 : 0)
         VStack(alignment: .leading, spacing: 6) {
             switch event.content {
             case .comment(let comment):
-                header(Text(verbatim: comment.author).fontWeight(.semibold).foregroundStyle(.primary), date: comment.date) {
-                    Avatar(url: comment.avatar)
+                // Among the others, it stands where it was written.
+                let editedAt = isCut ? comment.editedAt : nil
+                let title = editedAt == nil ? comment.title : String(localized: "Edited")
+                HStack {
+                    header(Text("\(Text(verbatim: comment.author).fontWeight(.semibold).foregroundStyle(.primary))\(title.map { " · " + $0 } ?? "")"),
+                           date: editedAt ?? comment.date) { Avatar(url: comment.avatar) }
+                        .lineLimit(1)
+                    Spacer()
+                    if comment.likeCount > 0 {
+                        Label("\(comment.likeCount)", systemImage: "heart")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .lineLimit(1)
-                CutText(text: comment.text, background: background)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: isExpanded)
+                if isCut {
+                    CutText(text: comment.text, background: background)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: isExpanded)
+                } else {
+                    SelectableText(text: comment.text)
+                }
             case .action(let text, let symbolImage, let date):
                 header(Text(text), date: date) { Image(systemName: symbolImage) }
                     .fixedSize(horizontal: false, vertical: true)
@@ -527,9 +505,9 @@ struct FeedEvent: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .background(background, in: RoundedRectangle(cornerRadius: 12))
+        .background(isNew ? background : .clear, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
-        .onTapGesture { isExpanded = true }
+        .gesture(TapGesture().onEnded { isExpanded = true }, isEnabled: isCut)
     }
 
     private func header(_ text: Text, date: Date?, @ViewBuilder picture: () -> some View) -> some View {
@@ -537,7 +515,7 @@ struct FeedEvent: View {
             picture()
                 .frame(width: 20, height: 20)
                 .accessibilityHidden(true)
-            Text("\(text) · \(Text(date ?? .now, format: .relative(presentation: .named)))")
+            (date.map { Text("\(text) · \(Text($0, format: .relative(presentation: .named)))") } ?? text)
                 .padding(.vertical, 2)
         }
         .font(.footnote)

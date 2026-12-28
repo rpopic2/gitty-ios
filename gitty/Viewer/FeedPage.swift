@@ -439,7 +439,7 @@ struct FeedPage: View {
             post(item, url: link?.webURL(ofCommit: commit.id), onTap: { diffRequests?.showCommit(commit) }) {
                 PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link),
                            detail: "\(commit.author) · \(commit.shortID)", date: commit.date, symbolImage: "plusminus",
-                           avatar: link?.avatar(ofEmail: commit.email)) {}
+                           avatar: link?.avatar(ofEmail: commit.email))
             } content: {
                 let details = commit.message.dropFirst(commit.summary.count)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -461,7 +461,7 @@ struct FeedPage: View {
                  onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
                 PostHeader(title: AttributedString(name), font: .headline.monospaced(),
                            detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Branch"),
-                           date: branches.dates[name], symbolImage: "arrow.triangle.branch") {}
+                           date: branches.dates[name], symbolImage: "arrow.triangle.branch")
             } content: {} media: {}
         case .issue(let issue):
             issuePost(item, issue)
@@ -550,7 +550,7 @@ struct FeedPage: View {
             // A new one's labels aren't news.
             if let issue, issue.isUpdated, let change = kept.changes[issue.id] {
                 ForEach(change.events) { event in
-                    FeedEvent(event: event, isNew: change.explains(issue) && event.id == change.events.last?.id)
+                    EventRow(event: event, isNew: change.explains(issue) && event.id == change.events.last?.id, isCut: true)
                 }
             }
         }

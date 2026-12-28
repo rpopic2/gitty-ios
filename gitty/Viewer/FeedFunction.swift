@@ -34,7 +34,7 @@ struct FeedFunction: View {
             VStack(alignment: .leading, spacing: 12) {
                 PostHeader(title: AttributedString(symbol.name),
                            detail: symbol.fileURL.displayFileName + " · " + symbol.lineLabel, date: nil,
-                           symbolImage: symbol.kind.systemImage) {}
+                           symbolImage: symbol.kind.systemImage)
                 CutText(text: functions.read[symbol.id] ?? AttributedString(symbol.preview), lineLimit: 20,
                         background: Color(uiColor: .secondarySystemBackground))
                     .font(codeTextStyle.previewFont)

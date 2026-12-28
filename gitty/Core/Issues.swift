@@ -22,11 +22,12 @@ nonisolated struct Issue: Identifiable, Sendable {
 }
 
 nonisolated struct IssueComment: Sendable {
-    /// A review's says what it came to.
-    let title: String
+    /// What a review came to.
+    let title: String?
     let author: String
     let avatar: URL?
     let date: Date
+    let editedAt: Date?
     let text: AttributedString
     let likeCount: Int
 }
@@ -298,10 +299,11 @@ nonisolated struct GitHubIssues: IssueService {
                 target.link = url
                 return Reference.linked(target, in: link)
             }
-            func comment(_ title: String) -> IssueEvent.Content {
+            func comment(_ title: String? = nil) -> IssueEvent.Content {
                 let post = (kind == "reviewed" ? "pulls/\(issue)/reviews/" : "issues/comments/") + String(id ?? 0)
                 return .comment(IssueComment(title: title, author: name, avatar: user?.avatarUrl,
                                       date: createdAt ?? submittedAt ?? .distantPast,
+                                      editedAt: updatedAt == createdAt ? nil : updatedAt,
                                       text: IssueText.styled(body ?? "", in: link, post: post), likeCount: reactions?.totalCount ?? 0))
             }
             let commit = commitId.map { id in
@@ -313,7 +315,7 @@ nonisolated struct GitHubIssues: IssueService {
             }
             switch kind {
             case "commented":
-                return comment(String(localized: "Comment"))
+                return comment()
             case "reviewed":
                 let hasText = body?.isEmpty == false
                 switch state {
