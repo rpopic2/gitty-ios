@@ -697,35 +697,19 @@ struct CodeScreen: View {
 
     /// Each starts a new search, on top.
     private var searchKinds: [FanItem] {
-        var items = ([.all] + FindKind.kinds(for: projectID)).map { kind in
-            FanItem(id: kind.rawValue, title: kind.title, symbolImage: kind.symbolImage, action: {
-                let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
-                cardPath.append(.find(findModel(kind, source: source)))
-            })
-        }
-        items.insert(FanItem(id: "symbol", title: String(localized: "Symbol"), symbolImage: "curlybraces",
-                             action: { searchInStack(for: "", from: cardPath.last, startsEditing: true) }), at: 1)
-        return items
-    }
-
-    private func findModel(_ kind: FindKind, query: String = "", source: AnyHashable) -> FindModel {
-        guard kind == .all else { return FindModel(kind: kind, query: query, projectID: projectID, source: source) }
-        return FindModel(kind: .all, query: query, projectID: projectID, source: source,
-                         parts: FindKind.kinds(for: projectID).map { findModel($0, query: query, source: source) },
-                         symbols: StackSearch(query: query, source: source, model: model))
+        [FanItem(id: "all", title: String(localized: "All"), symbolImage: "magnifyingglass",
+                 action: { searchInStack(for: "", from: cardPath.last, startsEditing: true) })]
+            + FindKind.kinds(for: projectID).map { kind in
+                FanItem(id: kind.rawValue, title: kind.title, symbolImage: kind.symbolImage, action: {
+                    let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
+                    cardPath.append(.find(FindModel(kind: kind, projectID: projectID, source: source)))
+                })
+            }
     }
 
     private func findView(_ find: FindModel, route: CardRoute) -> some View {
         FindPage(model: find, branches: ProjectBranches.of(projectID), stackDepth: stackNumber(of: route),
-                 stackActions: stackActions, onOpenIssue: { showIssue($0, known: $1) }, onLookUpBranch: { lookUpBranch($0) },
-                 onOpenSymbol: { openStackedCard(at: $0, anchor: nil, from: $1) },
-                 onShowAll: { kind in
-                     if let kind {
-                         cardPath.append(.find(findModel(kind, query: find.text, source: AnyHashable(route))))
-                     } else {
-                         searchInStack(for: find.text, from: route)
-                     }
-                 })
+                 stackActions: stackActions, onOpenIssue: { showIssue($0, known: $1) }, onLookUpBranch: { lookUpBranch($0) })
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
             .navigationTransition(.zoom(sourceID: find.source, in: pagerNamespace))
     }
@@ -909,7 +893,7 @@ struct CodeScreen: View {
                 route = .image(ImageModel(url: url, post: post, projectID: projectID, source: source))
             case .find:
                 guard let kind = page.find, let query = page.query else { continue }
-                route = .find(findModel(kind, query: query, source: source))
+                route = .find(FindModel(kind: kind, query: query, projectID: projectID, source: source))
             }
             path.append(route)
             source = AnyHashable(route)

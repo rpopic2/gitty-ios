@@ -1,14 +1,11 @@
 import SwiftUI
 
-/// What can be searched besides symbols alone (`StackSearch`).
+/// What can be searched besides All (`StackSearch`).
 nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
-    /// Symbols too.
-    case all
     case issue, commit, branch
 
     var title: String {
         switch self {
-        case .all: String(localized: "All")
         case .issue: String(localized: "PR / Issue")
         case .commit: String(localized: "Commit")
         case .branch: String(localized: "Branch")
@@ -17,7 +14,6 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
 
     var symbolImage: String {
         switch self {
-        case .all: "magnifyingglass"
         case .issue: "smallcircle.filled.circle"
         case .commit: "plusminus"
         case .branch: "arrow.triangle.branch"
@@ -26,7 +22,6 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
 
     var placeholder: String {
         switch self {
-        case .all: String(localized: "Search Everything")
         case .issue: String(localized: "Words or Number")
         case .commit: String(localized: "Message, Author or Hash")
         case .branch: String(localized: "Branch")
@@ -35,13 +30,12 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
 
     var recent: RecentNamesStore { RecentNamesStore(prefix: "recentSearches.\(rawValue):") }
 
-    /// Those the project has, one by one.
+    /// Those the project has.
     static func kinds(for projectID: String) -> [FindKind] {
         let record = CloneIndex.shared.record(forProject: projectID)
         let link = projectID.hasPrefix("local/") ? record?.origin : RepoLink.typed(projectID)
         return allCases.filter { kind in
             switch kind {
-            case .all: false
             case .issue: link.flatMap { $0.forge.issues(of: $0) } != nil
             case .commit, .branch: record.map { CloneIndex.shared.isRepository($0) } ?? (link?.forge.hasWebAPI == true)
             }
@@ -49,8 +43,7 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// A search's page: commits and branches (and All's symbols) as it's typed, issues on Return, a request
-/// each time.
+/// A search's page: commits and branches as it's typed, issues on Return, a request each time.
 struct FindPage: View {
     @Bindable var model: FindModel
     let branches: ProjectBranches
@@ -60,26 +53,19 @@ struct FindPage: View {
     let onOpenIssue: (Int, Issue?) -> Void
     /// Not listed: it may be new.
     let onLookUpBranch: (String) -> Void
-    /// One of All's.
-    let onOpenSymbol: (CodeSymbol, StackSearch) -> Void
-    /// Of one of All's kinds (`nil`: symbols).
-    let onShowAll: (FindKind?) -> Void
     @State private var isEditing: Bool
     @State private var isBarHidden = false
     @Environment(\.dismiss) private var dismiss
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     init(model: FindModel, branches: ProjectBranches, stackDepth: Int, stackActions: StackActions?,
-         onOpenIssue: @escaping (Int, Issue?) -> Void, onLookUpBranch: @escaping (String) -> Void,
-         onOpenSymbol: @escaping (CodeSymbol, StackSearch) -> Void, onShowAll: @escaping (FindKind?) -> Void) {
+         onOpenIssue: @escaping (Int, Issue?) -> Void, onLookUpBranch: @escaping (String) -> Void) {
         self.model = model
         self.branches = branches
         self.stackDepth = stackDepth
         self.stackActions = stackActions
         self.onOpenIssue = onOpenIssue
         self.onLookUpBranch = onLookUpBranch
-        self.onOpenSymbol = onOpenSymbol
-        self.onShowAll = onShowAll
         // Come forward to again, it's not being typed anymore.
         _isEditing = State(initialValue: model.text.isEmpty)
     }
@@ -126,8 +112,6 @@ struct FindPage: View {
             }
             .scrollDismissesKeyboard(.immediately)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
-        } else if model.kind == .all {
-            allResults
         } else if let message = model.errorMessage {
             ContentUnavailableView("Couldn’t Search", systemImage: model.kind.symbolImage, description: Text(message))
         } else if !model.results.isEmpty {
@@ -172,59 +156,6 @@ struct FindPage: View {
         }
     }
 
-    /// The first few of each kind.
-    private var allResults: some View {
-        let count = 5
-        let hasResults = model.symbols?.results.isEmpty == false || model.parts.contains { !$0.results.isEmpty }
-        return List {
-            if let search = model.symbols, !search.results.isEmpty {
-                Section("Symbol") {
-                    ForEach(search.results.prefix(count)) { symbol in
-                        PostRow(title: symbol.name, detail: symbol.fileURL.displayFileName,
-                                symbolImage: symbol.kind.systemImage) {
-                            isEditing = false
-                            noteSearched()
-                            onOpenSymbol(symbol, search)
-                        }
-                    }
-                    if search.results.count > count { showAllButton(nil) }
-                }
-            }
-            ForEach(model.parts, id: \.kind) { part in
-                if !part.results.isEmpty || part.errorMessage != nil {
-                    Section(part.kind.title) {
-                        if let message = part.errorMessage { Text(message).foregroundStyle(.red) }
-                        ForEach(part.results.prefix(count)) { item in
-                            PostRow(item, date: date(of: item)) { open(item) }
-                        }
-                        if part.results.count > count { showAllButton(part.kind) }
-                    }
-                }
-            }
-            if model.isPending {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-            } else if model.parts.contains(where: { $0.kind == .issue && $0.searched != model.text }) {
-                Button("Search PRs and Issues", systemImage: FindKind.issue.symbolImage) { submit() }
-            } else if !hasResults {
-                ContentUnavailableView.search(text: model.text)
-                    .listRowBackground(Color.clear)
-            }
-        }
-        .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.immediately)
-        .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
-    }
-
-    private func showAllButton(_ kind: FindKind?) -> some View {
-        Button("Show All") {
-            isEditing = false
-            noteSearched()
-            onShowAll(kind)
-        }
-    }
-
     private func date(of item: PostItem) -> Date? {
         switch item {
         case .commit(let commit): commit.date
@@ -237,10 +168,11 @@ struct FindPage: View {
         close()
         guard !model.text.isEmpty else { return }
         noteSearched()
-        if model.kind == .issue, let number = model.number {
+        let text = model.text
+        if model.kind == .issue, let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) {
             onOpenIssue(number, nil)
         } else if model.kind == .branch, model.results.isEmpty, !model.isPending {
-            onLookUpBranch(model.text)
+            onLookUpBranch(text)
         } else {
             model.submit()
         }
@@ -277,11 +209,8 @@ final class FindModel: StackPageContent {
     private(set) var results: [PostItem] = []
     /// What `results` are for.
     private(set) var searched = ""
-    private var isSearching = false
+    private(set) var isPending = false
     private(set) var errorMessage: String?
-    /// All's: one for each kind, and the symbols.
-    let parts: [FindModel]
-    let symbols: StackSearch?
     /// Listed before anything's typed.
     let openIssues: PagedList<Issue>?
     private let projectID: String
@@ -289,51 +218,41 @@ final class FindModel: StackPageContent {
     /// The checked-out branch's, read once.
     @ObservationIgnored private var commits: Task<[GitCommit], any Error>?
 
-    init(kind: FindKind, query: String, projectID: String, source: AnyHashable, parts: [FindModel] = [],
-         symbols: StackSearch? = nil) {
+    init(kind: FindKind, query: String = "", projectID: String, source: AnyHashable) {
         self.kind = kind
         self.query = query
         self.projectID = projectID
         self.source = source
-        self.parts = parts
-        self.symbols = symbols
         openIssues = kind != .issue ? nil : PagedList {
             try await Self.issues(of: projectID)?.issues(page: $0, onlyOpen: true) ?? []
         }
-        if kind != .all, !text.isEmpty { search() }
+        if !text.isEmpty { search() }
     }
 
     deinit { task?.cancel() }
 
     var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     var title: String { text.isEmpty ? kind.title : text }
-    var isPending: Bool { isSearching || symbols?.isPending == true || parts.contains { $0.isPending } }
-    /// An issue's, with or without its #.
-    var number: Int? { Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) }
 
     /// Return.
     func submit() {
-        for part in parts { part.submit() }
         if kind == .issue, !text.isEmpty { search() }
     }
 
     private func changed() {
-        symbols?.query = query
-        for part in parts { part.query = query }
-        guard kind != .all else { return }
         task?.cancel()
         // Back to what's listed (another one may have been on its way).
-        guard text != searched else { return isSearching = false }
+        guard text != searched else { return isPending = false }
         if kind != .issue, !text.isEmpty { return search() }
         results = []
         searched = ""
-        isSearching = false
+        isPending = false
         errorMessage = nil
     }
 
     private func search() {
         task?.cancel()
-        isSearching = true
+        isPending = true
         let text = text
         task = Task {
             do {
@@ -347,16 +266,14 @@ final class FindModel: StackPageContent {
                 errorMessage = error.localizedDescription
             }
             searched = text
-            isSearching = false
+            isPending = false
         }
     }
 
     private func find(_ text: String) async throws -> [PostItem] {
         switch kind {
-        case .all: return []  // its parts'
         case .issue:
             guard let service = await Self.issues(of: projectID) else { return [] }
-            if let number { return [.issue(try await service.issue(number))] }
             return try await service.search(text).map { .issue($0) }
         case .commit:
             let commits = try await loadCommits(), limit = Self.limit
