@@ -219,6 +219,7 @@ struct CutText: View {
 struct IssueContent: View {
     let issue: Issue
     let branches: ProjectBranches
+    var lineLimit: Int? = nil
     /// In the feed: cut to the height it's given. `nil`: all of it, to select from.
     var onExpand: ((CGFloat) -> Void)? = nil
 
@@ -226,7 +227,7 @@ struct IssueContent: View {
         PullBranchLine(issue: issue, branches: branches)
         if !issue.text.characters.isEmpty {
             if let onExpand {
-                CutText(text: issue.text, onExpand: onExpand)
+                CutText(text: issue.text, lineLimit: lineLimit, onExpand: onExpand)
                     .font(.subheadline)
             } else {
                 SelectableText(text: issue.text)

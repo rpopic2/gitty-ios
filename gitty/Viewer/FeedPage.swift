@@ -514,7 +514,11 @@ struct FeedPage: View {
             post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
                 IssueHeader(issue: issue, isExplained: kept.changes[issue.id]?.explains(issue) == true)
             } content: {
-                IssueContent(issue: issue, branches: branches) { expanded[item.postID, default: 0] += $0 }
+                // Updated, you've likely read it: about half of what fits.
+                IssueContent(issue: issue, branches: branches,
+                             lineLimit: issue.isUpdated && expanded[item.postID] == nil ? 12 : nil) {
+                    expanded[item.postID, default: 0] += $0
+                }
             } media: {}
         }
     }
