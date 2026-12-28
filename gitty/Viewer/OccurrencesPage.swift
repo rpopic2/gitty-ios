@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// A file to look through, with its symbols for the one each occurrence is in.
+/// A file to look through, with its symbols for the one each occurrence is in. A diff's (`entry.diff`)
+/// is looked through as its card shows it.
 nonisolated struct OccurrenceFile: Sendable {
     let url: URL
     let entry: CodeSymbol
@@ -36,6 +37,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     let skippedFiles: Int
     @ObservationIgnored let collapsed = CollapsedCodeStore.temporary()
     @ObservationIgnored private let files: [OccurrenceFile]
+    @ObservationIgnored private let diff: DiffModel?
 
     // As a results page (`ResultsPageSearch`).
     var results: [CodeSymbol] { entries }
@@ -62,11 +64,13 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     @ObservationIgnored private var nextEntryID = 10_000_000
     @ObservationIgnored private var nextPageID = 20_000_000
 
-    init(query: OccurrenceTerm, source: AnyHashable, files: [OccurrenceFile], skippedFiles: Int) {
+    /// - Parameter diff: the files it changes are its own, in place of those in `files`.
+    init(query: OccurrenceTerm, source: AnyHashable, files: [OccurrenceFile], skippedFiles: Int, diff: DiffModel?) {
         lookup = query
         self.source = source
         self.files = files
         self.skippedFiles = skippedFiles
+        self.diff = diff
         restart()
     }
 
@@ -86,10 +90,17 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
             return
         }
         isSearching = true
-        let files = files, query = lookup
+        let query = lookup, own = files, diff = diff
         // Held weakly, so it stops once its page is gone.
         task = Task { [weak self] in
-            await Self.search(files, for: query) { self?.publish($0) }
+            var files = own
+            if let diff {
+                await diff.loaded()
+                let changed = diff.files, addresses = Set(changed.map(\.fileURL))
+                files = changed.map { OccurrenceFile(url: $0.fileURL, entry: $0, symbols: []) }
+                    + own.filter { !addresses.contains($0.url) }
+            }
+            await Self.search(files, for: query, projectID: diff?.projectID ?? "") { self?.publish($0) }
             guard !Task.isCancelled, let self else { return }
             resultsQuery = query.text
             isSearching = false
@@ -100,7 +111,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     deinit { task?.cancel() }
 
     /// A few files side by side, their occurrences kept in file order.
-    private static func search(_ files: [OccurrenceFile], for query: OccurrenceTerm,
+    private static func search(_ files: [OccurrenceFile], for query: OccurrenceTerm, projectID: String,
                                publish: ([(OccurrenceFile, [Found])]) -> Void) async {
         var lastPublish = ContinuousClock.now
         var pending: [(OccurrenceFile, [Found])] = []
@@ -113,6 +124,9 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
             let found = await withTaskGroup(of: (Int, [Found]).self) { group in
                 for (index, file) in chunk.enumerated() {
                     group.addTask(priority: .userInitiated) {
+                        if let part = file.entry.diff {
+                            return (index, await Self.find(query, in: part, file: file, projectID: projectID))
+                        }
                         guard let text = await FileTextCache.shared.text(of: file.url) else { return (index, []) }
                         return (index, Self.find(query, in: text, file: file))
                     }
@@ -172,6 +186,29 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         let line: CodeSymbol
         let page: CodeSymbol
         let lineInPage: Int
+    }
+
+    /// In its text as the card has it, so a line's number is its place there.
+    nonisolated private static func find(_ query: OccurrenceTerm, in part: DiffPart, file: OccurrenceFile,
+                                         projectID: String) async -> [Found] {
+        guard let sides = part.sides,
+              let patch = try? await DiffContents.patch(of: part.path, sides: sides, projectID: projectID, wholeFile: true)
+        else { return [] }
+        let lines = UnifiedDiff(patch).lines
+        func isCode(_ line: UnifiedDiff.Line) -> Bool { line.kind != .hunk && line.kind != .note }
+        let text = lines.map { isCode($0) ? $0.text : "" }.joined(separator: "\n")
+        let starts = LineEntries.lineStarts(of: text as NSString)
+        let ranges = Occurrences.ranges(of: query, in: text, fileExtension: file.url.pathExtension)
+        return Set(ranges.map { Occurrences.line(of: $0.location, lineStarts: starts) }).sorted().map { index in
+            var shown = part
+            shown.lines = Array(lines[index...].prefix(3).prefix(while: isCode))
+            let line = CodeSymbol(id: 0, name: lines[index].text.trimmingCharacters(in: .whitespaces), kind: .hunk,
+                                  // A removed and an added line can have one number: this tells them apart.
+                                  range: NSRange(location: index, length: 0),
+                                  line: lines[index].newNumber ?? lines[index].oldNumber ?? 1,
+                                  preview: DiffContents.preview(of: shown.lines), fileURL: file.url, diff: shown)
+            return Found(line: line, page: file.entry, lineInPage: index)
+        }
     }
 
     nonisolated static func find(_ query: OccurrenceTerm, in string: String, file: OccurrenceFile) -> [Found] {

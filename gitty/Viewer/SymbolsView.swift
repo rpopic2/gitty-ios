@@ -1114,8 +1114,9 @@ private final class CodeBlockStore {
     }
 
     /// Up to the next symbol of its file, less its own declaration and a blank line. `nil` for the last
-    /// in its file, which nothing bounds.
+    /// in its file, which nothing bounds. A hunk has its lines.
     private func estimatedLines(of symbol: CodeSymbol) -> Int? {
+        if symbol.kind == .hunk { return symbol.diff?.lines.count }
         guard symbol.kind != .file, symbol.kind != .lines,
               let position = positions[symbol.id], position + 1 < symbols.count else { return nil }
         let next = symbols[position + 1]

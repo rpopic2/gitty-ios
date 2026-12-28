@@ -871,7 +871,8 @@ struct CodeScreen: View {
                 }
             case .occurrences:
                 guard let query = page.query else { continue }
-                route = .occurrences(occurrenceSearch(for: OccurrenceTerm(text: query, identifier: nil), source: source))
+                route = .occurrences(occurrenceSearch(for: OccurrenceTerm(text: query, identifier: nil), source: source,
+                                                       over: path))
             case .history:
                 let scope: HistoryScope
                 if let file = page.path.flatMap({ URL(string: model.collapseScope + $0) }) {
@@ -922,7 +923,8 @@ struct CodeScreen: View {
     /// Where a word is used in the project's downloaded files that pass its filter, on top of `card`
     /// (`nil`: the Code level). The pages highlight it.
     private func findOccurrences(of query: OccurrenceTerm, from card: CardRoute?) {
-        let search = occurrenceSearch(for: query, source: card.map { AnyHashable($0) } ?? Self.screenSourceID)
+        let search = occurrenceSearch(for: query, source: card.map { AnyHashable($0) } ?? Self.screenSourceID,
+                                      over: cardPath)
         // Of its kind, with Same Kind; any identifier of the name otherwise.
         let term = query.text
         if let identifier = query.identifier {
@@ -933,8 +935,8 @@ struct CodeScreen: View {
         cardPath.append(.occurrences(search))
     }
 
-    /// See `findOccurrences`.
-    private func occurrenceSearch(for query: OccurrenceTerm, source: AnyHashable) -> OccurrenceSearch {
+    /// See `findOccurrences`. The top diff among `pages` has its own files.
+    private func occurrenceSearch(for query: OccurrenceTerm, source: AnyHashable, over pages: [CardRoute]) -> OccurrenceSearch {
         var files: [OccurrenceFile] = []
         var skipped = 0
         let symbols = model.listSymbols
@@ -953,7 +955,8 @@ struct CodeScreen: View {
             }
             start = end
         }
-        return OccurrenceSearch(query: query, source: source, files: files, skippedFiles: skipped)
+        let diff = pages.compactMap { if case .diff(let diff) = $0 { diff } else { nil } }.last
+        return OccurrenceSearch(query: query, source: source, files: files, skippedFiles: skipped, diff: diff)
     }
 
     private func occurrencesView(_ search: OccurrenceSearch, route: CardRoute) -> some View {
