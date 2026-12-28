@@ -445,7 +445,8 @@ struct EventRow: View {
 
     var body: some View {
         // Not see-through: it covers the text under the "…".
-        let background = Color(uiColor: .systemBackground).mix(with: .accentColor, by: isNew ? 0.12 : 0)
+        let background = isNew ? Color(uiColor: .secondarySystemBackground).mix(with: .accentColor, by: 0.2)
+            : Color(uiColor: .systemBackground)
         VStack(alignment: .leading, spacing: 6) {
             switch event.content {
             case .comment(let comment):
