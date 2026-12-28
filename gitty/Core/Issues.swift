@@ -97,8 +97,8 @@ nonisolated protocol IssueService: Sendable {
     func toDo() async throws -> ToDoIssues
     /// Comments too. The oldest first.
     func events(of id: Int, page: Int) async throws -> [IssueEvent]
-    /// The last change of each issue that changed lately, by its number.
-    func lastChanges() async throws -> [Int: IssueChange]
+    /// The last change and the last comment of each issue that had one lately, by its number.
+    func lastChanges() async throws -> (changes: [Int: IssueChange], comments: [Int: IssueComment])
     /// Of the 100 pull requests that changed last, by number.
     func pullBranches() async throws -> [Int: PullBranch]
     func pullBranch(of id: Int) async throws -> PullBranch
@@ -171,17 +171,13 @@ nonisolated struct GitHubIssues: IssueService {
     }
 
     /// From all the issues' latest events and comments: a request for each, however many issues.
-    func lastChanges() async throws -> [Int: IssueChange] {
-        struct Comment: Decodable {
-            let user: User?
-            let issueUrl: URL
-            let createdAt: Date
-            let updatedAt: Date
-        }
+    @concurrent
+    func lastChanges() async throws -> (changes: [Int: IssueChange], comments: [Int: IssueComment]) {
         async let events = get([Event].self, "issues/events", query: "per_page=100")
-        async let comments = get([Comment].self, "issues/comments", query: "sort=updated&direction=desc&per_page=100")
+        async let comments = get([Event].self, "issues/comments", query: "sort=updated&direction=desc&per_page=100")
         let (latestEvents, latestComments) = try await (events, comments)
         var changes: [Int: IssueChange] = [:]
+        var lastComments: [Int: IssueComment] = [:]
         func add(_ change: IssueChange, to id: Int) {
             // At the same moment the earlier one, as they come: merged, which closed it.
             if changes[id].map({ $0.date <= change.date }) ?? true { changes[id] = change }
@@ -192,13 +188,15 @@ nonisolated struct GitHubIssues: IssueService {
             }
         }
         for comment in latestComments {
-            guard let id = Int(comment.issueUrl.lastPathComponent) else { continue }
+            guard let id = comment.issueUrl.flatMap({ Int($0.lastPathComponent) }),
+                  let createdAt = comment.createdAt, let updatedAt = comment.updatedAt else { continue }
             let name = comment.user?.login ?? "ghost"
-            let text = comment.updatedAt > comment.createdAt ? String(localized: "\(name) edited a comment")
+            let text = updatedAt > createdAt ? String(localized: "\(name) edited a comment")
                 : String(localized: "\(name) commented")
-            add(IssueChange(text: AttributedString(text), date: comment.updatedAt), to: id)
+            add(IssueChange(text: AttributedString(text), date: updatedAt), to: id)
+            if lastComments[id] == nil, case .comment(let last) = comment.content(in: link, of: id) { lastComments[id] = last }
         }
-        return changes
+        return (changes, lastComments)
     }
 
     func comment(on id: Int, text: String) async throws -> IssueEvent {
@@ -259,6 +257,9 @@ nonisolated struct GitHubIssues: IssueService {
         let state: String?
         let createdAt: Date?
         let submittedAt: Date?
+        /// A comment's, like `issueUrl`.
+        let updatedAt: Date?
+        let issueUrl: URL?
         let reactions: Reactions?
         /// Where it's mentioned.
         let source: Source?

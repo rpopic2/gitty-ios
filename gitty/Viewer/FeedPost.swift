@@ -131,11 +131,33 @@ struct PostHeader<Icons: View>: View {
     }
 }
 
+/// Its content, cut to a height only if it's taller: a list asks for no height, and a `frame` with a
+/// maximum would then pass on none.
+nonisolated struct HeightLimit: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        return view.sizeThatFits(proposed(to: view, width: proposal.width))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let view = subviews.first else { return }
+        view.place(at: bounds.origin, proposal: proposed(to: view, width: bounds.width))
+    }
+
+    private func proposed(to view: LayoutSubview, width: CGFloat?) -> ProposedViewSize {
+        let whole = ProposedViewSize(width: width, height: nil)
+        return view.sizeThatFits(whole).height > height ? ProposedViewSize(width: width, height: height) : whole
+    }
+}
+
 /// With "…" at the end of its last line when there's more: a `Text` cut where a line ends anyway shows
 /// none.
 struct CutText: View {
     let text: AttributedString
-    let lineLimit: Int
+    /// `nil`: cut only by the height it's given.
+    var lineLimit: Int? = nil
     var background = Color(uiColor: .systemBackground)
     @State private var height: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
@@ -162,20 +184,21 @@ struct CutText: View {
     }
 }
 
-/// An issue's title and text: in the feed, no taller than the screen.
+/// An issue's title and text.
 struct IssueContent: View {
     let issue: Issue
     let branches: ProjectBranches
-    /// `nil`: all of it, to select from.
-    var lineLimit: Int? = nil
+    /// To the height it's given, as in the feed; else all of it, to select from.
+    var isCut = false
 
     var body: some View {
-        if let lineLimit {
+        if isCut {
             Text(verbatim: issue.title)
                 .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
             PullBranchLine(issue: issue, branches: branches)
             if !issue.text.characters.isEmpty {
-                CutText(text: issue.text, lineLimit: lineLimit)
+                CutText(text: issue.text)
                     .font(.subheadline)
             }
         } else {
@@ -410,7 +433,7 @@ struct EventRows: View {
         ForEach(listed) { event in
             Group {
                 switch event.content {
-                case .comment(let comment): row(comment)
+                case .comment(let comment): CommentRow(comment: comment)
                 case .action(let text, let symbolImage, let date): row(text, symbolImage: symbolImage, date: date)
                 case .other: EmptyView()
                 }
@@ -431,19 +454,6 @@ struct EventRows: View {
         }
     }
 
-    private func row(_ comment: IssueComment) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PostHeader(name: comment.author, detail: comment.title, date: comment.date,
-                       symbolImage: "bubble.right.fill", avatar: comment.avatar) {
-                if comment.likeCount > 0 {
-                    Label("\(comment.likeCount)", systemImage: "heart")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            SelectableText(text: comment.text)
-        }
-    }
-
     private func row(_ text: AttributedString, symbolImage: String, date: Date?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbolImage)
@@ -459,5 +469,33 @@ struct EventRows: View {
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
+    }
+}
+
+struct CommentRow: View {
+    let comment: IssueComment
+    /// To the height it's given, until it's tapped; else all of it, to select from.
+    var isCut = false
+    @State private var isExpanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PostHeader(name: comment.author, detail: comment.title, date: comment.date,
+                       symbolImage: "bubble.right.fill", avatar: comment.avatar) {
+                if comment.likeCount > 0 {
+                    Label("\(comment.likeCount)", systemImage: "heart")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if isCut {
+                CutText(text: comment.text)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: isExpanded)
+                    .contentShape(Rectangle())
+                    .onTapGesture { isExpanded = true }
+            } else {
+                SelectableText(text: comment.text)
+            }
+        }
     }
 }

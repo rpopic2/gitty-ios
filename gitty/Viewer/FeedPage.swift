@@ -48,7 +48,6 @@ struct FeedPage: View {
     @State private var fetchedAt = 0
     @State private var size = CGSize.zero
     @Environment(\.codeTextStyle) private var codeTextStyle
-    @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 20
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
@@ -301,7 +300,7 @@ struct FeedPage: View {
     private func loadChanges() async {
         guard let link, let service = link.forge.issues(of: link) else { return }
         async let pulls: Void = PullBranches.of(branches.projectID).loadLatest()
-        kept.changes = (try? await service.lastChanges()) ?? kept.changes
+        if let latest = try? await service.lastChanges() { (kept.changes, kept.comments) = latest }
         await pulls
     }
 
@@ -430,8 +429,8 @@ struct FeedPage: View {
 
     // MARK: Posts
 
-    /// What fits on the screen with the header, the title, the buttons and the bar.
-    private var lineLimit: Int { max(4, Int((size.height - 240) / lineHeight)) }
+    /// The screen's, without the bar and the space around a post.
+    private var maxPostHeight: CGFloat { max(200, size.height - StackCaption<EmptyView>.height - 48) }
 
     @ViewBuilder
     private func row(_ item: Item) -> some View {
@@ -481,7 +480,7 @@ struct FeedPage: View {
         case .function(let symbol):
             VStack(alignment: .leading, spacing: 10) {
                 suggestionLabel("Random Function", systemImage: "dice")
-                FeedFunction(symbol: symbol, functions: functions, lineLimit: lineLimit) { onOpen(symbol) }
+                FeedFunction(symbol: symbol, functions: functions) { onOpen(symbol) }
             }
         case .toPull:
             if GitDownloads.shared.active.contains(branches.projectID) {
@@ -519,13 +518,16 @@ struct FeedPage: View {
     }
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
-        post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue) }) {
-            IssueHeader(issue: issue, change: kept.changes[issue.id])
-        } content: {
-            IssueContent(issue: issue, branches: branches, lineLimit: lineLimit)
-        } media: {}
+        HeightLimit(height: maxPostHeight) {
+            post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue) }) {
+                IssueHeader(issue: issue, change: kept.changes[issue.id])
+            } content: {
+                IssueContent(issue: issue, branches: branches, isCut: true)
+            } media: {}
+        }
     }
 
+    /// Too tall, the content gives way first, then the comment.
     private func post(_ item: Item, url: URL?, issue: Issue? = nil, onTap: @escaping () -> Void,
                       @ViewBuilder header: () -> some View, @ViewBuilder content: () -> some View,
                       @ViewBuilder media: () -> some View) -> some View {
@@ -534,6 +536,7 @@ struct FeedPage: View {
                 header()
                 OpenOnForge(link: link, url: url)
             }
+            .layoutPriority(1)
             VStack(alignment: .leading, spacing: 10, content: content)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -542,8 +545,11 @@ struct FeedPage: View {
                     onTap()
                 }
                 .accessibilityAddTraits(.isButton)
+                .layoutPriority(-1)
             media()
             PostActions(id: item.postID, branches: branches, issue: issue, onComments: { commented = issue })
+                .layoutPriority(1)
+            if let issue, let comment = kept.comments[issue.id] { CommentRow(comment: comment, isCut: true) }
         }
     }
 
@@ -615,4 +621,6 @@ private final class FeedIssues {
     var list: PagedList<Issue>?
     /// What last happened to each issue.
     var changes: [Int: IssueChange] = [:]
+    /// Each issue's last comment.
+    var comments: [Int: IssueComment] = [:]
 }
