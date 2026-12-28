@@ -29,8 +29,8 @@ struct FeedPage: View {
     @State private var isUpToDate = false
     /// The first pages are loaded, so the new posts are known: they're listed from the oldest.
     @State private var isReady = false
-    /// The comments tapped to show all of them.
-    @State private var expanded: Set<String> = []
+    /// The issues' texts and comments that show whole, and how much taller that makes their posts.
+    @State private var expanded: [String: CGFloat] = [:]
     @State private var diffs = FeedDiffs()
     @State private var functions = FeedFunctions()
     /// `nil` until they're read.
@@ -509,16 +509,17 @@ struct FeedPage: View {
     }
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
-        HeightLimit(height: maxPostHeight) {
+        let parts = [item.postID] + (kept.changes[issue.id]?.events.map(\.id) ?? [])
+        return HeightLimit(height: maxPostHeight + parts.reduce(0) { $0 + (expanded[$1] ?? 0) }) {
             post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
                 IssueHeader(issue: issue, isExplained: kept.changes[issue.id]?.explains(issue) == true)
             } content: {
-                IssueContent(issue: issue, branches: branches, isCut: true)
+                IssueContent(issue: issue, branches: branches) { expanded[item.postID, default: 0] += $0 }
             } media: {}
         }
     }
 
-    /// Too tall, the content gives way first, then the older comments.
+    /// Too tall, the content gives way first, then the comments.
     private func post(_ item: Item, url: URL?, issue: Issue? = nil, onTap: @escaping () -> Void,
                       @ViewBuilder header: () -> some View, @ViewBuilder content: () -> some View,
                       @ViewBuilder media: () -> some View) -> some View {
@@ -547,13 +548,12 @@ struct FeedPage: View {
             .layoutPriority(1)
             // A new one's labels aren't news.
             if let issue, issue.isUpdated, let change = kept.changes[issue.id] {
+                let lastComment = change.events.last { if case .comment = $0.content { true } else { false } }
                 VStack(spacing: 2) {
                     ForEach(change.events) { event in
-                        let isLast = event.id == change.events.last?.id
-                        EventRow(event: event, isNew: isLast && change.explains(issue), isExpanded: expanded.contains(event.id)) {
-                            expanded.insert(event.id)
-                        }
-                        .layoutPriority(isLast ? 1 : 0)
+                        let isWhole = event.id == lastComment?.id || expanded[event.id] != nil
+                        EventRow(event: event, isNew: event.id == change.events.last?.id && change.explains(issue),
+                                 lineLimit: isWhole ? nil : 3) { expanded[event.id, default: 0] += $0 }
                     }
                 }
             }

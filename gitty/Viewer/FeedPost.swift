@@ -172,7 +172,10 @@ struct CutText: View {
     /// `nil`: cut only by the height it's given.
     var lineLimit: Int? = nil
     var background = Color(uiColor: .systemBackground)
+    /// "read more" was tapped: with how much taller all of it is. `nil`: the text around takes the tap.
+    var onExpand: ((CGFloat) -> Void)? = nil
     @State private var fullLineCount = 0
+    @State private var fullHeight: CGFloat = 0
 
     var body: some View {
         Text(text)
@@ -191,16 +194,19 @@ struct CutText: View {
                                 .fixedSize()
                                 .padding(.leading, 4)
                                 .background(background)
+                                .contentShape(Rectangle().inset(by: -12))
+                                .onTapGesture { onExpand?(fullHeight - place.size.height + 1) }  // for rounding
                         }
                         .frame(width: place.size.width, height: place.size.height, alignment: .bottomLeading)
                     }
-                    .allowsHitTesting(false)  // the text takes the taps, for its links
+                    .allowsHitTesting(onExpand != nil)
                     .accessibilityHidden(true)
                 }
             }
             .background {
                 Text(text)
                     .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                     .onPreferenceChange(Text.LayoutKey.self) { [$fullLineCount] texts in
                         $fullLineCount.wrappedValue = texts.first?.layout.count ?? 0
                     }
@@ -213,14 +219,14 @@ struct CutText: View {
 struct IssueContent: View {
     let issue: Issue
     let branches: ProjectBranches
-    /// To the height it's given, as in the feed; else all of it, to select from.
-    var isCut = false
+    /// In the feed: cut to the height it's given. `nil`: all of it, to select from.
+    var onExpand: ((CGFloat) -> Void)? = nil
 
     var body: some View {
         PullBranchLine(issue: issue, branches: branches)
         if !issue.text.characters.isEmpty {
-            if isCut {
-                CutText(text: issue.text)
+            if let onExpand {
+                CutText(text: issue.text, onExpand: onExpand)
                     .font(.subheadline)
             } else {
                 SelectableText(text: issue.text)
@@ -447,26 +453,12 @@ struct EventRow: View {
     let event: IssueEvent
     /// The last thing: highlighted.
     let isNew: Bool
-    /// In the feed, tapped: all of it, not only what the height it's given has room for.
-    var isExpanded = false
-    /// `nil`: all of it, to select from.
-    var onExpand: (() -> Void)? = nil
+    var lineLimit: Int? = nil
+    /// In the feed: cut to the height it's given. `nil`: all of it, to select from.
+    var onExpand: ((CGFloat) -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
 
-    private var isCut: Bool { onExpand != nil }
-
     var body: some View {
-        if let onExpand {
-            row
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onExpand)
-        } else {
-            row
-        }
-    }
-
-    @ViewBuilder
-    private var row: some View {
         // Not see-through: it covers the text under the "…".
         let background = isNew ? Color(uiColor: .secondarySystemBackground).mix(with: .accentColor, by: colorScheme == .dark ? 0 : 0.2)
             : Color(uiColor: .systemBackground)
@@ -474,7 +466,7 @@ struct EventRow: View {
             switch event.content {
             case .comment(let comment):
                 // Among the others, it stands where it was written.
-                let editedAt = isCut ? comment.editedAt : nil
+                let editedAt = onExpand == nil ? nil : comment.editedAt
                 let title = editedAt == nil ? comment.title : String(localized: "Edited")
                 HStack {
                     header(Text("\(Text(verbatim: comment.author).fontWeight(.semibold).foregroundStyle(.primary))\(title.map { " · " + $0 } ?? "")"),
@@ -487,10 +479,9 @@ struct EventRow: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                if isCut {
-                    CutText(text: comment.text, background: background)
+                if let onExpand {
+                    CutText(text: comment.text, lineLimit: lineLimit, background: background, onExpand: onExpand)
                         .font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: isExpanded)
                 } else {
                     SelectableText(text: comment.text)
                 }
