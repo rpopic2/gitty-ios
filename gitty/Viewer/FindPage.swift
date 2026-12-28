@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What can be searched besides All (`StackSearch`).
+/// What can be searched besides symbols (`StackSearch`).
 nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
     case issue, commit, branch
 

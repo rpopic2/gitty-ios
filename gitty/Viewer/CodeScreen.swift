@@ -354,16 +354,14 @@ struct CodeScreen: View {
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
                          stackDepth: stackNumber(of: route),
                          stackActions: stackActions,
-                         exactMatch: { await exactMatch($0) },
-                         onOpenMatch: { match in
+                         onOpenURL: { url in
                              noteSearched(search)
-                             open(match)
+                             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil,
+                                                             for: nil)
+                             onOpen(url)
                          },
                          recentQueries: { RecentNamesStore.searches.names(for: projectID) },
-                         onSearched: {
-                             noteSearched(search)
-                             lookUpBranch(search.query)
-                         },
+                         onSearched: { noteSearched(search) },
                          shownCount: shownCount(in: search.collapsed)) { symbols, query, bar in
             resultsList(symbols, query: query, bar: bar, route: route, collapsed: search.collapsed,
                         onNeedsSymbols: { model.needsSymbols(of: $0) },
@@ -410,7 +408,7 @@ struct CodeScreen: View {
             guard let refs = try? await CloneStore.shared.refreshRefs(projectID: projectID),
                   refs.branches.contains(name)
             else { return }
-            open(.branch(name))
+            showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
         }
     }
 
@@ -502,33 +500,6 @@ struct CodeScreen: View {
                             if let scope = URL(string: model.collapseScope) { comment(onPathOf: scope, folder: path) }
                         },
                         onCommentOnDiff: { comment(onDiff: model.diffSelection(forHunk: $0)) })
-    }
-
-    /// What's typed is exactly a branch the remote has (downloaded or not), an address, or a commit the
-    /// clone (or GitHub, for a Web project) has.
-    private func exactMatch(_ text: String) async -> ExactMatch? {
-        // Return opens it.
-        if ["https://", "http://"].contains(where: { text.lowercased().hasPrefix($0) }) {
-            return AddressParser.url(from: text).map { .url($0) }
-        }
-        if CloneIndex.shared.record(forProject: projectID)?.remoteRefs?.branches.contains(text) == true {
-            return .branch(text)
-        }
-        guard let hash = GitSide.commitHash(in: text),
-              let commit = try? await CloneStore.shared.commit(projectID: projectID, id: hash)
-        else { return nil }
-        return .commit(commit)
-    }
-
-    /// The checkout compared with the branch, or the commit's diff.
-    private func open(_ match: ExactMatch) {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        if case .url(let url) = match { return onOpen(url) }
-        switch match {
-        case .branch(let name): showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
-        case .commit(let commit): showCommit(commit)
-        case .url: break
-        }
     }
 
     /// The commit's diff, with the blamed file's card on top at the line.
@@ -697,7 +668,7 @@ struct CodeScreen: View {
 
     /// Each starts a new search, on top.
     private var searchKinds: [FanItem] {
-        [FanItem(id: "all", title: String(localized: "All"), symbolImage: "magnifyingglass",
+        [FanItem(id: "symbols", title: String(localized: "Symbols"), symbolImage: "curlybraces",
                  action: { searchInStack(for: "", from: cardPath.last, startsEditing: true) })]
             + FindKind.kinds(for: projectID).map { kind in
                 FanItem(id: kind.rawValue, title: kind.title, symbolImage: kind.symbolImage, action: {

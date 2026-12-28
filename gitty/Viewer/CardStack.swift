@@ -125,7 +125,7 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
 
     var symbolName: String { "magnifyingglass" }
     /// An address opens with its row on top of the results.
-    var placeholder: String { String(localized: "Symbol · Branch · Commit · URL") }
+    var placeholder: String { String(localized: "Symbol · File · URL") }
     /// `SomeFile.c:980`.
     var lineQuery: FileLineQuery? { FileLineQuery(query) }
 
@@ -215,25 +215,21 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     let shownCount: ([CodeSymbol]) -> Int
     @ViewBuilder let list: (_ symbols: [CodeSymbol], _ query: String, _ bar: ResultsBar) -> Results
 
-    /// What's typed is exactly a branch, a commit or an address (`nil`: none). A row on top of the
-    /// results opens it, as Return does.
-    var exactMatch: ((String) async -> ExactMatch?)? = nil
-    var onOpenMatch: ((ExactMatch) -> Void)? = nil
+    /// For an address typed: a row on top of the results opens it, as Return does.
+    var onOpenURL: ((URL) -> Void)? = nil
     /// `nil`: no Show Info.
     var onInfo: (() -> Void)? = nil
     /// Newest first, listed while nothing's typed. Read each time the field's emptied.
     var recentQueries: () -> [String] = { [] }
     /// Return pressed: it counts as searched.
     var onSearched: (() -> Void)? = nil
-    @State private var match: ExactMatch?
 
     @State private var isEditing: Bool
     @State private var isBarHidden = false
     @Environment(\.dismiss) private var dismiss
 
     init(search: Search, text: Binding<String>? = nil, stackDepth: Int, stackActions: StackActions?,
-         exactMatch: ((String) async -> ExactMatch?)? = nil,
-         onOpenMatch: ((ExactMatch) -> Void)? = nil,
+         onOpenURL: ((URL) -> Void)? = nil,
          onInfo: (() -> Void)? = nil,
          recentQueries: @escaping () -> [String] = { [] },
          onSearched: (() -> Void)? = nil,
@@ -244,8 +240,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         self.text = text
         self.stackDepth = stackDepth
         self.stackActions = stackActions
-        self.exactMatch = exactMatch
-        self.onOpenMatch = onOpenMatch
+        self.onOpenURL = onOpenURL
         self.onInfo = onInfo
         self.recentQueries = recentQueries
         self.onSearched = onSearched
@@ -270,8 +265,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                                        placeholder: search.placeholder,
                                        onClose: { isEditing = false },
                                        onSubmit: {
-                                           if let match, let onOpenMatch {
-                                               onOpenMatch(match)
+                                           if let url, let onOpenURL {
+                                               onOpenURL(url)
                                            } else {
                                                if !isQueryEmpty { onSearched?() }
                                                isEditing = false
@@ -287,15 +282,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         .onChange(of: isEditing) {
             if !isEditing, isQueryEmpty { dismiss() }
         }
-        // A moment after typing stops: a Web project's commit asks GitHub.
-        .task(id: trimmedQuery) {
-            match = nil
-            guard let exactMatch, !trimmedQuery.isEmpty else { return }
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            let found = await exactMatch(trimmedQuery)
-            if !Task.isCancelled { match = found }
-        }
     }
 
     private var trimmedQuery: String {
@@ -303,6 +289,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     }
 
     private var isQueryEmpty: Bool { trimmedQuery.isEmpty }
+    private var url: URL? { onOpenURL == nil ? nil : AddressParser.url(from: search.query) }
 
     @ViewBuilder
     private var content: some View {
@@ -312,10 +299,10 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                 .scrollDismissesKeyboard(.never)
         } else {
             VStack(spacing: 0) {
-                if let match, let onOpenMatch {
-                    ExactMatchRow(match: match) { onOpenMatch(match) }
+                if let url, let onOpenURL {
+                    AddressRow(url: url) { onOpenURL(url) }
                 }
-                SearchResultsContent(search: search, showsNoResults: match == nil) { symbols, query in
+                SearchResultsContent(search: search, showsNoResults: url == nil) { symbols, query in
                     list(symbols, query, ResultsBar(isHidden: { isBarHidden }, setHidden: { isBarHidden = $0 }))
                 }
             }
@@ -412,13 +399,6 @@ final class KeyboardDockController<Content: View>: UIViewController {
     }
 }
 
-/// What's typed, found exactly.
-enum ExactMatch: Equatable {
-    case branch(String)
-    case commit(GitCommit)
-    case url(URL)
-}
-
 /// On an empty search's page.
 struct RecentQueriesList<More: View>: View {
     let queries: [String]
@@ -449,21 +429,21 @@ struct RecentQueriesList<More: View>: View {
 }
 
 /// On top of a search's results: tap it (or press Return) to open it.
-private struct ExactMatchRow: View {
-    let match: ExactMatch
+private struct AddressRow: View {
+    let url: URL
     let onOpen: () -> Void
 
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 12) {
-                Image(systemName: symbolImage)
+                Image(systemName: "link")
                     .foregroundStyle(.tint)
                     .frame(width: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
+                    Text("Open Link")
                         .foregroundStyle(.primary)
-                    Text(verbatim: detail)
+                    Text(verbatim: url.absoluteString)
                         .font(.footnote.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -484,40 +464,7 @@ private struct ExactMatchRow: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .accessibilityHint(hint)
-    }
-
-    private var hint: Text {
-        switch match {
-        case .branch: Text("Compares the checked out code with this branch")
-        case .commit: Text("Shows the files this commit changed")
-        case .url: Text("Opens the repository, or its file")
-        }
-    }
-
-    private var symbolImage: String {
-        switch match {
-        case .branch: "arrow.left.arrow.right"
-        case .commit: "smallcircle.filled.circle"
-        case .url: "link"
-        }
-    }
-
-    private var title: String {
-        switch match {
-        case .branch: String(localized: "Compare with Branch")
-        case .commit(let commit): commit.summary.isEmpty ? String(localized: "Show Commit") : commit.summary
-        case .url: String(localized: "Open Link")
-        }
-    }
-
-    private var detail: String {
-        switch match {
-        case .branch(let name): name
-        case .commit(let commit):
-            commit.shortID + " · " + commit.author + " · " + commit.date.formatted(.relative(presentation: .named))
-        case .url(let url): url.absoluteString
-        }
+        .accessibilityHint("Opens the repository, or its file")
     }
 }
 
