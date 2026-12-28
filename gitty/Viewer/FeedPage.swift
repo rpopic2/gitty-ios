@@ -15,8 +15,6 @@ struct FeedPage: View {
 
     let branches: ProjectBranches
     let filter: FeedFilter
-    /// Seen or not.
-    let showsAll: Bool
     let randomFunctions: () async -> [CodeSymbol]
     let onOpen: (CodeSymbol) -> Void
     let onOpenIssue: (Issue, _ atEnd: Bool) -> Void
@@ -51,12 +49,11 @@ struct FeedPage: View {
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
-    init(branches: ProjectBranches, filter: FeedFilter, showsAll: Bool,
+    init(branches: ProjectBranches, filter: FeedFilter,
          randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
          onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void, onToDo: @escaping () -> Void) {
         self.branches = branches
         self.filter = filter
-        self.showsAll = showsAll
         self.randomFunctions = randomFunctions
         self.onOpen = onOpen
         self.onOpenIssue = onOpenIssue
@@ -109,6 +106,7 @@ struct FeedPage: View {
     private var link: RepoLink? { project?.forgeLink }
 
     private var showsBookmarks: Bool { filter.showsOnlyBookmarks }
+    private var showsAll: Bool { filter.showsAll }
     private var shownKinds: [FeedFilter.Kind] { FeedFilter.Kind.allCases.filter { !filter.hidden.contains($0) } }
     private var showsCommits: Bool { !filter.hidden.contains(.commits) }
     private var hasMoreCommits: Bool { showsCommits && history.hasMoreHere }

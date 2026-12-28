@@ -110,7 +110,10 @@ struct HoldFan<Base: View>: View {
             .onChange(of: items.isEmpty) { _, empty in if empty { isOpen = false } }
             .accessibilityActions {
                 ForEach(items) { item in
-                    Button(item.isTicked == true ? "\(item.title), on" : item.title) { choose(item) }
+                    Button(item.isTicked == true ? "\(item.title), on" : item.title) {
+                        isOpen = false
+                        item.action()
+                    }
                 }
             }
     }

@@ -54,9 +54,9 @@ struct CodeScreen: View {
     /// Under the stack's pages.
     @Binding var levels: [Screen]
     @State private var isBarHidden = false
+    /// As ticked in its menu. The feed follows once that's closed.
     @State private var feedFilter = FeedFilter()
-    /// In every project.
-    @AppStorage("feedShowsAll") private var feedShowsAll = false
+    @State private var shownFilter = FeedFilter()
     let onOpen: (URL) -> Void
     private var projectID: String { model.projectID }
 
@@ -94,13 +94,16 @@ struct CodeScreen: View {
 
     private var feedLevel: some View {
         BarPage(isHidden: $isBarHidden) {
-            FeedPage(branches: ProjectBranches.of(projectID), filter: feedFilter,
-                     showsAll: feedShowsAll, randomFunctions: { await model.randomFunctions() },
+            FeedPage(branches: ProjectBranches.of(projectID), filter: shownFilter,
+                     randomFunctions: { await model.randomFunctions() },
                      onOpen: { openPager(at: $0, anchor: nil) },
                      onOpenIssue: { showIssue($0.id, known: $0, atEnd: $1) },
                      onToDo: { go(to: .toDo) })
         } bar: { isMenuOpen in
             levelBar(from: .feed, filter: $feedFilter, isMenuOpen: isMenuOpen)
+                .onChange(of: isMenuOpen.wrappedValue ? nil : feedFilter) { _, filter in
+                    if let filter { shownFilter = filter }
+                }
         }
         .environment(\.openURL, followsReferences)
         .gesture(RightEdgeSwipe { go(to: .code) })
@@ -1042,10 +1045,8 @@ struct CodeScreen: View {
                             actions: StackActions(search: { searchInStack(for: "", from: nil, startsEditing: true) },
                                                   searchKinds: searchKinds, stacks: setAsideItems),
                             ownItems: levels.filter { $0.level != level }.map(\.item),
-                            isMenuOpen: isMenuOpen, isFiltered: filter.map { $0.wrappedValue.isOn || feedShowsAll } == true,
-                            filterItems: filter.map {
-                                FeedFilter.menu($0, showsAll: $feedShowsAll, projectID: projectID)
-                            } ?? []) {
+                            isMenuOpen: isMenuOpen, isFiltered: filter?.wrappedValue.isOn == true,
+                            filterItems: filter.map { FeedFilter.menu($0, projectID: projectID) } ?? []) {
             if isNew, level != .project { NewDot() }
         }
     }

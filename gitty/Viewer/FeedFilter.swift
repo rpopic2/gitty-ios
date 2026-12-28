@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What the feed lists.
-struct FeedFilter {
+struct FeedFilter: Equatable {
     enum Kind: String, CaseIterable {
         case issues, pullRequests, commits, branches
 
@@ -26,16 +26,20 @@ struct FeedFilter {
 
     var hidden: Set<Kind> = []
     var showsOnlyBookmarks = false
+    /// Seen or not. In every project.
+    var showsAll = UserDefaults.standard.bool(forKey: "feedShowsAll") {
+        didSet { UserDefaults.standard.set(showsAll, forKey: "feedShowsAll") }
+    }
 
-    var isOn: Bool { showsOnlyBookmarks || !hidden.isEmpty }
+    var isOn: Bool { showsOnlyBookmarks || showsAll || !hidden.isEmpty }
 
     /// Its menu: the kinds from the top down, a line, then the rest, nearest the button.
-    static func menu(_ filter: Binding<FeedFilter>, showsAll: Binding<Bool>, projectID: String) -> [FanItem] {
+    static func menu(_ filter: Binding<FeedFilter>, projectID: String) -> [FanItem] {
         [FanItem(id: "bookmarks", title: String(localized: "Only Bookmarks"), symbolImage: "bookmark",
                  isTicked: filter.wrappedValue.showsOnlyBookmarks,
                  action: { filter.wrappedValue.showsOnlyBookmarks.toggle() }),
          FanItem(id: "all", title: String(localized: "Full Timeline"), symbolImage: "calendar.day.timeline.left",
-                 isTicked: showsAll.wrappedValue, action: { showsAll.wrappedValue.toggle() }),
+                 isTicked: filter.wrappedValue.showsAll, action: { filter.wrappedValue.showsAll.toggle() }),
          FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
                  action: { FeedPlace.of(projectID).markAllSeen() })]
             + Kind.allCases.reversed().map { kind in
