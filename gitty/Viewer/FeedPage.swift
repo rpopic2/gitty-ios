@@ -516,7 +516,7 @@ struct FeedPage: View {
         }
     }
 
-    /// Too tall, the content gives way first, then the comment.
+    /// Too tall, the content gives way first, then the older comments.
     private func post(_ item: Item, url: URL?, issue: Issue? = nil, onTap: @escaping () -> Void,
                       @ViewBuilder header: () -> some View, @ViewBuilder content: () -> some View,
                       @ViewBuilder media: () -> some View) -> some View {
@@ -545,8 +545,12 @@ struct FeedPage: View {
             .layoutPriority(1)
             // A new one's labels aren't news.
             if let issue, issue.isUpdated, let change = kept.changes[issue.id] {
-                ForEach(change.events) { event in
-                    EventRow(event: event, isNew: change.explains(issue) && event.id == change.events.last?.id, isCut: true)
+                VStack(spacing: 2) {
+                    ForEach(change.events) { event in
+                        let isLast = event.id == change.events.last?.id
+                        EventRow(event: event, isNew: isLast && change.explains(issue), isCut: true)
+                            .layoutPriority(isLast ? 1 : 0)
+                    }
                 }
             }
         }

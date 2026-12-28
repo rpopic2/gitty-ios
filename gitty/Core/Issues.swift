@@ -48,7 +48,7 @@ nonisolated struct IssueEvent: Identifiable, Sendable {
 
 /// What last happened to an issue: why it's in the feed again.
 nonisolated struct IssueChange: Sendable {
-    /// Its last comment, and the last of what came after it.
+    /// Up to three, the latest last.
     let events: [IssueEvent]
     /// The last one's.
     let date: Date
@@ -181,26 +181,23 @@ nonisolated struct GitHubIssues: IssueService {
         async let events = get([Event].self, "issues/events", query: "per_page=100")
         async let comments = get([Event].self, "issues/comments", query: "sort=updated&direction=desc&per_page=100")
         let (latestEvents, latestComments) = try await (events, comments)
-        var changes: [Int: IssueChange] = [:]
-        for comment in latestComments {
-            guard let id = comment.issueUrl.flatMap({ Int($0.lastPathComponent) }), let date = comment.updatedAt,
-                  changes[id] == nil else { continue }
-            changes[id] = IssueChange(events: [IssueEvent(id: comment.key, content: comment.content(in: link, of: id))], date: date)
-        }
-        var others: [Int: IssueChange] = [:]
+        var found: [Int: [(date: Date, event: IssueEvent)]] = [:]
         for event in latestEvents {
             guard let id = event.issue?.number else { continue }
             let content = event.content(in: link, of: id)
-            // At the same moment the earlier one, as they come: merged, which closed it.
-            guard case .action(_, _, let date?) = content, others[id].map({ $0.date <= date }) ?? true else { continue }
-            others[id] = IssueChange(events: [IssueEvent(id: event.key, content: content)], date: date)
+            guard case .action(_, _, let date?) = content else { continue }
+            // The latest come first. At the same moment only the earlier one: merged, which closed it.
+            if found[id]?.last?.date == date { found[id]?.removeLast() }
+            found[id, default: []].append((date, IssueEvent(id: event.key, content: content)))
         }
-        for (id, other) in others {
-            let comment = changes[id]
-            if let comment, comment.date > other.date { continue }
-            changes[id] = IssueChange(events: (comment?.events ?? []) + other.events, date: other.date)
+        for comment in latestComments {
+            guard let id = comment.issueUrl.flatMap({ Int($0.lastPathComponent) }), let date = comment.updatedAt else { continue }
+            found[id, default: []].append((date, IssueEvent(id: comment.key, content: comment.content(in: link, of: id))))
         }
-        return changes
+        return found.mapValues { all in
+            let last = all.sorted { $0.date < $1.date }.suffix(3)
+            return IssueChange(events: last.map(\.event), date: last.last?.date ?? .distantPast)
+        }
     }
 
     func comment(on id: Int, text: String) async throws -> IssueEvent {
