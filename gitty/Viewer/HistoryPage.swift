@@ -192,18 +192,21 @@ final class HistoryModel: StackPageContent {
     }
 
     /// Lists what's new on the remote, its branches too. Nothing is downloaded: that's Pull.
-    func refresh() async {
-        guard let projectID else { return }
-        if clone == nil {
-            await GitHubHistory.shared.forget(projectID: projectID)
-        } else if isRepository {
+    /// - Returns: whether it could.
+    @discardableResult
+    func refresh() async -> Bool {
+        guard let projectID else { return false }
+        var worked = true
+        if clone == nil || isRepository {
             do {
                 try await ProjectBranches.of(projectID).refresh()
             } catch {
+                worked = false
                 await failed(String(localized: "Couldn’t Refresh"), error)
             }
         }
         await reload()
+        return worked
     }
 
     func reload() async {

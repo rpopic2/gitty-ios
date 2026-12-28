@@ -47,8 +47,8 @@ final class ProjectBranches {
     /// In the list until its bookmark is taken off. The feed's other posts are here too, by their ids.
     private(set) var bookmarked: Set<String> = []
     var downloading: String? { GitDownloads.shared.branches[projectID] }
-    @ObservationIgnored private var autoTask: Task<Void, Never>?
-    @ObservationIgnored private var lastAutoRefresh: Date?
+    @ObservationIgnored private var autoTask: Task<Bool, Never>?
+    @ObservationIgnored private var lastAutoRefresh: (date: Date, worked: Bool)?
 
     private init(projectID: String) {
         self.projectID = projectID
@@ -127,8 +127,8 @@ final class ProjectBranches {
 
     // MARK: Listing
 
-    /// Lists the branches and tags, from the clone or GitHub, one load at a time. Then, not waited for,
-    /// the remote is asked for the dates and what's merged.
+    /// Lists the branches and tags, from the clone or the remote, with their dates, one load at a time.
+    /// Then, not waited for, the remote is asked for what's merged.
     func load(refresh: Bool = false) async {
         let last = listing
         let task = Task {
@@ -140,7 +140,6 @@ final class ProjectBranches {
         let lastAsked = asking
         asking = Task {
             await lastAsked?.value
-            await fetchDates()
             await findMerged()
         }
     }
@@ -162,13 +161,16 @@ final class ProjectBranches {
         fetched = clone == nil ? [] : await CloneStore.shared.fetchedRefs(projectID: projectID)
         clonedDates = clone == nil ? [:] : await CloneStore.shared.branchDates(projectID: projectID)
         update()
+        await fetchDates()
     }
 
-    /// Listed again from the remote. Nothing is downloaded.
+    /// Listed again from the remote. Nothing is downloaded. A Web project's commits are asked for again
+    /// too, the next time they're listed.
     func refresh() async throws {
         if clone != nil {
             try await CloneStore.shared.refreshRefs(projectID: projectID)
         } else {
+            await GitHubHistory.shared.forget(projectID: projectID)
             _ = try await ProjectStore.shared.refs(for: projectID, refresh: true)
         }
         await load()
@@ -284,18 +286,28 @@ final class ProjectBranches {
 
     /// At most once a minute, if Settings says so on this network. Not a local folder's. Failing says
     /// nothing.
-    func updateAutomatically() {
-        guard autoTask == nil, !GitDownloads.shared.active.contains(projectID), clone?.isLocal != true else { return }
-        if let lastAutoRefresh, lastAutoRefresh.timeIntervalSinceNow > -60 { return }
-        lastAutoRefresh = .now
-        autoTask = Task {
-            if await AutoUpdate.isAllowed(AutoUpdate.refreshKey) {
-                try? await refresh()
-            } else if refs == nil {
-                await load()
-            }
-            autoTask = nil
+    /// - Returns: whether they're the latest.
+    @discardableResult
+    func updateAutomatically() async -> Bool {
+        if let autoTask { return await autoTask.value }
+        guard clone?.isLocal != true else {
+            if refs == nil { await load() }
+            return true
         }
+        guard !GitDownloads.shared.active.contains(projectID) else { return false }
+        if let lastAutoRefresh, lastAutoRefresh.date.timeIntervalSinceNow > -60 { return lastAutoRefresh.worked }
+        let task = Task {
+            defer { autoTask = nil }
+            guard await AutoUpdate.isAllowed(AutoUpdate.refreshKey) else {
+                if refs == nil { await load() }
+                return false
+            }
+            let worked = (try? await refresh()) != nil
+            lastAutoRefresh = (.now, worked)
+            return worked
+        }
+        autoTask = task
+        return await task.value
     }
 
     /// What was asked for goes first.

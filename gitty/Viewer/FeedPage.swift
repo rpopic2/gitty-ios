@@ -24,11 +24,9 @@ struct FeedPage: View {
     /// The checked-out branch's.
     @State private var history: HistoryModel
     @State private var project: ProjectInfo?
-    /// `nil` if the forge has none.
-    @State private var issues: PagedList<Issue>?
-    @State private var hasLoadedIssues = false
-    /// What last happened to each issue.
-    @State private var changes: [Int: IssueChange] = [:]
+    @State private var hasUpdated = false
+    /// The branches and the issues were asked for, and the branches came.
+    @State private var isUpToDate = false
     /// The first pages are loaded, so the new posts are known: they're listed from the oldest.
     @State private var isReady = false
     /// Whose comments show, in a sheet.
@@ -166,6 +164,8 @@ struct FeedPage: View {
         return items + (hasMoreCommits || hasMoreIssues ? [] : left)
     }
 
+    private var kept: FeedIssues { FeedIssues.of(branches.projectID) }
+    private var issues: PagedList<Issue>? { kept.list }
     private var place: FeedPlace { FeedPlace.of(branches.projectID) }
     private var end: Date { max(commitsEnd, issuesEnd) }
     private var commitsEnd: Date { hasMoreCommits ? history.commits.last?.date ?? .distantPast : .distantPast }
@@ -221,11 +221,14 @@ struct FeedPage: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         .modifier(HistoryEvents(model: history))
-        .task { await Task { await loadIssues() }.value }
-        .onChange(of: history.hasLoaded && hasLoadedIssues) { _, hasLoaded in
+        .task { await Task { await update() }.value }
+        .onChange(of: history.hasLoaded && hasUpdated) { _, hasLoaded in
             guard hasLoaded, !isReady else { return }
-            arrange()
-            isReady = true
+            Task {
+                if isUpToDate { await history.reload() }
+                arrange()
+                isReady = true
+            }
         }
         // A local folder's files are yours: only the button moves them.
         .onChange(of: history.newCommits.count, initial: true) { _, count in
@@ -265,7 +268,7 @@ struct FeedPage: View {
         if suggestions == nil, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
             suggestions = []
             Task { await loadSuggestions() }
-            Task { await ToDoList.of(branches.projectID).load() }
+            if issues != nil { Task { await ToDoList.of(branches.projectID).load() } }
         }
         if !showsBookmarks, !foundNothing, index + Self.lookahead >= items.count { loadMore() }
     }
@@ -275,22 +278,30 @@ struct FeedPage: View {
         !commit.isBoundary && !commit.isMerge && branches.clone != nil ? project : nil
     }
 
+    /// Asks for what's new only if Settings lets it. What's here shows either way.
+    private func update() async {
+        project = await ProjectStore.shared.project(id: branches.projectID)
+        async let hasBranches = branches.updateAutomatically()
+        let isAllowed = await AutoUpdate.isAllowed(AutoUpdate.refreshKey)
+        if isAllowed { await loadIssues() }
+        isUpToDate = await hasBranches && isAllowed
+        hasUpdated = true
+    }
+
     private func loadIssues() async {
-        guard issues == nil else { return }
-        defer { hasLoadedIssues = true }
         project = await ProjectStore.shared.project(id: branches.projectID)
         guard let link, let service = link.forge.issues(of: link) else { return }
-        let list = PagedList { try await service.issues(page: $0) }
-        issues = list
+        let list = issues ?? PagedList { try await service.issues(page: $0) }
+        kept.list = list
         async let changes: Void = loadChanges()
-        await list.more()
+        await list.more(fromStart: true)
         await changes  // before the posts show, or they'd move
     }
 
     private func loadChanges() async {
         guard let link, let service = link.forge.issues(of: link) else { return }
         async let pulls: Void = PullBranches.of(branches.projectID).loadLatest()
-        changes = (try? await service.lastChanges()) ?? changes
+        kept.changes = (try? await service.lastChanges()) ?? kept.changes
         await pulls
     }
 
@@ -319,12 +330,12 @@ struct FeedPage: View {
         bookmarks = found.sorted { $0.date > $1.date }
     }
 
-    /// One of each kind in turn. Without a connection they're all functions.
+    /// One of each kind in turn. Without a connection, or the feed's issues, they're all functions.
     private func loadSuggestions() async {
         var lists = [await randomFunctions().map { symbol in
             Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
         }]
-        let service = link.flatMap { $0.forge.issues(of: $0) }
+        let service = issues == nil ? nil : link.flatMap { $0.forge.issues(of: $0) }
         for suggestion in IssueSuggestion.allCases {
             lists.append(((try? await service?.issues(suggestion)) ?? []).map { issue in
                 Item(id: "suggested:\(issue.id)", date: issue.date, subject: .suggestion(issue, suggestion))
@@ -375,7 +386,7 @@ struct FeedPage: View {
         if history.canFetchOlder, let last = history.commits.last, item.date < last.date {
             kinds.removeAll { $0 == .commits }
         }
-        if issues?.errorMessage != nil { kinds.removeAll { $0 == .issues || $0 == .pullRequests } }
+        if issues == nil || issues?.errorMessage != nil { kinds.removeAll { $0 == .issues || $0 == .pullRequests } }
         var page: Int?
         if case .issue(let issue) = item.subject { page = issues?.pages[issue.id] }
         place.explore(item.post, kinds: kinds, page: page)
@@ -393,14 +404,9 @@ struct FeedPage: View {
     }
 
     private func refresh() async {
-        await history.refresh()
-        if let issues {
-            async let changes: Void = loadChanges()
-            await issues.more(fromStart: true)
-            await changes
-        } else {
-            await loadIssues()  // a folder's `origin` may be known by now
-        }
+        async let isListed = history.refresh()
+        await loadIssues()
+        isUpToDate = await isListed
         arrange()
         if suggestions != nil {
             let list = ToDoList.of(branches.projectID)
@@ -419,7 +425,7 @@ struct FeedPage: View {
                     issues?.hasMore == true ? issues?.items.last?.date : nil]
         place.arrange(known.map(\.post) + toPull, end: ends.compactMap { $0 }.max() ?? .distantPast,
                       newCount: Self.lookahead,
-                      isComplete: history.errorMessage == nil && issues?.errorMessage == nil)
+                      isComplete: isUpToDate && history.errorMessage == nil && issues?.errorMessage == nil)
     }
 
     // MARK: Posts
@@ -514,7 +520,7 @@ struct FeedPage: View {
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
         post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue) }) {
-            IssueHeader(issue: issue, change: changes[issue.id])
+            IssueHeader(issue: issue, change: kept.changes[issue.id])
         } content: {
             IssueContent(issue: issue, branches: branches, lineLimit: lineLimit)
         } media: {}
@@ -590,4 +596,23 @@ private struct ListFinderView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {}
+}
+
+/// A project's, while gitty runs: with automatic refreshing off, they're asked for only when the feed is
+/// pulled down.
+@MainActor @Observable
+private final class FeedIssues {
+    private static var all: [String: FeedIssues] = [:]
+
+    static func of(_ projectID: String) -> FeedIssues {
+        if let issues = all[projectID] { return issues }
+        let issues = FeedIssues()
+        all[projectID] = issues
+        return issues
+    }
+
+    /// `nil` if they weren't asked for, or the forge has none.
+    var list: PagedList<Issue>?
+    /// What last happened to each issue.
+    var changes: [Int: IssueChange] = [:]
 }

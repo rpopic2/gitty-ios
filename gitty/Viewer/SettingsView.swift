@@ -97,7 +97,7 @@ struct SettingsView: View {
         } header: {
             Text("Branches and Downloads")
         } footer: {
-            Text("Refreshing checks for new branches and commits when you open the app.")
+            Text("Refreshing checks for new branches, commits and issues when you open the app or the feed.")
         }
     }
 

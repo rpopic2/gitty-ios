@@ -186,6 +186,6 @@ private struct FollowsProject: ViewModifier {
         branches.current = project.ref
         if branches.refs == nil { await branches.load() }
         guard branches.clone.map({ CloneIndex.shared.isRepository($0) }) ?? (project.webLink != nil) else { return }
-        branches.updateAutomatically()
+        await branches.updateAutomatically()
     }
 }

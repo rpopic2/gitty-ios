@@ -78,7 +78,7 @@ final class FeedPlace {
 
     /// Nothing from here on is to explore.
     func exploredEnd(of kinds: [FeedFilter.Kind]) -> Date {
-        kinds.map { explored[$0.rawValue] ?? .distantFuture }.max() ?? .distantPast
+        kinds.compactMap { explored[$0.rawValue] }.max() ?? .distantFuture
     }
 
     /// Where to go on listing them from.
@@ -115,12 +115,13 @@ final class FeedPlace {
         date = max(savedDate ?? dates.dropFirst(newCount).first ?? .distantPast, end)
         seen = savedSeen
         passed = []
-        if savedExplored.isEmpty {
-            let start = date.addingTimeInterval(1)  // from the one at the date on
-            savedExplored = Dictionary(uniqueKeysWithValues: FeedFilter.Kind.allCases.map { ($0.rawValue, start) })
-        }
         explored = savedExplored
         guard isComplete else { return }
+        if explored.isEmpty {
+            let start = date.addingTimeInterval(1)  // from the one at the date on
+            explored = Dictionary(uniqueKeysWithValues: FeedFilter.Kind.allCases.map { ($0.rawValue, start) })
+            savedExplored = explored
+        }
         let oldestNew = posts.filter { isNew($0) }.map(\.date).min() ?? .distantFuture
         date = max(date, dates.first { $0 < oldestNew } ?? .distantPast)
         seen.formIntersection(posts.filter { $0.date > date }.map(\.key))

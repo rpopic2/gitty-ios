@@ -27,6 +27,20 @@ nonisolated enum RemoteCommits {
         }
     }
 
+    /// Its branches and tags.
+    static func refs(of remote: URL, token: String?) async throws -> ProjectRefs {
+        try await Task.detached {
+            try inTemporaryRepository(of: remote) { try $0.remoteRefs(token: token) }
+        }.value
+    }
+
+    private static func inTemporaryRepository<Result>(of remote: URL,
+                                                      _ read: (GitRepository) throws -> Result) throws -> Result {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        return try read(GitRepository.create(at: folder, remote: remote))
+    }
+
     private static func fetch<Result>(_ ids: [String], options: [String], from remote: URL, token: String?,
                                       read: (GitRepository) -> Result) async throws -> Result {
         var request = URLRequest(url: remote.appending(path: "git-upload-pack"), timeoutInterval: 15)
@@ -43,11 +57,10 @@ nonisolated enum RemoteCommits {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
 
-        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let repository = try GitRepository.create(at: folder, remote: remote)
-        try repository.add(pack: pack(in: data))
-        return read(repository)
+        return try inTemporaryRepository(of: remote) { repository in
+            try repository.add(pack: pack(in: data))
+            return read(repository)
+        }
     }
 
     /// A line of Git's protocol: its length in 4 hex digits (these included), then the text.

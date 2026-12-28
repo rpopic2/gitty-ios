@@ -543,38 +543,17 @@ actor ProjectStore {
         guard let project = project(id: id) else { throw ProjectError.unknownProject }
         if !refresh, let known = refsCache[id] { return known }
         // A local folder's own, read again; a clone's as Git listed them.
-        guard let link = project.webLink else {
+        guard let link = project.webLink, let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo) else {
             try await CloneStore.shared.refreshLocal(projectID: id)
             return await CloneStore.shared.record(forProject: id)?.remoteRefs ?? ProjectRefs(branches: [], tags: [])
         }
-        let branches = try await refs(at: "/repos/\(link.owner)/\(link.repo)/branches")
-        let tags = try await refs(at: "/repos/\(link.owner)/\(link.repo)/tags")
-        let refs = ProjectRefs(branches: branches.map(\.name), tags: tags.map(\.name),
-                               defaultBranch: try? await defaultBranch(of: link),
-                               commits: Dictionary(branches.map { ($0.name, $0.commit.sha) }, uniquingKeysWith: { $1 }))
+        // Over Git: GitHub doesn't count it as a request.
+        let refs = try await RemoteCommits.refs(of: remote, token: GitHubAuth.shared.token())
         refsCache[id] = refs
         return refs
     }
 
     private var refsCache: [String: ProjectRefs] = [:]
-
-    private nonisolated struct ListedRef: Decodable {
-        nonisolated struct Commit: Decodable { let sha: String }
-        let name: String
-        let commit: Commit
-    }
-
-    private func refs(at path: String) async throws -> [ListedRef] {
-        var refs: [ListedRef] = []
-        for page in 1...10 {
-            let (data, response) = try await get(path: path, query: "per_page=100&page=\(page)", etag: nil)
-            try check(response, data)
-            let items = try JSONDecoder().decode([ListedRef].self, from: data)
-            refs += items
-            if items.count < 100 { break }
-        }
-        return refs
-    }
 
     /// Moves the project to another branch or tag: its files' addresses change with it.
     func setRef(_ ref: String, for id: String) async throws -> (ProjectInfo, ProjectTree) {
@@ -639,9 +618,30 @@ actor ProjectStore {
 
     /// For `GitHubHistory`.
     func api(_ path: String, query: String? = nil, accept: String = jsonType) async throws -> Data {
-        let (data, response) = try await get(path: path, query: query, accept: accept, etag: nil)
+        // Not another type's: an image's address in it expires.
+        let key = accept == Self.jsonType ? "\(path)?\(query ?? "")" as NSString : nil
+        let last = key.flatMap { answers.object(forKey: $0) }
+        let (data, response) = try await get(path: path, query: query, accept: accept, etag: last?.etag)
+        let http = response as? HTTPURLResponse
+        if let last, http?.statusCode == 304 { return last.data }
         try check(response, data)
+        if let key, let etag = http?.value(forHTTPHeaderField: "ETag") {
+            answers.setObject(Answer(etag: etag, data: data), forKey: key)
+        }
         return data
+    }
+
+    /// GitHub's last ones: asked again, one that hasn't changed isn't counted as a request.
+    private let answers = NSCache<NSString, Answer>()
+
+    private nonisolated final class Answer {
+        let etag: String
+        let data: Data
+
+        init(etag: String, data: Data) {
+            self.etag = etag
+            self.data = data
+        }
     }
 
     /// Any address. Signed in only for GitHub's own.
