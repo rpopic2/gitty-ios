@@ -19,7 +19,7 @@ struct FeedPage: View {
     let showsAll: Bool
     let randomFunctions: () async -> [CodeSymbol]
     let onOpen: (CodeSymbol) -> Void
-    let onOpenIssue: (Issue) -> Void
+    let onOpenIssue: (Issue, _ atEnd: Bool) -> Void
     let onToDo: () -> Void
     /// The checked-out branch's.
     @State private var history: HistoryModel
@@ -29,8 +29,6 @@ struct FeedPage: View {
     @State private var isUpToDate = false
     /// The first pages are loaded, so the new posts are known: they're listed from the oldest.
     @State private var isReady = false
-    /// Whose comments show, in a sheet.
-    @State private var commented: Issue?
     @State private var diffs = FeedDiffs()
     @State private var functions = FeedFunctions()
     /// `nil` until they're read.
@@ -53,7 +51,7 @@ struct FeedPage: View {
 
     init(branches: ProjectBranches, filter: FeedFilter, showsAll: Bool,
          randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
-         onOpenIssue: @escaping (Issue) -> Void, onToDo: @escaping () -> Void) {
+         onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void, onToDo: @escaping () -> Void) {
         self.branches = branches
         self.filter = filter
         self.showsAll = showsAll
@@ -237,11 +235,6 @@ struct FeedPage: View {
         .onChange(of: showsAll) { if issues?.hasGap == true { Task { await refresh() } } }
         .onChange(of: filter.hidden) { if issues?.hasGap == true { Task { await refresh() } } }
         .task(id: showsBookmarks) { if showsBookmarks { await loadBookmarks() } }
-        .sheet(item: $commented) { issue in
-            if let service = link.flatMap({ $0.forge.issues(of: $0) }) {
-                CommentsView(issue: issue.id, projectID: branches.projectID, service: service)
-            }
-        }
     }
 
     private var spinner: some View {
@@ -515,7 +508,7 @@ struct FeedPage: View {
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
         HeightLimit(height: maxPostHeight) {
-            post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue) }) {
+            post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
                 IssueHeader(issue: issue, isExplained: kept.changes[issue.id]?.explains(issue) == true)
             } content: {
                 IssueContent(issue: issue, branches: branches, isCut: true)
@@ -545,7 +538,10 @@ struct FeedPage: View {
             .accessibilityAddTraits(.isButton)
             .layoutPriority(-1)
             media()
-            PostActions(id: item.postID, branches: branches, issue: issue, onComments: { commented = issue })
+            PostActions(id: item.postID, branches: branches, issue: issue) {
+                saw(item)
+                if let issue { onOpenIssue(issue, true) }
+            }
                 .layoutPriority(1)
             // A new one's labels aren't news.
             if let issue, issue.isUpdated, let change = kept.changes[issue.id] {

@@ -97,7 +97,7 @@ struct CodeScreen: View {
             FeedPage(branches: ProjectBranches.of(projectID), filter: feedFilter,
                      showsAll: feedShowsAll, randomFunctions: { await model.randomFunctions() },
                      onOpen: { openPager(at: $0, anchor: nil) },
-                     onOpenIssue: { showIssue($0.id, known: $0) },
+                     onOpenIssue: { showIssue($0.id, known: $0, atEnd: $1) },
                      onToDo: { go(to: .toDo) })
         } bar: { isMenuOpen in
             levelBar(from: .feed, filter: $feedFilter, isMenuOpen: isMenuOpen)
@@ -594,10 +594,10 @@ struct CodeScreen: View {
         cardPath.append(.history(history))
     }
 
-    private func showIssue(_ id: Int, known: Issue? = nil) {
+    private func showIssue(_ id: Int, known: Issue? = nil, atEnd: Bool = false) {
         state.diffInfo = nil  // a link in it
         let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
-        cardPath.append(.issue(IssueModel(id: id, issue: known, projectID: projectID, source: source)))
+        cardPath.append(.issue(IssueModel(id: id, issue: known, projectID: projectID, source: source, startsAtEnd: atEnd)))
     }
 
     private func issueView(_ issue: IssueModel, route: CardRoute) -> some View {

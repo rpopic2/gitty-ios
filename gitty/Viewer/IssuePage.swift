@@ -8,10 +8,12 @@ struct IssuePage: View {
     let stackDepth: Int
     let stackActions: StackActions?
     @State private var isBarHidden = false
-    /// To add one.
-    @State private var isShowingComments = false
 
     var body: some View {
+        ScrollViewReader { list in page(list) }
+    }
+
+    private func page(_ list: ScrollViewProxy) -> some View {
         BarPage(isHidden: $isBarHidden) {
             List {
                 if let issue = model.issue {
@@ -24,10 +26,19 @@ struct IssuePage: View {
                             IssueContent(issue: issue, branches: branches)
                         }
                         PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
-                                    onComments: { isShowingComments = true })
+                                    onComments: { jumpToEnd(of: list) })
                     }
                     .postRow()
                     EventRows(events: model.events)
+                    if let service = model.link.flatMap({ $0.forge.issues(of: $0) }) {
+                        CommentField(issue: model.id, projectID: branches.projectID, service: service) { sent in
+                            model.events.add(sent)
+                            jumpToEnd(of: list)
+                        }
+                        .postRow()
+                        .listRowSeparator(.hidden)
+                        .id(Self.end)
+                    }
                 } else if let message = model.errorMessage {
                     Text(message).foregroundStyle(.red)
                 } else {
@@ -37,17 +48,33 @@ struct IssuePage: View {
                 }
             }
             .listStyle(.plain)
+            .scrollDismissesKeyboard(.interactively)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
             .refreshable { await Task { await model.refresh() }.value }  // not cancelled as the list changes
         } bar: { isMenuOpen in
             StackCaption(depth: stackDepth, symbolImage: model.symbolImage,
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {}
         }
-        .task { await Task { await model.loadOnce() }.value }
-        .sheet(isPresented: $isShowingComments) {
-            if let service = model.link.flatMap({ $0.forge.issues(of: $0) }) {
-                CommentsView(issue: model.id, projectID: branches.projectID, service: service, events: model.events)
+        .task {
+            await Task { await model.loadOnce() }.value
+            if model.startsAtEnd {
+                model.startsAtEnd = false
+                jumpToEnd(of: list)
             }
+        }
+    }
+
+    private static let end = "end"
+
+    /// Where the latest comments and the field to add one are.
+    private func jumpToEnd(of list: ScrollViewProxy) {
+        Task {
+            while model.events.hasMore {
+                await model.events.more()
+                try? await Task.sleep(for: .milliseconds(50))  // the list may be loading them already
+            }
+            try? await Task.sleep(for: .milliseconds(100))  // until they're in the list
+            withAnimation { list.scrollTo(Self.end, anchor: .bottom) }
         }
     }
 }
@@ -61,16 +88,19 @@ final class IssueModel: StackPageContent {
     private(set) var issue: Issue?
     private(set) var link: RepoLink?
     private(set) var errorMessage: String?
+    /// For its comments, not its text.
+    @ObservationIgnored var startsAtEnd: Bool
     @ObservationIgnored private var hasLoaded = false
     private let projectID: String
 
     /// - Parameter issue: as the feed has it.
-    init(id: Int, issue: Issue? = nil, projectID: String, source: AnyHashable) {
+    init(id: Int, issue: Issue? = nil, projectID: String, source: AnyHashable, startsAtEnd: Bool = false) {
         self.id = id
         self.issue = issue
         self.projectID = projectID
         self.source = source
-        events = PagedList { page in
+        self.startsAtEnd = startsAtEnd
+        events = PagedList(pageSize: eventPageSize) { page in
             let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
             guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return [] }
             return try await service.events(of: id, page: page)

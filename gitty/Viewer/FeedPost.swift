@@ -20,9 +20,11 @@ final class PagedList<Item: Identifiable & Sendable> {
     @ObservationIgnored private(set) var pages: [Item.ID: Int] = [:]
     @ObservationIgnored private var page = 0
     @ObservationIgnored private var isLoading = false
+    private let pageSize: Int
     private let load: (Int) async throws -> [Item]
 
-    init(load: @escaping (Int) async throws -> [Item]) {
+    init(pageSize: Int = issuePageSize, load: @escaping (Int) async throws -> [Item]) {
+        self.pageSize = pageSize
         self.load = load
     }
 
@@ -54,7 +56,7 @@ final class PagedList<Item: Identifiable & Sendable> {
             let known = Set(loaded.map(\.id))  // one that changed meanwhile moves the others a place
             loaded += new.filter { !known.contains($0.id) }
             for item in new { pages[item.id] = page }
-            hasMore = new.count == issuePageSize
+            hasMore = new.count == pageSize
             errorMessage = nil
         } catch {
             hasMore = false
@@ -335,57 +337,26 @@ struct PostActions: View {
     }
 }
 
-/// An issue's comments and what else happened to it, in a sheet, and a field to add a comment.
-struct CommentsView: View {
+/// To add a comment to an issue.
+struct CommentField: View {
     let issue: Int
     let projectID: String
     let service: any IssueService
-    @State private var events: PagedList<IssueEvent>
+    let onSent: (IssueEvent) -> Void
     /// Kept until it's sent.
     @AppStorage private var draft: String
     @State private var isSending = false
     @State private var errorMessage: String?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
 
-    /// - Parameter events: the issue's page's.
-    init(issue: Int, projectID: String, service: any IssueService, events: PagedList<IssueEvent>? = nil) {
+    init(issue: Int, projectID: String, service: any IssueService, onSent: @escaping (IssueEvent) -> Void) {
         self.issue = issue
         self.projectID = projectID
         self.service = service
-        _events = State(initialValue: events ?? PagedList { try await service.events(of: issue, page: $0) })
+        self.onSent = onSent
         _draft = AppStorage(wrappedValue: "", "commentDraft:\(issue):" + projectID)
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { list in
-                List {
-                    EventRows(events: events)
-                }
-                .listStyle(.plain)
-                .scrollDismissesKeyboard(.interactively)
-                .safeAreaInset(edge: .bottom) { field(in: list) }
-            }
-            .navigationTitle("Comments")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .environment(\.openURL, OpenURLAction { url in
-            if Reference(url) != nil { dismiss() }  // it opens under the sheet
-            openURL(url)
-            return .handled
-        })
-        .alert("Couldn’t Send the Comment", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
-               presenting: errorMessage) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { message in
-            Text(message)
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    private func field(in list: ScrollViewProxy) -> some View {
         HStack(alignment: .bottom, spacing: 10) {
             TextField("Add a comment…", text: $draft, axis: .vertical)
                 .lineLimit(1...6)
@@ -393,7 +364,7 @@ struct CommentsView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
-            Button { send(in: list) } label: {
+            Button(action: send) {
                 Group {
                     if isSending {
                         ProgressView()
@@ -403,30 +374,32 @@ struct CommentsView: View {
                 }
                 .frame(width: 36, height: 36)
             }
+            .buttonStyle(.borderless)  // only the button, not the whole row
             .disabled(isSending || text.isEmpty)
             .accessibilityLabel("Send")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .alert("Couldn’t Send the Comment", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
+               presenting: errorMessage) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
     }
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private func send(in list: ScrollViewProxy) {
+    private func send() {
         isSending = true
         Task {
             defer { isSending = false }
             do {
                 let sent = try await service.comment(on: issue, text: text)
                 draft = ""
-                events.add(sent)
                 // Your own comment doesn't make the issue new.
                 if case .comment(let comment) = sent.content {
                     FeedPlace.of(projectID).see(FeedPlace.Post(id: "issue:\(issue)", date: comment.date))
                 }
-                try? await Task.sleep(for: .milliseconds(100))  // until it's in the list
-                withAnimation { list.scrollTo(sent.id, anchor: .bottom) }
+                onSent(sent)
             } catch {
                 errorMessage = error.localizedDescription
             }

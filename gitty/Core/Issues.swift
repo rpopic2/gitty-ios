@@ -69,6 +69,8 @@ nonisolated struct PullBranch: Sendable {
 }
 
 nonisolated let issuePageSize = 30
+/// The most GitHub gives: nearly always all of an issue's, in one request.
+nonisolated let eventPageSize = 100
 
 /// Why an old issue is worth another look.
 nonisolated enum IssueSuggestion: CaseIterable, Sendable {
@@ -98,7 +100,7 @@ nonisolated protocol IssueService: Sendable {
     func search(_ text: String) async throws -> [Issue]
     /// The open ones that are yours to do.
     func toDo() async throws -> ToDoIssues
-    /// Comments too. The oldest first.
+    /// Comments too. `eventPageSize` at a time, the oldest first.
     func events(of id: Int, page: Int) async throws -> [IssueEvent]
     /// What last happened to each issue that changed lately, by its number.
     func lastChanges() async throws -> [Int: IssueChange]
@@ -168,7 +170,7 @@ nonisolated struct GitHubIssues: IssueService {
     }
 
     func events(of id: Int, page: Int) async throws -> [IssueEvent] {
-        try await get([Event].self, "issues/\(id)/timeline", query: paging(page)).map {
+        try await get([Event].self, "issues/\(id)/timeline", query: "per_page=\(eventPageSize)&page=\(page)").map {
             IssueEvent(id: $0.key, content: $0.content(in: link, of: id))
         }
     }
