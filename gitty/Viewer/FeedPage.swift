@@ -542,7 +542,7 @@ struct FeedPage: View {
                 saw(item)
                 if let issue { onOpenIssue(issue, true) }
             }
-                .layoutPriority(1)
+            .layoutPriority(1)
             // A new one's labels aren't news.
             if let issue, issue.isUpdated, let change = kept.changes[issue.id] {
                 ForEach(change.events) { event in
