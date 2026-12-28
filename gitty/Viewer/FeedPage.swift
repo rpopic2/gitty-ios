@@ -437,11 +437,10 @@ struct FeedPage: View {
         switch item.subject {
         case .commit(let commit):
             post(item, url: link?.webURL(ofCommit: commit.id), onTap: { diffRequests?.showCommit(commit) }) {
-                PostHeader(name: commit.author, detail: commit.shortID, date: commit.date, symbolImage: "plusminus",
+                PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link),
+                           detail: "\(commit.author) · \(commit.shortID)", date: commit.date, symbolImage: "plusminus",
                            avatar: link?.avatar(ofEmail: commit.email)) {}
             } content: {
-                Text(Reference.linked(AttributedString(commit.summary), in: link))
-                    .font(.headline)
                 let details = commit.message.dropFirst(commit.summary.count)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !details.isEmpty {
@@ -460,13 +459,10 @@ struct FeedPage: View {
         case .branch(let name):
             post(item, url: link?.webURL(ofBranch: name),
                  onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
-                PostHeader(name: String(localized: "Branch"),
-                           detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Updated"),
+                PostHeader(title: AttributedString(name), font: .headline.monospaced(),
+                           detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Branch"),
                            date: branches.dates[name], symbolImage: "arrow.triangle.branch") {}
-            } content: {
-                Text(verbatim: name)
-                    .font(.headline.monospaced())
-            } media: {}
+            } content: {} media: {}
         case .issue(let issue):
             issuePost(item, issue)
         case .suggestion(let issue, let suggestion):
@@ -532,20 +528,22 @@ struct FeedPage: View {
                       @ViewBuilder header: () -> some View, @ViewBuilder content: () -> some View,
                       @ViewBuilder media: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                header()
-                OpenOnForge(link: link, url: url)
-            }
-            .layoutPriority(1)
-            VStack(alignment: .leading, spacing: 10, content: content)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture {  // a button would take the links' taps
-                    saw(item)
-                    onTap()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    header()
+                    OpenOnForge(link: link, url: url)
                 }
-                .accessibilityAddTraits(.isButton)
-                .layoutPriority(-1)
+                .layoutPriority(1)
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {  // a button would take the links' taps
+                saw(item)
+                onTap()
+            }
+            .accessibilityAddTraits(.isButton)
+            .layoutPriority(-1)
             media()
             PostActions(id: item.postID, branches: branches, issue: issue, onComments: { commented = issue })
                 .layoutPriority(1)

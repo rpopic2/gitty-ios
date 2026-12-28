@@ -16,11 +16,13 @@ struct IssuePage: View {
             List {
                 if let issue = model.issue {
                     VStack(alignment: .leading, spacing: 16) {
-                        HStack {
-                            IssueHeader(issue: issue)
-                            OpenOnForge(link: model.link, url: issue.url)
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .top) {
+                                IssueHeader(issue: issue, isWhole: true)
+                                OpenOnForge(link: model.link, url: issue.url)
+                            }
+                            IssueContent(issue: issue, branches: branches)
                         }
-                        VStack(alignment: .leading, spacing: 10) { IssueContent(issue: issue, branches: branches) }
                         PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
                                     onComments: { isShowingComments = true })
                     }

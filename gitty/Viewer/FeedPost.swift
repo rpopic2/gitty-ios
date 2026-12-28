@@ -74,9 +74,12 @@ extension View {
     }
 }
 
-/// Who or what a post is from, and when, as over a photo.
+/// What a post is about, or who a comment is from; under it the rest, and when.
 struct PostHeader<Icons: View>: View {
-    let name: String
+    let title: AttributedString
+    var font = Font.headline
+    /// The title: as `SelectableText`, in its own font.
+    var isSelectable = false
     let detail: String
     /// `nil`: not known.
     let date: Date?
@@ -87,7 +90,7 @@ struct PostHeader<Icons: View>: View {
     @ViewBuilder let icons: () -> Icons
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             Group {
                 if let avatar {
                     AsyncImage(url: avatar) { $0.resizable() } placeholder: { Color(uiColor: .quaternarySystemFill) }
@@ -110,15 +113,19 @@ struct PostHeader<Icons: View>: View {
             .frame(width: 36, height: 36)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: name)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
+                if isSelectable {
+                    SelectableText(text: title, textStyle: .headline)
+                } else {
+                    Text(title)
+                        .font(font)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 times
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             icons()
                 .font(.footnote)
         }
@@ -184,7 +191,7 @@ struct CutText: View {
     }
 }
 
-/// An issue's title and text.
+/// An issue's text, and a pull request's branch.
 struct IssueContent: View {
     let issue: Issue
     let branches: ProjectBranches
@@ -192,19 +199,14 @@ struct IssueContent: View {
     var isCut = false
 
     var body: some View {
-        if isCut {
-            Text(verbatim: issue.title)
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
-            PullBranchLine(issue: issue, branches: branches)
-            if !issue.text.characters.isEmpty {
+        PullBranchLine(issue: issue, branches: branches)
+        if !issue.text.characters.isEmpty {
+            if isCut {
                 CutText(text: issue.text)
                     .font(.subheadline)
+            } else {
+                SelectableText(text: issue.text)
             }
-        } else {
-            SelectableText(text: AttributedString(issue.title), textStyle: .headline)
-            PullBranchLine(issue: issue, branches: branches)
-            if !issue.text.characters.isEmpty { SelectableText(text: issue.text) }
         }
     }
 }
@@ -232,18 +234,24 @@ struct IssueHeader: View {
     let issue: Issue
     /// Shows if it's what updated the issue; else just that something did.
     var change: IssueChange? = nil
+    /// On its page: the title can be selected, and the date it was opened shows even if it was updated since.
+    var isWhole = false
 
     var body: some View {
+        let isUpdated = issue.date.timeIntervalSince(issue.openedAt) > 60
         VStack(alignment: .leading, spacing: 8) {
-            if issue.date.timeIntervalSince(issue.openedAt) > 60 {
+            if isUpdated {
                 let reason = change?.explains(issue) == true ? change?.text : nil
                 Text("\(reason.map { Text($0) } ?? Text("Updated")) · \(Text(issue.date, format: .relative(presentation: .named)))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-            PostHeader(name: issue.author, detail: "\(kind) #\(issue.id) · \(state)", date: issue.openedAt,
+            PostHeader(title: AttributedString(issue.title), isSelectable: isWhole,
+                       detail: "\(issue.author) · #\(issue.id) · \(state)", date: isUpdated && !isWhole ? nil : issue.openedAt,
                        symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar) {}
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(kind)
         }
     }
 
@@ -480,7 +488,7 @@ struct CommentRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PostHeader(name: comment.author, detail: comment.title, date: comment.date,
+            PostHeader(title: AttributedString(comment.author), font: .subheadline.weight(.semibold), detail: comment.title, date: comment.date,
                        symbolImage: "bubble.right.fill", avatar: comment.avatar) {
                 if comment.likeCount > 0 {
                     Label("\(comment.likeCount)", systemImage: "heart")

@@ -32,7 +32,8 @@ struct FeedFunction: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 12) {
-                PostHeader(name: symbol.name, detail: symbol.fileURL.displayFileName + " · " + symbol.lineLabel, date: nil,
+                PostHeader(title: AttributedString(symbol.name),
+                           detail: symbol.fileURL.displayFileName + " · " + symbol.lineLabel, date: nil,
                            symbolImage: symbol.kind.systemImage) {}
                 CutText(text: functions.read[symbol.id] ?? AttributedString(symbol.preview), lineLimit: 20,
                         background: Color(uiColor: .secondarySystemBackground))
