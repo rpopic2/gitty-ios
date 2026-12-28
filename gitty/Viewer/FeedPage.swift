@@ -232,7 +232,7 @@ struct FeedPage: View {
         }
         // A local folder's files are yours: only the button moves them.
         .onChange(of: history.newCommits.count, initial: true) { _, count in
-            if count > 0, !DownloadPrompt.asks, history.clone?.isLocal == false { history.pull() }
+            if count > 0, !AutoUpdate.asksToDownload, history.clone?.isLocal == false { history.pull() }
         }
         // The pages skipped are needed now.
         .onChange(of: showsAll) { if issues?.hasGap == true { Task { await refresh() } } }
@@ -282,7 +282,7 @@ struct FeedPage: View {
     private func update() async {
         project = await ProjectStore.shared.project(id: branches.projectID)
         async let hasBranches = branches.updateAutomatically()
-        let isAllowed = await AutoUpdate.isAllowed(AutoUpdate.refreshKey)
+        let isAllowed = await AutoUpdate.refresh.isAllowed()
         if isAllowed { await loadIssues() }
         isUpToDate = await hasBranches && isAllowed
         hasUpdated = true
@@ -556,7 +556,7 @@ struct FeedPage: View {
             Button("Fetch Older Commits", systemImage: "arrow.down.circle") { history.fetchOlder() }
                 .frame(maxWidth: .infinity)
                 .onAppear {
-                    guard !DownloadPrompt.asks, fetchedAt != history.commits.count else { return }
+                    guard !AutoUpdate.asksToDownload, fetchedAt != history.commits.count else { return }
                     fetchedAt = history.commits.count
                     history.fetchOlder()
                 }

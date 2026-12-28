@@ -604,7 +604,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         /// With Same Kind on, the identifier the selection is, from the page's parse (made now if
         /// Highlight hasn't yet).
         private func occurrenceTerm(_ text: String, at range: NSRange, in textView: UITextView) -> OccurrenceTerm {
-            guard UserDefaults.standard.bool(forKey: OccurrenceTerm.sameKindKey),
+            guard OccurrenceTerm.isSameKind,
                   NSMaxRange(range) <= textView.textStorage.length
             else { return OccurrenceTerm(text: text, identifier: nil) }
             // The selection without the spaces around it.

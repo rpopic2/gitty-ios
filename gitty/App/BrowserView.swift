@@ -20,7 +20,7 @@ struct BrowserView: View {
     @State private var highlights = HighlightState()
     /// Diffs asked for anywhere: the Code level shows them.
     @State private var diffRequests = DiffRequests()
-    @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
+    @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .default
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
 

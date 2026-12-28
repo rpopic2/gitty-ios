@@ -8,14 +8,14 @@ struct SettingsView: View {
     @State private var account: Account = .loading
     @State private var isSigningIn = false
     @State private var isConfirmingSignOut = false
-    @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .courier
+    @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .default
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
     /// Occurrences matches only identifiers of the selection's kind.
-    @AppStorage(OccurrenceTerm.sameKindKey) private var occurrencesSameKind = false
+    @AppStorage(OccurrenceTerm.sameKindKey) private var occurrencesSameKind = true
 
-    @AppStorage(DownloadPrompt.key) private var downloadPrompt: DownloadPrompt = .always
-    @AppStorage(AutoUpdate.refreshKey) private var autoRefresh: AutoUpdate = .off
+    @AppStorage(AutoUpdate.refreshKey) private var autoRefresh = AutoUpdate.defaultRefresh
+    @AppStorage(AutoUpdate.downloadKey) private var autoDownload = AutoUpdate.defaultDownload
 
     /// A line of text's, so rows with a control (which may reach past it) are as tall as the others.
     @ScaledMetric(relativeTo: .body) private var lineHeight = 22
@@ -89,15 +89,15 @@ struct SettingsView: View {
                 Picker("Refresh Automatically", selection: $autoRefresh) {
                     ForEach(AutoUpdate.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Picker("Ask Before Downloading", selection: $downloadPrompt) {
-                    ForEach(DownloadPrompt.allCases, id: \.self) { Text($0.title).tag($0) }
+                Picker("Download Automatically", selection: $autoDownload) {
+                    ForEach(AutoUpdate.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
             }
             .frame(height: lineHeight)
         } header: {
             Text("Branches and Downloads")
         } footer: {
-            Text("Refreshing checks for new branches, commits and issues when you open the app or the feed.")
+            Text("Refresh looks for new branches, commits and issues. Download gets their code, or else gitty asks first.")
         }
     }
 

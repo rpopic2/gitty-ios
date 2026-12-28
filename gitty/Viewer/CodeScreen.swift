@@ -576,7 +576,7 @@ struct CodeScreen: View {
             try? await Task.sleep(for: .milliseconds(450))
             if !shown.showsInfo { await diff.loaded() }
             if shown.showsInfo || diff.needsDownload, cardPath.last == .diff(diff) {
-                state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff, closesOnceDownloaded: !shown.showsInfo && !DownloadPrompt.asks)
+                state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff, closesOnceDownloaded: !shown.showsInfo && !AutoUpdate.asksToDownload)
             }
         }
     }

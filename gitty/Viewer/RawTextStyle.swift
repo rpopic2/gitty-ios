@@ -162,8 +162,9 @@ nonisolated enum RawTextStyle {
 
 /// Safari's Courier, or JetBrains Mono (bundled).
 nonisolated enum CodeFont: String, CaseIterable, Sendable {
-    case courier
-    case jetBrainsMono
+    case jetBrainsMono, courier  // the default first, as Settings lists them
+
+    static let `default` = CodeFont.jetBrainsMono
 
     var title: String {
         switch self {
@@ -192,10 +193,10 @@ nonisolated struct CodeTextStyle: Equatable, Hashable, Sendable {
     static let defaultSize: CGFloat = 13
     static let sizes: ClosedRange<Double> = 9...24
 
-    /// Courier 13 and GitHub colors until something is chosen.
+    /// JetBrains Mono 13 and GitHub colors until something is chosen.
     static var current: CodeTextStyle {
         let defaults = UserDefaults.standard
-        let font = defaults.string(forKey: fontKey).flatMap(CodeFont.init(rawValue:)) ?? .courier
+        let font = defaults.string(forKey: fontKey).flatMap(CodeFont.init(rawValue:)) ?? .default
         let size = defaults.object(forKey: sizeKey) as? Double ?? Double(defaultSize)
         let theme = defaults.string(forKey: themeKey).flatMap(SyntaxTheme.init(rawValue:)) ?? .default
         return CodeTextStyle(font: font, size: CGFloat(min(max(size, sizes.lowerBound), sizes.upperBound)),

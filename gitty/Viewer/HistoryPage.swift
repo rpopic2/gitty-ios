@@ -292,7 +292,7 @@ struct CommitRows: View {
         let new = model.newCommits.prefix(limit)
         ForEach(new) { commit in
             Button {
-                if DownloadPrompt.asks { model.toPull = commit } else { model.pull(opening: commit, in: diffRequests) }
+                if AutoUpdate.asksToDownload { model.toPull = commit } else { model.pull(opening: commit, in: diffRequests) }
             } label: {
                 HStack {
                     CommitRow(commit: commit)

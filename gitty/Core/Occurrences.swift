@@ -7,6 +7,7 @@ nonisolated struct OccurrenceTerm: Equatable, Sendable {
     let identifier: IdentifierHighlight?
 
     static let sameKindKey = "occurrencesSameKind"
+    static var isSameKind: Bool { UserDefaults.standard.object(forKey: sameKindKey) as? Bool ?? true }
 }
 
 /// Where a word is used, whole and with its exact case.

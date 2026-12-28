@@ -15,7 +15,7 @@ final class DownloadGuard {
 
     /// Passes `action` the estimate.
     func run(estimate: Int64?, action: @escaping (_ estimate: Int64?) -> Void) {
-        if DownloadPrompt.asks {
+        if AutoUpdate.asksToDownload {
             pending = Pending(bytes: estimate, action: action)
         } else {
             action(estimate)

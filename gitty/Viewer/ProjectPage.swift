@@ -331,7 +331,7 @@ struct ProjectPage: View {
         let name = request.name
         let isHere = request.checksOut ? branches.clone == nil || branches.fetched.contains(name)
                                        : branches.missing(for: name) == nil
-        if !isHere, !isAsked, DownloadPrompt.asks { return toDownload = request }
+        if !isHere, !isAsked, AutoUpdate.asksToDownload { return toDownload = request }
         if !request.checksOut { opening = name }
         Task {
             do {

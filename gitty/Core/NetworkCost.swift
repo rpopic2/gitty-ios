@@ -32,48 +32,43 @@ nonisolated final class NetworkCost: @unchecked Sendable {
     }
 }
 
-/// When a download asks first (Settings). The Pull, Fetch Older and Download buttons never do.
-nonisolated enum DownloadPrompt: String, CaseIterable, Sendable {
-    case always, onMobile, never  // the default first, as Settings lists them
-
-    static let key = "downloadPrompt"
-
-    var title: String {
-        switch self {
-        case .onMobile: String(localized: "On Mobile")
-        case .always: String(localized: "Always")
-        case .never: String(localized: "Never")
-        }
-    }
-
-    static var asks: Bool {
-        switch UserDefaults.standard.string(forKey: key).flatMap({ DownloadPrompt(rawValue: $0) }) ?? .always {
-        case .onMobile: NetworkCost.shared.isExpensive
-        case .always: true
-        case .never: false
-        }
-    }
-}
-
-/// What gitty does by itself, and on which networks (Settings).
+/// On which networks gitty does something by itself (Settings).
 nonisolated enum AutoUpdate: String, CaseIterable, Sendable {
-    case off, wifiOnly, always
+    case always, wifiOnly, off
 
     static let refreshKey = "autoRefreshBranches"
+    static let downloadKey = "autoDownload"
+    static let defaultRefresh = always
+    static let defaultDownload = wifiOnly
 
-    var title: String {
-        switch self {
-        case .off: String(localized: "Off")
-        case .wifiOnly: String(localized: "Wi-Fi Only")
-        case .always: String(localized: "Wi-Fi and Mobile")
+    static var refresh: AutoUpdate { saved(refreshKey) ?? defaultRefresh }
+
+    /// Whether a download asks first. The Pull, Fetch Older and Download buttons never do.
+    static var asksToDownload: Bool {
+        switch saved(downloadKey) ?? defaultDownload {
+        case .always: false
+        case .wifiOnly: NetworkCost.shared.isExpensive
+        case .off: true
         }
     }
 
-    static func isAllowed(_ key: String) async -> Bool {
-        switch UserDefaults.standard.string(forKey: key).flatMap({ AutoUpdate(rawValue: $0) }) ?? .off {
-        case .off: false
+    private static func saved(_ key: String) -> AutoUpdate? {
+        UserDefaults.standard.string(forKey: key).flatMap { AutoUpdate(rawValue: $0) }
+    }
+
+    var title: String {
+        switch self {
+        case .always: String(localized: "Wi-Fi and Mobile")
+        case .wifiOnly: String(localized: "Wi-Fi Only")
+        case .off: String(localized: "Off")
+        }
+    }
+
+    func isAllowed() async -> Bool {
+        switch self {
         case .always: true
         case .wifiOnly: await NetworkCost.shared.isKnownCheap()
+        case .off: false
         }
     }
 }

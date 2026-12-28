@@ -71,7 +71,7 @@ struct DiffInfoView: View {
         // Each time the diff's read.
         .task(id: diff.version) {
             await diff.loaded()
-            if diff.needsDownload, !DownloadPrompt.asks, source != downloadedAtOnce {
+            if diff.needsDownload, !AutoUpdate.asksToDownload, source != downloadedAtOnce {
                 downloadedAtOnce = source
                 download()
             }

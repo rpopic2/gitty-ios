@@ -298,7 +298,7 @@ final class ProjectBranches {
         if let lastAutoRefresh, lastAutoRefresh.date.timeIntervalSinceNow > -60 { return lastAutoRefresh.worked }
         let task = Task {
             defer { autoTask = nil }
-            guard await AutoUpdate.isAllowed(AutoUpdate.refreshKey) else {
+            guard await AutoUpdate.refresh.isAllowed() else {
                 if refs == nil { await load() }
                 return false
             }
