@@ -29,6 +29,8 @@ struct FeedPage: View {
     @State private var isUpToDate = false
     /// The first pages are loaded, so the new posts are known: they're listed from the oldest.
     @State private var isReady = false
+    /// The comments tapped to show all of them.
+    @State private var expanded: Set<String> = []
     @State private var diffs = FeedDiffs()
     @State private var functions = FeedFunctions()
     /// `nil` until they're read.
@@ -548,8 +550,10 @@ struct FeedPage: View {
                 VStack(spacing: 2) {
                     ForEach(change.events) { event in
                         let isLast = event.id == change.events.last?.id
-                        EventRow(event: event, isNew: isLast && change.explains(issue), isCut: true)
-                            .layoutPriority(isLast ? 1 : 0)
+                        EventRow(event: event, isNew: isLast && change.explains(issue), isExpanded: expanded.contains(event.id)) {
+                            expanded.insert(event.id)
+                        }
+                        .layoutPriority(isLast ? 1 : 0)
                     }
                 }
             }

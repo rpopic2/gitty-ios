@@ -172,8 +172,7 @@ struct CutText: View {
     /// `nil`: cut only by the height it's given.
     var lineLimit: Int? = nil
     var background = Color(uiColor: .systemBackground)
-    @State private var height: CGFloat = 0
-    @State private var fullHeight: CGFloat = 0
+    @State private var fullLineCount = 0
 
     var body: some View {
         Text(text)
@@ -181,7 +180,8 @@ struct CutText: View {
             // Before the copy behind is measured: at the text's own width, it could wrap once more.
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlayPreferenceValue(Text.LayoutKey.self) { texts in
-                if fullHeight > height + 1, let text = texts.first, let line = text.layout.last {
+                // Not `isTruncated`: it can miss a cut at a paragraph's end.
+                if let text = texts.first, fullLineCount > text.layout.count, let line = text.layout.last {
                     GeometryReader { place in
                         HStack(spacing: 0) {
                             // Gives way when the line is too long for both.
@@ -198,11 +198,12 @@ struct CutText: View {
                     .accessibilityHidden(true)
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .background {
                 Text(text)
                     .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    .onPreferenceChange(Text.LayoutKey.self) { [$fullLineCount] texts in
+                        $fullLineCount.wrappedValue = texts.first?.layout.count ?? 0
+                    }
                     .hidden()
             }
     }
@@ -446,13 +447,26 @@ struct EventRow: View {
     let event: IssueEvent
     /// The last thing: highlighted.
     let isNew: Bool
-    /// In the feed. Else all of it, to select from.
-    var isCut = false
-    /// Tapped: all of it, not only what the height it's given has room for.
-    @State private var isExpanded = false
+    /// In the feed, tapped: all of it, not only what the height it's given has room for.
+    var isExpanded = false
+    /// `nil`: all of it, to select from.
+    var onExpand: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
 
+    private var isCut: Bool { onExpand != nil }
+
     var body: some View {
+        if let onExpand {
+            row
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onExpand)
+        } else {
+            row
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         // Not see-through: it covers the text under the "…".
         let background = isNew ? Color(uiColor: .secondarySystemBackground).mix(with: .accentColor, by: colorScheme == .dark ? 0 : 0.2)
             : Color(uiColor: .systemBackground)
@@ -489,8 +503,6 @@ struct EventRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(isNew ? background : .clear, in: RoundedRectangle(cornerRadius: 12))
-        .contentShape(Rectangle())
-        .gesture(TapGesture().onEnded { isExpanded = true }, isEnabled: isCut)
     }
 
     private func header(_ text: Text, date: Date?, @ViewBuilder picture: () -> some View) -> some View {
