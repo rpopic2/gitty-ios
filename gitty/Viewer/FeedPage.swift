@@ -547,7 +547,7 @@ struct FeedPage: View {
             media()
             PostActions(id: item.postID, branches: branches, issue: issue, onComments: { commented = issue })
                 .layoutPriority(1)
-            if let issue, let comment = kept.comments[issue.id] { CommentRow(comment: comment, isCut: true) }
+            if let issue, let comment = kept.comments[issue.id] { FeedComment(comment: comment) }
         }
     }
 

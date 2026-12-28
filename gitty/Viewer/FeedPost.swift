@@ -74,6 +74,15 @@ extension View {
     }
 }
 
+private struct Avatar: View {
+    let url: URL?
+
+    var body: some View {
+        AsyncImage(url: url) { $0.resizable() } placeholder: { Color(uiColor: .quaternarySystemFill) }
+            .clipShape(Circle())
+    }
+}
+
 /// What a post is about, or who a comment is from; under it the rest, and when.
 struct PostHeader<Icons: View>: View {
     let title: AttributedString
@@ -93,8 +102,7 @@ struct PostHeader<Icons: View>: View {
         HStack(alignment: .top, spacing: 10) {
             Group {
                 if let avatar {
-                    AsyncImage(url: avatar) { $0.resizable() } placeholder: { Color(uiColor: .quaternarySystemFill) }
-                        .clipShape(Circle())
+                    Avatar(url: avatar)
                         .overlay(alignment: .bottomTrailing) {
                             Image(systemName: symbolImage)
                                 .font(.system(size: 9, weight: .bold))
@@ -441,7 +449,7 @@ struct EventRows: View {
         ForEach(listed) { event in
             Group {
                 switch event.content {
-                case .comment(let comment): CommentRow(comment: comment)
+                case .comment(let comment): row(comment)
                 case .action(let text, let symbolImage, let date): row(text, symbolImage: symbolImage, date: date)
                 case .other: EmptyView()
                 }
@@ -459,6 +467,19 @@ struct EventRows: View {
         } else if listed.isEmpty {
             ContentUnavailableView("No Comments", systemImage: "bubble.right")
                 .listRowSeparator(.hidden)
+        }
+    }
+
+    private func row(_ comment: IssueComment) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PostHeader(title: AttributedString(comment.author), font: .subheadline.weight(.semibold), detail: comment.title,
+                       date: comment.date, symbolImage: "bubble.right.fill", avatar: comment.avatar) {
+                if comment.likeCount > 0 {
+                    Label("\(comment.likeCount)", systemImage: "heart")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            SelectableText(text: comment.text)
         }
     }
 
@@ -480,30 +501,31 @@ struct EventRows: View {
     }
 }
 
-struct CommentRow: View {
+/// An issue's last comment, under its post: in a box, or it looks like the next post.
+struct FeedComment: View {
     let comment: IssueComment
-    /// To the height it's given, until it's tapped; else all of it, to select from.
-    var isCut = false
+    /// Tapped: all of it, not only what the height it's given has room for.
     @State private var isExpanded = false
+    private let background = Color(uiColor: .secondarySystemBackground)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PostHeader(title: AttributedString(comment.author), font: .subheadline.weight(.semibold), detail: comment.title, date: comment.date,
-                       symbolImage: "bubble.right.fill", avatar: comment.avatar) {
-                if comment.likeCount > 0 {
-                    Label("\(comment.likeCount)", systemImage: "heart")
-                        .foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Avatar(url: comment.avatar)
+                    .frame(width: 20, height: 20)
+                    .accessibilityHidden(true)
+                Text("\(Text(verbatim: comment.author).fontWeight(.semibold).foregroundStyle(.primary)) · \(Text(comment.date, format: .relative(presentation: .named)))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            if isCut {
-                CutText(text: comment.text)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: isExpanded)
-                    .contentShape(Rectangle())
-                    .onTapGesture { isExpanded = true }
-            } else {
-                SelectableText(text: comment.text)
-            }
+            CutText(text: comment.text, background: background)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: isExpanded)
         }
+        .padding(10)
+        .background(background, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+        .onTapGesture { isExpanded = true }
     }
 }
