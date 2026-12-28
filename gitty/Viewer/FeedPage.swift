@@ -300,7 +300,7 @@ struct FeedPage: View {
     private func loadChanges() async {
         guard let link, let service = link.forge.issues(of: link) else { return }
         async let pulls: Void = PullBranches.of(branches.projectID).loadLatest()
-        if let latest = try? await service.lastChanges() { (kept.changes, kept.comments) = latest }
+        kept.changes = (try? await service.lastChanges()) ?? kept.changes
         await pulls
     }
 
@@ -516,7 +516,7 @@ struct FeedPage: View {
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
         HeightLimit(height: maxPostHeight) {
             post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue) }) {
-                IssueHeader(issue: issue, change: kept.changes[issue.id])
+                IssueHeader(issue: issue, isExplained: kept.changes[issue.id]?.explains(issue) == true)
             } content: {
                 IssueContent(issue: issue, branches: branches, isCut: true)
             } media: {}
@@ -547,7 +547,12 @@ struct FeedPage: View {
             media()
             PostActions(id: item.postID, branches: branches, issue: issue, onComments: { commented = issue })
                 .layoutPriority(1)
-            if let issue, let comment = kept.comments[issue.id] { FeedComment(comment: comment) }
+            // A new one's labels aren't news.
+            if let issue, issue.isUpdated, let change = kept.changes[issue.id] {
+                ForEach(change.events) { event in
+                    FeedEvent(event: event, isNew: change.explains(issue) && event.id == change.events.last?.id)
+                }
+            }
         }
     }
 
@@ -619,6 +624,4 @@ private final class FeedIssues {
     var list: PagedList<Issue>?
     /// What last happened to each issue.
     var changes: [Int: IssueChange] = [:]
-    /// Each issue's last comment.
-    var comments: [Int: IssueComment] = [:]
 }

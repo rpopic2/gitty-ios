@@ -45,9 +45,11 @@ nonisolated struct IssueEvent: Identifiable, Sendable {
     let content: Content
 }
 
-/// The last thing that happened to an issue: why it's in the feed again.
+/// What last happened to an issue: why it's in the feed again.
 nonisolated struct IssueChange: Sendable {
-    let text: AttributedString
+    /// Its last comment, and the last of what came after it.
+    let events: [IssueEvent]
+    /// The last one's.
     let date: Date
 
     /// Or something else changed it since (its text was edited, say).
@@ -97,8 +99,8 @@ nonisolated protocol IssueService: Sendable {
     func toDo() async throws -> ToDoIssues
     /// Comments too. The oldest first.
     func events(of id: Int, page: Int) async throws -> [IssueEvent]
-    /// The last change and the last comment of each issue that had one lately, by its number.
-    func lastChanges() async throws -> (changes: [Int: IssueChange], comments: [Int: IssueComment])
+    /// What last happened to each issue that changed lately, by its number.
+    func lastChanges() async throws -> [Int: IssueChange]
     /// Of the 100 pull requests that changed last, by number.
     func pullBranches() async throws -> [Int: PullBranch]
     func pullBranch(of id: Int) async throws -> PullBranch
@@ -172,31 +174,30 @@ nonisolated struct GitHubIssues: IssueService {
 
     /// From all the issues' latest events and comments: a request for each, however many issues.
     @concurrent
-    func lastChanges() async throws -> (changes: [Int: IssueChange], comments: [Int: IssueComment]) {
+    func lastChanges() async throws -> [Int: IssueChange] {
         async let events = get([Event].self, "issues/events", query: "per_page=100")
         async let comments = get([Event].self, "issues/comments", query: "sort=updated&direction=desc&per_page=100")
         let (latestEvents, latestComments) = try await (events, comments)
         var changes: [Int: IssueChange] = [:]
-        var lastComments: [Int: IssueComment] = [:]
-        func add(_ change: IssueChange, to id: Int) {
-            // At the same moment the earlier one, as they come: merged, which closed it.
-            if changes[id].map({ $0.date <= change.date }) ?? true { changes[id] = change }
-        }
-        for event in latestEvents {
-            if let id = event.issue?.number, case .action(let text, _, let date?) = event.content(in: link, of: id) {
-                add(IssueChange(text: text, date: date), to: id)
-            }
-        }
         for comment in latestComments {
-            guard let id = comment.issueUrl.flatMap({ Int($0.lastPathComponent) }),
-                  let createdAt = comment.createdAt, let updatedAt = comment.updatedAt else { continue }
-            let name = comment.user?.login ?? "ghost"
-            let text = updatedAt > createdAt ? String(localized: "\(name) edited a comment")
-                : String(localized: "\(name) commented")
-            add(IssueChange(text: AttributedString(text), date: updatedAt), to: id)
-            if lastComments[id] == nil, case .comment(let last) = comment.content(in: link, of: id) { lastComments[id] = last }
+            guard let id = comment.issueUrl.flatMap({ Int($0.lastPathComponent) }), let date = comment.updatedAt,
+                  changes[id] == nil else { continue }
+            changes[id] = IssueChange(events: [IssueEvent(id: comment.key, content: comment.content(in: link, of: id))], date: date)
         }
-        return (changes, lastComments)
+        var others: [Int: IssueChange] = [:]
+        for event in latestEvents {
+            guard let id = event.issue?.number else { continue }
+            let content = event.content(in: link, of: id)
+            // At the same moment the earlier one, as they come: merged, which closed it.
+            guard case .action(_, _, let date?) = content, others[id].map({ $0.date <= date }) ?? true else { continue }
+            others[id] = IssueChange(events: [IssueEvent(id: event.key, content: content)], date: date)
+        }
+        for (id, other) in others {
+            let comment = changes[id]
+            if let comment, comment.date > other.date { continue }
+            changes[id] = IssueChange(events: (comment?.events ?? []) + other.events, date: other.date)
+        }
+        return changes
     }
 
     func comment(on id: Int, text: String) async throws -> IssueEvent {

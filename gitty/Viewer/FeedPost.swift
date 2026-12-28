@@ -238,29 +238,26 @@ extension Issue {
     }
 }
 
+extension Issue {
+    var isUpdated: Bool { date.timeIntervalSince(openedAt) > 60 }
+}
+
 struct IssueHeader: View {
     let issue: Issue
-    /// Shows if it's what updated the issue; else just that something did.
-    var change: IssueChange? = nil
-    /// On its page: the title can be selected, and the date it was opened shows even if it was updated since.
+    /// What updated it shows, with its date.
+    var isExplained = false
+    /// On its page: the title can be selected, and the date is always the one it was opened.
     var isWhole = false
 
     var body: some View {
-        let isUpdated = issue.date.timeIntervalSince(issue.openedAt) > 60
-        VStack(alignment: .leading, spacing: 8) {
-            if isUpdated {
-                let reason = change?.explains(issue) == true ? change?.text : nil
-                Text("\(reason.map { Text($0) } ?? Text("Updated")) · \(Text(issue.date, format: .relative(presentation: .named)))")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            PostHeader(title: AttributedString(issue.title), isSelectable: isWhole,
-                       detail: "\(issue.author) · #\(issue.id) · \(state)", date: isUpdated && !isWhole ? nil : issue.openedAt,
-                       symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar) {}
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(kind)
-        }
+        let showsUpdate = issue.isUpdated && !isWhole
+        let update = showsUpdate && !isExplained ? " · " + String(localized: "Updated") : ""
+        PostHeader(title: AttributedString(issue.title), isSelectable: isWhole,
+                   detail: "\(issue.author) · #\(issue.id) · \(state)" + update,
+                   date: !showsUpdate ? issue.openedAt : isExplained ? nil : issue.date,
+                   symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar) {}
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(kind)
     }
 
     private var kind: String { issue.isPullRequest ? String(localized: "Pull Request") : String(localized: "Issue") }
@@ -501,29 +498,49 @@ struct EventRows: View {
     }
 }
 
-/// An issue's last comment, under its post: with a small header, or it looks like the next post.
-struct FeedComment: View {
-    let comment: IssueComment
+/// Something that last happened to an issue, under its post: with a small header, or a comment looks like
+/// the next post.
+struct FeedEvent: View {
+    let event: IssueEvent
+    /// It's what brought the post back.
+    let isNew: Bool
     /// Tapped: all of it, not only what the height it's given has room for.
     @State private var isExpanded = false
 
     var body: some View {
+        let background = Color(uiColor: isNew ? .secondarySystemBackground : .systemBackground)
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Avatar(url: comment.avatar)
-                    .frame(width: 20, height: 20)
-                    .accessibilityHidden(true)
-                Text("\(Text(verbatim: comment.author).fontWeight(.semibold).foregroundStyle(.primary)) · \(Text(comment.date, format: .relative(presentation: .named)))")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            switch event.content {
+            case .comment(let comment):
+                header(Text(verbatim: comment.author).fontWeight(.semibold).foregroundStyle(.primary), date: comment.date) {
+                    Avatar(url: comment.avatar)
+                }
+                .lineLimit(1)
+                CutText(text: comment.text, background: background)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: isExpanded)
+            case .action(let text, let symbolImage, let date):
+                header(Text(text), date: date) { Image(systemName: symbolImage) }
+                    .fixedSize(horizontal: false, vertical: true)
+            case .other: EmptyView()
             }
-            CutText(text: comment.text)
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: isExpanded)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
+        .background(background, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
         .onTapGesture { isExpanded = true }
+    }
+
+    private func header(_ text: Text, date: Date?, @ViewBuilder picture: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            picture()
+                .frame(width: 20, height: 20)
+                .accessibilityHidden(true)
+            Text("\(text) · \(Text(date ?? .now, format: .relative(presentation: .named)))")
+                .padding(.vertical, 2)
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
     }
 }
