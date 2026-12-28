@@ -145,8 +145,8 @@ struct FeedPage: View {
         return suggestions == nil ? items : items + mixed(past, under: items)
     }
 
-    /// With the suggestions. The posts are as likely to be next as each of the four kinds of those, but two
-    /// or three come together. The rest of the suggestions follow once there are no more posts.
+    /// With the suggestions: each time, a post is as likely as one of those. The rest of them follow once
+    /// there are no more posts.
     private func mixed(_ posts: [Item], under new: [Item]) -> [Item] {
         let listed = Set(new.map(\.id))
         var left = (suggestions ?? []).filter { item in
@@ -160,9 +160,9 @@ struct FeedPage: View {
         var items: [Item] = []
         var count = 0
         while true {
-            // How many posts come before it: random, but the same each time the list is made.
-            let random = left.first.map { UInt(bitPattern: $0.id.hashValue) % 10 }
-            if let random, count >= [2, 3].dropFirst(Int(random)).first ?? 0 {
+            // So many posts come before it: none half the time, one a quarter of it… Random, but the same
+            // each time the list is made.
+            if let next = left.first, count >= next.id.hashValue.trailingZeroBitCount {
                 items.append(left.removeFirst())
                 count = 0
             } else if let post = past.popFirst() {
@@ -192,7 +192,13 @@ struct FeedPage: View {
                 Text($0).foregroundStyle(.red)
             }
             ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, item in
-                VStack { row(item) }  // always one view: the list makes only the rows near the screen
+                // Always one view: the list makes only the rows near the screen.
+                VStack(alignment: .leading, spacing: 10) {
+                    label(of: item)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    row(item)
+                }
                     .onAppear { appeared(index, in: items) }
                     // Its end went off the top of the screen.
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 40 } action: { was, isPassed in
@@ -336,9 +342,12 @@ struct FeedPage: View {
         bookmarks = found.sorted { $0.date > $1.date }
     }
 
-    /// Each of any kind, as likely as the others, however many it has. Without a connection, or the feed's
-    /// issues, they're all functions.
+    /// In random order, by how likely each kind is, however many it has. Without a connection, or the
+    /// feed's issues, they're all functions.
     private func loadSuggestions() async {
+        // Out of 10: functions, still open, forgotten, discussed.
+        let chances = [1, 5, 3, 1]
+        let seen = place.suggested
         var lists = [await randomFunctions().map { symbol in
             Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
         }]
@@ -348,18 +357,18 @@ struct FeedPage: View {
             (suggestion, Task { (try? await service?.issues(suggestion)) ?? [] })
         }
         for (suggestion, task) in loading {
-            lists.append(await task.value.map { issue in
+            let items = await task.value.map { issue in
                 Item(id: "suggested:\(issue.id)", date: issue.date, subject: .suggestion(issue, suggestion))
-            })
+            }
+            // An open one comes back until it's closed, the others don't.
+            lists.append(items.filter { suggestion == .random || !seen.contains($0.post.key) })
         }
-        let seen = place.suggested
         var listed: Set<String> = []
         var found: [Item] = []
-        while let kind = lists.indices.filter({ !lists[$0].isEmpty }).randomElement() {
+        while let kind = lists.indices.flatMap({ Array(repeating: $0, count: lists[$0].isEmpty ? 0 : chances[$0]) })
+            .randomElement() {
             let item = lists[kind].removeFirst()
-            // An open one comes back until it's closed, the others don't.
-            let isRandom = if case .suggestion(_, .random) = item.subject { true } else { false }
-            if isRandom || !seen.contains(item.post.key), listed.insert(item.post.key).inserted { found.append(item) }
+            if listed.insert(item.post.key).inserted { found.append(item) }
         }
         suggestions = found
     }
@@ -479,20 +488,10 @@ struct FeedPage: View {
             } content: {} media: {}
         case .issue(let issue):
             issuePost(item, issue)
-        case .suggestion(let issue, let suggestion):
-            VStack(alignment: .leading, spacing: 10) {
-                switch suggestion {
-                case .random: suggestionLabel("Still Open", systemImage: "smallcircle.filled.circle")
-                case .forgotten: suggestionLabel("Forgotten", systemImage: "moon.zzz")
-                case .discussed: suggestionLabel("Most Discussed", systemImage: "bubble.left.and.bubble.right")
-                }
-                issuePost(item, issue)
-            }
+        case .suggestion(let issue, _):
+            issuePost(item, issue)
         case .function(let symbol):
-            VStack(alignment: .leading, spacing: 10) {
-                suggestionLabel("Random Function", systemImage: "dice")
-                FeedFunction(symbol: symbol, functions: functions) { onOpen(symbol) }
-            }
+            FeedFunction(symbol: symbol, functions: functions) { onOpen(symbol) }
         case .toPull:
             if GitDownloads.shared.active.contains(branches.projectID) {
                 DownloadProgressRow(projectID: branches.projectID)
@@ -522,10 +521,17 @@ struct FeedPage: View {
         }
     }
 
-    private func suggestionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
-        Label(title, systemImage: systemImage)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
+    /// Why it's under You're All Caught Up.
+    private func label(of item: Item) -> Label<Text, Image>? {
+        switch item.subject {
+        case .suggestion(_, .random): Label("Still Open", systemImage: "smallcircle.filled.circle")
+        case .suggestion(_, .forgotten): Label("Forgotten", systemImage: "moon.zzz")
+        case .suggestion(_, .discussed): Label("Most Discussed", systemImage: "bubble.left.and.bubble.right")
+        case .function: Label("Random Function", systemImage: "dice")
+        case .commit, .branch, .issue:
+            showsAll || showsBookmarks || place.isNew(item.post) ? nil : Label("Earlier", systemImage: "clock.arrow.circlepath")
+        case .toPull, .caughtUp, .olderCommits: nil
+        }
     }
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
