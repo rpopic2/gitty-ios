@@ -166,8 +166,7 @@ nonisolated struct HeightLimit: Layout {
     }
 }
 
-/// With "…" at the end of its last line when there's more: a `Text` cut where a line ends anyway shows
-/// none.
+/// With "… read more" where its last line ends, when there's more.
 struct CutText: View {
     let text: AttributedString
     /// `nil`: cut only by the height it's given.
@@ -179,6 +178,24 @@ struct CutText: View {
     var body: some View {
         Text(text)
             .lineLimit(lineLimit)
+            .overlayPreferenceValue(Text.LayoutKey.self) { texts in
+                if fullHeight > height + 1, let text = texts.first, let line = text.layout.last {
+                    GeometryReader { place in
+                        HStack(spacing: 0) {
+                            // Gives way when the line is too long for both.
+                            Color.clear.frame(maxWidth: place[text.origin].x + line.typographicBounds.rect.maxX, maxHeight: 1)
+                            Text("… read more")
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                                .padding(.leading, 4)
+                                .background(background)
+                        }
+                        .frame(width: place.size.width, height: place.size.height, alignment: .bottomLeading)
+                    }
+                    .allowsHitTesting(false)  // the text takes the taps, for its links
+                    .accessibilityHidden(true)
+                }
+            }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .background {
                 Text(text)
@@ -187,14 +204,6 @@ struct CutText: View {
                     .hidden()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottomTrailing) {
-                if fullHeight > height + 1 {
-                    Text(verbatim: "…")
-                        .padding(.leading, 16)  // over the `Text`'s own
-                        .background(background)
-                        .accessibilityHidden(true)
-                }
-            }
     }
 }
 
