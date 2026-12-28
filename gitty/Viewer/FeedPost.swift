@@ -252,14 +252,12 @@ struct IssueHeader: View {
         let showsUpdate = issue.isUpdated && !isWhole
         let update = showsUpdate && !isExplained ? " · " + String(localized: "Updated") : ""
         PostHeader(title: AttributedString(issue.title), isSelectable: isWhole,
-                   detail: "\(issue.author) · #\(issue.id) · \(state)" + update,
+                   detail: "\(issue.author) · \(kind) #\(issue.id) · \(state)" + update,
                    date: !showsUpdate ? issue.openedAt : isExplained ? nil : issue.date,
                    symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(kind)
     }
 
-    private var kind: String { issue.isPullRequest ? String(localized: "Pull Request") : String(localized: "Issue") }
+    private var kind: String { issue.isPullRequest ? String(localized: "PR") : String(localized: "Issue") }
 
     private var state: String {
         switch issue.state {
@@ -442,10 +440,11 @@ struct EventRow: View {
     var isCut = false
     /// Tapped: all of it, not only what the height it's given has room for.
     @State private var isExpanded = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         // Not see-through: it covers the text under the "…".
-        let background = isNew ? Color(uiColor: .secondarySystemBackground).mix(with: .accentColor, by: 0.2)
+        let background = isNew ? Color(uiColor: .secondarySystemBackground).mix(with: .accentColor, by: colorScheme == .dark ? 0 : 0.2)
             : Color(uiColor: .systemBackground)
         VStack(alignment: .leading, spacing: 6) {
             switch event.content {
