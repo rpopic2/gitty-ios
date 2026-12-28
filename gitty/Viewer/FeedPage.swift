@@ -10,8 +10,6 @@ struct FeedPage: View {
     static let margin: CGFloat = 12
     /// Posts made ready below the one showing, and those new in a new project.
     private static let lookahead = 5
-    /// Old posts between two suggestions.
-    private static let suggestionStep = 5
 
     let branches: ProjectBranches
     let filter: FeedFilter
@@ -145,7 +143,7 @@ struct FeedPage: View {
         return items + mixed(past)
     }
 
-    /// With a suggestion after every few posts, and the rest of them once there are no more posts.
+    /// With a suggestion after every two or three posts, and the rest of them once there are no more posts.
     private func mixed(_ past: [Item]) -> [Item] {
         let listed = Set(past.map(\.id))
         var left = (suggestions ?? []).filter { item in
@@ -154,9 +152,15 @@ struct FeedPage: View {
             return !filter.hidden.contains(issue.isPullRequest ? .pullRequests : .issues) && !listed.contains(item.postID)
         }[...]
         var items: [Item] = []
-        for (index, item) in past.enumerated() {
+        var count = 0
+        for item in past {
             items.append(item)
-            if (index + 1) % Self.suggestionStep == 0, let next = left.popFirst() { items.append(next) }
+            count += 1
+            // Random, but the same each time the list is made: nothing moves.
+            if let next = left.first, count >= 2 + (next.id.hashValue & 1) {
+                items.append(left.removeFirst())
+                count = 0
+            }
         }
         return items + (hasMoreCommits || hasMoreIssues ? [] : left)
     }
@@ -322,7 +326,7 @@ struct FeedPage: View {
         bookmarks = found.sorted { $0.date > $1.date }
     }
 
-    /// One of each kind in turn. Without a connection, or the feed's issues, they're all functions.
+    /// Each of any kind, as likely as the others, however many it has. Without a connection, or the feed's issues, they're all functions.
     private func loadSuggestions() async {
         var lists = [await randomFunctions().map { symbol in
             Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
@@ -336,13 +340,11 @@ struct FeedPage: View {
         let seen = place.suggested
         var listed: Set<String> = []
         var found: [Item] = []
-        for index in 0..<(lists.map(\.count).max() ?? 0) {
-            for list in lists where index < list.count {
-                let key = list[index].post.key
-                // An open one comes back until it's closed, the others don't.
-                let isRandom = if case .suggestion(_, .random) = list[index].subject { true } else { false }
-                if isRandom || !seen.contains(key), listed.insert(key).inserted { found.append(list[index]) }
-            }
+        while let kind = lists.indices.filter({ !lists[$0].isEmpty }).randomElement() {
+            let item = lists[kind].removeFirst()
+            // An open one comes back until it's closed, the others don't.
+            let isRandom = if case .suggestion(_, .random) = item.subject { true } else { false }
+            if isRandom || !seen.contains(item.post.key), listed.insert(item.post.key).inserted { found.append(item) }
         }
         suggestions = found
     }
