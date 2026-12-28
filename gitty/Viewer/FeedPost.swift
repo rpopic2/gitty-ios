@@ -178,6 +178,8 @@ struct CutText: View {
     var body: some View {
         Text(text)
             .lineLimit(lineLimit)
+            // Before the copy behind is measured: at the text's own width, it could wrap once more.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .overlayPreferenceValue(Text.LayoutKey.self) { texts in
                 if fullHeight > height + 1, let text = texts.first, let line = text.layout.last {
                     GeometryReader { place in
@@ -203,7 +205,6 @@ struct CutText: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                     .hidden()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
