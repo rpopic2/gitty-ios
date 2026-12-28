@@ -145,8 +145,8 @@ struct FeedPage: View {
         return suggestions == nil ? items : items + mixed(past, under: items)
     }
 
-    /// With the suggestions: each time, a post is as likely as one of those. The rest of them follow once
-    /// there are no more posts.
+    /// With the suggestions: each time, a post is next in 45 of 100. The rest of them follow once there are
+    /// no more posts.
     private func mixed(_ posts: [Item], under new: [Item]) -> [Item] {
         let listed = Set(new.map(\.id))
         var left = (suggestions ?? []).filter { item in
@@ -160,9 +160,9 @@ struct FeedPage: View {
         var items: [Item] = []
         var count = 0
         while true {
-            // So many posts come before it: none half the time, one a quarter of it… Random, but the same
-            // each time the list is made.
-            if let next = left.first, count >= next.id.hashValue.trailingZeroBitCount {
+            // Random, but the same each time the list is made.
+            let random = left.first.map { Double(UInt(bitPattern: $0.id.hashValue) % 1000 + 1) / 1000 }
+            if let random, random > pow(0.45, Double(count + 1)) {
                 items.append(left.removeFirst())
                 count = 0
             } else if let post = past.popFirst() {
@@ -345,8 +345,8 @@ struct FeedPage: View {
     /// In random order, by how likely each kind is, however many it has. Without a connection, or the
     /// feed's issues, they're all functions.
     private func loadSuggestions() async {
-        // Out of 10: functions, still open, forgotten, discussed.
-        let chances = [1, 5, 3, 1]
+        // Of the other 55 (times 5): functions, still open, forgotten, discussed.
+        let chances = [1, 6, 3, 1]
         let seen = place.suggested
         var lists = [await randomFunctions().map { symbol in
             Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))

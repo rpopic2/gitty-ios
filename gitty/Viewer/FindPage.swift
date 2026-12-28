@@ -284,6 +284,11 @@ final class FindModel: StackPageContent {
                         || commit.author.localizedCaseInsensitiveContains(text) || commit.id.hasPrefix(hash)
                 }.prefix(limit))
             }.value
+            // On another branch. Once typing stops: a Web project's asks GitHub.
+            if found.isEmpty, let hash = GitSide.commitHash(in: text) {
+                try await Task.sleep(for: .milliseconds(250))
+                return (try? await CloneStore.shared.commit(projectID: projectID, id: hash)).map { [.commit($0)] } ?? []
+            }
             return found.map { .commit($0) }
         case .branch:
             let branches = ProjectBranches.of(projectID)
