@@ -501,12 +501,11 @@ struct EventRows: View {
     }
 }
 
-/// An issue's last comment, under its post: in a box, or it looks like the next post.
+/// An issue's last comment, under its post: with a small header, or it looks like the next post.
 struct FeedComment: View {
     let comment: IssueComment
     /// Tapped: all of it, not only what the height it's given has room for.
     @State private var isExpanded = false
-    private let background = Color(uiColor: .secondarySystemBackground)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -519,12 +518,10 @@ struct FeedComment: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            CutText(text: comment.text, background: background)
+            CutText(text: comment.text)
                 .font(.subheadline)
                 .fixedSize(horizontal: false, vertical: isExpanded)
         }
-        .padding(10)
-        .background(background, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
         .onTapGesture { isExpanded = true }
     }
