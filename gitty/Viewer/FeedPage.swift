@@ -32,8 +32,10 @@ struct FeedPage: View {
     /// `nil` until they're read.
     @State private var bookmarks: [Item]?
     @State private var bookmarksError: String?
-    /// Under You're All Caught Up, among the old posts. `nil` until it's near the screen.
+    /// Under You're All Caught Up, among the old posts. Both wait for them, as one may be on top.
     @State private var suggestions: [Item]?
+    /// Once it's near the screen.
+    @State private var isLoadingSuggestions = false
     @State private var isLoadingMore = false
     /// The last page had nothing the filter lists: the next waits for a tap, or it'd go through them all.
     @State private var foundNothing = false
@@ -140,26 +142,34 @@ struct FeedPage: View {
         var items = Array(listed.filter { place.isNew($0.post) }.reversed())
         items += toPull
         items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
-        return items + mixed(past)
+        return suggestions == nil ? items : items + mixed(past, under: items)
     }
 
-    /// With a suggestion after every two or three posts, and the rest of them once there are no more posts.
-    private func mixed(_ past: [Item]) -> [Item] {
-        let listed = Set(past.map(\.id))
+    /// With the suggestions. The posts are as likely to be next as each of the four kinds of those, but two
+    /// or three come together. The rest of the suggestions follow once there are no more posts.
+    private func mixed(_ posts: [Item], under new: [Item]) -> [Item] {
+        let listed = Set(new.map(\.id))
         var left = (suggestions ?? []).filter { item in
             // With a filter, only what it's for.
             guard case .suggestion(let issue, _) = item.subject else { return filter.hidden.isEmpty }
             return !filter.hidden.contains(issue.isPullRequest ? .pullRequests : .issues) && !listed.contains(item.postID)
         }[...]
+        // Not a post as well: once older posts came, its suggestion would go, and move the others.
+        let suggested = Set(left.map(\.postID))
+        var past = posts.filter { !suggested.contains($0.id) }[...]
         var items: [Item] = []
         var count = 0
-        for item in past {
-            items.append(item)
-            count += 1
-            // Random, but the same each time the list is made: nothing moves.
-            if let next = left.first, count >= 2 + (next.id.hashValue & 1) {
+        while true {
+            // How many posts come before it: random, but the same each time the list is made.
+            let random = left.first.map { UInt(bitPattern: $0.id.hashValue) % 10 }
+            if let random, count >= [2, 3].dropFirst(Int(random)).first ?? 0 {
                 items.append(left.removeFirst())
                 count = 0
+            } else if let post = past.popFirst() {
+                items.append(post)
+                count += 1
+            } else {
+                break
             }
         }
         return items + (hasMoreCommits || hasMoreIssues ? [] : left)
@@ -201,12 +211,12 @@ struct FeedPage: View {
                 Button("Look Further Back", systemImage: "arrow.down.circle") { loadMore() }
                     .frame(maxWidth: .infinity)
                     .listRowSeparator(.hidden)
-            } else if !isReady || hasMoreCommits || hasMoreIssues {
+            } else if !isReady || hasMoreCommits || hasMoreIssues || (!showsAll && suggestions == nil) {
                 // Seen only when what was loaded ahead had nothing to list yet, or is slow.
                 spinner
                     .onAppear { loadMore() }
                     // A new one each time: the same one went on loading.
-                    .id(history.commits.count + (issues?.items.count ?? 0))
+                    .id(history.commits.count + (issues?.items.count ?? 0) + (suggestions == nil ? 0 : 1))
             }
         }
         .listStyle(.plain)
@@ -261,8 +271,8 @@ struct FeedPage: View {
             default: continue
             }
         }
-        if suggestions == nil, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
-            suggestions = []
+        if suggestions == nil, !isLoadingSuggestions, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
+            isLoadingSuggestions = true
             Task { await loadSuggestions() }
             if issues != nil { Task { await ToDoList.of(branches.projectID).load() } }
         }
@@ -326,14 +336,19 @@ struct FeedPage: View {
         bookmarks = found.sorted { $0.date > $1.date }
     }
 
-    /// Each of any kind, as likely as the others, however many it has. Without a connection, or the feed's issues, they're all functions.
+    /// Each of any kind, as likely as the others, however many it has. Without a connection, or the feed's
+    /// issues, they're all functions.
     private func loadSuggestions() async {
         var lists = [await randomFunctions().map { symbol in
             Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
         }]
         let service = issues == nil ? nil : link.flatMap { $0.forge.issues(of: $0) }
-        for suggestion in IssueSuggestion.allCases {
-            lists.append(((try? await service?.issues(suggestion)) ?? []).map { issue in
+        // All at once: the old posts wait for them.
+        let loading = IssueSuggestion.allCases.map { suggestion in
+            (suggestion, Task { (try? await service?.issues(suggestion)) ?? [] })
+        }
+        for (suggestion, task) in loading {
+            lists.append(await task.value.map { issue in
                 Item(id: "suggested:\(issue.id)", date: issue.date, subject: .suggestion(issue, suggestion))
             })
         }
@@ -350,7 +365,7 @@ struct FeedPage: View {
     }
 
     private func loadMore() {
-        guard isReady, hasMoreCommits || hasMoreIssues, !isLoadingMore else { return }
+        guard isReady, showsAll || suggestions != nil, hasMoreCommits || hasMoreIssues, !isLoadingMore else { return }
         isLoadingMore = true
         foundNothing = false
         let count = items.count
