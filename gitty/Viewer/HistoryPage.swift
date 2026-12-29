@@ -23,7 +23,7 @@ struct HistoryPage: View {
             }
             .listStyle(.insetGrouped)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
-            .refreshable { await Task { await model.refresh() }.value }  // not cancelled as the list changes
+            .refreshable { _ = await Task { await model.refresh() }.value }  // not cancelled as the list changes
         } bar: { isMenuOpen in
             StackCaption(depth: stackDepth, symbolImage: Self.symbolName,
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {
