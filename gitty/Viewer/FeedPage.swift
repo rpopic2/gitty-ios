@@ -115,9 +115,11 @@ struct FeedPage: View {
         }
     }
 
-    /// The items down to the last one that came on screen: they stay in place, whatever loads.
+    /// The items down to the last one on screen: they stay in place, whatever loads.
     private final class Reached {
         var items: [Item] = []
+        /// On screen now. As the list opens, it's more for a moment: the rows start out short.
+        var shown: Set<String> = []
         var filter: FeedFilter?
         var arrangement = 0
     }
@@ -126,7 +128,10 @@ struct FeedPage: View {
     private var listing: ListFinder.Listing { ListFinder.Listing(filter: filter, arrangement: place.arrangement) }
 
     private var reachedItems: [Item] {
-        reached.filter == filter && reached.arrangement == place.arrangement ? reached.items : []
+        guard reached.filter == filter, reached.arrangement == place.arrangement else { return [] }
+        // None are while a page covers them.
+        guard let last = reached.items.lastIndex(where: { reached.shown.contains($0.id) }) else { return reached.items }
+        return Array(reached.items[...last])
     }
 
     /// `nil` for a folder that isn't on a forge.
@@ -252,7 +257,10 @@ struct FeedPage: View {
                     row(item)
                 }
                     .onAppear { appeared(index, in: items) }
-                    .onScrollVisibilityChange(threshold: 0.01) { if $0 { reach(index, in: items) } }
+                    .onScrollVisibilityChange(threshold: 0.01) { isShown in
+                        if isShown { reach(index, in: items) } else { reached.shown.remove(item.id) }
+                    }
+                    .onDisappear { reached.shown.remove(item.id) }
                     // Its end went off the top of the screen.
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 40 } action: { was, isPassed in
                         if isPassed, !was { passed(items[...index]) }
@@ -388,7 +396,7 @@ struct FeedPage: View {
     /// is skipped. Not once you're among them.
     private func firstBelow(in items: [Item]) -> String? {
         let top = reachedItems
-        guard isReady, !showsBookmarks, !isRefreshing, let last = top.last, !cameLater(last) else { return nil }
+        guard isReady, !showsBookmarks, !isRefreshing, !top.isEmpty else { return nil }
         let below = items.dropFirst(top.count)
         guard below.contains(where: cameLater) else { return nil }
         return below.first { $0.kind != nil && place.isNew($0.post) }?.id
@@ -396,11 +404,14 @@ struct FeedPage: View {
 
     /// Not as it appears: the list makes it before it's on screen, and new posts would come in under it.
     private func reach(_ index: Int, in items: [Item]) {
-        guard !showsBookmarks, index >= reachedItems.count else { return }
+        guard !showsBookmarks else { return }
+        let count = reachedItems.count
+        reached.shown.insert(items[index].id)
+        guard index >= count else { return }
         reached.items = Array(items[...index])
         reached.filter = filter
         reached.arrangement = place.arrangement
-        if hasNewBelow, cameLater(items[index]) { hasNewBelow = false }
+        if cameLater(items[index]) { arranged = Set(allPosts.map(\.key)) }  // you're among them
     }
 
     /// Reads the next posts' changes, and lists more before the end comes on screen.
