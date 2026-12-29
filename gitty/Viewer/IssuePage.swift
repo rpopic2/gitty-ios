@@ -75,7 +75,7 @@ struct IssuePage: View {
         await stayAtEnd(of: list)
         isAtEnd = true
         model.startsAtEnd = false
-        if !model.events.hasMore { await model.events.more(fromStart: true) }  // the feed's
+        if !model.events.hasMore, !model.events.hasLoaded { await model.events.more(fromStart: true) }  // the feed's
         await loadEvents()
         await stayAtEnd(of: list)
     }
