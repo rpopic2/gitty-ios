@@ -26,7 +26,12 @@ final class FeedIssues {
     private var commits: [GitCommit] = []
     /// The branch those are on.
     private var ref: String?
+    /// When all of the feed was asked for last, issues or not.
+    @ObservationIgnored var askedAt = Date.distantPast
     private let projectID: String
+
+    /// By itself, it's asked for once a minute at most, unless it failed.
+    var isDue: Bool { askedAt.timeIntervalSinceNow < -60 || list?.errorMessage != nil }
 
     private init(projectID: String) {
         self.projectID = projectID

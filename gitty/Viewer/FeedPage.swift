@@ -30,6 +30,7 @@ struct FeedPage: View {
     @State private var isReady = false
     /// The first pages are loaded, so the new posts are known.
     @State private var isComplete = false
+    @State private var isUpdating = false
     @State private var isRefreshing = false
     @State private var reached = Reached()
     /// The posts here as they were arranged (`FeedPlace.Post.key`): any other came in later.
@@ -287,6 +288,9 @@ struct FeedPage: View {
         .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         .modifier(HistoryEvents(model: history))
         .task { await Task { await update() }.value }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await update() }
+        }
         // Not the first time: where the new posts start isn't known.
         .onChange(of: isHere, initial: true) { _, isHere in
             guard isHere, !isReady, place.isStarted else { return }
@@ -309,7 +313,7 @@ struct FeedPage: View {
         }
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
-            if isReady, !isComplete, !showsBookmarks {
+            if isReady, isUpdating || !isComplete, !showsBookmarks {
                 ProgressView()
                     .padding(8)
                     .background(.regularMaterial, in: Circle())
@@ -401,19 +405,28 @@ struct FeedPage: View {
 
     /// Asks for what's new only if Settings lets it. What's here shows either way.
     private func update() async {
+        let isAllowed = await AutoUpdate.refresh.isAllowed()
+        let isAgain = isComplete
+        guard !isUpdating, !isRefreshing, !isAgain || isAllowed && kept.isDue else { return }
+        isUpdating = true
+        defer { isUpdating = false }
+        if isAgain { arranged = Set(allPosts.map(\.key)) }
         project = await ProjectStore.shared.project(id: branches.projectID)
         await kept.readSaved()
         isRead = true
         async let hasBranches = branches.updateAutomatically()
-        let isAllowed = await AutoUpdate.refresh.isAllowed()
-        if isAllowed { await loadIssues() }
+        if isAllowed, kept.isDue { await loadIssues() }
         isUpToDate = await hasBranches && isAllowed
         hasUpdated = true
+        guard isAgain else { return }
+        if isUpToDate { await history.reload() }
+        finish()
     }
 
     private func loadIssues() async {
         project = await ProjectStore.shared.project(id: branches.projectID)
         if let link, link.forge.issues(of: link) != nil { await kept.refresh() }
+        kept.askedAt = .now
     }
 
     /// All of them, however far down the feed: those not listed yet are read one by one.
