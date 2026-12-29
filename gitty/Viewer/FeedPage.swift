@@ -311,7 +311,8 @@ struct FeedPage: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         .modifier(HistoryEvents(model: history))
-        .task { await Task { await update() }.value }
+        // Not each time it's come back to from another screen.
+        .task { if !hasUpdated { await Task { await update() }.value } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await update() }
         }
@@ -372,7 +373,9 @@ struct FeedPage: View {
         // The pages skipped are needed now.
         .onChange(of: showsAll) { if issues?.hasGap == true { Task { await refresh() } } }
         .onChange(of: filter.hidden) { if issues?.hasGap == true { Task { await refresh() } } }
-        .task(id: showsBookmarks) { if showsBookmarks { await loadBookmarks() } }
+        .task(id: showsBookmarks) {
+            if !showsBookmarks { bookmarks = nil } else if bookmarks == nil { await loadBookmarks() }
+        }
     }
 
     private var spinner: some View {
