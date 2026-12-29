@@ -17,8 +17,7 @@ nonisolated struct CodebergIssues: IssueService {
         case .random:
             try await issues("state=open&page=1&limit=50").shuffled()
         case .forgotten:
-            try await issues("state=open&sort=leastupdate&page=1&limit=\(issuePageSize)")
-                .filter { $0.date < .now.addingTimeInterval(-30 * 24 * 60 * 60) }
+            []  // it doesn't know who you are
         case .discussed:
             try await issues("state=all&sort=mostcomment&page=1&limit=\(issuePageSize)").filter { $0.commentCount > 2 }
         }

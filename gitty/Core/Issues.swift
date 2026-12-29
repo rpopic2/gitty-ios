@@ -76,7 +76,7 @@ nonisolated let eventPageSize = 100
 nonisolated enum IssueSuggestion: CaseIterable, Sendable {
     /// Open, in any order.
     case random
-    /// Open, and the longest without a change.
+    /// Open and assigned to you, the longest without a change.
     case forgotten
     /// The most comments.
     case discussed
@@ -143,10 +143,12 @@ nonisolated struct GitHubIssues: IssueWriter {
     }
 
     func issues(_ suggestion: IssueSuggestion) async throws -> [Issue] {
+        let login = await GitHubAuth.shared.login
+        if suggestion == .forgotten, login == nil { return [] }
         let query = switch suggestion {
         // As many as GitHub gives at once: nearly always all of them.
         case .random: "state=open&per_page=100"
-        case .forgotten: "state=open&sort=updated&direction=asc&" + paging(1)
+        case .forgotten: "state=open&assignee=\(login ?? "")&sort=updated&direction=asc&" + paging(1)
         case .discussed: "state=all&sort=comments&direction=desc&" + paging(1)
         }
         let found = try await get([Item].self, "issues", query: query).map { $0.issue(in: link) }
