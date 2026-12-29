@@ -661,7 +661,8 @@ struct FeedPage: View {
     private func label(of item: Item) -> Label<Text, Image>? {
         switch item.subject {
         case .suggestion(_, .random): Label("Still Open", systemImage: "smallcircle.filled.circle")
-        case .suggestion(_, .forgotten): Label("Forgotten", systemImage: "moon.zzz")
+        case .suggestion(let issue, .forgotten):
+            Label(issue.isPullRequest ? "Open PR" : "Open Issue", systemImage: issue.symbolImage)
         case .suggestion(_, .discussed): Label("Most Discussed", systemImage: "bubble.left.and.bubble.right")
         case .function: Label("Random Function", systemImage: "dice")
         case .commit, .branch, .issue:
