@@ -688,10 +688,10 @@ struct FeedPage: View {
     }
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
-        let parts = [item.postID] + (kept.changes[issue.id]?.events.map(\.id) ?? [])
+        let parts = [item.postID] + kept.updates(of: issue).map(\.id)
         return HeightLimit(height: maxPostHeight + parts.reduce(0) { $0 + (expanded[$1] ?? 0) }) {
             post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
-                IssueHeader(issue: issue, isExplained: kept.changes[issue.id]?.explains(issue) == true)
+                IssueHeader(issue: issue)
             } content: {
                 // Updated, you've likely read it: about half of what fits.
                 IssueContent(issue: issue, branches: branches,
@@ -730,12 +730,12 @@ struct FeedPage: View {
             }
             .layoutPriority(1)
             // A new one's labels aren't news.
-            if let issue, issue.isUpdated, let change = kept.changes[issue.id] {
-                let lastComment = change.events.last { if case .comment = $0.content { true } else { false } }
+            if let issue, case let updates = kept.updates(of: issue), !updates.isEmpty {
+                let lastComment = updates.last { if case .comment = $0.content { true } else { false } }
                 VStack(spacing: 2) {
-                    ForEach(change.events) { event in
+                    ForEach(updates) { event in
                         let isWhole = event.id == lastComment?.id || expanded[event.id] != nil
-                        EventRow(event: event, isNew: event.id == change.events.last?.id && change.explains(issue),
+                        EventRow(event: event, isNew: event.id == updates.last?.id,
                                  lineLimit: isWhole ? nil : 3) { expanded[event.id, default: 0] += $0 }
                     }
                 }

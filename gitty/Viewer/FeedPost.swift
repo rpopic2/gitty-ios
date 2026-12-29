@@ -100,6 +100,7 @@ struct PostHeader: View {
     let detail: String
     /// `nil`: not known.
     let date: Date?
+    var dateSeparator = " · "
     let symbolImage: String
     var color = Color.accentColor
     /// In the symbol's place, which goes in its corner.
@@ -147,7 +148,7 @@ struct PostHeader: View {
     /// One text, so that it wraps as one.
     private var times: Text {
         guard let date else { return Text(verbatim: detail) }
-        return Text("\(detail) · \(Text(date, format: .relative(presentation: .named)))")
+        return Text("\(detail)\(dateSeparator)\(Text(date, format: .relative(presentation: .named)))")
     }
 }
 
@@ -287,17 +288,12 @@ extension Issue {
 
 struct IssueHeader: View {
     let issue: Issue
-    /// What updated it shows, with its date.
-    var isExplained = false
-    /// On its page: the title can be selected, and the date is always the one it was opened.
+    /// On its page: the title can be selected.
     var isWhole = false
 
     var body: some View {
-        let showsUpdate = issue.isUpdated && !isWhole
-        let update = showsUpdate && !isExplained ? " · " + String(localized: "Updated") : ""
         PostHeader(title: AttributedString(issue.title), isSelectable: isWhole,
-                   detail: "\(issue.author) · \(kind) #\(issue.id) · \(state)" + update,
-                   date: !showsUpdate ? issue.openedAt : isExplained ? nil : issue.date,
+                   detail: "\(issue.author) · \(kind) #\(issue.id) · \(state)", date: issue.stateDate, dateSeparator: " ",
                    symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar)
     }
 

@@ -39,6 +39,16 @@ final class FeedIssues {
 
     func commits(on ref: String?) -> [GitCommit] { ref == self.ref ? commits : [] }
 
+    /// What last happened to it, under its post: the last one is always what updated it.
+    func updates(of issue: Issue) -> [IssueEvent] {
+        guard issue.isUpdated else { return [] }
+        let change = changes[issue.id]
+        if let change, change.explains(issue) { return change.events }
+        let updated = IssueEvent(id: "updated", content: .action(AttributedString(localized: "Updated"),
+                                                                 symbolImage: "arrow.clockwise", date: issue.date))
+        return Array(((change?.events ?? []) + [updated]).suffix(3))
+    }
+
     /// The first page again, or for the first time.
     func refresh() async {
         let list = self.list ?? makeList([])

@@ -13,6 +13,8 @@ nonisolated struct Issue: Identifiable, Codable, Sendable {
     let author: String
     let avatar: URL?
     let openedAt: Date
+    /// When it was closed or merged, or opened if it's open.
+    let stateDate: Date
     /// When it last changed: the lists are in this order.
     let date: Date
     /// Of any reaction. `nil`: it can't be liked here.
@@ -192,6 +194,7 @@ nonisolated struct GitHubIssues: IssueWriter {
     func lastChanges() async throws -> [Int: IssueChange] {
         async let events = get([Event].self, "issues/events", query: "per_page=100")
         async let comments = get([Event].self, "issues/comments", query: "sort=updated&direction=desc&per_page=100")
+        async let commits = latestCommits()  // not among the events
         let (latestEvents, latestComments) = try await (events, comments)
         var found: [Int: [(date: Date, event: IssueEvent)]] = [:]
         for event in latestEvents {
@@ -206,10 +209,50 @@ nonisolated struct GitHubIssues: IssueWriter {
             guard let id = comment.issueUrl.flatMap({ Int($0.lastPathComponent) }), let date = comment.updatedAt else { continue }
             found[id, default: []].append((date, IssueEvent(id: comment.key, content: comment.content(in: link, of: id))))
         }
+        found.merge(await commits, uniquingKeysWith: +)
         return found.mapValues { all in
             let last = all.sorted { $0.date < $1.date }.suffix(3)
             return IssueChange(events: last.map(\.event), date: last.last?.date ?? .distantPast)
         }
+    }
+
+    /// Of the pull requests that changed last, since they were opened. Only GraphQL has them in one request,
+    /// and only signed in.
+    private func latestCommits() async -> [Int: [(date: Date, event: IssueEvent)]] {
+        struct Answer: Decodable {
+            struct Content: Decodable { let repository: Repository }
+            struct Repository: Decodable { let pullRequests: Nodes<Pull> }
+            struct Nodes<Node: Decodable>: Decodable { let nodes: [Node] }
+            struct Pull: Decodable { let number: Int, createdAt: Date, commits: Nodes<Pushed> }
+            struct Pushed: Decodable { let commit: Commit }
+            struct Commit: Decodable { let oid: String, messageHeadline: String, committedDate: Date, author: Author? }
+            struct Author: Decodable { let name: String? }
+            let data: Content
+        }
+        let query = """
+            { repository(owner: "\(link.owner)", name: "\(link.repo)") {
+              pullRequests(first: \(issuePageSize), orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
+                number createdAt commits(last: 3) { nodes { commit { oid messageHeadline committedDate author { name } } } }
+              } } } }
+            """
+        guard await GitHubAuth.shared.login != nil,
+              let data = try? await ProjectStore.shared.send("POST", "/graphql", body: ["query": query]).data,
+              let pulls = try? decode(Answer.self, from: data).data.repository.pullRequests.nodes else { return [:] }
+        var found: [Int: [(date: Date, event: IssueEvent)]] = [:]
+        for pull in pulls {
+            found[pull.number] = pull.commits.nodes.map(\.commit).filter { $0.committedDate > pull.createdAt }.map { commit in
+                (commit.committedDate, IssueEvent(id: "committed \(commit.oid)", content: Self.committed(
+                    commit.oid, title: commit.messageHeadline, by: commit.author?.name, date: commit.committedDate, in: link)))
+            }
+        }
+        return found
+    }
+
+    private static func committed(_ id: String, title: String, by author: String?, date: Date?, in link: RepoLink) -> IssueEvent.Content {
+        var target = AttributedString(title)
+        target.link = link.webURL(ofCommit: id)
+        return .action(AttributedString(String(localized: "\(author ?? "") committed") + " ") + Reference.linked(target, in: link),
+                       symbolImage: "plusminus", date: date)
     }
 
     func comment(on id: Int, text: String) async throws -> IssueEvent {
@@ -350,8 +393,8 @@ nonisolated struct GitHubIssues: IssueWriter {
                 return action(String(localized: "\(name) mentioned this in commit"), "arrow.turn.down.right", commit)
             case "committed":
                 guard let sha else { return .other }
-                return action(String(localized: "\(author?.name ?? "") committed"), "plusminus",
-                              target(String((message ?? sha).prefix { $0 != "\n" }), link.webURL(ofCommit: sha)))
+                return GitHubIssues.committed(sha, title: String((message ?? sha).prefix { $0 != "\n" }), by: author?.name,
+                                              date: createdAt ?? author?.date, in: link)
             case "closed":
                 return commit.map { action(String(localized: "\(name) closed this in commit"), "checkmark.circle", $0) }
                     ?? action(String(localized: "\(name) closed this"), "checkmark.circle")
@@ -397,6 +440,7 @@ nonisolated struct GitHubIssues: IssueWriter {
         let draft: Bool?
         let createdAt: Date
         let updatedAt: Date
+        let closedAt: Date?
         let comments: Int
         let htmlUrl: URL
         let reactions: Reactions?
@@ -412,7 +456,7 @@ nonisolated struct GitHubIssues: IssueWriter {
             }
             return Issue(id: number, isPullRequest: pullRequest != nil, state: state, title: title,
                          text: IssueText.styled(body ?? "", in: link, post: "issues/\(number)"), author: user?.login ?? "ghost", avatar: user?.avatarUrl,
-                         openedAt: createdAt, date: updatedAt,
+                         openedAt: createdAt, stateDate: closedAt ?? createdAt, date: updatedAt,
                          likeCount: reactions?.totalCount ?? 0, commentCount: comments, url: htmlUrl)
         }
     }
