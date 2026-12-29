@@ -115,7 +115,7 @@ struct FeedPage: View {
         }
     }
 
-    /// The items down to the last one that came near the screen: they stay in place, whatever loads.
+    /// The items down to the last one that came on screen: they stay in place, whatever loads.
     private final class Reached {
         var items: [Item] = []
         var filter: FeedFilter?
@@ -252,6 +252,7 @@ struct FeedPage: View {
                     row(item)
                 }
                     .onAppear { appeared(index, in: items) }
+                    .onScrollVisibilityChange(threshold: 0.01) { if $0 { reach(index, in: items) } }
                     // Its end went off the top of the screen.
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 40 } action: { was, isPassed in
                         if isPassed, !was { passed(items[...index]) }
@@ -393,14 +394,17 @@ struct FeedPage: View {
         return below.first { $0.kind != nil && place.isNew($0.post) }?.id
     }
 
+    /// Not as it appears: the list makes it before it's on screen, and new posts would come in under it.
+    private func reach(_ index: Int, in items: [Item]) {
+        guard !showsBookmarks, index >= reachedItems.count else { return }
+        reached.items = Array(items[...index])
+        reached.filter = filter
+        reached.arrangement = place.arrangement
+        if hasNewBelow, cameLater(items[index]) { hasNewBelow = false }
+    }
+
     /// Reads the next posts' changes, and lists more before the end comes on screen.
     private func appeared(_ index: Int, in items: [Item]) {
-        if !showsBookmarks, index >= reachedItems.count {
-            reached.items = Array(items[...index])
-            reached.filter = filter
-            reached.arrangement = place.arrangement
-            if hasNewBelow, cameLater(items[index]) { hasNewBelow = false }
-        }
         for item in items.dropFirst(index + 1).prefix(Self.lookahead) {
             switch item.subject {
             case .commit(let commit):
