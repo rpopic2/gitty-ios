@@ -27,6 +27,8 @@ final class FeedPlace {
     private var date = Date.distantPast
     private var seen: Set<String> = []
     private var explored: [String: Date] = [:]
+    /// Another one each time it's arranged.
+    private(set) var arrangement = 0
     /// Scrolled past since then.
     @ObservationIgnored var passed: Set<String> = []
     @ObservationIgnored private let projectID: String
@@ -39,6 +41,9 @@ final class FeedPlace {
         get { UserDefaults.standard.object(forKey: "feedPlace:" + projectID) as? Date }
         set { CloudSync.save(newValue, forKey: "feedPlace:" + projectID) }
     }
+
+    /// It was read before.
+    var isStarted: Bool { savedDate != nil }
 
     private var savedSeen: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: "feedSeen:" + projectID) ?? []) }
@@ -104,28 +109,29 @@ final class FeedPlace {
         savedSeen = []
         date = .now
         seen = []
+        arrangement += 1
     }
 
     /// - Parameters:
     ///   - end: how far back they're all listed: older ones count as seen.
     ///   - newCount: of the latest, new in a new project.
-    ///   - isComplete: some may be missing if not, so the date stays.
-    func arrange(_ posts: [Post], end: Date, newCount: Int, isComplete: Bool) {
+    func arrange(_ posts: [Post], end: Date, newCount: Int) {
         let dates = posts.map(\.date).sorted(by: >)
         date = max(savedDate ?? dates.dropFirst(newCount).first ?? .distantPast, end)
         seen = savedSeen
         passed = []
         explored = savedExplored
-        guard isComplete else { return }
-        if explored.isEmpty {
-            let start = date.addingTimeInterval(1)  // from the one at the date on
-            explored = Dictionary(uniqueKeysWithValues: FeedFilter.Kind.allCases.map { ($0.rawValue, start) })
-            savedExplored = explored
-        }
-        let oldestNew = posts.filter { isNew($0) }.map(\.date).min() ?? .distantFuture
-        date = max(date, dates.first { $0 < oldestNew } ?? .distantPast)
-        seen.formIntersection(posts.filter { $0.date > date }.map(\.key))
-        savedDate = date
-        savedSeen = seen
+        arrangement += 1
+    }
+
+    /// For the next time, once they're all here: what's listed now stays as it is.
+    func save(_ posts: [Post], end: Date) {
+        let start = date.addingTimeInterval(1)  // from the one at the date on
+        savedExplored = savedExplored.merging(FeedFilter.Kind.allCases.map { ($0.rawValue, start) }) { old, _ in old }
+        let read = savedSeen, listed = max(date, end)
+        let oldestNew = posts.filter { $0.date > listed && !read.contains($0.key) }.map(\.date).min() ?? .distantFuture
+        let last = max(listed, posts.map(\.date).filter { $0 < oldestNew }.max() ?? .distantPast)
+        savedDate = last
+        savedSeen = read.intersection(posts.filter { $0.date > last }.map(\.key))
     }
 }

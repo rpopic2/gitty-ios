@@ -298,10 +298,10 @@ final class ProjectBranches {
         if let lastAutoRefresh, lastAutoRefresh.date.timeIntervalSinceNow > -60 { return lastAutoRefresh.worked }
         let task = Task {
             defer { autoTask = nil }
-            guard await AutoUpdate.refresh.isAllowed() else {
-                if refs == nil { await load() }
-                return false
-            }
+            let isAllowed = await AutoUpdate.refresh.isAllowed()
+            // What the clone knows shows until the remote answers.
+            if refs == nil, clone?.remoteRefs != nil || !isAllowed { await load() }
+            guard isAllowed else { return false }
             let worked = (try? await refresh()) != nil
             lastAutoRefresh = (.now, worked)
             return worked

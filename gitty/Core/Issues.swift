@@ -1,8 +1,8 @@
 import Foundation
 
 /// An issue or a pull request.
-nonisolated struct Issue: Identifiable, Sendable {
-    enum State: Sendable { case open, draft, merged, closed }
+nonisolated struct Issue: Identifiable, Codable, Sendable {
+    enum State: Codable, Sendable { case open, draft, merged, closed }
 
     /// Its number, unique in the repository.
     let id: Int
@@ -21,7 +21,7 @@ nonisolated struct Issue: Identifiable, Sendable {
     let url: URL
 }
 
-nonisolated struct IssueComment: Sendable {
+nonisolated struct IssueComment: Codable, Sendable {
     /// What a review came to.
     let title: String?
     let author: String
@@ -33,8 +33,8 @@ nonisolated struct IssueComment: Sendable {
 }
 
 /// Something that happened to an issue or a pull request.
-nonisolated struct IssueEvent: Identifiable, Sendable {
-    enum Content: Sendable {
+nonisolated struct IssueEvent: Identifiable, Codable, Sendable {
+    enum Content: Codable, Sendable {
         case comment(IssueComment)
         /// Closed, merged, mentioned somewhere (a link)…
         case action(AttributedString, symbolImage: String, date: Date?)
@@ -47,7 +47,7 @@ nonisolated struct IssueEvent: Identifiable, Sendable {
 }
 
 /// What last happened to an issue: why it's in the feed again.
-nonisolated struct IssueChange: Sendable {
+nonisolated struct IssueChange: Codable, Sendable {
     /// Up to three, the latest last.
     let events: [IssueEvent]
     /// The last one's.

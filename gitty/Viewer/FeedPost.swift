@@ -23,10 +23,16 @@ final class PagedList<Item: Identifiable & Sendable> {
     private let pageSize: Int
     private let load: (Int) async throws -> [Item]
 
-    init(pageSize: Int = issuePageSize, load: @escaping (Int) async throws -> [Item]) {
+    /// - Parameter saved: listed until the first page is loaded. Nothing follows them.
+    init(saved: [Item] = [], pageSize: Int = issuePageSize, load: @escaping (Int) async throws -> [Item]) {
+        loaded = saved
+        hasMore = saved.isEmpty
         self.pageSize = pageSize
         self.load = load
     }
+
+    /// They aren't only the saved ones.
+    var hasLoaded: Bool { page > 0 }
 
     func add(_ item: Item) { added.append(item) }
 

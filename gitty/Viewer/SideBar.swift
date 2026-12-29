@@ -201,6 +201,7 @@ struct SideBarView: View {
             review.delete(projectID: project.id)
             review.deleteShared(projectID: project.id)
             ProjectBranches.forget(project.id)
+            FeedIssues.forget(project.id)
             // Every setting kept by project ends with its id.
             let defaults = UserDefaults.standard
             for key in defaults.dictionaryRepresentation().keys

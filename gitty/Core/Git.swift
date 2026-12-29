@@ -39,7 +39,7 @@ nonisolated enum GitRef: Hashable, Codable, Sendable {
     }
 }
 
-nonisolated struct GitCommit: Identifiable, Hashable, Sendable {
+nonisolated struct GitCommit: Identifiable, Hashable, Codable, Sendable {
     let id: String
     let summary: String
     let message: String

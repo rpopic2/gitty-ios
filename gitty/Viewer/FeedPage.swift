@@ -4,7 +4,7 @@ import UIKit
 /// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
 /// branches, issues and pull requests as one feed, or only the bookmarks. The new ones are on top, the
 /// oldest first; then those never seen, back in time from where you left off. Or all of them, the latest
-/// first. Tap a commit or a branch for its diff, an issue for all of it.
+/// first. What was here last time shows at once; what loads comes in below what you've reached. Tap a commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
     static let margin: CGFloat = 12
@@ -13,6 +13,7 @@ struct FeedPage: View {
 
     let branches: ProjectBranches
     let filter: FeedFilter
+    let isBarHidden: Bool
     let randomFunctions: () async -> [CodeSymbol]
     let onOpen: (CodeSymbol) -> Void
     let onOpenIssue: (Issue, _ atEnd: Bool) -> Void
@@ -20,11 +21,21 @@ struct FeedPage: View {
     /// The checked-out branch's.
     @State private var history: HistoryModel
     @State private var project: ProjectInfo?
+    /// What's saved is.
+    @State private var isRead = false
     @State private var hasUpdated = false
     /// The branches and the issues were asked for, and the branches came.
     @State private var isUpToDate = false
-    /// The first pages are loaded, so the new posts are known: they're listed from the oldest.
+    /// There's something to list: what's on the device, or in a new project the first pages.
     @State private var isReady = false
+    /// The first pages are loaded, so the new posts are known.
+    @State private var isComplete = false
+    @State private var isRefreshing = false
+    @State private var reached = Reached()
+    /// The posts here as they were arranged (`FeedPlace.Post.key`): any other came in later.
+    @State private var arranged: Set<String> = []
+    /// New posts came in under what you've reached.
+    @State private var hasNewBelow = false
     /// The issues' texts and comments that show whole, and how much taller that makes their posts.
     @State private var expanded: [String: CGFloat] = [:]
     @State private var diffs = FeedDiffs()
@@ -49,11 +60,12 @@ struct FeedPage: View {
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
-    init(branches: ProjectBranches, filter: FeedFilter,
+    init(branches: ProjectBranches, filter: FeedFilter, isBarHidden: Bool,
          randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
          onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void, onToDo: @escaping () -> Void) {
         self.branches = branches
         self.filter = filter
+        self.isBarHidden = isBarHidden
         self.randomFunctions = randomFunctions
         self.onOpen = onOpen
         self.onOpenIssue = onOpenIssue
@@ -102,6 +114,17 @@ struct FeedPage: View {
         }
     }
 
+    /// The items down to the last one that came near the screen: they stay in place, whatever loads.
+    private final class Reached {
+        var items: [Item] = []
+        var filter: FeedFilter?
+        var arrangement = 0
+    }
+
+    private var reachedItems: [Item] {
+        reached.filter == filter && reached.arrangement == place.arrangement ? reached.items : []
+    }
+
     /// `nil` for a folder that isn't on a forge.
     private var link: RepoLink? { project?.forgeLink }
 
@@ -119,17 +142,37 @@ struct FeedPage: View {
         item.kind.map { !filter.hidden.contains($0) } ?? true
     }
 
+    private var commits: [GitCommit] {
+        history.commits.isEmpty ? kept.commits(on: project?.ref) : history.commits
+    }
+
     /// All that's known, in no order.
     private var known: [Item] {
-        var items = history.commits.map { Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0)) }
+        var items = commits.map { Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0)) }
         items += branches.names.map { Item(id: $0, date: branches.dates[$0] ?? .distantPast, subject: .branch($0)) }
         items += (issues?.items ?? []).map { Item(id: "issue:\($0.id)", date: $0.date, subject: .issue($0)) }
         return items
     }
 
-    /// Down to where every list with more to come has got: past it, more would be put in over what's read.
+    /// What you've reached, then the rest in order.
     private var items: [Item] {
         guard isReady else { return [] }
+        let all = known, top = reachedItems
+        let inOrder = ordered(all, under: top)
+        guard !top.isEmpty else { return inOrder }
+        let current = Dictionary((inOrder + all).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let stay = top.compactMap { item -> Item? in
+            switch item.subject {
+            case .toPull, .olderCommits: current[item.id]  // they go once they're done
+            default: current[item.id] ?? item
+            }
+        }
+        let ids = Set(stay.map(\.id))
+        return stay + inOrder.filter { !ids.contains($0.id) }
+    }
+
+    /// Down to where every list with more to come has got: past it, more would be put in over what's read.
+    private func ordered(_ known: [Item], under top: [Item]) -> [Item] {
         // The latest first.
         let listed = known.filter { $0.date >= end && isListed($0) }.sorted { $0.date > $1.date }
         var past = showsAll ? listed : listed.filter { item in item.kind.map { place.isToExplore(item.post, $0) } == true }
@@ -141,8 +184,9 @@ struct FeedPage: View {
         guard !showsAll else { return toPull + past }
         var items = Array(listed.filter { place.isNew($0.post) }.reversed())
         items += toPull
+        guard isComplete else { return items + past }
         items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
-        return suggestions == nil ? items : items + mixed(past, under: items)
+        return suggestions == nil ? items : items + mixed(past, under: items + top)
     }
 
     /// With the suggestions: each time, a post is next in 45 of 100. The rest of them follow once there are
@@ -183,10 +227,14 @@ struct FeedPage: View {
     private var issuesEnd: Date { hasMoreIssues ? issues?.items.last?.date ?? .distantPast : .distantPast }
 
     var body: some View {
+        ScrollViewReader { feed($0) }
+    }
+
+    private func feed(_ list: ScrollViewProxy) -> some View {
         let items = showsBookmarks
             ? (bookmarks ?? []).filter { branches.bookmarked.contains($0.id) && isListed($0) }
             : self.items
-        List {
+        return List {
             ForEach([history.errorMessage, issues?.errorMessage, showsBookmarks ? bookmarksError : nil].compactMap { $0 },
                     id: \.self) {
                 Text($0).foregroundStyle(.red)
@@ -239,12 +287,48 @@ struct FeedPage: View {
         .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         .modifier(HistoryEvents(model: history))
         .task { await Task { await update() }.value }
+        // Not the first time: where the new posts start isn't known.
+        .onChange(of: isHere, initial: true) { _, isHere in
+            guard isHere, !isReady, place.isStarted else { return }
+            arrange()
+            isReady = true
+        }
         .onChange(of: history.hasLoaded && hasUpdated) { _, hasLoaded in
-            guard hasLoaded, !isReady else { return }
+            guard hasLoaded, !isComplete else { return }
             Task {
                 if isUpToDate { await history.reload() }
-                arrange()
-                isReady = true
+                if !isReady {
+                    arrange()
+                    isReady = true
+                }
+                finish()
+            }
+        }
+        .onChange(of: firstBelow(in: items)) { _, first in
+            hasNewBelow = first.map { first in !reachedItems.contains { $0.id == first } } ?? false
+        }
+        // Over the list: nothing moves as they come and go.
+        .overlay(alignment: .top) {
+            if isReady, !isComplete, !showsBookmarks {
+                ProgressView()
+                    .padding(8)
+                    .background(.regularMaterial, in: Circle())
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if hasNewBelow {
+                Button {
+                    if let first = firstBelow(in: self.items) { withAnimation { list.scrollTo(first, anchor: .top) } }
+                } label: {
+                    Label("New Posts", systemImage: "arrow.down")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, isBarHidden ? 8 : StackCaption<EmptyView>.height + 20)
+                .animation(.smooth(duration: 0.25), value: isBarHidden)
             }
         }
         // A local folder's files are yours: only the button moves them.
@@ -265,8 +349,33 @@ struct FeedPage: View {
 
     // MARK: Loading
 
+    /// All there is on the device: it shows at once.
+    private var isHere: Bool {
+        isRead && !commits.isEmpty && (branches.clone == nil || branches.refs != nil)
+    }
+
+    private func cameLater(_ item: Item) -> Bool {
+        item.kind != nil && place.isNew(item.post) && !arranged.contains(item.post.key)
+    }
+
+    /// The first new post under what you've reached, if some came in later: maybe one that was here, as none
+    /// is skipped. Not once you're among them.
+    private func firstBelow(in items: [Item]) -> String? {
+        let top = reachedItems
+        guard isReady, !showsBookmarks, !isRefreshing, let last = top.last, !cameLater(last) else { return nil }
+        let below = items.dropFirst(top.count)
+        guard below.contains(where: cameLater) else { return nil }
+        return below.first { $0.kind != nil && place.isNew($0.post) }?.id
+    }
+
     /// Reads the next posts' changes, and lists more before the end comes on screen.
     private func appeared(_ index: Int, in items: [Item]) {
+        if !showsBookmarks, index >= reachedItems.count {
+            reached.items = Array(items[...index])
+            reached.filter = filter
+            reached.arrangement = place.arrangement
+            if hasNewBelow, cameLater(items[index]) { hasNewBelow = false }
+        }
         for item in items.dropFirst(index + 1).prefix(Self.lookahead) {
             switch item.subject {
             case .commit(let commit):
@@ -280,7 +389,7 @@ struct FeedPage: View {
         if suggestions == nil, !isLoadingSuggestions, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
             isLoadingSuggestions = true
             Task { await loadSuggestions() }
-            if issues != nil { Task { await ToDoList.of(branches.projectID).load() } }
+            if issues?.hasLoaded == true { Task { await ToDoList.of(branches.projectID).load() } }
         }
         if !showsBookmarks, !foundNothing, index + Self.lookahead >= items.count { loadMore() }
     }
@@ -293,6 +402,8 @@ struct FeedPage: View {
     /// Asks for what's new only if Settings lets it. What's here shows either way.
     private func update() async {
         project = await ProjectStore.shared.project(id: branches.projectID)
+        await kept.readSaved()
+        isRead = true
         async let hasBranches = branches.updateAutomatically()
         let isAllowed = await AutoUpdate.refresh.isAllowed()
         if isAllowed { await loadIssues() }
@@ -302,19 +413,7 @@ struct FeedPage: View {
 
     private func loadIssues() async {
         project = await ProjectStore.shared.project(id: branches.projectID)
-        guard let link, let service = link.forge.issues(of: link) else { return }
-        let list = issues ?? PagedList { try await service.issues(page: $0, onlyOpen: false) }
-        kept.list = list
-        async let changes: Void = loadChanges()
-        await list.more(fromStart: true)
-        await changes  // before the posts show, or they'd move
-    }
-
-    private func loadChanges() async {
-        guard let link, let service = link.forge.issues(of: link) else { return }
-        async let pulls: Void = PullBranches.of(branches.projectID).loadLatest()
-        kept.changes = (try? await service.lastChanges()) ?? kept.changes
-        await pulls
+        if let link, link.forge.issues(of: link) != nil { await kept.refresh() }
     }
 
     /// All of them, however far down the feed: those not listed yet are read one by one.
@@ -351,7 +450,7 @@ struct FeedPage: View {
         var lists = [await randomFunctions().map { symbol in
             Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
         }]
-        let service = issues == nil ? nil : link.flatMap { $0.forge.issues(of: $0) }
+        let service = issues?.hasLoaded != true ? nil : link.flatMap { $0.forge.issues(of: $0) }
         // All at once: the old posts wait for them.
         let loading = IssueSuggestion.allCases.map { suggestion in
             (suggestion, Task { (try? await service?.issues(suggestion)) ?? [] })
@@ -395,20 +494,25 @@ struct FeedPage: View {
     /// stay seen when you scroll back.
     private func passed(_ items: ArraySlice<Item>) {
         let mode = "\(showsAll) \(showsBookmarks) "
-        let new = items.filter(\.isPost).reversed().prefix { place.passed.insert(mode + $0.post.key).inserted }
+        let new = items.filter(\.isPost).reversed().prefix { place.passed.insert(mode + $0.id).inserted }
         for item in new.reversed() { saw(item) }
     }
 
     private func saw(_ item: Item) {
         if case .suggestion = item.subject { return place.sawSuggested(item.post) }
         place.see(item.post)
-        guard !showsAll, !showsBookmarks, let kind = item.kind, place.isToExplore(item.post, kind) else { return }
+        guard isComplete, !showsAll, !showsBookmarks, let kind = item.kind, place.isToExplore(item.post, kind) else { return }
+        // One that came in later is still under it.
+        let below = items.dropFirst(reachedItems.count)
+        guard !below.contains(where: { below in
+            below.date > item.date && below.kind.map { place.isToExplore(below.post, $0) } == true
+        }) else { return }
         // Those that may have more before it, not listed yet, stay where they were.
         var kinds = shownKinds
         if history.canFetchOlder, let last = history.commits.last, item.date < last.date {
             kinds.removeAll { $0 == .commits }
         }
-        if issues == nil || issues?.errorMessage != nil { kinds.removeAll { $0 == .issues || $0 == .pullRequests } }
+        if issues?.hasLoaded != true || issues?.errorMessage != nil { kinds.removeAll { $0 == .issues || $0 == .pullRequests } }
         var page: Int?
         if case .issue(let issue) = item.subject { page = issues?.pages[issue.id] }
         place.explore(item.post, kinds: kinds, page: page)
@@ -426,10 +530,14 @@ struct FeedPage: View {
     }
 
     private func refresh() async {
+        isRefreshing = true
         async let isListed = history.refresh()
         await loadIssues()
         isUpToDate = await isListed
         arrange()
+        isReady = true
+        finish()
+        isRefreshing = false
         if suggestions != nil {
             let list = ToDoList.of(branches.projectID)
             async let toDo: Void = list.load()
@@ -441,13 +549,28 @@ struct FeedPage: View {
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there: what's
     /// older than the first page of commits or issues counts as seen.
     private func arrange() {
-        // Whatever the filter leaves out, and the commits to pull: they're still new.
-        let toPull = history.newCommits.map { FeedPlace.Post(id: "commit:" + $0.id, date: $0.date) }
-        let ends = [history.hasMoreHere ? history.commits.last?.date : nil,
-                    issues?.hasMore == true ? issues?.items.last?.date : nil]
-        place.arrange(known.map(\.post) + toPull, end: ends.compactMap { $0 }.max() ?? .distantPast,
-                      newCount: Self.lookahead,
-                      isComplete: isUpToDate && history.errorMessage == nil && issues?.errorMessage == nil)
+        let posts = allPosts
+        place.arrange(posts, end: listedEnd, newCount: Self.lookahead)
+        arranged = Set(posts.map(\.key))
+        hasNewBelow = false
+    }
+
+    /// Everything that was asked for came, or failed.
+    private func finish() {
+        isComplete = true
+        guard isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil else { return }
+        place.save(allPosts, end: listedEnd)
+        kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref)
+    }
+
+    /// Whatever the filter leaves out, and the commits to pull: they're still new.
+    private var allPosts: [FeedPlace.Post] {
+        known.map(\.post) + history.newCommits.map { FeedPlace.Post(id: "commit:" + $0.id, date: $0.date) }
+    }
+
+    private var listedEnd: Date {
+        [history.hasMoreHere ? history.commits.last?.date : nil, issues?.hasMore == true ? issues?.items.last?.date : nil]
+            .compactMap { $0 }.max() ?? .distantPast
     }
 
     // MARK: Posts
@@ -639,23 +762,4 @@ private struct ListFinderView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {}
-}
-
-/// A project's, while gitty runs: with automatic refreshing off, they're asked for only when the feed is
-/// pulled down.
-@MainActor @Observable
-private final class FeedIssues {
-    private static var all: [String: FeedIssues] = [:]
-
-    static func of(_ projectID: String) -> FeedIssues {
-        if let issues = all[projectID] { return issues }
-        let issues = FeedIssues()
-        all[projectID] = issues
-        return issues
-    }
-
-    /// `nil` if they weren't asked for, or the forge has none.
-    var list: PagedList<Issue>?
-    /// What last happened to each issue.
-    var changes: [Int: IssueChange] = [:]
 }
