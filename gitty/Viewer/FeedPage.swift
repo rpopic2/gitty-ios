@@ -326,6 +326,12 @@ struct FeedPage: View {
         .onChange(of: firstBelow(in: items)) { _, first in
             hasNewBelow = first.map { first in !reachedItems.contains { $0.id == first } } ?? false
         }
+        // The posts don't show behind the status bar.
+        .overlay(alignment: .top) {
+            Color.clear
+                .frame(height: 0)
+                .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .top)
+        }
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
             if isReady, isUpdating || !isComplete, !showsBookmarks {
