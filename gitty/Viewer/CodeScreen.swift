@@ -570,7 +570,9 @@ struct CodeScreen: View {
     private func showIssue(_ id: Int, known: Issue? = nil, atEnd: Bool = false) {
         state.diffInfo = nil  // a link in it
         let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
-        cardPath.append(.issue(IssueModel(id: id, issue: known, projectID: projectID, source: source, startsAtEnd: atEnd)))
+        let latest = atEnd ? FeedIssues.of(projectID).changes[id]?.events ?? [] : []
+        cardPath.append(.issue(IssueModel(id: id, issue: known, latest: latest, projectID: projectID, source: source,
+                                          startsAtEnd: atEnd)))
     }
 
     private func issueView(_ issue: IssueModel, route: CardRoute) -> some View {

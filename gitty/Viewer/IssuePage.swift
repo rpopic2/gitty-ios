@@ -8,6 +8,8 @@ struct IssuePage: View {
     let stackDepth: Int
     let stackActions: StackActions?
     @State private var isBarHidden = false
+    @State private var isAtEnd = false
+    @State private var hasScrolled = false
 
     var body: some View {
         ScrollViewReader { list in page(list) }
@@ -53,28 +55,50 @@ struct IssuePage: View {
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
             .refreshable { await Task { await model.refresh() }.value }  // not cancelled as the list changes
+            .onScrollPhaseChange { _, phase in if phase == .interacting { hasScrolled = true } }
+            .opacity(isAtEnd || !model.startsAtEnd ? 1 : 0)
         } bar: { isMenuOpen in
             StackCaption(depth: stackDepth, symbolImage: model.symbolImage,
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {}
         }
         .task {
-            await Task { await model.loadOnce() }.value
-            if model.startsAtEnd {
-                model.startsAtEnd = false
-                jumpToEnd(of: list)
-            }
+            let loading = Task { await model.loadOnce() }
+            if model.startsAtEnd { await Task { await startAtEnd(of: list) }.value }
+            await loading.value
         }
     }
 
     private static let end = "end"
 
+    /// With what the feed knew, then with all of it, unless you've scrolled.
+    private func startAtEnd(of list: ScrollViewProxy) async {
+        await stayAtEnd(of: list)
+        isAtEnd = true
+        model.startsAtEnd = false
+        if !model.events.hasMore { await model.events.more(fromStart: true) }  // the feed's
+        await loadEvents()
+        await stayAtEnd(of: list)
+    }
+
+    /// Twice: the first time, the heights of the rows above are only guessed.
+    private func stayAtEnd(of list: ScrollViewProxy) async {
+        for _ in 1...2 {
+            try? await Task.sleep(for: .milliseconds(50))
+            if !hasScrolled { list.scrollTo(Self.end, anchor: .bottom) }
+        }
+    }
+
+    private func loadEvents() async {
+        while model.events.hasMore {
+            await model.events.more()
+            try? await Task.sleep(for: .milliseconds(50))  // the list may be loading them already
+        }
+    }
+
     /// Where the latest comments and the field to add one are.
     private func jumpToEnd(of list: ScrollViewProxy) {
         Task {
-            while model.events.hasMore {
-                await model.events.more()
-                try? await Task.sleep(for: .milliseconds(50))  // the list may be loading them already
-            }
+            await loadEvents()
             try? await Task.sleep(for: .milliseconds(100))  // until they're in the list
             withAnimation { list.scrollTo(Self.end, anchor: .bottom) }
         }
@@ -95,14 +119,16 @@ final class IssueModel: StackPageContent {
     @ObservationIgnored private var hasLoaded = false
     private let projectID: String
 
-    /// - Parameter issue: as the feed has it.
-    init(id: Int, issue: Issue? = nil, projectID: String, source: AnyHashable, startsAtEnd: Bool = false) {
+    /// - Parameters:
+    ///   - issue: as the feed has it.
+    ///   - latest: what last happened to it, shown until all of it is loaded.
+    init(id: Int, issue: Issue? = nil, latest: [IssueEvent] = [], projectID: String, source: AnyHashable, startsAtEnd: Bool = false) {
         self.id = id
         self.issue = issue
         self.projectID = projectID
         self.source = source
         self.startsAtEnd = startsAtEnd
-        events = PagedList(pageSize: eventPageSize) { page in
+        events = PagedList(saved: latest, pageSize: eventPageSize) { page in
             let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
             guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return [] }
             return try await service.events(of: id, page: page)
