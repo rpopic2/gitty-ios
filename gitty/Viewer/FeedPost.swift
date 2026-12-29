@@ -172,6 +172,24 @@ nonisolated struct HeightLimit: Layout {
     }
 }
 
+/// On the last line, after the last letter that leaves it room, up to the line's end.
+private nonisolated struct AfterLetter: Layout {
+    /// Where each letter of the line ends.
+    let ends: [CGFloat]
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let view = subviews.first else { return }
+        let room = bounds.width - view.sizeThatFits(.unspecified).width
+        let x = ends.filter { $0 <= room }.max() ?? 0
+        view.place(at: CGPoint(x: bounds.minX + x, y: bounds.maxY), anchor: .bottomLeading,
+                   proposal: ProposedViewSize(width: bounds.width - x, height: nil))
+    }
+}
+
 /// With "… read more" where its last line ends, when there's more.
 struct CutText: View {
     let text: AttributedString
@@ -180,7 +198,8 @@ struct CutText: View {
     var background = Color(uiColor: .systemBackground)
     /// "read more" was tapped: with how much taller all of it is. `nil`: the text around takes the tap.
     var onExpand: ((CGFloat) -> Void)? = nil
-    @State private var fullLineCount = 0
+    /// Not cut.
+    @State private var fullLayout: Text.Layout?
     @State private var fullHeight: CGFloat = 0
 
     var body: some View {
@@ -190,20 +209,21 @@ struct CutText: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlayPreferenceValue(Text.LayoutKey.self) { texts in
                 // Not `isTruncated`: it can miss a cut at a paragraph's end.
-                if let text = texts.first, fullLineCount > text.layout.count, let line = text.layout.last {
+                if let text = texts.first, let fullLayout, !text.layout.isEmpty, fullLayout.count > text.layout.count {
+                    let line = fullLayout[text.layout.count - 1]
                     GeometryReader { place in
-                        HStack(spacing: 0) {
-                            // Gives way when the line is too long for both.
-                            Color.clear.frame(maxWidth: place[text.origin].x + line.typographicBounds.rect.maxX, maxHeight: 1)
+                        let start = place[text.origin].x
+                        AfterLetter(ends: line.flatMap { run in run.map { start + $0.typographicBounds.rect.maxX } }) {
                             Text("… read more")
                                 .foregroundStyle(.secondary)
                                 .fixedSize()
                                 .padding(.leading, 4)
-                                .background(background)
                                 .contentShape(Rectangle().inset(by: -12))
                                 .onTapGesture { onExpand?(fullHeight - place.size.height + 1) }  // for rounding
+                                // Over the rest of the line, with the "…" the system puts there.
+                                .frame(maxWidth: .infinity, minHeight: line.typographicBounds.rect.height, alignment: .bottomLeading)
+                                .background(background)
                         }
-                        .frame(width: place.size.width, height: place.size.height, alignment: .bottomLeading)
                     }
                     .allowsHitTesting(onExpand != nil)
                     .accessibilityHidden(true)
@@ -213,8 +233,8 @@ struct CutText: View {
                 Text(text)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                    .onPreferenceChange(Text.LayoutKey.self) { [$fullLineCount] texts in
-                        $fullLineCount.wrappedValue = texts.first?.layout.count ?? 0
+                    .onPreferenceChange(Text.LayoutKey.self) { [$fullLayout] texts in
+                        $fullLayout.wrappedValue = texts.first?.layout
                     }
                     .hidden()
             }
