@@ -126,9 +126,6 @@ struct FeedPage: View {
         var arrangement = 0
     }
 
-    /// The same as long as rows only come in under those reached.
-    private var listing: ListFinder.Listing { ListFinder.Listing(filter: filter, arrangement: place.arrangement) }
-
     private var reachedItems: [Item] {
         guard reached.filter == filter, reached.arrangement == place.arrangement else { return [] }
         // None are while a page covers them.
@@ -301,18 +298,6 @@ struct FeedPage: View {
             // Only the status bar's tap moves the list by itself.
             if phase == .animating { jumpedFrom = place }
             if old == .animating, phase == .idle, place < 1, jumpedFrom > size.height / 2 { refreshAtTop() }
-            if phase == .idle { finder.keepPlace(in: listing) }
-        }
-        .onDisappear { finder.isCovered = true }
-        .onAppear {
-            guard finder.isCovered else { return }
-            Task {
-                for _ in 1...2 {  // the list may lay out its rows once more
-                    finder.goBack(in: listing)
-                    try? await Task.sleep(for: .milliseconds(50))
-                }
-                finder.isCovered = false
-            }
         }
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
@@ -557,7 +542,6 @@ struct FeedPage: View {
     /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
     /// stay seen when you scroll back.
     private func passed(_ items: ArraySlice<Item>) {
-        guard !finder.isCovered else { return }  // it moved by itself
         let mode = "\(showsAll) \(showsBookmarks) "
         let new = items.filter(\.isPost).reversed().prefix { place.passed.insert(mode + $0.id).inserted }
         for item in new.reversed() { saw(item) }
@@ -792,37 +776,7 @@ struct FeedPage: View {
 /// The UIKit list under a SwiftUI one.
 @MainActor
 private final class ListFinder {
-    struct Listing: Equatable {
-        let filter: FeedFilter
-        let arrangement: Int
-    }
-
     weak var view: UIView?
-    /// By a page of the stack, or not yet back where it was.
-    var isCovered = false
-    /// The first row on screen when the list last came to rest, and how far from the top it was.
-    private var place: (listing: Listing, row: IndexPath, y: CGFloat)?
-
-    func keepPlace(in listing: Listing) {
-        guard !isCovered, let list = list as? UICollectionView, let row = list.indexPathsForVisibleItems.min(),
-              let frame = list.layoutAttributesForItem(at: row)?.frame else { return }
-        place = (listing, row, frame.minY - list.contentOffset.y)
-    }
-
-    /// Covered, the list guesses its rows' heights again: the same offset is another post.
-    func goBack(in listing: Listing) {
-        guard let place, place.listing == listing, let list = list as? UICollectionView,
-              place.row.section < list.numberOfSections,
-              place.row.item < list.numberOfItems(inSection: place.row.section) else { return }
-        list.layoutIfNeeded()
-        func distance() -> CGFloat? {
-            list.layoutAttributesForItem(at: place.row).map { $0.frame.minY - list.contentOffset.y - place.y }
-        }
-        guard let moved = distance(), abs(moved) > 1 else { return }
-        list.scrollToItem(at: place.row, at: .top, animated: false)
-        list.layoutIfNeeded()  // now its height is known
-        if let left = distance() { list.contentOffset.y += left }
-    }
 
     /// The nearest one around the view, which is behind it.
     var list: UIScrollView? {
