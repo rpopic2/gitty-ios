@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
-/// branches, issues and pull requests as one feed, or only the bookmarks. The new ones are on top, the
+/// branches, issues and pull requests as one feed. The new ones are on top, the
 /// oldest first; then those never seen, back in time from where you left off. Or all of them, the latest
 /// first. What was here last time shows at once; what loads comes in below what you've reached. Tap a commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
@@ -41,9 +41,6 @@ struct FeedPage: View {
     @State private var expanded: [String: CGFloat] = [:]
     @State private var diffs = FeedDiffs()
     @State private var functions = FeedFunctions()
-    /// `nil` until they're read.
-    @State private var bookmarks: [Item]?
-    @State private var bookmarksError: String?
     /// Under You're All Caught Up, among the old posts. Both wait for them, as one may be on top.
     @State private var suggestions: [Item]?
     /// Once it's near the screen.
@@ -136,7 +133,6 @@ struct FeedPage: View {
     /// `nil` for a folder that isn't on a forge.
     private var link: RepoLink? { project?.forgeLink }
 
-    private var showsBookmarks: Bool { filter.showsOnlyBookmarks }
     private var showsAll: Bool { filter.showsAll }
     private var shownKinds: [FeedFilter.Kind] { FeedFilter.Kind.allCases.filter { !filter.hidden.contains($0) } }
     private var showsCommits: Bool { !filter.hidden.contains(.commits) }
@@ -244,12 +240,9 @@ struct FeedPage: View {
     }
 
     private func feed(_ list: ScrollViewProxy) -> some View {
-        let items = showsBookmarks
-            ? (bookmarks ?? []).filter { branches.bookmarked.contains($0.id) && isListed($0) }
-            : self.items
+        let items = self.items
         return List {
-            ForEach([history.errorMessage, issues?.errorMessage, showsBookmarks ? bookmarksError : nil].compactMap { $0 },
-                    id: \.self) {
+            ForEach([history.errorMessage, issues?.errorMessage].compactMap { $0 }, id: \.self) {
                 Text($0).foregroundStyle(.red)
             }
             ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, item in
@@ -271,14 +264,7 @@ struct FeedPage: View {
                     }
                     .postRow()
             }
-            if showsBookmarks {
-                if bookmarks == nil {
-                    spinner
-                } else if items.isEmpty {
-                    ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
-                        .listRowSeparator(.hidden)
-                }
-            } else if foundNothing, hasMoreCommits || hasMoreIssues {
+            if foundNothing, hasMoreCommits || hasMoreIssues {
                 Button("Look Further Back", systemImage: "arrow.down.circle") { loadMore() }
                     .frame(maxWidth: .infinity)
                     .listRowSeparator(.hidden)
@@ -336,7 +322,7 @@ struct FeedPage: View {
         }
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
-            if isReady, isUpdating || !isComplete, !showsBookmarks {
+            if isReady, isUpdating || !isComplete {
                 ProgressView()
                     .padding(8)
                     .background(.regularMaterial, in: Circle())
@@ -365,9 +351,6 @@ struct FeedPage: View {
         // The pages skipped are needed now.
         .onChange(of: showsAll) { if issues?.hasGap == true { Task { await refresh() } } }
         .onChange(of: filter.hidden) { if issues?.hasGap == true { Task { await refresh() } } }
-        .task(id: showsBookmarks) {
-            if !showsBookmarks { bookmarks = nil } else if bookmarks == nil { await loadBookmarks() }
-        }
     }
 
     private var spinner: some View {
@@ -391,7 +374,7 @@ struct FeedPage: View {
     /// is skipped. Not once you're among them.
     private func firstBelow(in items: [Item]) -> String? {
         let top = reachedItems
-        guard isReady, !showsBookmarks, !isRefreshing, !top.isEmpty else { return nil }
+        guard isReady, !isRefreshing, !top.isEmpty else { return nil }
         let below = items.dropFirst(top.count)
         guard below.contains(where: cameLater) else { return nil }
         return below.first { $0.kind != nil && place.isNew($0.post) }?.id
@@ -399,7 +382,6 @@ struct FeedPage: View {
 
     /// Not as it appears: the list makes it before it's on screen, and new posts would come in under it.
     private func reach(_ index: Int, in items: [Item]) {
-        guard !showsBookmarks else { return }
         let count = reachedItems.count
         reached.shown.insert(items[index].id)
         guard index >= count else { return }
@@ -431,7 +413,7 @@ struct FeedPage: View {
                 Task { await loadSuggestions() }
             }
         }
-        if !showsBookmarks, !foundNothing, index + Self.lookahead >= items.count { loadMore() }
+        if !foundNothing, index + Self.lookahead >= items.count { loadMore() }
     }
 
     /// `nil`: its hunks don't show. Only a clone's do: from GitHub, it'd be a request for each.
@@ -463,31 +445,6 @@ struct FeedPage: View {
         project = await ProjectStore.shared.project(id: branches.projectID)
         if let link, link.forge.issues(of: link) != nil { await kept.refresh() }
         kept.askedAt = .now
-    }
-
-    /// All of them, however far down the feed: those not listed yet are read one by one.
-    private func loadBookmarks() async {
-        bookmarks = nil
-        bookmarksError = nil
-        let known = Dictionary(self.known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var found: [Item] = []
-        for id in branches.bookmarked {
-            do {
-                if let item = known[id] {
-                    found.append(item)
-                    continue
-                }
-                switch try await PostItem.read(id, projectID: branches.projectID) {
-                case .commit(let commit): found.append(Item(id: id, date: commit.date, subject: .commit(commit)))
-                case .issue(let issue): found.append(Item(id: id, date: issue.date, subject: .issue(issue)))
-                case .branch, nil: break  // a branch that's gone
-                }
-            } catch {
-                bookmarksError = error.localizedDescription
-            }
-        }
-        guard !Task.isCancelled else { return }
-        bookmarks = found.sorted { $0.date > $1.date }
     }
 
     /// In random order, by how likely each kind is, however many it has. Without a connection, or the
@@ -542,7 +499,7 @@ struct FeedPage: View {
     /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
     /// stay seen when you scroll back.
     private func passed(_ items: ArraySlice<Item>) {
-        let mode = "\(showsAll) \(showsBookmarks) "
+        let mode = "\(showsAll) "
         let new = items.filter(\.isPost).reversed().prefix { place.passed.insert(mode + $0.id).inserted }
         for item in new.reversed() { saw(item) }
     }
@@ -550,7 +507,7 @@ struct FeedPage: View {
     private func saw(_ item: Item) {
         if case .suggestion = item.subject { return place.sawSuggested(item.post) }
         place.see(item.post)
-        guard isComplete, !showsAll, !showsBookmarks, let kind = item.kind, place.isToExplore(item.post, kind) else { return }
+        guard isComplete, !showsAll, let kind = item.kind, place.isToExplore(item.post, kind) else { return }
         // One that came in later is still under it.
         let below = items.dropFirst(reachedItems.count)
         guard !below.contains(where: { below in
