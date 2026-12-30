@@ -31,6 +31,9 @@ struct FeedFilter: Equatable {
         didSet { UserDefaults.standard.set(showsAll, forKey: "feedShowsAll") }
     }
 
+    private static let timelineImage = "calendar.day.timeline.left"
+    /// The button's.
+    var symbolImage: String { showsAll ? Self.timelineImage : "line.3.horizontal.decrease" }
     var isOn: Bool { showsOnlyBookmarks || showsAll || !hidden.isEmpty }
 
     /// Its menu: the kinds from the top down, a line, then the rest, nearest the button.
@@ -38,7 +41,7 @@ struct FeedFilter: Equatable {
         [FanItem(id: "bookmarks", title: String(localized: "Only Bookmarks"), symbolImage: "bookmark",
                  isTicked: filter.wrappedValue.showsOnlyBookmarks,
                  action: { filter.wrappedValue.showsOnlyBookmarks.toggle() }),
-         FanItem(id: "all", title: String(localized: "Full Timeline"), symbolImage: "calendar.day.timeline.left",
+         FanItem(id: "all", title: String(localized: "Full Timeline"), symbolImage: timelineImage,
                  isTicked: filter.wrappedValue.showsAll, action: { filter.wrappedValue.showsAll.toggle() }),
          FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
                  action: { FeedPlace.of(projectID).markAllSeen() })]

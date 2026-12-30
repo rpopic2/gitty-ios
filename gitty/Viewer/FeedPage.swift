@@ -48,6 +48,8 @@ struct FeedPage: View {
     @State private var suggestions: [Item]?
     /// Once it's near the screen.
     @State private var isLoadingSuggestions = false
+    /// The To Do list was asked for, for its count.
+    @State private var hasToDo = false
     @State private var isLoadingMore = false
     /// The last page had nothing the filter lists: the next waits for a tap, or it'd go through them all.
     @State private var foundNothing = false
@@ -190,7 +192,12 @@ struct FeedPage: View {
                         at: past.firstIndex { $0.date < last.date } ?? past.endIndex)
         }
         let toPull = showsCommits && !history.newCommits.isEmpty ? [Item(id: "pull:", date: .now, subject: .toPull)] : []
-        guard !showsAll else { return toPull + past }
+        guard !showsAll else {
+            // After the last new one. Another id: made again when the filter changes, its suggestions load.
+            let seen = past.lastIndex { $0.kind != nil && place.isNew($0.post) }.map { $0 + 1 } ?? 0
+            if isComplete { past.insert(Item(id: "caughtUp:all", date: .now, subject: .caughtUp), at: seen) }
+            return toPull + past
+        }
         var items = Array(listed.filter { place.isNew($0.post) }.reversed())
         items += toPull
         guard isComplete else { return items + past }
@@ -429,10 +436,15 @@ struct FeedPage: View {
             default: continue
             }
         }
-        if suggestions == nil, !isLoadingSuggestions, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
-            isLoadingSuggestions = true
-            Task { await loadSuggestions() }
-            if issues?.hasLoaded == true { Task { await ToDoList.of(branches.projectID).load() } }
+        if let message = items.dropFirst(index).prefix(Self.lookahead).first(where: { $0.id.hasPrefix("caughtUp:") }) {
+            if !hasToDo, issues?.hasLoaded == true {
+                hasToDo = true
+                Task { await ToDoList.of(branches.projectID).load() }
+            }
+            if message.id == "caughtUp:", suggestions == nil, !isLoadingSuggestions {
+                isLoadingSuggestions = true
+                Task { await loadSuggestions() }
+            }
         }
         if !showsBookmarks, !foundNothing, index + Self.lookahead >= items.count { loadMore() }
     }
@@ -591,12 +603,8 @@ struct FeedPage: View {
         isReady = true
         finish()
         isRefreshing = false
-        if suggestions != nil {
-            let list = ToDoList.of(branches.projectID)
-            async let toDo: Void = list.load()
-            await loadSuggestions()
-            await toDo
-        }
+        if hasToDo { Task { await ToDoList.of(branches.projectID).load() } }
+        if suggestions != nil { await loadSuggestions() }
     }
 
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there: what's

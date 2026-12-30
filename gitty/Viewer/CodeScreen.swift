@@ -1017,6 +1017,7 @@ struct CodeScreen: View {
                             actions: StackActions(searchKinds: searchKinds, stacks: setAsideItems),
                             ownItems: levels.filter { $0.level != level }.map(\.item),
                             isMenuOpen: isMenuOpen, isFiltered: filter?.wrappedValue.isOn == true,
+                            filterImage: filter?.wrappedValue.symbolImage ?? "",
                             filterItems: filter.map { FeedFilter.menu($0, projectID: projectID) } ?? []) {
             if isNew, level != .project { NewDot() }
         }

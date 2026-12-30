@@ -548,6 +548,7 @@ struct StackCaption<Detail: View>: View {
     /// A search's page: in the search button's menu too.
     var onEditSearch: (() -> Void)? = nil
     var isFiltered = false
+    var filterImage = ""
     /// The feed filter's menu, in the stack button's place.
     var filterItems: [FanItem] = []
     /// After the title.
@@ -607,8 +608,12 @@ struct StackCaption<Detail: View>: View {
                 } else if !filterItems.isEmpty {
                     HoldFan(items: filterItems, lineBefore: 3, edge: .leading, isOpen: isOpen(.left)) {
                         sideLabel {
-                            Image(systemName: "line.3.horizontal.decrease")
-                                .symbolVariant(isFiltered ? .circle.fill : .none)
+                            // Not the symbol's own circle: the timeline's has none.
+                            Image(systemName: filterImage)
+                                .imageScale(isFiltered ? .small : .medium)
+                                .foregroundStyle(isFiltered ? AnyShapeStyle(.background) : AnyShapeStyle(.tint))
+                                .frame(width: 24, height: 24)
+                                .background(.tint.opacity(isFiltered ? 1 : 0), in: Circle())
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("Filter")
