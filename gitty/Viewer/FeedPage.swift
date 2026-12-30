@@ -697,16 +697,14 @@ struct FeedPage: View {
         }
     }
 
-    /// Why it's under You're All Caught Up.
+    /// Why a suggestion is there.
     private func label(of item: Item) -> Label<Text, Image>? {
         switch item.subject {
         case .suggestion(let issue, .random):
             Label(issue.isPullRequest ? "Open PR" : "Open Issue", systemImage: issue.symbolImage)
         case .suggestion(_, .forgotten): Label("Forgotten", systemImage: "moon.zzz")
         case .function: Label("Random Function", systemImage: "dice")
-        case .commit, .branch, .issue:
-            showsAll || showsBookmarks || place.isNew(item.post) ? nil : Label("Earlier", systemImage: "clock.arrow.circlepath")
-        case .toPull, .caughtUp, .olderCommits: nil
+        case .commit, .branch, .issue, .toPull, .caughtUp, .olderCommits: nil
         }
     }
 
