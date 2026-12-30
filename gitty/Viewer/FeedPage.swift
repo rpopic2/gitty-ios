@@ -45,8 +45,6 @@ struct FeedPage: View {
     @State private var suggestions: [Item]?
     /// Once it's near the screen.
     @State private var isLoadingSuggestions = false
-    /// The To Do list was asked for, for its count.
-    @State private var hasToDo = false
     @State private var isLoadingMore = false
     /// The last page had nothing the filter lists: the next waits for a tap, or it'd go through them all.
     @State private var foundNothing = false
@@ -58,7 +56,6 @@ struct FeedPage: View {
     @State private var size = CGSize.zero
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
-    @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
     init(branches: ProjectBranches, filter: FeedFilter, isBarHidden: Bool,
          randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
@@ -403,15 +400,9 @@ struct FeedPage: View {
             default: continue
             }
         }
-        if let message = items.dropFirst(index).prefix(Self.lookahead).first(where: { $0.id.hasPrefix("caughtUp:") }) {
-            if !hasToDo, issues?.hasLoaded == true {
-                hasToDo = true
-                Task { await ToDoList.of(branches.projectID).load() }
-            }
-            if message.id == "caughtUp:", suggestions == nil, !isLoadingSuggestions {
-                isLoadingSuggestions = true
-                Task { await loadSuggestions() }
-            }
+        if suggestions == nil, !isLoadingSuggestions, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
+            isLoadingSuggestions = true
+            Task { await loadSuggestions() }
         }
         if !foundNothing, index + Self.lookahead >= items.count { loadMore() }
     }
@@ -544,7 +535,6 @@ struct FeedPage: View {
         isReady = true
         finish()
         isRefreshing = false
-        if hasToDo { Task { await ToDoList.of(branches.projectID).load() } }
         if suggestions != nil { await loadSuggestions() }
     }
 
@@ -625,16 +615,13 @@ struct FeedPage: View {
                     .frame(maxWidth: .infinity)
             }
         case .caughtUp:
-            let toDoCount = ToDoList.of(branches.projectID).count(review)
             ContentUnavailableView {
                 Label("You’re All Caught Up", systemImage: "checkmark.circle")
             } description: {
                 Text("Pull down to look for new posts.")
             } actions: {
-                if toDoCount > 0 {
-                    Button("\(toDoCount) To Do", systemImage: ToDoPage.symbolName, action: onToDo)
-                        .buttonStyle(.borderless)  // only the button, not the whole row
-                }
+                Button("To Do", systemImage: ToDoPage.symbolName, action: onToDo)
+                    .buttonStyle(.borderless)  // only the button, not the whole row
             }
                 // The last new ones may not get to scroll off.
                 .onScrollVisibilityChange(threshold: 0.95) { isShown in
