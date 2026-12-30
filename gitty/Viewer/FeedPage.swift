@@ -20,17 +20,15 @@ struct FeedPage: View {
     let onToDo: () -> Void
     /// The checked-out branch's.
     @State private var history: HistoryModel
+    /// `nil` until what's saved is read.
     @State private var project: ProjectInfo?
-    /// What's saved is.
-    @State private var isRead = false
-    @State private var hasUpdated = false
-    /// The branches and the issues were asked for, and the branches came.
-    @State private var isUpToDate = false
     /// There's something to list: what's on the device, or in a new project the first pages.
     @State private var isReady = false
     /// The first pages are loaded, so the new posts are known.
     @State private var isComplete = false
+    /// By itself.
     @State private var isUpdating = false
+    /// By a pull.
     @State private var isRefreshing = false
     @State private var reached = Reached()
     /// The posts here as they were arranged (`FeedPlace.Post.key`): any other came in later.
@@ -284,29 +282,17 @@ struct FeedPage: View {
         }
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
+        .refreshable { await Task { await load(isPulled: true) }.value }  // not cancelled as the list changes
         .modifier(HistoryEvents(model: history))
         // Not each time it's come back to from another screen.
-        .task { if !hasUpdated { await Task { await update() }.value } }
+        .task { if !isComplete { await Task { await load() }.value } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            Task { await update() }
+            Task { await load() }
         }
         // Not the first time: where the new posts start isn't known.
         .onChange(of: isHere, initial: true) { _, isHere in
             guard isHere, !isReady, place.isStarted else { return }
             arrange()
-            isReady = true
-        }
-        .onChange(of: history.hasLoaded && hasUpdated) { _, hasLoaded in
-            guard hasLoaded, !isComplete else { return }
-            Task {
-                if isUpToDate { await history.reload() }
-                if !isReady {
-                    arrange()
-                    isReady = true
-                }
-                finish()
-            }
         }
         .onChange(of: firstBelow(in: items)) { _, first in
             hasNewBelow = first.map { first in !reachedItems.contains { $0.id == first } } ?? false
@@ -319,7 +305,7 @@ struct FeedPage: View {
         }
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
-            if isReady, isUpdating || !isComplete {
+            if isReady, isUpdating {
                 ProgressView()
                     .padding(8)
                     .background(.regularMaterial, in: Circle())
@@ -346,8 +332,8 @@ struct FeedPage: View {
             if count > 0, !AutoUpdate.asksToDownload, history.clone?.isLocal == false { history.pull() }
         }
         // The pages skipped are needed now.
-        .onChange(of: showsAll) { if issues?.hasGap == true { Task { await refresh() } } }
-        .onChange(of: filter.hidden) { if issues?.hasGap == true { Task { await refresh() } } }
+        .onChange(of: showsAll) { if issues?.hasGap == true { Task { await load(isPulled: true) } } }
+        .onChange(of: filter.hidden) { if issues?.hasGap == true { Task { await load(isPulled: true) } } }
     }
 
     private var spinner: some View {
@@ -360,7 +346,7 @@ struct FeedPage: View {
 
     /// All there is on the device: it shows at once.
     private var isHere: Bool {
-        isRead && !commits.isEmpty && (branches.clone == nil || branches.refs != nil)
+        project != nil && !commits.isEmpty && (branches.clone == nil || branches.refs != nil)
     }
 
     private func cameLater(_ item: Item) -> Bool {
@@ -400,7 +386,8 @@ struct FeedPage: View {
             default: continue
             }
         }
-        if suggestions == nil, !isLoadingSuggestions, items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
+        if suggestions == nil, !isLoadingSuggestions,
+           items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
             isLoadingSuggestions = true
             Task { await loadSuggestions() }
         }
@@ -412,30 +399,32 @@ struct FeedPage: View {
         !commit.isBoundary && !commit.isMerge && branches.clone != nil ? project : nil
     }
 
-    /// Asks for what's new only if Settings lets it. What's here shows either way.
-    private func update() async {
-        let isAllowed = await AutoUpdate.refresh.isAllowed()
-        let isAgain = isComplete
-        guard !isUpdating, !isRefreshing, !isAgain || isAllowed && kept.isDue else { return }
-        isUpdating = true
-        defer { isUpdating = false }
-        if isAgain { arranged = Set(allPosts.map(\.key)) }
-        project = await ProjectStore.shared.project(id: branches.projectID)
+    /// On opening, on coming back to the app, and on a pull: that one asks whatever Settings says, and puts
+    /// the posts in order again. What's here shows meanwhile.
+    private func load(isPulled: Bool = false) async {
+        let isAllowed = await isPulled ? true : AutoUpdate.refresh.isAllowed()
+        let isAsked = isPulled || isAllowed && kept.isDue
+        guard isPulled || !isUpdating && !isRefreshing && (!isComplete || isAsked) else { return }
+        if isPulled { isRefreshing = true } else { isUpdating = true }
+        defer { if isPulled { isRefreshing = false } else { isUpdating = false } }
+        if isComplete { arranged = Set(allPosts.map(\.key)) }
         await kept.readSaved()
-        isRead = true
-        async let hasBranches = branches.updateAutomatically()
-        if isAllowed, kept.isDue { await loadIssues() }
-        isUpToDate = await hasBranches && isAllowed
-        hasUpdated = true
-        guard isAgain else { return }
-        if isUpToDate { await history.reload() }
-        finish()
-    }
-
-    private func loadIssues() async {
         project = await ProjectStore.shared.project(id: branches.projectID)
-        if let link, link.forge.issues(of: link) != nil { await kept.refresh() }
-        kept.askedAt = .now
+        async let isListed = isPulled ? history.refresh() : branches.updateAutomatically()
+        if isAsked {
+            if let link, link.forge.issues(of: link) != nil { await kept.refresh() }
+            kept.askedAt = .now
+        }
+        let isUpToDate = await isListed && isAllowed
+        await history.loadOnce()
+        if isUpToDate, !isPulled { await history.reload() }
+        if isPulled || !isReady { arrange() }
+        isComplete = true
+        if isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil {
+            place.save(allPosts, end: listedEnd)
+            kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref)
+        }
+        if isPulled, !showsAll, suggestions != nil { await loadSuggestions() }
     }
 
     /// In random order, by how likely each kind is, however many it has. Without a connection, or the
@@ -521,21 +510,9 @@ struct FeedPage: View {
         spinner.beginRefreshing()
         list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: true)
         Task {
-            await refresh()
+            await load(isPulled: true)
             spinner.endRefreshing()
         }
-    }
-
-    private func refresh() async {
-        isRefreshing = true
-        async let isListed = history.refresh()
-        await loadIssues()
-        isUpToDate = await isListed
-        arrange()
-        isReady = true
-        finish()
-        isRefreshing = false
-        if suggestions != nil { await loadSuggestions() }
     }
 
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there: what's
@@ -545,14 +522,7 @@ struct FeedPage: View {
         place.arrange(posts, end: listedEnd, newCount: Self.lookahead)
         arranged = Set(posts.map(\.key))
         hasNewBelow = false
-    }
-
-    /// Everything that was asked for came, or failed.
-    private func finish() {
-        isComplete = true
-        guard isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil else { return }
-        place.save(allPosts, end: listedEnd)
-        kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref)
+        isReady = true
     }
 
     /// Whatever the filter leaves out, and the commits to pull: they're still new.

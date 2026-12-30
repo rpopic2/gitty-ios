@@ -136,6 +136,7 @@ final class HistoryModel: StackPageContent {
     private(set) var canFetchOlder = false
     private(set) var isLoading = false
     private(set) var hasLoaded = false
+    @ObservationIgnored private var firstLoad: Task<Void, Never>?
     private(set) var errorMessage: String?
     struct Problem {
         let title: String
@@ -177,7 +178,11 @@ final class HistoryModel: StackPageContent {
 
     /// Not each time it's gone back to.
     func loadOnce() async {
-        guard !hasLoaded, !isLoading else { return }
+        if firstLoad == nil { firstLoad = Task { await loadFirst() } }
+        await firstLoad?.value
+    }
+
+    private func loadFirst() async {
         if case .file(let url) = scope {
             let location = ProjectFileLocation.locate(url, in: await ProjectStore.shared.projects())
             projectID = location?.project.id
