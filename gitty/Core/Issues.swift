@@ -80,8 +80,6 @@ nonisolated enum IssueSuggestion: CaseIterable, Sendable {
     case random
     /// Open and assigned to you, the longest without a change.
     case forgotten
-    /// The most comments.
-    case discussed
 }
 
 /// What waits for you, the longest without a change first.
@@ -151,13 +149,11 @@ nonisolated struct GitHubIssues: IssueWriter {
         // As many as GitHub gives at once: nearly always all of them.
         case .random: "state=open&per_page=100"
         case .forgotten: "state=open&assignee=\(login ?? "")&sort=updated&direction=asc&" + paging(1)
-        case .discussed: "state=all&sort=comments&direction=desc&" + paging(1)
         }
         let found = try await get([Item].self, "issues", query: query).map { $0.issue(in: link) }
         return switch suggestion {
         case .random: found.shuffled()
         case .forgotten: found.filter { $0.date < .now.addingTimeInterval(-30 * 24 * 60 * 60) }
-        case .discussed: found.filter { $0.commentCount > 2 }
         }
     }
 

@@ -496,8 +496,8 @@ struct FeedPage: View {
     /// In random order, by how likely each kind is, however many it has. Without a connection, or the
     /// feed's issues, they're all functions.
     private func loadSuggestions() async {
-        // Of the other 55 (times 5): functions, still open, forgotten, discussed.
-        let chances = [1, 6, 3, 1]
+        // Of the other 55 (times 5): functions, open, forgotten.
+        let chances = [1, 7, 3]
         let seen = place.suggested
         var lists = [await randomFunctions().map { symbol in
             Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
@@ -703,7 +703,6 @@ struct FeedPage: View {
         case .suggestion(let issue, .random):
             Label(issue.isPullRequest ? "Open PR" : "Open Issue", systemImage: issue.symbolImage)
         case .suggestion(_, .forgotten): Label("Forgotten", systemImage: "moon.zzz")
-        case .suggestion(_, .discussed): Label("Most Discussed", systemImage: "bubble.left.and.bubble.right")
         case .function: Label("Random Function", systemImage: "dice")
         case .commit, .branch, .issue:
             showsAll || showsBookmarks || place.isNew(item.post) ? nil : Label("Earlier", systemImage: "clock.arrow.circlepath")
