@@ -341,7 +341,6 @@ struct CodeScreen: View {
                 comment(on: NSRange(location: symbol.range.location + range.location, length: range.length),
                         inFile: symbol.fileURL)
             },
-            stackDepth: stackNumber(of: route),
             stackActions: stackActions
         )
         // A results page stacked on it zooms out of it.
@@ -352,7 +351,6 @@ struct CodeScreen: View {
     /// Each keeps its own search and results, so coming back to it is instant.
     private func resultsView(_ search: StackSearch, route: CardRoute) -> some View {
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
-                         stackDepth: stackNumber(of: route),
                          stackActions: stackActions,
                          onOpenURL: { url in
                              noteSearched(search)
@@ -373,7 +371,7 @@ struct CodeScreen: View {
     }
 
     private func diffView(_ diff: DiffModel, route: CardRoute) -> some View {
-        StackResultsView(search: diff, stackDepth: stackNumber(of: route), stackActions: stackActions,
+        StackResultsView(search: diff, stackActions: stackActions,
                          onInfo: { state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff) },
                          shownCount: shownCount(in: diff.collapsed)) { symbols, query, bar in
             resultsList(symbols, query: query, bar: bar, route: route, collapsed: diff.collapsed,
@@ -464,23 +462,13 @@ struct CodeScreen: View {
         }
     }
 
-    /// The cards up to it: results pages don't count.
-    private func stackNumber(of route: CardRoute) -> Int {
-        let index = cardPath.firstIndex(of: route) ?? cardPath.count - 1
-        return cardPath.prefix(index + 1).filter { if case .card = $0 { true } else { false } }.count
-    }
-
     private var stackActions: StackActions {
-        // As many as fit: the furthest one's has those beyond it.
-        let pages = stackPages
-        let under = pages.indices.prefix(max(0, cardPath.count - 1)).suffix(6)
-        let over = pages.indices.dropFirst(cardPath.count).prefix(3)
-        return StackActions(
-            pages: (Array(under) + Array(over)).map { index in
-                let page = pages[index], named = label(of: page)
-                return FanItem(id: "page\(index)", title: named.title, symbolImage: named.image, action: { go(to: page) })
+        StackActions(
+            pages: stackPages.enumerated().map { index, page in
+                let named = label(of: page)
+                return FanItem(id: "page\(index)", title: named.title, symbolImage: named.image,
+                               isCurrent: index == cardPath.count - 1, isFaded: index >= cardPath.count, action: { go(to: page) })
             },
-            pagesUnder: under.count,
             setAside: { setAsideStack() },
             close: { cardPath = [] },
             searchKinds: searchKinds,
@@ -577,13 +565,13 @@ struct CodeScreen: View {
 
     private func issueView(_ issue: IssueModel, route: CardRoute) -> some View {
         IssuePage(model: issue, branches: ProjectBranches.of(projectID),
-                  stackDepth: stackNumber(of: route), stackActions: stackActions)
+                  stackActions: stackActions)
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
             .navigationTransition(.zoom(sourceID: issue.source, in: pagerNamespace))
     }
 
     private func imageView(_ image: ImageModel, route: CardRoute) -> some View {
-        ImagePage(model: image, stackDepth: stackNumber(of: route), stackActions: stackActions)
+        ImagePage(model: image, stackActions: stackActions)
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
             .navigationTransition(.zoom(sourceID: image.source, in: pagerNamespace))
     }
@@ -617,7 +605,7 @@ struct CodeScreen: View {
     }
 
     private func historyView(_ history: HistoryModel, route: CardRoute) -> some View {
-        HistoryPage(model: history, stackDepth: stackNumber(of: route), stackActions: stackActions)
+        HistoryPage(model: history, stackActions: stackActions)
             // Its diffs zoom out of it, and it out of its card.
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
             .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
@@ -681,7 +669,7 @@ struct CodeScreen: View {
     }
 
     private func findView(_ find: FindModel, route: CardRoute) -> some View {
-        FindPage(model: find, branches: ProjectBranches.of(projectID), stackDepth: stackNumber(of: route),
+        FindPage(model: find, branches: ProjectBranches.of(projectID),
                  stackActions: stackActions, onOpenIssue: { showIssue($0, known: $1) }, onLookUpBranch: { lookUpBranch($0) })
             .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
             .navigationTransition(.zoom(sourceID: find.source, in: pagerNamespace))
@@ -937,7 +925,6 @@ struct CodeScreen: View {
     private func occurrencesView(_ search: OccurrenceSearch, route: CardRoute) -> some View {
         // The same page as a search's.
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
-                         stackDepth: stackNumber(of: route),
                          stackActions: stackActions,
                          shownCount: { _ in search.count }) { entries, query, bar in
             resultsList(entries, query: query, bar: bar, route: route, collapsed: search.collapsed,
@@ -1013,12 +1000,12 @@ struct CodeScreen: View {
             (.project, FanItem(id: "project", title: String(localized: "Project"), symbolImage: symbolImage, isNew: isNew,
                                action: { go(to: .project) })),
         ]
-        return StackCaption(depth: 0, symbolImage: symbolImage, title: model.title,
+        return StackCaption(symbolImage: symbolImage, title: model.title,
                             actions: StackActions(searchKinds: searchKinds, stacks: setAsideItems),
-                            ownItems: levels.filter { $0.level != level }.map(\.item),
-                            isMenuOpen: isMenuOpen, isFiltered: filter?.wrappedValue.isOn == true,
-                            filterImage: filter?.wrappedValue.symbolImage ?? "",
-                            filterItems: filter.map { FeedFilter.menu($0, projectID: projectID) } ?? []) {
+                            viewItems: filter.map { FeedFilter.menu($0, projectID: projectID) } ?? [],
+                            viewImage: filter?.wrappedValue.symbolImage ?? "",
+                            isFiltered: filter?.wrappedValue.isOn == true,
+                            levels: levels.filter { $0.level != level }.map(\.item), isMenuOpen: isMenuOpen) {
             if isNew, level != .project { NewDot() }
         }
     }

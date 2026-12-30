@@ -209,7 +209,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     let search: Search
     /// `nil`: not editable (a diff's name).
     let text: Binding<String>?
-    let stackDepth: Int
     let stackActions: StackActions?
     /// Those not folded away.
     let shownCount: ([CodeSymbol]) -> Int
@@ -228,7 +227,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     @State private var isBarHidden = false
     @Environment(\.dismiss) private var dismiss
 
-    init(search: Search, text: Binding<String>? = nil, stackDepth: Int, stackActions: StackActions?,
+    init(search: Search, text: Binding<String>? = nil, stackActions: StackActions?,
          onOpenURL: ((URL) -> Void)? = nil,
          onInfo: (() -> Void)? = nil,
          recentQueries: @escaping () -> [String] = { [] },
@@ -238,7 +237,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                                        _ bar: ResultsBar) -> Results) {
         self.search = search
         self.text = text
-        self.stackDepth = stackDepth
         self.stackActions = stackActions
         self.onOpenURL = onOpenURL
         self.onInfo = onInfo
@@ -326,12 +324,9 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                     .foregroundStyle(.secondary)
             }
             // Its search is changed (a diff's starts a new one on top).
-            StackCaption(depth: stackDepth, symbolImage: search.symbolName, title: search.query,
+            StackCaption(symbolImage: search.symbolName, title: search.query,
                          actions: stackActions,
-                         ownItems: onInfo.map { info in
-                             [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle",
-                                      action: info)]
-                         } ?? [],
+                         viewItems: onInfo.map { [[FanItem.info($0)]] } ?? [],
                          isMenuOpen: isMenuOpen,
                          onEditSearch: editAction) {
                 if search.isPending {
@@ -518,10 +513,8 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
 
 /// What the bar at the bottom offers. The Code level's only searches and lists the stacks set aside.
 struct StackActions {
-    /// The stack's others, growing up: those under the one on screen, then those gone back from.
+    /// The stack's, growing up: down to the one on screen, then those gone back from.
     var pages: [FanItem] = []
-    /// How many are under it.
-    var pagesUnder = 0
     /// The bar's menu brings it back.
     var setAside: (() -> Void)? = nil
     /// Every page closes at once.
@@ -534,23 +527,21 @@ struct StackActions {
     let stacks: [FanItem]
 }
 
-/// The bar at the bottom of every screen: the stack's pages on the left, search on the right, and between
-/// them the page's name, for its menu (`HoldFan`).
+/// The bar at the bottom of every screen: what can be done with this view on the left, search on the
+/// right, and between them the page's name, for getting around. Each is a menu (`HoldFan`).
 struct StackCaption<Detail: View>: View {
-    /// 0: none, the icon alone. Without other pages it isn't there.
-    let depth: Int
     let symbolImage: String
     let title: String
     let actions: StackActions?
-    /// The page's own actions.
-    var ownItems: [FanItem] = []
+    /// The view's own actions. Without any, the left button isn't there.
+    var viewItems: [[FanItem]] = []
+    var viewImage = "ellipsis"
+    var isFiltered = false
+    /// The project's other screens.
+    var levels: [FanItem] = []
     @Binding var isMenuOpen: Bool
     /// A search's page: in the search button's menu too.
     var onEditSearch: (() -> Void)? = nil
-    var isFiltered = false
-    var filterImage = ""
-    /// The feed filter's menu, in the stack button's place.
-    var filterItems: [FanItem] = []
     /// After the title.
     @ViewBuilder let detail: () -> Detail
 
@@ -563,14 +554,14 @@ struct StackCaption<Detail: View>: View {
     @State private var openMenu = Menu.page
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
-    /// What can be done here, nearest the capsule first.
+    /// Nearest the capsule first.
     private var menu: [FanItem] {
         var items: [FanItem] = []
         if let setAside = actions?.setAside {
             items.append(FanItem(id: "aside", title: String(localized: "Set Aside"),
                                  symbolImage: "square.stack.3d.down.right", isFlicked: true, action: setAside))
         }
-        items += ownItems
+        items += levels
         // The review in progress. Slid off to the left, it's hidden, not deleted.
         if let review, review.isShown {
             items.append(FanItem(id: "review", title: String(localized: "Review"), symbolImage: "text.bubble",
@@ -585,46 +576,27 @@ struct StackCaption<Detail: View>: View {
     }
 
     var body: some View {
-        let menu = self.menu, stacks = actions?.stacks ?? []
         HStack(spacing: 8) {
             ZStack {
-                if let actions, !actions.pages.isEmpty {
-                    HoldFan(items: actions.pages, lineBefore: actions.pagesUnder < actions.pages.count ? actions.pagesUnder : nil,
-                            edge: .leading, isOpen: isOpen(.left)) {
-                        sideLabel {
-                            HStack(spacing: 2) {
-                                Image(systemName: "square.stack")
-                                // No cards under it.
-                                if depth > 0 {
-                                    Text(depth, format: .number)
-                                        .monospacedDigit()
-                                }
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(depth > 0 ? Text("Page \(depth) in the stack") : Text("The stack"))
-                        .accessibilityAddTraits(.isButton)
-                    }
-                } else if !filterItems.isEmpty {
-                    HoldFan(items: filterItems, lineBefore: 3, edge: .leading, isOpen: isOpen(.left)) {
+                if !viewItems.isEmpty {
+                    HoldFan(sections: viewItems, edge: .leading, isOpen: isOpen(.left)) {
                         sideLabel {
                             // Not the symbol's own circle: the timeline's has none.
-                            Image(systemName: filterImage)
+                            Image(systemName: viewImage)
                                 .imageScale(isFiltered ? .small : .medium)
                                 .foregroundStyle(isFiltered ? AnyShapeStyle(.background) : AnyShapeStyle(.tint))
                                 .frame(width: 24, height: 24)
                                 .background(.tint.opacity(isFiltered ? 1 : 0), in: Circle())
                         }
                         .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Filter")
+                        .accessibilityLabel("This View")
                         .accessibilityAddTraits(.isButton)
                     }
                 }
             }
             .opacity(isMenuOpen && openMenu != .left ? 0 : 1)
             .frame(width: Self.sideWidth, alignment: .leading)
-            HoldFan(items: menu + stacks, lineBefore: stacks.isEmpty ? nil : menu.count,
-                    isOpen: isOpen(.page)) {
+            HoldFan(sections: [menu, actions?.pages ?? [], actions?.stacks ?? []], isOpen: isOpen(.page)) {
                 capsule
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
@@ -637,8 +609,7 @@ struct StackCaption<Detail: View>: View {
                     let edit = onEditSearch.map {
                         FanItem(id: "edit", title: String(localized: "Edit Search"), symbolImage: "pencil", action: $0)
                     }
-                    HoldFan(items: (edit.map { [$0] } ?? []) + kinds, lineBefore: edit == nil ? nil : 1, edge: .trailing,
-                            isOpen: isOpen(.search)) {
+                    HoldFan(sections: [edit.map { [$0] } ?? [], kinds], edge: .trailing, isOpen: isOpen(.search)) {
                         sideLabel { Image(systemName: "magnifyingglass") }
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel("Search")

@@ -13,19 +13,25 @@ struct FanItem: Identifiable {
     var isFlicked = false
     /// Ticked or not: choosing it leaves the chips out (`nil`: nothing to tick).
     var isTicked: Bool? = nil
+    /// The page on screen.
+    var isCurrent = false
+    /// A page gone back from.
+    var isFaded = false
     let action: () -> Void
     /// Slide its chip off to the left, then let go, to close it (`nil`: it can't be).
     var onClose: (() -> Void)? = nil
+
+    static func info(_ action: @escaping () -> Void) -> FanItem {
+        FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle", action: action)
+    }
 }
 
 /// A capsule whose chips fan out upwards, like an iOS menu: tap it, or hold it (or slide up), slide to
 /// one and let go to choose it. Let go back on the capsule and they stay out; anywhere else, they fold. A
 /// flick up chooses the flicked item, one with a tick leaves them out, and sliding off a closable chip to the left closes it.
 struct HoldFan<Base: View>: View {
-    /// Nearest the capsule first.
-    let items: [FanItem]
-    /// A line before this one (`nil`: none).
-    let lineBefore: Int?
+    /// Nearest the capsule first, with a line between them.
+    let sections: [[FanItem]]
     /// Where the chips line up with the capsule.
     var edge = HorizontalAlignment.center
     @Binding var isOpen: Bool
@@ -60,6 +66,20 @@ struct HoldFan<Base: View>: View {
 
     /// From one chip to the next.
     private static var step: CGFloat { FanChip.height + 8 }
+    /// The chips get smaller when they'd reach over the top of the screen.
+    private var scale: CGFloat {
+        let room = baseFrame.minY - 60 - CGFloat(lines.count) * Self.lineRoom
+        return min(1, max(0.4, room / (CGFloat(max(1, items.count)) * Self.step)))
+    }
+    private var items: [FanItem] { sections.flatMap { $0 } }
+    /// Each before this place.
+    private var lines: [Int] {
+        var count = 0
+        return sections.filter { !$0.isEmpty }.dropLast().map { section in
+            count += section.count
+            return count
+        }
+    }
     private static var lineRoom: CGFloat { 12 }
 
     /// How far beside a chip the finger still chooses it.
@@ -84,11 +104,11 @@ struct HoldFan<Base: View>: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { place, item in
                         chip(item, place: place)
                     }
-                    if let lineBefore {
+                    ForEach(lines, id: \.self) { line in
                         Capsule()
                             .fill(.secondary)
                             .frame(width: 160, height: 1)
-                            .offset(y: isOpen ? -(baseFrame.height + height(of: lineBefore) - Self.lineRoom / 2 + 4) : 0)
+                            .offset(y: isOpen ? -(baseFrame.height + height(of: line) - Self.lineRoom / 2 + 4) : 0)
                             .opacity(isOpen ? 0.5 : 0)
                     }
                 }
@@ -108,7 +128,7 @@ struct HoldFan<Base: View>: View {
             .onChange(of: items.isEmpty) { _, empty in if empty { isOpen = false } }
             .accessibilityActions {
                 ForEach(items) { item in
-                    Button(item.isTicked == true ? "\(item.title), on" : item.title) {
+                    Button(item.isTicked == true || item.isCurrent ? "\(item.title), on" : item.title) {
                         isOpen = false
                         item.action()
                     }
@@ -122,13 +142,13 @@ struct HoldFan<Base: View>: View {
 
     /// Over the nearest chip's place.
     private func height(of place: Int) -> CGFloat {
-        CGFloat(place) * Self.step + (lineBefore.map { place >= $0 } == true ? Self.lineRoom : 0)
+        CGFloat(place) * Self.step * scale + CGFloat(lines.filter { place >= $0 }.count) * Self.lineRoom
     }
 
     /// By rows. Each starts a little under its chip: the capsule keeps its whole height.
     private func place(at point: CGPoint) -> Int? {
         let aboveBase = baseFrame.minY - point.y - 4
-        return items.indices.first { height(of: $0) <= aboveBase && aboveBase < height(of: $0) + Self.step }
+        return items.indices.first { height(of: $0) <= aboveBase && aboveBase < height(of: $0) + Self.step * scale }
     }
 
     /// That many steps over the capsule when out, behind it when folded.
@@ -137,9 +157,10 @@ struct HoldFan<Base: View>: View {
         let isClosing = item.id == closing
         return FanChip(title: item.title, symbolImage: item.symbolImage, count: item.count, isNew: item.isNew,
                        isDestructive: item.isDestructive || isClosing, isTicked: item.isTicked,
-                       isHighlighted: item.id == highlighted)
+                       isCurrent: item.isCurrent, isFaded: item.isFaded, isHighlighted: item.id == highlighted)
             // Its own width, before the frame (which spans the fan).
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths[item.id] = $0 }
+            .scaleEffect(scale, anchor: UnitPoint(x: edge == .leading ? 0 : edge == .trailing ? 1 : 0.5, y: 1))
             .frame(maxWidth: 260, alignment: Alignment(horizontal: edge, vertical: .center))
             .offset(x: isClosing ? -Self.closeShift : 0, y: y)
             .opacity(isClosing ? 0.6 : 1)
@@ -205,7 +226,7 @@ struct HoldFan<Base: View>: View {
     private func item(at point: CGPoint) -> FanItem? {
         guard isOpen, let index = self.place(at: point) else { return nil }
         let item = items[index]
-        let halfWidth = (chipWidths[item.id] ?? 260) / 2
+        let halfWidth = (chipWidths[item.id] ?? 260) * scale / 2
         let middle = switch edge {
         case .leading: baseFrame.minX + halfWidth
         case .trailing: baseFrame.maxX - halfWidth
@@ -219,7 +240,7 @@ struct HoldFan<Base: View>: View {
     private func closableItem(at point: CGPoint) -> FanItem? {
         guard let id = closing ?? highlighted, let item = items.first(where: { $0.id == id }), item.onClose != nil
         else { return nil }
-        let offChip = baseFrame.midX - (chipWidths[id] ?? 260) / 2 - Self.chipMargin
+        let offChip = baseFrame.midX - (chipWidths[id] ?? 260) * scale / 2 - Self.chipMargin
         let reach = baseFrame.midX - Self.closeReach
         return point.x < max(offChip, reach) ? item : nil
     }
@@ -252,6 +273,8 @@ struct FanChip: View {
     var isNew = false
     var isDestructive = false
     var isTicked: Bool? = nil
+    var isCurrent = false
+    var isFaded = false
     /// Under the finger.
     var isHighlighted = false
 
@@ -279,10 +302,11 @@ struct FanChip: View {
                     .foregroundStyle(isTicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             }
         }
+        .opacity(isFaded ? 0.5 : 1)
         .font(.subheadline)
         .padding(.horizontal, 14)
         .frame(height: Self.height)
-        .background(isHighlighted ? Color.accentColor.opacity(0.18) : .clear, in: Capsule())
+        .background(isHighlighted || isCurrent ? Color.accentColor.opacity(0.18) : .clear, in: Capsule())
 
         Group {
             if #available(iOS 26.0, *) {

@@ -47,7 +47,6 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
 struct FindPage: View {
     @Bindable var model: FindModel
     let branches: ProjectBranches
-    let stackDepth: Int
     let stackActions: StackActions?
     /// With what's known of it.
     let onOpenIssue: (Int, Issue?) -> Void
@@ -58,11 +57,10 @@ struct FindPage: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(model: FindModel, branches: ProjectBranches, stackDepth: Int, stackActions: StackActions?,
+    init(model: FindModel, branches: ProjectBranches, stackActions: StackActions?,
          onOpenIssue: @escaping (Int, Issue?) -> Void, onLookUpBranch: @escaping (String) -> Void) {
         self.model = model
         self.branches = branches
-        self.stackDepth = stackDepth
         self.stackActions = stackActions
         self.onOpenIssue = onOpenIssue
         self.onLookUpBranch = onLookUpBranch
@@ -77,7 +75,7 @@ struct FindPage: View {
                 .background(Color(uiColor: .systemGroupedBackground))
         } bar: { isMenuOpen in
             if !isEditing {
-                StackCaption(depth: stackDepth, symbolImage: model.kind.symbolImage, title: model.title,
+                StackCaption(symbolImage: model.kind.symbolImage, title: model.title,
                              actions: stackActions, isMenuOpen: isMenuOpen, onEditSearch: { isEditing = true }) {
                     if model.isPending { ProgressView().controlSize(.small) }
                 }

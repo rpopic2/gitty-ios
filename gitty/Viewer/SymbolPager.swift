@@ -30,7 +30,6 @@ struct SymbolPager: View {
     /// With the range in the symbol's text.
     let onComment: (CodeSymbol, NSRange) -> Void
     /// 1 at the bottom, results pages counting too.
-    let stackDepth: Int
     /// In the caption's fan.
     let stackActions: StackActions?
 
@@ -56,7 +55,7 @@ struct SymbolPager: View {
          pageAnchors: [Int: PageAnchor] = [:],
          onLeave: ((Int, PageAnchor) -> Void)? = nil,
          onComment: @escaping (CodeSymbol, NSRange) -> Void,
-         stackDepth: Int = 1, stackActions: StackActions? = nil) {
+         stackActions: StackActions? = nil) {
         self.symbols = Self.pages(of: symbols, around: initialID)
         self.initialID = initialID
         self.initialAnchor = initialAnchor
@@ -70,7 +69,6 @@ struct SymbolPager: View {
         self.pageAnchors = pageAnchors
         self.onLeave = onLeave
         self.onComment = onComment
-        self.stackDepth = stackDepth
         self.stackActions = stackActions
     }
 
@@ -172,7 +170,7 @@ struct SymbolPager: View {
                     if let current {
                         SymbolCaption(symbol: current, fileName: current.fileURL.displayFileName,
                                       diffPlace: diffPlace(of: current),
-                                      stackDepth: stackDepth, stackActions: stackActions,
+                                      stackActions: stackActions,
                                       isMenuOpen: $isCaptionMenuOpen,
                                       onInfo: infoAction(for: current))
                             .padding(.bottom, 8)
@@ -281,8 +279,6 @@ private struct SymbolCaption: View {
     let fileName: String
     /// "3 of 7", after a diff's file's name.
     let diffPlace: String?
-    /// Shown from 2 up.
-    let stackDepth: Int
     let stackActions: StackActions?
     @Binding var isMenuOpen: Bool
     let onInfo: () -> Void
@@ -291,15 +287,10 @@ private struct SymbolCaption: View {
     /// So the text's end isn't hidden behind the caption.
     static var reservedHeight: CGFloat { height + 16 }
 
-    /// Show in Code Level is in the info.
-    private var ownItems: [FanItem] {
-        [FanItem(id: "info", title: String(localized: "Show Info"), symbolImage: "info.circle", action: onInfo)]
-    }
-
     var body: some View {
         // A diff's file: what happened to it, in place of the file's icon.
-        StackCaption(depth: stackDepth, symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
-                     title: symbol.name, actions: stackActions, ownItems: ownItems,
+        StackCaption(symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
+                     title: symbol.name, actions: stackActions, viewItems: [[.info(onInfo)]],
                      isMenuOpen: $isMenuOpen) {
             // A file's own page needs nothing more than its name.
             if let diffPlace {

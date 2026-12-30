@@ -5,7 +5,6 @@ import UIKit
 /// A post's or a comment's image, to zoom into with two fingers or a double tap.
 struct ImagePage: View {
     let model: ImageModel
-    let stackDepth: Int
     let stackActions: StackActions?
     @State private var isBarHidden = false
     @Environment(\.openURL) private var openURL
@@ -31,7 +30,7 @@ struct ImagePage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemBackground))
         } bar: { isMenuOpen in
-            StackCaption(depth: stackDepth, symbolImage: ImageModel.symbolName,
+            StackCaption(symbolImage: ImageModel.symbolName,
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {}
         }
         .task { await Task { await model.load() }.value }

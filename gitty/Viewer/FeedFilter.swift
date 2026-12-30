@@ -37,18 +37,18 @@ struct FeedFilter: Equatable {
     var isOn: Bool { showsOnlyBookmarks || showsAll || !hidden.isEmpty }
 
     /// Its menu: the kinds from the top down, a line, then the rest, nearest the button.
-    static func menu(_ filter: Binding<FeedFilter>, projectID: String) -> [FanItem] {
-        [FanItem(id: "bookmarks", title: String(localized: "Only Bookmarks"), symbolImage: "bookmark",
+    static func menu(_ filter: Binding<FeedFilter>, projectID: String) -> [[FanItem]] {
+        [[FanItem(id: "bookmarks", title: String(localized: "Only Bookmarks"), symbolImage: "bookmark",
                  isTicked: filter.wrappedValue.showsOnlyBookmarks,
                  action: { filter.wrappedValue.showsOnlyBookmarks.toggle() }),
          FanItem(id: "all", title: String(localized: "Full Timeline"), symbolImage: timelineImage,
                  isTicked: filter.wrappedValue.showsAll, action: { filter.wrappedValue.showsAll.toggle() }),
          FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
-                 action: { FeedPlace.of(projectID).markAllSeen() })]
-            + Kind.allCases.reversed().map { kind in
-                FanItem(id: kind.title, title: kind.title, symbolImage: kind.symbolImage,
-                        isTicked: !filter.wrappedValue.hidden.contains(kind),
-                        action: { filter.wrappedValue.hidden.formSymmetricDifference([kind]) })
-            }
+                 action: { FeedPlace.of(projectID).markAllSeen() })],
+         Kind.allCases.reversed().map { kind in
+             FanItem(id: kind.title, title: kind.title, symbolImage: kind.symbolImage,
+                     isTicked: !filter.wrappedValue.hidden.contains(kind),
+                     action: { filter.wrappedValue.hidden.formSymmetricDifference([kind]) })
+         }]
     }
 }

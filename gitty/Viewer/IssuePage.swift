@@ -5,7 +5,6 @@ import SwiftUI
 struct IssuePage: View {
     let model: IssueModel
     let branches: ProjectBranches
-    let stackDepth: Int
     let stackActions: StackActions?
     @State private var isBarHidden = false
     @State private var isAtEnd = false
@@ -58,7 +57,7 @@ struct IssuePage: View {
             .onScrollPhaseChange { _, phase in if phase == .interacting { hasScrolled = true } }
             .opacity(isAtEnd || !model.startsAtEnd ? 1 : 0)
         } bar: { isMenuOpen in
-            StackCaption(depth: stackDepth, symbolImage: model.symbolImage,
+            StackCaption(symbolImage: model.symbolImage,
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {}
         }
         .task {

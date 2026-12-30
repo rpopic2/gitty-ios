@@ -12,7 +12,6 @@ struct HistoryPage: View {
     static let symbolName = "clock.arrow.circlepath"
 
     let model: HistoryModel
-    let stackDepth: Int
     let stackActions: StackActions?
     @State private var isBarHidden = false
 
@@ -25,7 +24,7 @@ struct HistoryPage: View {
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
             .refreshable { _ = await Task { await model.refresh() }.value }  // not cancelled as the list changes
         } bar: { isMenuOpen in
-            StackCaption(depth: stackDepth, symbolImage: Self.symbolName,
+            StackCaption(symbolImage: Self.symbolName,
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {
                 if model.isLoading && model.commits.isEmpty {
                     ProgressView().controlSize(.small)
