@@ -272,6 +272,7 @@ struct FeedPage: View {
             if let first = items.first { withAnimation { list.scrollTo(first.id, anchor: .top) } }
             if !isRefreshing { Task { await load(isPulled: true) } }
         }.ignoresSafeArea())
+        .contentMargins(.top, 36, for: .scrollContent)  // the capsule's: it doesn't cover the first title
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .refreshable { await Task { await load(isPulled: true) }.value }  // not cancelled as the list changes
