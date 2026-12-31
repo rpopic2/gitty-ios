@@ -309,18 +309,23 @@ struct FeedPage: View {
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
             // Where the status shows.
-            if !isBusy {
-                if !history.newCommits.isEmpty {
-                    pullCapsule
-                } else if let fetchedCount, place.unreadCount > 0 {
+            let hasPull = !isBusy && !history.newCommits.isEmpty
+            let hasCount = !isBusy && !hasPull && fetchedCount != nil && place.unreadCount > 0
+            ZStack {
+                if hasPull { pullCapsule.transition(.floating) }
+                if hasCount, let fetchedCount {
                     Button { bringFetched(in: list) } label: {
                         let count = Self.countText(new: fetchedCount, unread: place.unreadCount)
-                        Text("\(Text.newDot) \(count)").floating(length: count.count)
+                        Text("\(Text.newDot) \(count)")
+                            .padding(.horizontal, 16)
+                            .floating(length: count.count)
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Goes to them")
+                    .transition(.floating)
                 }
             }
+            .animation(.floating, value: [hasPull, hasCount])
         }
         // A local folder's files are yours: only the button moves them.
         .onChange(of: history.newCommits.count, initial: true) { _, count in
@@ -345,6 +350,7 @@ struct FeedPage: View {
             } icon: {
                 Image(systemName: "arrow.down.circle").foregroundStyle(.tint)
             }
+            .padding(.horizontal, 16)
             .floating(length: title.count)
         }
         .buttonStyle(.plain)
@@ -677,19 +683,6 @@ struct FeedPage: View {
                 history.fetchOlder()
             }
             .id(isBusy)  // appears again once something else is done
-    }
-}
-
-private extension View {
-    /// A capsule over the posts, as `StatusCapsule`.
-    /// - Parameter length: of its text.
-    func floating(length: Int) -> some View {
-        font(.subheadline)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .contentShape(Capsule())
-            .barGlass()
-            .animation(.smooth(duration: 0.3), value: length)
     }
 }
 

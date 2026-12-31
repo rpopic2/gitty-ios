@@ -10,10 +10,10 @@ struct StatusCapsule: View {
         ZStack {
             if isShown {
                 Status(projectID: projectID)
-                    .transition(.scale(scale: 0.5, anchor: .top).combined(with: .opacity))
+                    .transition(.floating)
             }
         }
-        .animation(.smooth(duration: 0.3), value: isShown)
+        .animation(.floating, value: isShown)
     }
 
     private struct Status: View {
@@ -45,16 +45,12 @@ struct StatusCapsule: View {
                 }
             }
             .lineLimit(1)
-            .font(.subheadline)
             .padding(.horizontal, isGrown ? 16 : 8)
-            .padding(.vertical, 8)
-            .barGlass()
+            .floating(length: title.count + progress.count)
             .padding(.horizontal, 16)
-            // Not each time the progress changes, ten times a second: only as it takes more or less room.
-            .animation(.smooth(duration: 0.3), value: title.count + progress.count)
             .task {
                 try? await Task.sleep(for: .milliseconds(300))
-                withAnimation(.smooth(duration: 0.3)) { isGrown = true }
+                withAnimation(.floating) { isGrown = true }
             }
         }
 
@@ -64,6 +60,28 @@ struct StatusCapsule: View {
             return String(localized: "Refreshing \(names.formatted(.list(type: .and)))…")
         }
     }
+}
+
+extension View {
+    /// The look of a capsule at the top of a page.
+    /// - Parameter length: of its text. It's animated only as it takes more or less room: a download's
+    ///   progress changes ten times a second.
+    func floating(length: Int) -> some View {
+        font(.subheadline)
+            .padding(.vertical, 8)
+            .contentShape(Capsule())
+            .barGlass()
+            .animation(.floating, value: length)
+    }
+}
+
+extension AnyTransition {
+    /// One shrinks as the next one, in its place, grows.
+    static var floating: AnyTransition { .scale(scale: 0.5, anchor: .top).combined(with: .opacity) }
+}
+
+extension Animation {
+    static var floating: Animation { .smooth(duration: 0.3) }
 }
 
 /// The one alert for a Git operation that failed, whichever page shows.
