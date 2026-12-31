@@ -37,7 +37,7 @@ final class PullBranches {
     }
 }
 
-/// The last line of a pull request's header: its branch. Tapped, it shows what the pull request changes.
+/// Over a pull request's text: its branch. Tapped, it shows what the pull request changes.
 struct PullBranchLine: View {
     let issue: Issue
     let branches: ProjectBranches
@@ -70,7 +70,7 @@ struct PullBranchLine: View {
         Text("\(Image(systemName: "arrow.triangle.branch")) \(Text(verbatim: branch.name))")
             .lineLimit(1)
             .truncationMode(.middle)
-            .font(.caption)
+            .font(.footnote.monospaced())
     }
 
     /// `nil`: nothing here to compare.
