@@ -81,7 +81,8 @@ final class FeedIssues {
         let latest = try? await service.lastChanges()
         await pulls
         let found = try await issues
-        if let latest { changes.merge(latest) { $1 } }
+        // Only so many are asked for: what was known may be later.
+        if let latest { changes.merge(latest) { $1.date < $0.date ? $0 : $1 } }
         return found
     }
 

@@ -203,7 +203,7 @@ nonisolated struct GitHubIssues: IssueWriter {
     func lastChanges() async throws -> [Int: IssueChange] {
         async let events = get([Event].self, "issues/events", query: "per_page=100")
         async let comments = get([Event].self, "issues/comments", query: "sort=updated&direction=desc&per_page=100")
-        async let commits = latestCommits()  // not among the events
+        async let others = commitsAndMentions()  // not among the events
         let (latestEvents, latestComments) = try await (events, comments)
         var found: [Int: [(date: Date, event: IssueEvent)]] = [:]
         for event in latestEvents {
@@ -218,43 +218,77 @@ nonisolated struct GitHubIssues: IssueWriter {
             guard let id = comment.issueUrl.flatMap({ Int($0.lastPathComponent) }), let date = comment.updatedAt else { continue }
             found[id, default: []].append((date, IssueEvent(id: comment.key, content: comment.content(in: link, of: id))))
         }
-        found.merge(await commits, uniquingKeysWith: +)
+        found.merge(await others, uniquingKeysWith: +)
         return found.mapValues { all in
             let last = all.sorted { $0.date < $1.date }.suffix(3)
             return IssueChange(events: last.map(\.event), date: last.last?.date ?? .distantPast)
         }
     }
 
-    /// Of the pull requests that changed last, since they were opened. Only GraphQL has them in one request,
-    /// and only signed in.
-    private func latestCommits() async -> [Int: [(date: Date, event: IssueEvent)]] {
+    /// Of the issues and pull requests that changed last: the commits since a pull request was opened, and
+    /// where they're mentioned. Only GraphQL has them in one request, and only signed in.
+    private func commitsAndMentions() async -> [Int: [(date: Date, event: IssueEvent)]] {
         struct Answer: Decodable {
             struct Content: Decodable { let repository: Repository }
-            struct Repository: Decodable { let pullRequests: Nodes<Pull> }
+            struct Repository: Decodable { let pullRequests: Nodes<Pull>, issues: Nodes<Numbered> }
             struct Nodes<Node: Decodable>: Decodable { let nodes: [Node] }
-            struct Pull: Decodable { let number: Int, createdAt: Date, commits: Nodes<Pushed> }
+            struct Pull: Decodable { let number: Int, createdAt: Date, commits: Nodes<Pushed>, timelineItems: Nodes<Mention> }
+            struct Numbered: Decodable { let number: Int, timelineItems: Nodes<Mention> }
+            struct Mention: Decodable { let createdAt: Date, actor: Actor?, source: Source }
+            struct Actor: Decodable { let login: String }
+            /// Empty if you can't see it.
+            struct Source: Decodable { let kind: String?, number: Int?, title: String?, url: URL? }
             struct Pushed: Decodable { let commit: Commit }
             struct Commit: Decodable { let oid: String, messageHeadline: String, committedDate: Date, author: Author? }
             struct Author: Decodable { let name: String? }
             let data: Content
         }
+        let latest = "first: \(issuePageSize), orderBy: {field: UPDATED_AT, direction: DESC}"
+        let mentions = """
+            timelineItems(last: 3, itemTypes: [CROSS_REFERENCED_EVENT]) { nodes { ... on CrossReferencedEvent {
+              createdAt actor { login } source {
+                kind: __typename ... on Issue { number title url } ... on PullRequest { number title url }
+              } } } }
+            """
         let query = """
             { repository(owner: "\(link.owner)", name: "\(link.repo)") {
-              pullRequests(first: \(issuePageSize), orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
-                number createdAt commits(last: 3) { nodes { commit { oid messageHeadline committedDate author { name } } } }
-              } } } }
+              pullRequests(\(latest)) { nodes {
+                number createdAt commits(last: 3) { nodes { commit { oid messageHeadline committedDate author { name } } } } \(mentions)
+              } }
+              issues(\(latest)) { nodes { number \(mentions) } }
+            } }
             """
         guard await GitHubAuth.shared.login != nil,
               let data = try? await ProjectStore.shared.send("POST", "/graphql", body: ["query": query]).data,
-              let pulls = try? decode(Answer.self, from: data).data.repository.pullRequests.nodes else { return [:] }
+              let repository = try? decode(Answer.self, from: data).data.repository else { return [:] }
         var found: [Int: [(date: Date, event: IssueEvent)]] = [:]
-        for pull in pulls {
+        for pull in repository.pullRequests.nodes {
             found[pull.number] = pull.commits.nodes.map(\.commit).filter { $0.committedDate > pull.createdAt }.map { commit in
                 (commit.committedDate, IssueEvent(id: "committed \(commit.oid)", content: Self.committed(
                     commit.oid, title: commit.messageHeadline, by: commit.author?.name, date: commit.committedDate, in: link)))
             }
         }
+        let mentioned = repository.issues.nodes.map { ($0.number, $0.timelineItems.nodes) }
+            + repository.pullRequests.nodes.map { ($0.number, $0.timelineItems.nodes) }
+        for (id, mentions) in mentioned {
+            for mention in mentions {
+                let source = mention.source, date = mention.createdAt
+                guard let number = source.number, let title = source.title, let url = source.url else { continue }
+                let content = Self.mentioned(in: "#\(number) \(title)", at: url, isPullRequest: source.kind == "PullRequest",
+                                             by: mention.actor?.login, date: date, link: link)
+                let event = IssueEvent(id: "cross-referenced \(url) \(date.timeIntervalSince1970)", content: content)
+                found[id, default: []].append((date: date, event: event))
+            }
+        }
         return found
+    }
+
+    private static func mentioned(in title: String, at url: URL, isPullRequest: Bool, by author: String?, date: Date?,
+                                  link: RepoLink) -> IssueEvent.Content {
+        var target = AttributedString(title)
+        target.link = url
+        return .action(AttributedString(String(localized: "\(author ?? "ghost") mentioned this in") + " ") + Reference.linked(target, in: link),
+                       symbolImage: isPullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle", date: date)
     }
 
     private static func committed(_ id: String, title: String, by author: String?, date: Date?, in link: RepoLink) -> IssueEvent.Content {
@@ -402,9 +436,8 @@ nonisolated struct GitHubIssues: IssueWriter {
                 }
             case "cross-referenced":
                 guard let issue = source?.issue else { return .other }
-                return action(String(localized: "\(name) mentioned this in"),
-                              issue.pullRequest == nil ? "smallcircle.filled.circle" : "arrow.triangle.pull",
-                              target("#\(issue.number) \(issue.title)", issue.htmlUrl))
+                return GitHubIssues.mentioned(in: "#\(issue.number) \(issue.title)", at: issue.htmlUrl,
+                                              isPullRequest: issue.pullRequest != nil, by: name, date: createdAt, link: link)
             case "referenced":
                 guard let commit else { return .other }
                 return action(String(localized: "\(name) mentioned this in commit"), "arrow.turn.down.right", commit)
