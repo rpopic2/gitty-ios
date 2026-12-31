@@ -43,7 +43,8 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// A search's page: commits and branches as it's typed, issues on Return, a request each time.
+/// A search's page: commits and branches as it's typed, issues on Return, a request each time. Before that,
+/// the latest are listed.
 struct FindPage: View {
     @Bindable var model: FindModel
     let branches: ProjectBranches
@@ -106,22 +107,23 @@ struct FindPage: View {
                 model.query = $0
                 model.submit()
             }) {
-                if let list = model.openIssues { openIssues(list) }
+                if let list = model.openIssues {
+                    openIssues(list)
+                } else if model.searched != "" {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                } else if let message = model.errorMessage {
+                    Text(message).foregroundStyle(.red)
+                } else {
+                    results
+                }
             }
             .scrollDismissesKeyboard(.immediately)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
         } else if let message = model.errorMessage {
             ContentUnavailableView("Couldn’t Search", systemImage: model.kind.symbolImage, description: Text(message))
         } else if !model.results.isEmpty {
-            List {
-                Section {
-                    ForEach(model.results) { item in
-                        PostRow(item, date: date(of: item)) { open(item) }
-                    }
-                } footer: {
-                    if model.results.count == FindModel.limit { Text("Only the first \(FindModel.limit) are listed.") }
-                }
-            }
+            List { results }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.immediately)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
@@ -132,6 +134,16 @@ struct FindPage: View {
             ContentUnavailableView.search(text: model.text)
         } else {
             ContentUnavailableView("Press Return to Search", systemImage: "magnifyingglass")
+        }
+    }
+
+    private var results: some View {
+        Section {
+            ForEach(model.results) { item in
+                PostRow(item, date: date(of: item)) { open(item) }
+            }
+        } footer: {
+            if model.results.count == FindModel.limit { Text("Only the first \(FindModel.limit) are listed.") }
         }
     }
 
@@ -205,11 +217,11 @@ final class FindModel: StackPageContent {
         didSet { if query != oldValue { changed() } }
     }
     private(set) var results: [PostItem] = []
-    /// What `results` are for.
-    private(set) var searched = ""
+    /// What `results` are for. `nil`: nothing yet.
+    private(set) var searched: String?
     private(set) var isPending = false
     private(set) var errorMessage: String?
-    /// Listed before anything's typed.
+    /// Listed before anything's typed. Commits and branches: what's found for "", which is all of them.
     let openIssues: PagedList<Issue>?
     private let projectID: String
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -224,7 +236,7 @@ final class FindModel: StackPageContent {
         openIssues = kind != .issue ? nil : PagedList {
             try await Self.issues(of: projectID)?.issues(page: $0, onlyOpen: true) ?? []
         }
-        if !text.isEmpty { search() }
+        if kind != .issue || !text.isEmpty { search() }
     }
 
     deinit { task?.cancel() }
@@ -241,9 +253,9 @@ final class FindModel: StackPageContent {
         task?.cancel()
         // Back to what's listed (another one may have been on its way).
         guard text != searched else { return isPending = false }
-        if kind != .issue, !text.isEmpty { return search() }
+        if kind != .issue { return search() }
         results = []
-        searched = ""
+        searched = nil
         isPending = false
         errorMessage = nil
     }
@@ -278,7 +290,7 @@ final class FindModel: StackPageContent {
             let found = await Task.detached(priority: .userInitiated) { () -> [GitCommit] in
                 let hash = text.lowercased()
                 return Array(commits.lazy.filter { commit in
-                    commit.message.localizedCaseInsensitiveContains(text)
+                    text.isEmpty || commit.message.localizedCaseInsensitiveContains(text)
                         || commit.author.localizedCaseInsensitiveContains(text) || commit.id.hasPrefix(hash)
                 }.prefix(limit))
             }.value
