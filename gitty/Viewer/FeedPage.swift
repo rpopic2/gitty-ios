@@ -612,10 +612,10 @@ struct FeedPage: View {
         let parts = [item.postID] + kept.updates(of: issue).map(\.id)
         return HeightLimit(height: maxPostHeight + parts.reduce(0) { $0 + (expanded[$1] ?? 0) }) {
             post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
-                IssueHeader(issue: issue, isNew: hasDot(item))
+                IssueHeader(issue: issue, branches: branches, isNew: hasDot(item))
             } content: {
                 // Updated, you've likely read it: about half of what fits.
-                IssueContent(issue: issue, branches: branches,
+                IssueContent(issue: issue,
                              lineLimit: issue.isUpdated && expanded[item.postID] == nil ? 12 : nil) {
                     expanded[item.postID, default: 0] += $0
                 }

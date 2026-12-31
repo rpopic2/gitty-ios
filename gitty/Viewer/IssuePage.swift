@@ -21,10 +21,10 @@ struct IssuePage: View {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(alignment: .top) {
-                                IssueHeader(issue: issue, isNew: false, isWhole: true)
+                                IssueHeader(issue: issue, branches: branches, isNew: false, isWhole: true)
                                 OpenOnForge(link: model.link, url: issue.url)
                             }
-                            IssueContent(issue: issue, branches: branches)
+                            IssueContent(issue: issue)
                         }
                         PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
                                     onComments: { jumpToEnd(of: list) })

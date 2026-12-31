@@ -37,7 +37,7 @@ final class PullBranches {
     }
 }
 
-/// Under a pull request's title: its branch. Tapped, it shows what the pull request changes.
+/// The last line of a pull request's header: its branch. Tapped, it shows what the pull request changes.
 struct PullBranchLine: View {
     let issue: Issue
     let branches: ProjectBranches
@@ -50,10 +50,11 @@ struct PullBranchLine: View {
                     let name = if case .commit = source { issue.title } else { DiffSpec.name(for: source) }
                     diffRequests?.showDiff(named: name, diff: DiffSpec(source: source))
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
                         label(branch)
                         NavigationChevron()
                     }
+                    .contentShape(Rectangle().inset(by: -8))
                 }
                 .buttonStyle(.borderless)  // only the button, not the whole post
                 .accessibilityHint("Shows its changes")
@@ -65,14 +66,11 @@ struct PullBranchLine: View {
     }
 
     private func label(_ branch: PullBranch) -> some View {
-        Label {
-            Text(verbatim: branch.name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        } icon: {
-            Image(systemName: "arrow.triangle.branch")
-        }
-        .font(.footnote.monospaced())
+        // Not a `Label`: a list gives its icon a wide column.
+        Text("\(Image(systemName: "arrow.triangle.branch")) \(Text(verbatim: branch.name))")
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .font(.caption)
     }
 
     /// `nil`: nothing here to compare.

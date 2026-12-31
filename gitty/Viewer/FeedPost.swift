@@ -158,6 +158,9 @@ struct PostHeader: View {
     /// In the symbol's place, which goes in its corner.
     var avatar: URL? = nil
 
+    /// Of the picture and the space after it.
+    static let textInset: CGFloat = 46
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Group {
@@ -294,16 +297,14 @@ struct CutText: View {
     }
 }
 
-/// An issue's text, and a pull request's branch.
+/// An issue's text.
 struct IssueContent: View {
     let issue: Issue
-    let branches: ProjectBranches
     var lineLimit: Int? = nil
     /// In the feed: cut to the height it's given. `nil`: all of it, to select from.
     var onExpand: ((CGFloat) -> Void)? = nil
 
     var body: some View {
-        PullBranchLine(issue: issue, branches: branches)
         if !issue.text.characters.isEmpty {
             if let onExpand {
                 CutText(text: issue.text, lineLimit: lineLimit, onExpand: onExpand)
@@ -340,14 +341,19 @@ extension Issue {
 
 struct IssueHeader: View {
     let issue: Issue
+    let branches: ProjectBranches
     let isNew: Bool
     /// On its page: the title can be selected.
     var isWhole = false
 
     var body: some View {
-        PostHeader(title: AttributedString(issue.title), isNew: isNew, isSelectable: isWhole,
-                   detail: "\(issue.author) · \(kind) #\(issue.id) · \(state)", date: issue.stateDate, dateSeparator: " ",
-                   symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar)
+        VStack(alignment: .leading, spacing: 1) {
+            PostHeader(title: AttributedString(issue.title), isNew: isNew, isSelectable: isWhole,
+                       detail: "\(issue.author) · \(kind) #\(issue.id) · \(state)", date: issue.stateDate, dateSeparator: " ",
+                       symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar)
+            PullBranchLine(issue: issue, branches: branches)
+                .padding(.leading, PostHeader.textInset)
+        }
     }
 
     private var kind: String { issue.isPullRequest ? String(localized: "PR") : String(localized: "Issue") }
