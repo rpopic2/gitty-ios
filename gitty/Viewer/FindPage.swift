@@ -142,7 +142,7 @@ struct FindPage: View {
     private var results: some View {
         Section {
             ForEach(model.results) { item in
-                PostRow(item, date: date(of: item)) { open(item) }
+                PostRow(item, date: item.date(in: branches)) { open(item) }
             }
             if let message = model.errorMessage {
                 Text(message).foregroundStyle(.red)
@@ -180,14 +180,6 @@ struct FindPage: View {
             } else if list.items.isEmpty {
                 Text("None").foregroundStyle(.secondary)
             }
-        }
-    }
-
-    private func date(of item: PostItem) -> Date? {
-        switch item {
-        case .commit(let commit): commit.date
-        case .branch(let name): branches.dates[name]
-        case .issue(let issue): issue.date
         }
     }
 

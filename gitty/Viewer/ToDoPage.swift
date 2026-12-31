@@ -75,16 +75,8 @@ struct ToDoPage: View {
     private var shownBookmarks: [(id: String, bookmark: PostItem, date: Date)] {
         let ids = toDo.bookmarkIDs
         return bookmarks.filter { ids.contains($0.key) }
-            .map { (id: $0.key, bookmark: $0.value, date: date(of: $0.value) ?? .distantPast) }
+            .map { (id: $0.key, bookmark: $0.value, date: $0.value.date(in: branches) ?? .distantPast) }
             .sorted { ($0.date, $0.id) > ($1.date, $1.id) }
-    }
-
-    private func date(of item: PostItem) -> Date? {
-        switch item {
-        case .commit(let commit): commit.date
-        case .branch(let name): branches.dates[name]
-        case .issue(let issue): issue.date
-        }
     }
 
     /// Those not read yet, or all of them.
@@ -112,7 +104,7 @@ struct ToDoPage: View {
     }
 
     private func row(_ item: PostItem) -> some View {
-        PostRow(item, date: date(of: item)) {
+        PostRow(item, date: item.date(in: branches)) {
             switch item {
             case .commit(let commit): diffRequests?.showCommit(commit)
             case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name))

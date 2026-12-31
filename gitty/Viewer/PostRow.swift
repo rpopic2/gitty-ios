@@ -14,6 +14,22 @@ enum PostItem: Identifiable {
         }
     }
 
+    var kind: FeedFilter.Kind {
+        switch self {
+        case .commit: .commits
+        case .branch: .branches
+        case .issue(let issue): issue.isPullRequest ? .pullRequests : .issues
+        }
+    }
+
+    func date(in branches: ProjectBranches) -> Date? {
+        switch self {
+        case .commit(let commit): commit.date
+        case .branch(let name): branches.dates[name]
+        case .issue(let issue): issue.date
+        }
+    }
+
     static func read(_ id: String, projectID: String) async throws -> PostItem? {
         let parts = id.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return .branch(id) }

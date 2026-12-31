@@ -67,10 +67,9 @@ struct FeedPage: View {
     }
 
     private enum Subject {
-        case commit(GitCommit)
-        case branch(String)
-        case issue(Issue)
-        case suggestion(Issue, IssueSuggestion)
+        case post(PostItem)
+        /// `nil`: it's a bookmark.
+        case suggestion(PostItem, IssueSuggestion?)
         case function(CodeSymbol)
         case caughtUp
         /// Where the downloaded commits end.
@@ -87,7 +86,7 @@ struct FeedPage: View {
 
         /// What it's bookmarked by (`ProjectBranches.bookmarked`).
         var postID: String {
-            if case .suggestion(let issue, _) = subject { "issue:\(issue.id)" } else { id }
+            if case .suggestion(let post, _) = subject { post.id } else { id }
         }
 
         var isPost: Bool {
@@ -96,12 +95,7 @@ struct FeedPage: View {
 
         /// `nil`: not a post, or one shown again.
         var kind: FeedFilter.Kind? {
-            switch subject {
-            case .commit: .commits
-            case .branch: .branches
-            case .issue(let issue): issue.isPullRequest ? .pullRequests : .issues
-            case .suggestion, .function, .caughtUp, .olderCommits: nil
-            }
+            if case .post(let post) = subject { post.kind } else { nil }
         }
     }
 
@@ -144,10 +138,10 @@ struct FeedPage: View {
     /// that merged it.
     private var known: [Item] {
         let pulled = PullBranches.of(branches.projectID).names
-        var items = commits.filter { !$0.isMerge }.map { Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0)) }
-        items += branches.names.filter { !pulled.contains($0) }.map { Item(id: $0, date: branches.dates[$0] ?? .distantPast, subject: .branch($0)) }
-        items += (issues?.items ?? []).map { Item(id: "issue:\($0.id)", date: $0.date, subject: .issue($0)) }
-        return items
+        var posts = commits.filter { !$0.isMerge }.map(PostItem.commit)
+        posts += branches.names.filter { !pulled.contains($0) }.map(PostItem.branch)
+        posts += (issues?.items ?? []).map(PostItem.issue)
+        return posts.map { Item(id: $0.id, date: $0.date(in: branches) ?? .distantPast, subject: .post($0)) }
     }
 
     /// What you've reached, then the rest in order.
@@ -190,14 +184,14 @@ struct FeedPage: View {
         return suggestions == nil ? items : items + mixed(past, under: items + top)
     }
 
-    /// With the suggestions: each time, a post is next in 45 of 100. The rest of them follow once there are
+    /// With the suggestions: each time, a post is next in 30 of 100. The rest of them follow once there are
     /// no more posts.
     private func mixed(_ posts: [Item], under new: [Item]) -> [Item] {
         let listed = Set(new.map(\.id))
         var left = (suggestions ?? []).filter { item in
             // With a filter, only what it's for.
-            guard case .suggestion(let issue, _) = item.subject else { return filter.only == nil }
-            return filter.lists(issue.isPullRequest ? .pullRequests : .issues) && !listed.contains(item.postID)
+            guard case .suggestion(let post, _) = item.subject else { return filter.only == nil }
+            return filter.lists(post.kind) && !listed.contains(item.postID)
         }[...]
         // Not a post as well: once older posts came, its suggestion would go, and move the others.
         let suggested = Set(left.map(\.postID))
@@ -207,7 +201,7 @@ struct FeedPage: View {
         while true {
             // Random, but the same each time the list is made.
             let random = left.first.map { Double(UInt(bitPattern: $0.id.hashValue) % 1000 + 1) / 1000 }
-            if let random, random > pow(0.45, Double(count + 1)) {
+            if let random, random > pow(0.3, Double(count + 1)) {
                 items.append(left.removeFirst())
                 count = 0
             } else if let post = past.popFirst() {
@@ -403,7 +397,7 @@ struct FeedPage: View {
     private func appeared(_ index: Int, in items: [Item]) {
         for item in items.dropFirst(index + 1).prefix(Self.lookahead) {
             switch item.subject {
-            case .commit(let commit):
+            case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
                 guard let project = hunksProject(commit) else { continue }
                 Task { await diffs.load(commit.id, project: project, theme: codeTextStyle.theme) }
             case .function(let symbol):
@@ -457,10 +451,10 @@ struct FeedPage: View {
     }
 
     /// In random order, by how likely each kind is, however many it has. Without a connection, or the
-    /// feed's issues, they're all functions.
+    /// feed's issues, there are only functions, and bookmarks that aren't issues.
     private func loadSuggestions() async {
-        // Of the other 55 (times 5): functions, open, forgotten.
-        let chances = [1, 7, 3]
+        // Of the other 70 (times 5): functions, open, forgotten, bookmarks.
+        let chances = [1, 7, 2, 4]
         var lists = [await randomFunctions().map { symbol in
             Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
         }]
@@ -469,11 +463,23 @@ struct FeedPage: View {
         let loading = IssueSuggestion.allCases.map { suggestion in
             (suggestion, Task { (try? await service?.issues(suggestion)) ?? [] })
         }
+        // Not all: each issue is a request.
+        let projectID = branches.projectID
+        let bookmarks = branches.bookmarked.shuffled().prefix(10).map { id in
+            Task { try? await PostItem.read(id, projectID: projectID) }
+        }
         for (suggestion, task) in loading {
             lists.append(await task.value.map { issue in
-                Item(id: "suggested:\(issue.id)", date: issue.date, subject: .suggestion(issue, suggestion))
+                Item(id: "suggested:issue:\(issue.id)", date: issue.date, subject: .suggestion(.issue(issue), suggestion))
             })
         }
+        var bookmarked: [Item] = []
+        for task in bookmarks {
+            guard let post = await task.value else { continue }
+            bookmarked.append(Item(id: "suggested:" + post.id, date: post.date(in: branches) ?? .distantPast,
+                                   subject: .suggestion(post, nil)))
+        }
+        lists.append(bookmarked)
         var listed: Set<String> = []
         var found: [Item] = []
         while let kind = lists.indices.flatMap({ Array(repeating: $0, count: lists[$0].isEmpty ? 0 : chances[$0]) })
@@ -520,7 +526,7 @@ struct FeedPage: View {
             $0.kind != nil && $0.date > item.date && place.isToExplore($0.post)
         }) else { return }
         var page: Int?
-        if case .issue(let issue) = item.subject { page = issues?.pages[issue.id] }
+        if case .post(.issue(let issue)) = item.subject { page = issues?.pages[issue.id] }
         place.explore(item.post, page: page)
     }
 
@@ -549,7 +555,7 @@ struct FeedPage: View {
     @ViewBuilder
     private func row(_ item: Item) -> some View {
         switch item.subject {
-        case .commit(let commit):
+        case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
             post(item, title: commit.summary, url: link?.webURL(ofCommit: commit.id),
                  onTap: { diffRequests?.showCommit(commit) }) {
                 PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: hasDot(item),
@@ -572,16 +578,14 @@ struct FeedPage: View {
                     }
                 }
             }
-        case .branch(let name):
+        case .post(.branch(let name)), .suggestion(.branch(let name), _):
             post(item, title: name, url: link?.webURL(ofBranch: name),
                  onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
                 PostHeader(title: AttributedString(name), isNew: hasDot(item), font: .headline.monospaced(),
                            detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Branch"),
                            date: branches.dates[name], symbolImage: "arrow.triangle.branch")
             } content: {} media: {}
-        case .issue(let issue):
-            issuePost(item, issue)
-        case .suggestion(let issue, _):
+        case .post(.issue(let issue)), .suggestion(.issue(let issue), _):
             issuePost(item, issue)
         case .function(let symbol):
             FeedFunction(symbol: symbol, functions: functions) { onOpen(symbol) }
@@ -607,11 +611,12 @@ struct FeedPage: View {
     /// Why a suggestion is there.
     private func label(of item: Item) -> Label<Text, Image>? {
         switch item.subject {
-        case .suggestion(let issue, .random):
-            Label(issue.isPullRequest ? "Open PR" : "Open Issue", systemImage: issue.symbolImage)
-        case .suggestion(_, .forgotten): Label("Forgotten", systemImage: "moon.zzz")
+        case .suggestion(let post, .random?):
+            Label(post.kind == .pullRequests ? "Open PR" : "Open Issue", systemImage: post.kind.symbolImage)
+        case .suggestion(_, .forgotten?): Label("Forgotten", systemImage: "moon.zzz")
+        case .suggestion(_, nil): Label("Bookmarked", systemImage: "bookmark")
         case .function: Label("Random Function", systemImage: "dice")
-        case .commit, .branch, .issue, .caughtUp, .olderCommits: nil
+        case .post, .caughtUp, .olderCommits: nil
         }
     }
 
