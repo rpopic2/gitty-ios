@@ -24,7 +24,8 @@ struct FeedFilter: Equatable {
         }
     }
 
-    var hidden: Set<Kind> = []
+    /// The only one listed (`nil`: all are).
+    var only: Kind?
     /// Seen or not. In every project.
     var showsAll = UserDefaults.standard.bool(forKey: "feedShowsAll") {
         didSet { UserDefaults.standard.set(showsAll, forKey: "feedShowsAll") }
@@ -33,18 +34,20 @@ struct FeedFilter: Equatable {
     private static let timelineImage = "calendar.day.timeline.left"
     /// The button's.
     var symbolImage: String { showsAll ? Self.timelineImage : "line.3.horizontal.decrease" }
-    var isOn: Bool { showsAll || !hidden.isEmpty }
+    var isOn: Bool { showsAll || only != nil }
 
-    /// Its menu: the kinds from the top down, a line, then the rest, nearest the button.
+    func lists(_ kind: Kind) -> Bool { only == nil || only == kind }
+
+    /// Its menu: the kinds from the top down, one at a time, a line, then the rest, nearest the button.
     static func menu(_ filter: Binding<FeedFilter>, projectID: String) -> [[FanItem]] {
         [[FanItem(id: "all", title: String(localized: "Full Timeline"), symbolImage: timelineImage,
                   isTicked: filter.wrappedValue.showsAll, action: { filter.wrappedValue.showsAll.toggle() }),
           FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
                   action: { FeedPlace.of(projectID).markAllSeen() })],
-         Kind.allCases.reversed().map { kind in
-             FanItem(id: kind.title, title: kind.title, symbolImage: kind.symbolImage,
-                     isTicked: !filter.wrappedValue.hidden.contains(kind),
-                     action: { filter.wrappedValue.hidden.formSymmetricDifference([kind]) })
+         ([nil] + Kind.allCases).reversed().map { (kind: Kind?) in
+             let title = kind?.title ?? String(localized: "Everything")
+             return FanItem(id: title, title: title, symbolImage: kind?.symbolImage ?? "square.stack",
+                            isCurrent: filter.wrappedValue.only == kind, action: { filter.wrappedValue.only = kind })
          }]
     }
 }

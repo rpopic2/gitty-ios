@@ -13,7 +13,7 @@ struct FanItem: Identifiable {
     var isFlicked = false
     /// Ticked or not: choosing it leaves the chips out (`nil`: nothing to tick).
     var isTicked: Bool? = nil
-    /// The page on screen.
+    /// The page on screen, or the one chosen of a few.
     var isCurrent = false
     /// A page gone back from.
     var isFaded = false

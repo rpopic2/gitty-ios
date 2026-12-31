@@ -127,15 +127,15 @@ struct FeedPage: View {
     private var link: RepoLink? { project?.forgeLink }
 
     private var showsAll: Bool { filter.showsAll }
-    private var showsCommits: Bool { !filter.hidden.contains(.commits) }
+    private var showsCommits: Bool { filter.lists(.commits) }
     private var hasMoreCommits: Bool { showsCommits && history.hasMoreHere }
     private var hasMoreIssues: Bool {
-        guard let issues, !filter.hidden.isSuperset(of: [.issues, .pullRequests]) else { return false }
+        guard let issues, filter.lists(.issues) || filter.lists(.pullRequests) else { return false }
         return issues.hasMore && !issues.items.isEmpty
     }
 
     private func isListed(_ item: Item) -> Bool {
-        item.kind.map { !filter.hidden.contains($0) } ?? true
+        item.kind.map(filter.lists) ?? true
     }
 
     private var commits: [GitCommit] {
@@ -194,8 +194,8 @@ struct FeedPage: View {
         let listed = Set(new.map(\.id))
         var left = (suggestions ?? []).filter { item in
             // With a filter, only what it's for.
-            guard case .suggestion(let issue, _) = item.subject else { return filter.hidden.isEmpty }
-            return !filter.hidden.contains(issue.isPullRequest ? .pullRequests : .issues) && !listed.contains(item.postID)
+            guard case .suggestion(let issue, _) = item.subject else { return filter.only == nil }
+            return filter.lists(issue.isPullRequest ? .pullRequests : .issues) && !listed.contains(item.postID)
         }[...]
         // Not a post as well: once older posts came, its suggestion would go, and move the others.
         let suggested = Set(left.map(\.postID))
@@ -492,7 +492,7 @@ struct FeedPage: View {
     private func saw(_ item: Item) {
         place.see(item.post)
         // Only with all of them here: the others would be skipped.
-        guard isComplete, !showsAll, filter.hidden.isEmpty, history.errorMessage == nil,
+        guard isComplete, !showsAll, filter.only == nil, history.errorMessage == nil,
               issues.map({ $0.hasLoaded && $0.errorMessage == nil }) ?? true,
               item.kind != nil, place.isToExplore(item.post) else { return }
         // One that came in later is still under it.
