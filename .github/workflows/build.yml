@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [dev, claude/ios-code-review-webview-en4bl0]
+    branches: [dev]
     paths-ignore: ["**.md"]
   workflow_dispatch:
 
