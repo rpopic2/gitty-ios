@@ -352,6 +352,13 @@ struct FeedPage: View {
         item.kind != nil && place.isNew(item.post) && !arranged.contains(item.post.key)
     }
 
+    private func passedKey(_ item: Item) -> String { "\(showsAll) \(item.post.key)" }
+
+    /// The blue dot: until it's scrolled past, as with what's read.
+    private func hasDot(_ item: Item) -> Bool {
+        wasFetched(item) && !place.passed.contains(passedKey(item))
+    }
+
     /// To right under what you've reached, so none is skipped.
     private func bringFetched(in list: ScrollViewProxy) {
         fetchedCount = 0
@@ -385,6 +392,10 @@ struct FeedPage: View {
             default: continue
             }
         }
+        // You may not be caught up. Once a minute at most, and only if Settings says so.
+        if items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id.hasPrefix("caughtUp:") }) {
+            Task { await load() }
+        }
         if suggestions == nil, !isLoadingSuggestions,
            items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
             isLoadingSuggestions = true
@@ -398,8 +409,8 @@ struct FeedPage: View {
         !commit.isBoundary && !commit.isMerge && branches.clone != nil ? project : nil
     }
 
-    /// On opening, on coming back to the app, and on a pull: that one asks whatever Settings says, and puts
-    /// the posts in order again. What's here shows meanwhile.
+    /// On opening, on coming back to the app, near You're All Caught Up, and on a pull: that one asks
+    /// whatever Settings says, and puts the posts in order again. What's here shows meanwhile.
     private func load(isPulled: Bool = false) async {
         let isAllowed = await isPulled ? true : AutoUpdate.refresh.isAllowed()
         let isAsked = isPulled || isAllowed && kept.isDue
@@ -474,8 +485,7 @@ struct FeedPage: View {
     /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
     /// stay seen when you scroll back.
     private func passed(_ items: ArraySlice<Item>) {
-        let mode = "\(showsAll) "
-        let new = items.filter(\.isPost).reversed().prefix { place.passed.insert(mode + $0.id).inserted }
+        let new = items.filter(\.isPost).reversed().prefix { place.passed.insert(passedKey($0)).inserted }
         for item in new.reversed() { saw(item) }
     }
 
@@ -521,7 +531,7 @@ struct FeedPage: View {
         switch item.subject {
         case .commit(let commit):
             post(item, url: link?.webURL(ofCommit: commit.id), onTap: { diffRequests?.showCommit(commit) }) {
-                PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: wasFetched(item),
+                PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: hasDot(item),
                            detail: "\(commit.author) · \(commit.shortID)", date: commit.date, symbolImage: "plusminus",
                            avatar: link?.avatar(ofEmail: commit.email))
             } content: {
@@ -543,7 +553,7 @@ struct FeedPage: View {
         case .branch(let name):
             post(item, url: link?.webURL(ofBranch: name),
                  onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
-                PostHeader(title: AttributedString(name), isNew: wasFetched(item), font: .headline.monospaced(),
+                PostHeader(title: AttributedString(name), isNew: hasDot(item), font: .headline.monospaced(),
                            detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Branch"),
                            date: branches.dates[name], symbolImage: "arrow.triangle.branch")
             } content: {} media: {}
@@ -587,7 +597,7 @@ struct FeedPage: View {
         let parts = [item.postID] + kept.updates(of: issue).map(\.id)
         return HeightLimit(height: maxPostHeight + parts.reduce(0) { $0 + (expanded[$1] ?? 0) }) {
             post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
-                IssueHeader(issue: issue, isNew: wasFetched(item))
+                IssueHeader(issue: issue, isNew: hasDot(item))
             } content: {
                 // Updated, you've likely read it: about half of what fits.
                 IssueContent(issue: issue, branches: branches,

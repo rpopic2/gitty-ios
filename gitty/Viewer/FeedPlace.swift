@@ -30,7 +30,7 @@ final class FeedPlace {
     /// Another one each time it's arranged.
     private(set) var arrangement = 0
     /// Scrolled past since then.
-    @ObservationIgnored var passed: Set<String> = []
+    var passed: Set<String> = []
     @ObservationIgnored private let projectID: String
 
     private init(projectID: String) {
