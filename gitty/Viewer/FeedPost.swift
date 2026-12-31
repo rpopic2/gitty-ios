@@ -306,6 +306,7 @@ struct CutText: View {
 struct IssueContent: View {
     let issue: Issue
     let branches: ProjectBranches
+    /// 0: only "read more".
     var lineLimit: Int? = nil
     /// In the feed: cut to the height it's given. `nil`: all of it, to select from.
     var onExpand: ((CGFloat) -> Void)? = nil
@@ -313,7 +314,15 @@ struct IssueContent: View {
     var body: some View {
         PullBranchLine(issue: issue, branches: branches)
         if !issue.text.characters.isEmpty {
-            if let onExpand {
+            if let onExpand, lineLimit == 0 {
+                Button { onExpand(.infinity) } label: {  // however tall it is
+                    Text("… read more")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .contentShape(Rectangle().inset(by: -12))
+                }
+                .buttonStyle(.borderless)  // only the button, not the whole post
+            } else if let onExpand {
                 CutText(text: issue.text, lineLimit: lineLimit, onExpand: onExpand)
                     .font(.subheadline)
             } else {

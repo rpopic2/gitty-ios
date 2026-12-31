@@ -614,13 +614,13 @@ struct FeedPage: View {
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
         let parts = [item.postID] + kept.updates(of: issue).map(\.id)
+        // Closed, its text rarely matters anymore. Updated, you've likely read it: about half of what fits.
+        let limit = issue.state == .closed || issue.state == .merged ? 0 : issue.isUpdated ? 12 : nil
         return HeightLimit(height: maxPostHeight + parts.reduce(0) { $0 + (expanded[$1] ?? 0) }) {
             post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
                 IssueHeader(issue: issue, isNew: hasDot(item))
             } content: {
-                // Updated, you've likely read it: about half of what fits.
-                IssueContent(issue: issue, branches: branches,
-                             lineLimit: issue.isUpdated && expanded[item.postID] == nil ? 12 : nil) {
+                IssueContent(issue: issue, branches: branches, lineLimit: expanded[item.postID] == nil ? limit : nil) {
                     expanded[item.postID, default: 0] += $0
                 }
             } media: {}
