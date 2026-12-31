@@ -64,8 +64,8 @@ nonisolated struct IssueChange: Codable, Sendable {
     /// The last one's.
     let date: Date
 
-    /// Or something else changed it since (its text was edited, say).
-    func explains(_ issue: Issue) -> Bool { abs(date.timeIntervalSince(issue.date)) < 60 }
+    /// Or something else changed it since (its text was edited, say). Not each mention changes its date.
+    func explains(_ issue: Issue) -> Bool { date.timeIntervalSince(issue.date) > -60 }
 }
 
 /// How a pull request's commits go into its base.
