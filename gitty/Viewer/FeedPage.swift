@@ -3,7 +3,7 @@ import UIKit
 
 /// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
 /// branches, issues and pull requests as one feed. The new ones are on top, the
-/// oldest first; then those never seen, back in time from where you left off. Or all of them, the latest
+/// oldest first, then the just fetched ones; then those never seen, back in time from where you left off. Or all of them, the latest
 /// first. What was here last time shows at once; what loads comes in below what you've reached. Tap a commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
@@ -13,7 +13,6 @@ struct FeedPage: View {
 
     let branches: ProjectBranches
     let filter: FeedFilter
-    let isBarHidden: Bool
     let randomFunctions: () async -> [CodeSymbol]
     let onOpen: (CodeSymbol) -> Void
     let onOpenIssue: (Issue, _ atEnd: Bool) -> Void
@@ -31,10 +30,12 @@ struct FeedPage: View {
     /// By a pull.
     @State private var isRefreshing = false
     @State private var reached = Reached()
-    /// The posts here as they were arranged (`FeedPlace.Post.key`): any other came in later.
+    /// The posts here at first (`FeedPlace.Post.key`): any other was fetched since.
     @State private var arranged: Set<String> = []
-    /// New posts came in under what you've reached.
-    @State private var hasNewBelow = false
+    /// How many were just fetched: shown for a few seconds.
+    @State private var fetchedCount = 0
+    /// That was tapped: the fetched ones come before the other new ones.
+    @State private var isBrought = false
     /// The issues' texts and comments that show whole, and how much taller that makes their posts.
     @State private var expanded: [String: CGFloat] = [:]
     @State private var diffs = FeedDiffs()
@@ -55,12 +56,11 @@ struct FeedPage: View {
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(branches: ProjectBranches, filter: FeedFilter, isBarHidden: Bool,
+    init(branches: ProjectBranches, filter: FeedFilter,
          randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
          onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void, onToDo: @escaping () -> Void) {
         self.branches = branches
         self.filter = filter
-        self.isBarHidden = isBarHidden
         self.randomFunctions = randomFunctions
         self.onOpen = onOpen
         self.onOpenIssue = onOpenIssue
@@ -182,7 +182,9 @@ struct FeedPage: View {
             if isComplete { past.insert(Item(id: "caughtUp:all", date: .now, subject: .caughtUp), at: seen) }
             return past
         }
-        var items = Array(listed.filter { place.isNew($0.post) }.reversed())
+        let new = listed.filter { place.isNew($0.post) }.reversed()
+        let waiting = new.filter { !wasFetched($0) }, fetched = new.filter(wasFetched)
+        var items = isBrought ? fetched + waiting : waiting + fetched
         guard isComplete else { return items + past }
         items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
         return suggestions == nil ? items : items + mixed(past, under: items + top)
@@ -231,6 +233,7 @@ struct FeedPage: View {
 
     private func feed(_ list: ScrollViewProxy) -> some View {
         let items = self.items
+        let isBusy = GitDownloads.shared.isShowing(branches.projectID)
         return List {
             ForEach([history.errorMessage, issues?.errorMessage].compactMap { $0 }, id: \.self) {
                 Text($0).foregroundStyle(.red)
@@ -289,8 +292,16 @@ struct FeedPage: View {
             guard isHere, !isReady, place.isStarted else { return }
             arrange()
         }
-        .onChange(of: firstBelow(in: items)) { _, first in
-            hasNewBelow = first.map { first in !reachedItems.contains { $0.id == first } } ?? false
+        .onChange(of: items.filter(wasFetched).count) { old, count in
+            let below = items.dropFirst(reachedItems.count).filter(wasFetched).count
+            guard count > old, below > 0 else { return }
+            if below <= count - old { isBrought = false }  // you've reached those before
+            fetchedCount = below
+        }
+        .task(id: [fetchedCount, isBusy ? 1 : 0]) {
+            guard fetchedCount > 0, !isBusy else { return }
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { fetchedCount = 0 }
         }
         // The posts don't show behind the status bar.
         .overlay(alignment: .top) {
@@ -301,18 +312,17 @@ struct FeedPage: View {
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
             // Where the status shows.
-            if !history.newCommits.isEmpty, !GitDownloads.shared.isShowing(branches.projectID) { pullCapsule }
-        }
-        .overlay(alignment: .bottom) {
-            if hasNewBelow {
-                Button {
-                    if let first = firstBelow(in: self.items) { withAnimation { list.scrollTo(first, anchor: .top) } }
-                } label: {
-                    Label("New Posts", systemImage: "arrow.down").floating()
+            if !isBusy {
+                if fetchedCount > 0 {
+                    Button { bringFetched(in: list) } label: {
+                        Text("\(Text.newDot) \(fetchedCount == 1 ? String(localized: "1 New Post") : String(localized: "\(fetchedCount) New Posts"))")
+                            .floating()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Goes to them")
+                } else if !history.newCommits.isEmpty {
+                    pullCapsule
                 }
-                .buttonStyle(.plain)
-                .padding(.bottom, isBarHidden ? 8 : StackCaption<EmptyView>.height + 20)
-                .animation(.smooth(duration: 0.25), value: isBarHidden)
             }
         }
         // A local folder's files are yours: only the button moves them.
@@ -344,18 +354,19 @@ struct FeedPage: View {
         project != nil && !commits.isEmpty && (branches.clone == nil || branches.refs != nil)
     }
 
-    private func cameLater(_ item: Item) -> Bool {
+    private func wasFetched(_ item: Item) -> Bool {
         item.kind != nil && place.isNew(item.post) && !arranged.contains(item.post.key)
     }
 
-    /// The first new post under what you've reached, if some came in later: maybe one that was here, as none
-    /// is skipped. Not once you're among them.
-    private func firstBelow(in items: [Item]) -> String? {
-        let top = reachedItems
-        guard isReady, !isRefreshing, !top.isEmpty else { return nil }
-        let below = items.dropFirst(top.count)
-        guard below.contains(where: cameLater) else { return nil }
-        return below.first { $0.kind != nil && place.isNew($0.post) }?.id
+    /// To right under what you've reached, so none is skipped.
+    private func bringFetched(in list: ScrollViewProxy) {
+        fetchedCount = 0
+        isBrought = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(100))  // until they're moved in the list
+            guard let first = items.dropFirst(reachedItems.count).first else { return }
+            withAnimation { list.scrollTo(first.id, anchor: .top) }
+        }
     }
 
     /// Not as it appears: the list makes it before it's on screen, and new posts would come in under it.
@@ -366,7 +377,6 @@ struct FeedPage: View {
         reached.items = Array(items[...index])
         reached.filter = filter
         reached.arrangement = place.arrangement
-        if cameLater(items[index]) { arranged = Set(allPosts.map(\.key)) }  // you're among them
     }
 
     /// Reads the next posts' changes, and lists more before the end comes on screen.
@@ -402,7 +412,6 @@ struct FeedPage: View {
         guard isPulled || !isUpdating && !isRefreshing && (!isComplete || isAsked) else { return }
         if isPulled { isRefreshing = true } else { isUpdating = true }
         defer { if isPulled { isRefreshing = false } else { isUpdating = false } }
-        if isComplete { arranged = Set(allPosts.map(\.key)) }
         await kept.readSaved()
         project = await ProjectStore.shared.project(id: branches.projectID)
         async let isListed = isPulled ? history.refresh() : branches.updateAutomatically()
@@ -505,8 +514,7 @@ struct FeedPage: View {
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there.
     private func arrange() {
         place.arrange(end: listedEnd)
-        arranged = Set(allPosts.map(\.key))
-        hasNewBelow = false
+        if !isReady { arranged = Set(allPosts.map(\.key)) }
         isReady = true
     }
 
@@ -530,7 +538,7 @@ struct FeedPage: View {
         switch item.subject {
         case .commit(let commit):
             post(item, url: link?.webURL(ofCommit: commit.id), onTap: { diffRequests?.showCommit(commit) }) {
-                PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link),
+                PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: wasFetched(item),
                            detail: "\(commit.author) · \(commit.shortID)", date: commit.date, symbolImage: "plusminus",
                            avatar: link?.avatar(ofEmail: commit.email))
             } content: {
@@ -552,7 +560,7 @@ struct FeedPage: View {
         case .branch(let name):
             post(item, url: link?.webURL(ofBranch: name),
                  onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
-                PostHeader(title: AttributedString(name), font: .headline.monospaced(),
+                PostHeader(title: AttributedString(name), isNew: wasFetched(item), font: .headline.monospaced(),
                            detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Branch"),
                            date: branches.dates[name], symbolImage: "arrow.triangle.branch")
             } content: {} media: {}
@@ -596,7 +604,7 @@ struct FeedPage: View {
         let parts = [item.postID] + kept.updates(of: issue).map(\.id)
         return HeightLimit(height: maxPostHeight + parts.reduce(0) { $0 + (expanded[$1] ?? 0) }) {
             post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
-                IssueHeader(issue: issue)
+                IssueHeader(issue: issue, isNew: wasFetched(item))
             } content: {
                 // Updated, you've likely read it: about half of what fits.
                 IssueContent(issue: issue, branches: branches,

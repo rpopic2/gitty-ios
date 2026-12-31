@@ -91,9 +91,22 @@ private struct Avatar: View {
     }
 }
 
+extension Text {
+    /// In a line of text: as `newDot(_:distance:)`.
+    static var newDot: Text {
+        Text(Image(systemName: "circle.fill"))
+            .font(.system(size: 8))
+            .foregroundStyle(.blue)
+            .baselineOffset(3)
+            .accessibilityLabel(Text("New"))
+    }
+}
+
 /// What a post is about; under it who, which and when.
 struct PostHeader: View {
     let title: AttributedString
+    /// Just fetched.
+    let isNew: Bool
     var font = Font.headline
     /// The title: as `SelectableText`, in its own font.
     var isSelectable = false
@@ -132,7 +145,7 @@ struct PostHeader: View {
                 if isSelectable {
                     SelectableText(text: title, textStyle: .headline)
                 } else {
-                    Text(title)
+                    (isNew ? Text("\(Text.newDot) \(Text(title))") : Text(title))
                         .font(font)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -288,11 +301,12 @@ extension Issue {
 
 struct IssueHeader: View {
     let issue: Issue
+    let isNew: Bool
     /// On its page: the title can be selected.
     var isWhole = false
 
     var body: some View {
-        PostHeader(title: AttributedString(issue.title), isSelectable: isWhole,
+        PostHeader(title: AttributedString(issue.title), isNew: isNew, isSelectable: isWhole,
                    detail: "\(issue.author) · \(kind) #\(issue.id) · \(state)", date: issue.stateDate, dateSeparator: " ",
                    symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar)
     }
