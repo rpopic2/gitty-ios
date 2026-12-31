@@ -72,6 +72,11 @@ final class ProjectBranches {
         names.filter { !unreadOnly || unread.contains($0) || justRead.contains($0) || bookmarked.contains($0) }
     }
 
+    /// As last listed.
+    func isOnRemote(_ name: String) -> Bool {
+        refs?.branches.contains(clone?.isLocal == true ? "origin/" + name : name) == true
+    }
+
     /// The remote's default one. A folder's repository doesn't say: `main` or `master`.
     var defaultBranch: String? {
         refs?.defaultBranch ?? ["main", "master"].first { refs?.branches.contains($0) == true }

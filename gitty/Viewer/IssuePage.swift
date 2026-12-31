@@ -9,6 +9,8 @@ struct IssuePage: View {
     @State private var isBarHidden = false
     @State private var isAtEnd = false
     @State private var hasScrolled = false
+    @State private var asksToMerge = false
+    @State private var asksToDelete = false
 
     var body: some View {
         ScrollViewReader { list in page(list) }
@@ -32,7 +34,7 @@ struct IssuePage: View {
                     .postRow()
                     EventRows(events: model.events)
                     VStack {
-                        if let service = model.link.flatMap({ $0.forge.issues(of: $0) as? any IssueWriter }) {
+                        if let service = model.writer {
                             CommentField(issue: model.id, projectID: branches.projectID, service: service) { sent in
                                 model.events.add(sent)
                                 jumpToEnd(of: list)
@@ -58,7 +60,26 @@ struct IssuePage: View {
             .opacity(isAtEnd || !model.startsAtEnd ? 1 : 0)
         } bar: { isMenuOpen in
             StackCaption(symbolImage: model.symbolImage,
-                         title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {}
+                         title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {
+                if model.isChanging { ProgressView().controlSize(.small) }
+            }
+            .confirmationDialog("Merge #\(String(model.id)) into \(branch?.base ?? "")?", isPresented: $asksToMerge,
+                                titleVisibility: .visible) {
+                ForEach(MergeMethod.allCases, id: \.self) { method in
+                    Button(Self.name(of: method)) { model.merge(by: method) }
+                }
+            }
+            .confirmationDialog("Delete \(branch?.name ?? "")?", isPresented: $asksToDelete, titleVisibility: .visible) {
+                Button("Delete Branch", role: .destructive) {
+                    if let branch { model.deleteBranch(branch.name) }
+                }
+            } message: {
+                if model.issue?.state == .closed {
+                    Text("It wasn’t merged: its commits may be lost. It’s deleted on GitHub, for everyone.")
+                } else {
+                    Text("It’s deleted on GitHub, for everyone.")
+                }
+            }
         }
         .task {
             let loading = Task { await model.loadOnce() }
@@ -66,6 +87,35 @@ struct IssuePage: View {
             await loading.value
         }
     }
+
+    // MARK: Its branch
+
+    private var branch: PullBranch? { PullBranches.of(branches.projectID).known[model.id] }
+
+    /// Whether it can be merged, GitHub says.
+    private var viewItems: [[FanItem]] {
+        guard let issue = model.issue, let branch, model.writer != nil, !model.isChanging else { return [] }
+        switch issue.state {
+        case .open:
+            return [[FanItem(id: "merge", title: String(localized: "Merge…"), symbolImage: "arrow.triangle.merge",
+                             action: { asksToMerge = true })]]
+        case .merged, .closed:
+            guard !branch.isFork, branch.name != branches.defaultBranch, branches.isOnRemote(branch.name) else { return [] }
+            return [[FanItem(id: "deleteBranch", title: String(localized: "Delete Branch…"), symbolImage: "trash",
+                             isDestructive: true, action: { asksToDelete = true })]]
+        case .draft: return []
+        }
+    }
+
+    private static func name(of method: MergeMethod) -> LocalizedStringKey {
+        switch method {
+        case .merge: "Merge"
+        case .squash: "Squash and Merge"
+        case .rebase: "Rebase and Merge"
+        }
+    }
+
+    // MARK: Scrolling
 
     private static let end = "end"
 
@@ -113,6 +163,8 @@ final class IssueModel: StackPageContent {
     private(set) var issue: Issue?
     private(set) var link: RepoLink?
     private(set) var errorMessage: String?
+    /// Being merged, or its branch deleted.
+    private(set) var isChanging = false
     /// For its comments, not its text.
     @ObservationIgnored var startsAtEnd: Bool
     @ObservationIgnored private var hasLoaded = false
@@ -153,6 +205,32 @@ final class IssueModel: StackPageContent {
         await load()
         await loadBranch()
         await events.more(fromStart: true)
+    }
+
+    /// `nil`: gitty can only read there.
+    var writer: (any IssueWriter)? { link.flatMap { $0.forge.issues(of: $0) as? any IssueWriter } }
+
+    func merge(by method: MergeMethod) {
+        change(failure: String(localized: "Couldn’t Merge")) { [id] in try await $0.merge(id, by: method) }
+    }
+
+    func deleteBranch(_ name: String) {
+        change(failure: String(localized: "Couldn’t Delete the Branch")) { try await $0.deleteBranch(name) }
+    }
+
+    private func change(failure: String, _ work: @escaping (any IssueWriter) async throws -> Void) {
+        guard let writer, !isChanging else { return }
+        isChanging = true
+        Task {
+            defer { isChanging = false }
+            do {
+                try await work(writer)
+                await refresh()
+                try? await ProjectBranches.of(projectID).refresh()  // GitHub may have deleted it too
+            } catch {
+                await GitDownloads.shared.failed(failure, error)
+            }
+        }
     }
 
     private func load() async {

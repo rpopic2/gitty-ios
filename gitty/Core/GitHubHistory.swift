@@ -194,7 +194,7 @@ actor GitHubHistory {
     }
 
     /// A branch's slashes are kept.
-    private static func pathSegment(_ text: String) -> String {
+    nonisolated static func pathSegment(_ text: String) -> String {
         text.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? text
     }
 

@@ -662,6 +662,7 @@ actor ProjectStore {
                                              body: try body.map { try JSONEncoder().encode($0) })
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 401 { throw ProjectError.signedOut }
+        if let http = response as? HTTPURLResponse, [409, 422].contains(http.statusCode) { throw refusal(http, data) }
         try check(response, data)
         return (data, status == 201)
     }
@@ -704,13 +705,17 @@ actor ProjectStore {
         case 429: throw ProjectError.rateLimited
         case 403 where http.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0":
             throw ProjectError.rateLimited
-        default:
-            nonisolated struct Reason: Decodable { let message: String }
-            var reason = (try? JSONDecoder().decode(Reason.self, from: data))?.message ?? ""
-            // What the token would have to be allowed.
-            if let needed = http.value(forHTTPHeaderField: "X-Accepted-GitHub-Permissions") { reason += " (needs \(needed))" }
-            throw ProjectError.badStatus(http.statusCode, reason)
+        default: throw refusal(http, data)
         }
+    }
+
+    /// With the server's reason.
+    private func refusal(_ http: HTTPURLResponse, _ data: Data) -> ProjectError {
+        nonisolated struct Reason: Decodable { let message: String }
+        var reason = (try? JSONDecoder().decode(Reason.self, from: data))?.message ?? ""
+        // What the token would have to be allowed.
+        if let needed = http.value(forHTTPHeaderField: "X-Accepted-GitHub-Permissions") { reason += " (needs \(needed))" }
+        return .badStatus(http.statusCode, reason)
     }
 
     // MARK: Disk

@@ -59,6 +59,9 @@ nonisolated struct IssueChange: Codable, Sendable {
     func explains(_ issue: Issue) -> Bool { abs(date.timeIntervalSince(issue.date)) < 60 }
 }
 
+/// How a pull request's commits go into its base.
+nonisolated enum MergeMethod: String, CaseIterable, Sendable { case merge, squash, rebase }
+
 /// Where a pull request's changes are.
 nonisolated struct PullBranch: Sendable {
     let name: String
@@ -120,6 +123,8 @@ nonisolated protocol IssueWriter: IssueService {
     /// - Returns: the reaction, to take it back, and whether it wasn't there yet.
     func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool)
     func unlike(_ id: Int, reaction: Int) async throws
+    func merge(_ id: Int, by method: MergeMethod) async throws
+    func deleteBranch(_ name: String) async throws
 }
 
 nonisolated extension Forge {
@@ -285,6 +290,14 @@ nonisolated struct GitHubIssues: IssueWriter {
         do {
             _ = try await ProjectStore.shared.send("DELETE", path("issues/\(id)/reactions/\(reaction)"))
         } catch ProjectError.notFound {}  // taken back on GitHub already
+    }
+
+    func merge(_ id: Int, by method: MergeMethod) async throws {
+        _ = try await ProjectStore.shared.send("PUT", path("pulls/\(id)/merge"), body: ["merge_method": method.rawValue])
+    }
+
+    func deleteBranch(_ name: String) async throws {
+        _ = try await ProjectStore.shared.send("DELETE", path("git/refs/heads/\(GitHubHistory.pathSegment(name))"))
     }
 
     /// Which of these it has depends on `event`.
