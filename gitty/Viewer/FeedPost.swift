@@ -387,6 +387,7 @@ struct CommentField: View {
     @AppStorage private var draft: String
     @State private var isSending = false
     @State private var errorMessage: String?
+    @FocusState private var isFocused: Bool
 
     init(issue: Int, projectID: String, service: any IssueWriter, onSent: @escaping (IssueEvent) -> Void) {
         self.issue = issue
@@ -400,6 +401,7 @@ struct CommentField: View {
         HStack(alignment: .bottom, spacing: 10) {
             TextField("Add a comment…", text: $draft, axis: .vertical)
                 .lineLimit(1...6)
+                .focused($isFocused)
                 .disabled(isSending)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -429,6 +431,7 @@ struct CommentField: View {
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func send() {
+        isFocused = false  // or the keyboard comes back once the field is on again
         isSending = true
         Task {
             defer { isSending = false }
