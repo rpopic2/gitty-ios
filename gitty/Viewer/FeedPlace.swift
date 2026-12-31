@@ -81,6 +81,14 @@ final class FeedPlace {
         read.insert(post.key)
     }
 
+    /// Its date changed, but nothing in it: if it was seen, it isn't new.
+    func keepSeen(_ id: String, from old: Date, to date: Date) {
+        guard old <= savedDate ?? .distantPast || savedSeen.contains(Post(id: id, date: old).key) else { return }
+        let key = Post(id: id, date: date).key
+        savedSeen.insert(key)
+        seen.insert(key)
+    }
+
     func isToExplore(_ post: Post) -> Bool {
         !isNew(post) && post.date < explored
     }
