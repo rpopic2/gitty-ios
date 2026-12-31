@@ -103,21 +103,21 @@ final class FeedPlace {
     }
 
     /// The new posts may go back further than what's listed. The rest of them count as seen, and are
-    /// explored: from there on, all are again.
+    /// explored: from there on, all are again. The first time too.
     private func cut(at end: Date) {
-        guard end > date else { return }
-        date = end
-        explored = .distantFuture
-        savedExplored = nil
+        guard end > date || savedExplored == nil else { return }
+        date = max(date, end)
+        explored = date.addingTimeInterval(1)  // from the one at the date on
+        savedExplored = (explored, 1)
     }
 
     /// For the next time, once they're all here: what's listed now stays as it is.
     func save(_ posts: [Post], end: Date) {
         cut(at: end)
-        if savedExplored == nil { savedExplored = (date.addingTimeInterval(1), 1) }  // from the one at the date on
-        let read = savedSeen
-        let oldestNew = posts.filter { $0.date > date && !read.contains($0.key) }.map(\.date).min() ?? .distantFuture
-        let last = max(date, posts.map(\.date).filter { $0 < oldestNew }.max() ?? .distantPast)
+        // It may have been saved since the list was arranged: those before that aren't in `savedSeen` anymore.
+        let start = max(date, savedDate ?? date), read = savedSeen
+        let oldestNew = posts.filter { $0.date > start && !read.contains($0.key) }.map(\.date).min() ?? .distantFuture
+        let last = max(start, posts.map(\.date).filter { $0 < oldestNew }.max() ?? .distantPast)
         savedDate = last
         savedSeen = read.intersection(posts.filter { $0.date > last }.map(\.key))
     }
