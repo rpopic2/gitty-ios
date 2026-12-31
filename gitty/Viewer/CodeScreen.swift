@@ -1029,13 +1029,10 @@ struct CodeScreen: View {
             if level == .feed {
                 let count = FeedPlace.of(projectID).unreadCount
                 if count > 0 {
+                    NewDot()
                     Text(verbatim: "\(count)")
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: 20, minHeight: 20)
-                        .background(.blue, in: Capsule())
-                        .fixedSize()
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                         .accessibilityLabel("\(count) unread")
                 }
             } else if isNew, level != .project {
