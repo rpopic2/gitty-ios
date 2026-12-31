@@ -32,8 +32,8 @@ struct FeedPage: View {
     @State private var reached = Reached()
     /// The posts here at first (`FeedPlace.Post.key`): any other was fetched since.
     @State private var arranged: Set<String> = []
-    /// How many were just fetched: shown for a few seconds.
-    @State private var fetchedCount = 0
+    /// How many were just fetched, shown with the unread ones. `nil`: scrolled down since.
+    @State private var fetchedCount: Int?
     /// That was tapped: the fetched ones come before the other new ones.
     @State private var isBrought = false
     /// The issues' texts and comments that show whole, and how much taller that makes their posts.
@@ -295,10 +295,9 @@ struct FeedPage: View {
             if below <= count - old { isBrought = false }  // you've reached those before
             fetchedCount = below
         }
-        .task(id: [fetchedCount, isBusy ? 1 : 0]) {
-            guard fetchedCount > 0, !isBusy else { return }
-            try? await Task.sleep(for: .seconds(5))
-            if !Task.isCancelled { fetchedCount = 0 }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { old, new in
+            // Not as it springs back from a pull, nor before it's been seen.
+            if old > 0, new > old, !isBusy { fetchedCount = nil }
         }
         // The posts don't show behind the status bar.
         .overlay(alignment: .top) {
@@ -310,14 +309,14 @@ struct FeedPage: View {
         .overlay(alignment: .top) {
             // Where the status shows.
             if !isBusy {
-                if fetchedCount > 0 {
+                if !history.newCommits.isEmpty {
+                    pullCapsule
+                } else if let fetchedCount, place.unreadCount > 0 {
                     Button { bringFetched(in: list) } label: {
-                        Text("\(Text.newDot) \(fetchedText)").floating()
+                        Text("\(Text.newDot) \(Self.countText(new: fetchedCount, unread: place.unreadCount))").floating()
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Goes to them")
-                } else if !history.newCommits.isEmpty {
-                    pullCapsule
                 }
             }
         }
@@ -359,16 +358,15 @@ struct FeedPage: View {
         wasFetched(item) && !place.read.contains(item.post.key)
     }
 
-    /// With all the unread ones, if there are others.
-    private var fetchedText: String {
-        let unread = place.unreadCount
-        if unread > fetchedCount { return String(localized: "\(fetchedCount) New · \(unread) Unread") }
-        return fetchedCount == 1 ? String(localized: "1 New Post") : String(localized: "\(fetchedCount) New Posts")
+    private static func countText(new: Int, unread: Int) -> String {
+        if new == 0 { return String(localized: "\(unread) Unread") }
+        if unread > new { return String(localized: "\(new) New · \(unread) Unread") }
+        return new == 1 ? String(localized: "1 New Post") : String(localized: "\(new) New Posts")
     }
 
     /// To right under what you've reached, so none is skipped.
     private func bringFetched(in list: ScrollViewProxy) {
-        fetchedCount = 0
+        fetchedCount = nil
         isBrought = true
         Task {
             try? await Task.sleep(for: .milliseconds(100))  // until they're moved in the list
@@ -516,6 +514,7 @@ struct FeedPage: View {
     private func arrange() {
         place.arrange(end: listedEnd)
         if !isReady { arranged = Set(allPosts.map(\.key)) }
+        fetchedCount = fetchedCount ?? 0
         isReady = true
     }
 
