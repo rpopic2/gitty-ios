@@ -13,20 +13,18 @@ final class PullBranches {
         return branches
     }
 
-    /// By number. Saved, or the feed would list their branches until it's loaded.
-    private(set) var known: [Int: PullBranch] = [:] {
-        didSet {
-            guard known != oldValue else { return }
-            UserDefaults.standard.set(try? JSONEncoder().encode(known), forKey: "pullBranches:" + projectID)
-        }
-    }
+    /// By number.
+    private(set) var known: [Int: PullBranch] = [:]
+    /// Only the latest, or the feed would list their branches until they're loaded.
+    @ObservationIgnored private var saved: [Int: PullBranch] = [:]
     private let projectID: String
 
     private init(projectID: String) {
         self.projectID = projectID
-        if let saved = UserDefaults.standard.data(forKey: "pullBranches:" + projectID) {
-            known = (try? JSONDecoder().decode([Int: PullBranch].self, from: saved)) ?? [:]
+        if let data = UserDefaults.standard.data(forKey: "pullBranches:" + projectID) {
+            saved = (try? JSONDecoder().decode([Int: PullBranch].self, from: data)) ?? [:]
         }
+        known = saved
     }
 
     /// Those a pull request came from.
@@ -38,6 +36,9 @@ final class PullBranches {
     func loadLatest() async {
         guard let latest = try? await service()?.pullBranches() else { return }
         known.merge(latest) { $1 }
+        guard latest != saved else { return }
+        saved = latest
+        UserDefaults.standard.set(try? JSONEncoder().encode(latest), forKey: "pullBranches:" + projectID)
     }
 
     func load(_ id: Int) async {
