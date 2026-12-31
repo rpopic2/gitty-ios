@@ -454,7 +454,7 @@ struct FeedPage: View {
     /// feed's issues, there are only functions, and bookmarks that aren't issues.
     private func loadSuggestions() async {
         // Of the other 70 (times 5): functions, open, forgotten, bookmarks.
-        let chances = [1, 7, 2, 4]
+        let chances = [1, 4, 2, 7]
         var lists = [await randomFunctions().map { symbol in
             Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
         }]
