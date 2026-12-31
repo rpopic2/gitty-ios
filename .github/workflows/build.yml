@@ -1,0 +1,39 @@
+name: Build
+
+on:
+  push:
+    branches: [dev]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Only compiles: installing it needs a signature.
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project gitty.xcodeproj -scheme gitty -configuration Debug \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log
+      # Shown at their lines on GitHub, each once.
+      - name: Errors and warnings
+        if: always()
+        run: |
+          grep -E "error: |^$PWD/gitty.*warning: " build.log | sort -u | sed -E \
+            -e "s|^$PWD/([^:]+):([0-9]+):([0-9]+): (fatal )?(error\|warning): (.*)|::\5 file=\1,line=\2,col=\3::\6|" \
+            -e "s|^(xcodebuild: )?error: |::error::|" || true
