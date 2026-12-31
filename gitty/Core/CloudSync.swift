@@ -36,7 +36,7 @@ enum CloudSync {
     private static func isSynced(_ key: String) -> Bool {
         let parts = key.split(separator: ":", maxSplits: 1)
         return parts.count == 2 && !parts[1].hasPrefix("local/")
-            && ["feedPlace", "feedSeen", "feedSuggested", "feedExplored", "feedPages", "readRefs", "flaggedBranches"]
+            && ["feedPlace", "feedSeen", "feedExplored", "feedPages", "readRefs", "flaggedBranches"]
                 .contains(parts[0])
     }
 

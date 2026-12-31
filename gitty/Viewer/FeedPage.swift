@@ -8,7 +8,7 @@ import UIKit
 struct FeedPage: View {
     static let symbolName = "newspaper"
     static let margin: CGFloat = 12
-    /// Posts made ready below the one showing, and those new in a new project.
+    /// Posts made ready below the one showing.
     private static let lookahead = 5
 
     let branches: ProjectBranches
@@ -442,7 +442,6 @@ struct FeedPage: View {
     private func loadSuggestions() async {
         // Of the other 55 (times 5): functions, open, forgotten.
         let chances = [1, 7, 3]
-        let seen = place.suggested
         var lists = [await randomFunctions().map { symbol in
             Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
         }]
@@ -452,11 +451,9 @@ struct FeedPage: View {
             (suggestion, Task { (try? await service?.issues(suggestion)) ?? [] })
         }
         for (suggestion, task) in loading {
-            let items = await task.value.map { issue in
+            lists.append(await task.value.map { issue in
                 Item(id: "suggested:\(issue.id)", date: issue.date, subject: .suggestion(issue, suggestion))
-            }
-            // An open one comes back until it's closed, the others don't.
-            lists.append(items.filter { suggestion == .random || !seen.contains($0.post.key) })
+            })
         }
         var listed: Set<String> = []
         var found: [Item] = []
@@ -495,7 +492,6 @@ struct FeedPage: View {
     }
 
     private func saw(_ item: Item) {
-        if case .suggestion = item.subject { return place.sawSuggested(item.post) }
         place.see(item.post)
         guard isComplete, !showsAll, let kind = item.kind, place.isToExplore(item.post, kind) else { return }
         // One that came in later is still under it.
@@ -528,9 +524,8 @@ struct FeedPage: View {
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there: what's
     /// older than the first page of commits or issues counts as seen.
     private func arrange() {
-        let posts = allPosts
-        place.arrange(posts, end: listedEnd, newCount: Self.lookahead)
-        arranged = Set(posts.map(\.key))
+        place.arrange(end: listedEnd)
+        arranged = Set(allPosts.map(\.key))
         hasNewBelow = false
         isReady = true
     }

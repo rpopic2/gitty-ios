@@ -61,14 +61,6 @@ final class FeedPlace {
         set { CloudSync.save(newValue, forKey: "feedPages:" + projectID) }
     }
 
-    /// Suggested issues, each once unless it changes.
-    private(set) var suggested: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: "feedSuggested:" + projectID) ?? []) }
-        set { CloudSync.save(Array(newValue), forKey: "feedSuggested:" + projectID) }
-    }
-
-    func sawSuggested(_ post: Post) { suggested.insert(post.key) }
-
     func isNew(_ post: Post) -> Bool {
         post.date > date && !seen.contains(post.key)
     }
@@ -112,12 +104,10 @@ final class FeedPlace {
         arrangement += 1
     }
 
-    /// - Parameters:
-    ///   - end: how far back they're all listed: older ones count as seen.
-    ///   - newCount: of the latest, new in a new project.
-    func arrange(_ posts: [Post], end: Date, newCount: Int) {
-        let dates = posts.map(\.date).sorted(by: >)
-        date = max(savedDate ?? dates.dropFirst(newCount).first ?? .distantPast, end)
+    /// Nothing is new in a new project.
+    /// - Parameter end: how far back they're all listed: older ones count as seen.
+    func arrange(end: Date) {
+        date = max(savedDate ?? .now, end)
         seen = savedSeen
         passed = []
         explored = savedExplored

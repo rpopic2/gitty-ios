@@ -75,10 +75,11 @@ nonisolated let issuePageSize = 30
 nonisolated let eventPageSize = 100
 
 /// Why an old issue is worth another look.
+/// In any order, each until it's closed.
 nonisolated enum IssueSuggestion: CaseIterable, Sendable {
-    /// Open, in any order.
+    /// Open.
     case random
-    /// Open and assigned to you, the longest without a change.
+    /// Open and assigned to you, without a change for a month.
     case forgotten
 }
 
@@ -151,10 +152,8 @@ nonisolated struct GitHubIssues: IssueWriter {
         case .forgotten: "state=open&assignee=\(login ?? "")&sort=updated&direction=asc&" + paging(1)
         }
         let found = try await get([Item].self, "issues", query: query).map { $0.issue(in: link) }
-        return switch suggestion {
-        case .random: found.shuffled()
-        case .forgotten: found.filter { $0.date < .now.addingTimeInterval(-30 * 24 * 60 * 60) }
-        }
+        let changed: Date = suggestion == .random ? .distantFuture : .now.addingTimeInterval(-30 * 24 * 60 * 60)
+        return found.filter { $0.date < changed }.shuffled()
     }
 
     private struct Found: Decodable { let items: [Item] }
