@@ -112,26 +112,28 @@ struct FindPage: View {
                 } else if model.searched != "" {
                     ProgressView()
                         .frame(maxWidth: .infinity)
-                } else if let message = model.errorMessage {
-                    Text(message).foregroundStyle(.red)
                 } else {
                     results
                 }
             }
             .scrollDismissesKeyboard(.immediately)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
-        } else if let message = model.errorMessage {
-            ContentUnavailableView("Couldn’t Search", systemImage: model.kind.symbolImage, description: Text(message))
         } else if !model.results.isEmpty {
             List { results }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.immediately)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
             .id(model.searched)  // from the top again
+        } else if let message = model.errorMessage {
+            ContentUnavailableView("Couldn’t Search", systemImage: model.kind.symbolImage, description: Text(message))
         } else if model.isPending {
             ProgressView()
         } else if model.searched == model.text {
-            ContentUnavailableView.search(text: model.text)
+            ContentUnavailableView {
+                Label("No Results", systemImage: "magnifyingglass")
+            } actions: {
+                if model.hasMore { lookFurther }
+            }
         } else {
             ContentUnavailableView("Press Return to Search", systemImage: "magnifyingglass")
         }
@@ -142,9 +144,24 @@ struct FindPage: View {
             ForEach(model.results) { item in
                 PostRow(item, date: date(of: item)) { open(item) }
             }
-        } footer: {
-            if model.results.count == FindModel.limit { Text("Only the first \(FindModel.limit) are listed.") }
+            if let message = model.errorMessage {
+                Text(message).foregroundStyle(.red)
+            } else if model.hasMore {
+                if model.asksForMore {
+                    lookFurther
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .onAppear { model.showMore() }
+                        .id(model.results.count)
+                }
+            }
         }
+    }
+
+    private var lookFurther: some View {
+        Button("Look Further Back", systemImage: "arrow.down.circle") { model.showMore() }
+            .disabled(model.isPending)
     }
 
     /// The latest to change first.
@@ -206,10 +223,11 @@ struct FindPage: View {
 /// Kept with its page.
 @MainActor @Observable
 final class FindModel: StackPageContent {
-    static let limit = 300
-    /// A Web project's are a request for each hundred.
-    private static let webCommits = 100
-    private static let clonedCommits = 20_000
+    /// What's listed at first, and added each time the end is reached. A Web project's commits are a
+    /// request for each hundred.
+    private static let step = 100
+    /// Looked through at most.
+    private static let maxCommits = 20_000
 
     let kind: FindKind
     let source: AnyHashable
@@ -225,8 +243,13 @@ final class FindModel: StackPageContent {
     let openIssues: PagedList<Issue>?
     private let projectID: String
     @ObservationIgnored private var task: Task<Void, Never>?
-    /// The checked-out branch's, read once.
-    @ObservationIgnored private var commits: Task<[GitCommit], any Error>?
+    @ObservationIgnored private var limit = FindModel.step
+    /// The checked-out branch's latest, as many as were needed.
+    @ObservationIgnored private var commits: [GitCommit] = []
+    private var hasMoreCommits = true
+    /// How many of a Web project's may be read.
+    @ObservationIgnored private var allowedCommits = FindModel.step
+    @ObservationIgnored private var reading: Task<Void, any Error>?
 
     init(kind: FindKind, query: String = "", projectID: String, source: AnyHashable) {
         self.kind = kind
@@ -244,6 +267,20 @@ final class FindModel: StackPageContent {
     var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     var title: String { text.isEmpty ? kind.title : text }
 
+    var hasMore: Bool { kind != .issue && results.count >= limit || kind == .commit && hasMoreCommits }
+
+    /// Few may match, and it'd send a request after another.
+    var asksForMore: Bool { kind == .commit && !isCloned && !text.isEmpty }
+
+    private var isCloned: Bool { CloneIndex.shared.record(forProject: projectID) != nil }
+
+    func showMore() {
+        guard !isPending else { return }
+        limit += Self.step
+        allowedCommits = commits.count + Self.step
+        search()
+    }
+
     /// Return.
     func submit() {
         if kind == .issue, !text.isEmpty { search() }
@@ -253,6 +290,7 @@ final class FindModel: StackPageContent {
         task?.cancel()
         // Back to what's listed (another one may have been on its way).
         guard text != searched else { return isPending = false }
+        limit = Self.step
         if kind != .issue { return search() }
         results = []
         searched = nil
@@ -272,7 +310,7 @@ final class FindModel: StackPageContent {
                 errorMessage = nil
             } catch {
                 guard !Task.isCancelled else { return }
-                results = []
+                if searched != text { results = [] }
                 errorMessage = error.localizedDescription
             }
             searched = text
@@ -286,14 +324,12 @@ final class FindModel: StackPageContent {
             guard let service = await Self.issues(of: projectID) else { return [] }
             return try await service.search(text).map { .issue($0) }
         case .commit:
-            let commits = try await loadCommits(), limit = Self.limit
-            let found = await Task.detached(priority: .userInitiated) { () -> [GitCommit] in
-                let hash = text.lowercased()
-                return Array(commits.lazy.filter { commit in
-                    text.isEmpty || commit.message.localizedCaseInsensitiveContains(text)
-                        || commit.author.localizedCaseInsensitiveContains(text) || commit.id.hasPrefix(hash)
-                }.prefix(limit))
-            }.value
+            var found = await matches(text)
+            while found.count < limit, hasMoreCommits, isCloned || commits.count < allowedCommits {
+                try await readMore()
+                try Task.checkCancellation()
+                found = await matches(text)
+            }
             // On another branch. Once typing stops: a Web project's asks GitHub.
             if found.isEmpty, let hash = GitSide.commitHash(in: text) {
                 try await Task.sleep(for: .milliseconds(250))
@@ -305,7 +341,7 @@ final class FindModel: StackPageContent {
             if branches.refs == nil { await branches.load() }
             let dates = branches.dates
             let newest = (branches.refs?.branches ?? []).sorted { dates[$0] ?? .distantPast > dates[$1] ?? .distantPast }
-            return SymbolSearch.matchingNames(text, in: newest).prefix(Self.limit).map { .branch($0) }
+            return SymbolSearch.matchingNames(text, in: newest).prefix(limit).map { .branch($0) }
         }
     }
 
@@ -314,16 +350,28 @@ final class FindModel: StackPageContent {
         return link.forge.issues(of: link)
     }
 
-    private func loadCommits() async throws -> [GitCommit] {
-        let projectID = projectID
-        let limit = CloneIndex.shared.record(forProject: projectID) == nil ? Self.webCommits : Self.clonedCommits
-        let loading = commits ?? Task { try await CloneStore.shared.log(projectID: projectID, limit: limit).commits }
-        commits = loading
-        do {
-            return try await loading.value
-        } catch {
-            commits = nil  // the next one tries again
-            throw error
+    private func matches(_ text: String) async -> [GitCommit] {
+        let commits = commits, limit = limit
+        return await Task.detached(priority: .userInitiated) {
+            let hash = text.lowercased()
+            return Array(commits.lazy.filter { commit in
+                text.isEmpty || commit.message.localizedCaseInsensitiveContains(text)
+                    || commit.author.localizedCaseInsensitiveContains(text) || commit.id.hasPrefix(hash)
+            }.prefix(limit))
+        }.value
+    }
+
+    /// One at a time: typing on waits for the same one. A clone's are read from the start again, so many
+    /// more each time.
+    private func readMore() async throws {
+        let task: Task<Void, any Error> = reading ?? Task {
+            defer { reading = nil }
+            let count = max(Self.step, isCloned ? commits.count * 4 : commits.count + Self.step)
+            let log = try await CloneStore.shared.log(projectID: projectID, limit: count)
+            commits = log.commits
+            hasMoreCommits = log.hasMoreHere && count < Self.maxCommits
         }
+        reading = task
+        try await task.value
     }
 }
