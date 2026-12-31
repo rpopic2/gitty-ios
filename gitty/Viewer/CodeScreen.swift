@@ -1029,6 +1029,7 @@ struct CodeScreen: View {
             if level == .feed {
                 let count = FeedPlace.of(projectID).unreadCount
                 if count > 0 {
+                    NewDot()
                     Text(verbatim: "\(count)")
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
