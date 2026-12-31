@@ -312,19 +312,19 @@ struct FeedPage: View {
             let hasPull = !isBusy && !history.newCommits.isEmpty
             let hasCount = !isBusy && !hasPull && fetchedCount != nil && place.unreadCount > 0
             ZStack {
-                if hasPull { pullCapsule.transition(.floating) }
+                if hasPull { pullCapsule.transition(.opacity) }
                 if hasCount, let fetchedCount {
                     Button { bringFetched(in: list) } label: {
                         let count = Self.countText(new: fetchedCount, unread: place.unreadCount)
                         Text("\(Text.newDot) \(count)")
+                            .modifier(BlurIn())
                             .id(count)
-                            .transition(.blurReplace)
                             .padding(.horizontal, 16)
-                            .floating(length: count.count)
+                            .modifier(Floating())
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Goes to them")
-                    .transition(.floating)
+                    .transition(.opacity)
                 }
             }
             .animation(.floating, value: [hasPull, hasCount])
@@ -353,7 +353,7 @@ struct FeedPage: View {
                 Image(systemName: "arrow.down.circle").foregroundStyle(.tint)
             }
             .padding(.horizontal, 16)
-            .floating(length: title.count)
+            .modifier(Floating())
         }
         .buttonStyle(.plain)
     }

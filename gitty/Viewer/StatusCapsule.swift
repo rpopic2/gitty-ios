@@ -12,7 +12,7 @@ struct StatusCapsule: View {
             // It gets what it shows from here, so it still has it as it goes.
             if let title {
                 Status(projectID: projectID, title: title, download: download)
-                    .transition(.floating)
+                    .transition(.opacity)
             }
         }
         .animation(.floating, value: title != nil)
@@ -35,11 +35,12 @@ struct StatusCapsule: View {
             let progress = download.map { DownloadGuard.progressText($0.progress, estimate: $0.estimate) } ?? ""
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
+                    .animation(.floating, value: isGrown ? title : "")  // slides to its place
                 if isGrown {
                     Text(verbatim: title)
                         .truncationMode(.middle)
+                        .modifier(BlurIn())
                         .id(title)
-                        .transition(.blurReplace)
                     if download != nil {
                         Text(progress)
                             .font(.footnote)
@@ -56,34 +57,45 @@ struct StatusCapsule: View {
             }
             .lineLimit(1)
             .padding(.horizontal, isGrown ? 16 : 8)
-            .floating(length: title.count + progress.count)
+            .modifier(Floating())
             .padding(.horizontal, 16)
             .task {
                 try? await Task.sleep(for: .milliseconds(300))
-                withAnimation(.floating) { isGrown = true }
+                isGrown = true
             }
         }
     }
 }
 
-extension View {
-    /// The look of a capsule at the top of a page. It grows around its text, which is at its final place
-    /// already, and cuts it off meanwhile. (In the glass itself, the text would slide with its edge.)
-    /// - Parameter length: of its text. It's animated only as it takes more or less room: a download's
-    ///   progress changes ten times a second.
-    func floating(length: Int) -> some View {
-        font(.subheadline)
+/// The look of a capsule at the top of a page. What's in it is at its final place at once, in a frame as
+/// wide as the page, which never moves: only the capsule grows or shrinks around it, and cuts it off.
+struct Floating: ViewModifier {
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .font(.subheadline)
             .padding(.vertical, 8)
             .contentShape(Capsule())
-            .mask { Capsule() }
-            .background { Color.clear.barGlass() }
-            .animation(.floating, value: length)
+            // Only as it takes more or less room: a download's progress changes ten times a second.
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { new in
+                withAnimation(width == 0 ? nil : .floating) { width = new }
+            }
+            .frame(maxWidth: .infinity)
+            .mask { Capsule().frame(width: width) }
+            .background { Color.clear.frame(width: width).barGlass() }
     }
 }
 
-extension AnyTransition {
-    /// One shrinks as the next one, in its place, grows.
-    static var floating: AnyTransition { .scale(scale: 0.5, anchor: .top).combined(with: .opacity) }
+/// Text that comes in from a blur. It's another one each time its `id` changes.
+struct BlurIn: ViewModifier {
+    @State private var isSharp = false
+
+    func body(content: Content) -> some View {
+        content
+            .animation(.floating) { $0.blur(radius: isSharp ? 0 : 6).opacity(isSharp ? 1 : 0) }  // not its place
+            .onAppear { isSharp = true }
+    }
 }
 
 extension Animation {
