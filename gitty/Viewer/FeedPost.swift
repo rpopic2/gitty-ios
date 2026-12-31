@@ -372,7 +372,7 @@ struct IssueHeader: View {
     }
 }
 
-/// What holding a post's title brings up: the menu a held text has.
+/// What tapping or holding a post's title brings up: the menu a held text has.
 struct PostMenu: ViewModifier {
     let title: String
     /// An issue's or a pull request's.
@@ -385,7 +385,8 @@ struct PostMenu: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
-            .gesture(HeldMenu(actions: actions))
+            .gesture(EditMenu(actions: actions, recognizer: { UITapGestureRecognizer() }))
+            .gesture(EditMenu(actions: actions, recognizer: { UILongPressGestureRecognizer() }))
     }
 
     private var actions: [UIAction] {
@@ -401,19 +402,21 @@ struct PostMenu: ViewModifier {
 }
 
 /// SwiftUI has no edit menu but a selected text's.
-private struct HeldMenu: UIGestureRecognizerRepresentable {
+private struct EditMenu: UIGestureRecognizerRepresentable {
     let actions: [UIAction]
+    let recognizer: () -> UIGestureRecognizer
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer { UILongPressGestureRecognizer() }
+    func makeUIGestureRecognizer(context: Context) -> UIGestureRecognizer { recognizer() }
 
-    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
-        guard press.state == .began, let view = press.view else { return }
+    func handleUIGestureRecognizerAction(_ gesture: UIGestureRecognizer, context: Context) {
+        // A tap has no beginning.
+        guard gesture.state == (gesture is UITapGestureRecognizer ? .ended : .began), let view = gesture.view else { return }
         context.coordinator.actions = actions
         let menu = UIEditMenuInteraction(delegate: context.coordinator)
         view.addInteraction(menu)
-        menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: press.location(in: view)))
+        menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: gesture.location(in: view)))
     }
 
     final class Coordinator: NSObject, UIEditMenuInteractionDelegate {
