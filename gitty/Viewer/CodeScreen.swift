@@ -203,7 +203,11 @@ struct CodeScreen: View {
         // From History, the project's page or a diff's info.
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
-            showDiff(shown)
+            if let path = shown.path {
+                Task { await showFileDiff(shown, path: path) }
+            } else {
+                showDiff(shown)
+            }
             diffRequests?.didShowDiff()
         }
         // From a file's info.
@@ -544,6 +548,17 @@ struct CodeScreen: View {
         }
     }
 
+    /// A file's card alone, once the diff is read. If it can't be: on top of the diff's page, which says why.
+    private func showFileDiff(_ shown: DiffRequests.DiffToShow, path: String) async {
+        let under = cardPath
+        let diff = DiffModel(shown.diff, name: shown.name, source: Self.screenSourceID, model: model)
+        let place = await self.place(ofPath: path, line: shown.line, in: diff)
+        guard cardPath == under else { return }  // something else was opened meanwhile
+        guard let place else { return showDiff(shown) }
+        if case .commit(let id) = shown.diff.source { UnseenCommits.shared.markSeen(id, in: projectID) }
+        openDiffCard(of: place.entry, anchor: place.anchor, in: diff)
+    }
+
     /// With its info up, to change the sides there.
     private func showComparison(_ comparison: GitComparison) {
         let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head)
@@ -615,18 +630,21 @@ struct CodeScreen: View {
 
     /// On top of its diff's page, at a line of its newer version.
     private func openDiffCard(path: String, line: Int?, in diff: DiffModel) async {
+        // Not if it was left meanwhile.
+        guard let place = await self.place(ofPath: path, line: line, in: diff), cardPath.last == .diff(diff) else { return }
+        openDiffCard(of: place.entry, anchor: place.anchor, in: diff)
+    }
+
+    /// `nil`: the diff couldn't be read, or the filter leaves the file out.
+    private func place(ofPath path: String, line: Int?, in diff: DiffModel) async -> (entry: CodeSymbol, anchor: PageAnchor)? {
         await diff.loaded()
-        // Left meanwhile, or the filter leaves the file out.
-        guard cardPath.last == .diff(diff),
-              let entry = diff.files.first(where: { $0.diff?.path == path || $0.diff?.oldPath == path })
-        else { return }
-        var place = 0
+        guard let entry = diff.files.first(where: { $0.diff?.path == path || $0.diff?.oldPath == path }) else { return nil }
+        var start = 0
         if let line, let part = entry.diff {
             await diff.hunksLoaded(of: entry.fileURL)
-            place = diff.wholeDiffLine(ofNewLine: line, path: part.path)
+            start = diff.wholeDiffLine(ofNewLine: line, path: part.path)
         }
-        guard cardPath.last == .diff(diff) else { return }
-        openDiffCard(of: entry, anchor: PageAnchor(line: place, screenY: 160), in: diff)
+        return (entry, PageAnchor(line: start, screenY: 160))
     }
 
     /// The file's whole diff, at the hunk tapped, that line staying where it was on screen.
@@ -638,7 +656,7 @@ struct CodeScreen: View {
 
     private func openDiffCard(of entry: CodeSymbol, anchor: PageAnchor, in diff: DiffModel) {
         cardPath.append(.card(StackedCard(symbols: diff.files, initialID: entry.id, anchor: anchor,
-                                          zoomSource: AnyHashable(CardRoute.diff(diff)))))
+                                          zoomSource: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)))
     }
 
     /// The symbol's file's card, on top of the stack, opened at the symbol.

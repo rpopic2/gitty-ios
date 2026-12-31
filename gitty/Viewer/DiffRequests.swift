@@ -14,7 +14,7 @@ final class DiffRequests {
         let id = UUID()
         let name: String
         let diff: DiffSpec
-        /// A file to open its card at, on top of the diff's page.
+        /// A file to open the card of, alone.
         var path: String? = nil
         /// 1-based, in the diff's newer version of that file.
         var line: Int? = nil
@@ -38,7 +38,7 @@ final class DiffRequests {
         showDiff(named: DiffSpec.name(for: source), diff: DiffSpec(source: source), showsInfo: showsInfo)
     }
 
-    /// With `path`, that file's card on top, at `line`.
+    /// With `path`, only that file's card, at `line`.
     func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil, showsInfo: Bool = false) {
         let source = DiffSpec.Source.commit(commit.id)
         showDiff(named: DiffSpec.name(for: source, commitSummary: commit.summary),

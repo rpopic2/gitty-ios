@@ -539,7 +539,8 @@ struct FeedPage: View {
                 let details = commit.message.dropFirst(commit.summary.count)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !details.isEmpty {
-                    CutText(text: Reference.linked(AttributedString(details), in: link), lineLimit: 4)
+                    CutText(text: Reference.linked(AttributedString(details), in: link),
+                            lineLimit: expanded[item.id] == nil ? 4 : nil) { expanded[item.id] = $0 }
                         .font(.subheadline)
                 }
             } media: {
