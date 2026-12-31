@@ -286,6 +286,9 @@ struct FeedPage: View {
             guard isHere, !isReady, place.isStarted else { return }
             arrange()
         }
+        .onChange(of: Set(items.filter { $0.kind != nil && place.isNew($0.post) }.map(\.post.key)), initial: true) {
+            place.listedNew = $1
+        }
         .onChange(of: items.filter(wasFetched).count) { old, count in
             let below = items.dropFirst(reachedItems.count).filter(wasFetched).count
             guard count > old, below > 0 else { return }
@@ -352,11 +355,9 @@ struct FeedPage: View {
         item.kind != nil && place.isNew(item.post) && !arranged.contains(item.post.key)
     }
 
-    private func passedKey(_ item: Item) -> String { "\(showsAll) \(item.post.key)" }
-
-    /// The blue dot: until it's scrolled past, as with what's read.
+    /// The blue dot.
     private func hasDot(_ item: Item) -> Bool {
-        wasFetched(item) && !place.passed.contains(passedKey(item))
+        wasFetched(item) && !place.read.contains(item.post.key)
     }
 
     /// To right under what you've reached, so none is skipped.
@@ -485,7 +486,7 @@ struct FeedPage: View {
     /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
     /// stay seen when you scroll back.
     private func passed(_ items: ArraySlice<Item>) {
-        let new = items.filter(\.isPost).reversed().prefix { place.passed.insert(passedKey($0)).inserted }
+        let new = items.filter(\.isPost).reversed().prefix { place.passed.insert("\(showsAll) \($0.post.key)").inserted }
         for item in new.reversed() { saw(item) }
     }
 

@@ -30,7 +30,12 @@ final class FeedPlace {
     /// Another one each time it's arranged.
     private(set) var arrangement = 0
     /// Scrolled past since then.
-    var passed: Set<String> = []
+    @ObservationIgnored var passed: Set<String> = []
+    /// Seen since then (`Post.key`).
+    private(set) var read: Set<String> = []
+    /// The new ones the feed lists, read or not.
+    var listedNew: Set<String> = []
+    var unreadCount: Int { listedNew.subtracting(read).count }
     @ObservationIgnored private let projectID: String
 
     private init(projectID: String) {
@@ -71,7 +76,9 @@ final class FeedPlace {
     }
 
     func see(_ post: Post) {
-        if isNew(post) { savedSeen.insert(post.key) }
+        guard isNew(post) else { return }
+        savedSeen.insert(post.key)
+        read.insert(post.key)
     }
 
     func isToExplore(_ post: Post) -> Bool {
@@ -88,6 +95,7 @@ final class FeedPlace {
         savedSeen = []
         date = .now
         seen = []
+        read = []
         arrangement += 1
     }
 
@@ -97,6 +105,7 @@ final class FeedPlace {
         date = savedDate ?? .now
         seen = savedSeen
         passed = []
+        read = []
         explored = savedExplored?.date ?? .distantFuture
         cut(at: end)
         arrangement += 1
