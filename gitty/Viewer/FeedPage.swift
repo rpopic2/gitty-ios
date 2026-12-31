@@ -640,11 +640,12 @@ struct FeedPage: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 header()
+                    .modifier(PostMenu(title: title, number: issue?.id, link: link, url: url))
                     .layoutPriority(1)
                 content()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(PostMenu(title: title, number: issue?.id, link: link, url: url))
+            .contentShape(Rectangle())
             .onTapGesture {  // a button would take the links' taps
                 saw(item)
                 onTap()

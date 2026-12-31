@@ -22,7 +22,6 @@ struct IssuePage: View {
                 if let issue = model.issue {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 10) {
-                            // Not the text: there, holding selects.
                             IssueHeader(issue: issue, isNew: false)
                                 .modifier(PostMenu(title: issue.title, number: issue.id, link: model.link, url: issue.url))
                             IssueContent(issue: issue, branches: branches)

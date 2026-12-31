@@ -372,7 +372,7 @@ struct IssueHeader: View {
     }
 }
 
-/// What holding a post brings up.
+/// What holding a post's title brings up: the menu a held text has.
 struct PostMenu: ViewModifier {
     let title: String
     /// An issue's or a pull request's.
@@ -385,15 +385,49 @@ struct PostMenu: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
-            .contextMenu {
-                Button("Copy Title", systemImage: "doc.on.doc") { UIPasteboard.general.string = title }
-                if let number {
-                    Button("Copy Number", systemImage: "number") { UIPasteboard.general.string = "#\(number)" }
-                }
-                if let link, let url {
-                    Button("Open on \(link.forge.name)", systemImage: "arrow.up.forward.square") { openURL(url) }
-                }
-            }
+            .gesture(HeldMenu(actions: actions))
+    }
+
+    private var actions: [UIAction] {
+        var actions = [UIAction(title: String(localized: "Copy Title")) { _ in UIPasteboard.general.string = title }]
+        if let number {
+            actions.append(UIAction(title: String(localized: "Copy Number")) { _ in UIPasteboard.general.string = "#\(number)" })
+        }
+        if let link, let url {
+            actions.append(UIAction(title: String(localized: "Open on \(link.forge.name)")) { _ in openURL(url) })
+        }
+        return actions
+    }
+}
+
+/// SwiftUI has no edit menu but a selected text's.
+private struct HeldMenu: UIGestureRecognizerRepresentable {
+    let actions: [UIAction]
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer { UILongPressGestureRecognizer() }
+
+    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
+        guard press.state == .began, let view = press.view else { return }
+        context.coordinator.actions = actions
+        let menu = UIEditMenuInteraction(delegate: context.coordinator)
+        view.addInteraction(menu)
+        menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: press.location(in: view)))
+    }
+
+    final class Coordinator: NSObject, UIEditMenuInteractionDelegate {
+        var actions: [UIAction] = []
+
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                                 suggestedActions: [UIMenuElement]) -> UIMenu? {
+            UIMenu(children: actions)
+        }
+
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction, willDismissMenuFor configuration: UIEditMenuConfiguration,
+                                 animator: any UIEditMenuInteractionAnimating) {
+            animator.addCompletion { interaction.view?.removeInteraction(interaction) }
+        }
     }
 }
 
