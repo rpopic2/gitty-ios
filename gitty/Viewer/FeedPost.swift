@@ -73,16 +73,40 @@ final class PagedList<Item: Identifiable & Sendable> {
 }
 
 extension PagedList<Issue> {
-    /// The first page again. What was listed after it stays if none is missing in between, or its unread
-    /// posts would count as seen.
+    /// The latest again. What was listed after them stays, or its unread posts would count as seen: up to
+    /// three more pages are loaded to get there. With more than that missing in between, it goes.
     func refresh() async {
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
         let old = unbroken
-        await more(fromStart: true)
-        guard page == 1, let last = loaded.last,
-              let place = old.firstIndex(where: { $0.id == last.id && $0.date == last.date }) else { return }
-        let listed = Set(loaded.map(\.id))
-        loaded += old[(place + 1)...].filter { !listed.contains($0.id) }
-        page = max(1, loaded.count / pageSize)
+        var new: [Issue] = []
+        var after: ArraySlice<Issue>?
+        var count = 0, isFull = true
+        do {
+            while isFull, after == nil, count == 0 || !old.isEmpty && count < 4 {
+                let found = try await load(count + 1)
+                count += 1
+                isFull = found.count == pageSize
+                let known = Set(new.map(\.id))  // one that changed meanwhile moves the others a place
+                new += found.filter { !known.contains($0.id) }
+                for issue in found { pages[issue.id] = count }
+                if let last = new.last, let place = old.firstIndex(where: { $0.id == last.id && $0.date == last.date }) {
+                    after = old[(place + 1)...]
+                }
+            }
+        } catch {
+            page = 0
+            hasMore = false
+            errorMessage = error.localizedDescription
+            return
+        }
+        let listed = Set(new.map(\.id))
+        loaded = new + (after ?? []).filter { !listed.contains($0.id) }
+        page = max(count, loaded.count / pageSize)
+        gapStart = nil
+        hasMore = isFull
+        errorMessage = nil
     }
 }
 
