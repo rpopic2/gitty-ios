@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What the feed lists.
 struct FeedFilter: Equatable {
-    enum Kind: String, CaseIterable {
+    enum Kind: CaseIterable {
         case issues, pullRequests, commits, branches
 
         var title: String {

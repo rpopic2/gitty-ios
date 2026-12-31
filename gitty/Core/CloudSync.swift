@@ -36,7 +36,7 @@ enum CloudSync {
     private static func isSynced(_ key: String) -> Bool {
         let parts = key.split(separator: ":", maxSplits: 1)
         return parts.count == 2 && !parts[1].hasPrefix("local/")
-            && ["feedPlace", "feedSeen", "feedExplored", "feedPages", "readRefs", "flaggedBranches"]
+            && ["feedPlace", "feedSeen", "feedExplored", "readRefs", "flaggedBranches"]
                 .contains(parts[0])
     }
 
@@ -69,10 +69,6 @@ enum CloudSync {
         case (let ours as [String], let theirs as [String]):
             if key.hasPrefix("flaggedBranches:"), !isFirst { return theirs }
             return Array(Set(ours).union(theirs))
-        case (let ours as [String: Date], let theirs as [String: Date]):
-            return ours.merging(theirs, uniquingKeysWith: min)
-        case (let ours as [String: Int], let theirs as [String: Int]):
-            return ours.merging(theirs, uniquingKeysWith: max)
         case (let ours as [String: String], let theirs as [String: String]):
             return ours.merging(theirs) { $1 }
         default:

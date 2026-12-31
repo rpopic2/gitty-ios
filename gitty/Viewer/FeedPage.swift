@@ -127,7 +127,6 @@ struct FeedPage: View {
     private var link: RepoLink? { project?.forgeLink }
 
     private var showsAll: Bool { filter.showsAll }
-    private var shownKinds: [FeedFilter.Kind] { FeedFilter.Kind.allCases.filter { !filter.hidden.contains($0) } }
     private var showsCommits: Bool { !filter.hidden.contains(.commits) }
     private var hasMoreCommits: Bool { showsCommits && history.hasMoreHere }
     private var hasMoreIssues: Bool {
@@ -172,7 +171,7 @@ struct FeedPage: View {
     private func ordered(_ known: [Item], under top: [Item]) -> [Item] {
         // The latest first.
         let listed = known.filter { $0.date >= end && isListed($0) }.sorted { $0.date > $1.date }
-        var past = showsAll ? listed : listed.filter { item in item.kind.map { place.isToExplore(item.post, $0) } == true }
+        var past = showsAll ? listed : listed.filter { place.isToExplore($0.post) }
         if showsCommits, history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
             past.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
                         at: past.firstIndex { $0.date < last.date } ?? past.endIndex)
@@ -328,7 +327,6 @@ struct FeedPage: View {
         }
         // The pages skipped are needed now.
         .onChange(of: showsAll) { if issues?.hasGap == true { Task { await load(isPulled: true) } } }
-        .onChange(of: filter.hidden) { if issues?.hasGap == true { Task { await load(isPulled: true) } } }
     }
 
     private var spinner: some View {
@@ -472,13 +470,13 @@ struct FeedPage: View {
         let count = items.count
         Task {
             if hasMoreIssues, issuesEnd >= commitsEnd {
-                if !showsAll { issues?.skip(to: place.page(of: shownKinds)) }
+                if !showsAll { issues?.skip(to: place.page) }
                 await issues?.more()
             } else {
                 await history.showMore()
             }
             // Not while it's still getting back to where you left off.
-            foundNothing = items.count == count && (showsAll || end < place.exploredEnd(of: shownKinds))
+            foundNothing = items.count == count && (showsAll || end < place.explored)
             isLoadingMore = false
         }
     }
@@ -493,21 +491,17 @@ struct FeedPage: View {
 
     private func saw(_ item: Item) {
         place.see(item.post)
-        guard isComplete, !showsAll, let kind = item.kind, place.isToExplore(item.post, kind) else { return }
+        // Only with all of them here: the others would be skipped.
+        guard isComplete, !showsAll, filter.hidden.isEmpty, history.errorMessage == nil,
+              issues.map({ $0.hasLoaded && $0.errorMessage == nil }) ?? true,
+              item.kind != nil, place.isToExplore(item.post) else { return }
         // One that came in later is still under it.
-        let below = items.dropFirst(reachedItems.count)
-        guard !below.contains(where: { below in
-            below.date > item.date && below.kind.map { place.isToExplore(below.post, $0) } == true
+        guard !items.dropFirst(reachedItems.count).contains(where: {
+            $0.kind != nil && $0.date > item.date && place.isToExplore($0.post)
         }) else { return }
-        // Those that may have more before it, not listed yet, stay where they were.
-        var kinds = shownKinds
-        if history.canFetchOlder, let last = history.commits.last, item.date < last.date {
-            kinds.removeAll { $0 == .commits }
-        }
-        if issues?.hasLoaded != true || issues?.errorMessage != nil { kinds.removeAll { $0 == .issues || $0 == .pullRequests } }
         var page: Int?
         if case .issue(let issue) = item.subject { page = issues?.pages[issue.id] }
-        place.explore(item.post, kinds: kinds, page: page)
+        place.explore(item.post, page: page)
     }
 
     /// With the spinner a pull shows: SwiftUI can't start that by itself.
@@ -521,8 +515,7 @@ struct FeedPage: View {
         }
     }
 
-    /// Lists what's after where you left off as new. Nothing more is loaded to get back there: what's
-    /// older than the first page of commits or issues counts as seen.
+    /// Lists what's after where you left off as new. Nothing more is loaded to get back there.
     private func arrange() {
         place.arrange(end: listedEnd)
         arranged = Set(allPosts.map(\.key))

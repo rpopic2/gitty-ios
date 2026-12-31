@@ -3,7 +3,7 @@ import Observation
 
 /// How far a project's feed has been seen, both ways. Forward: everything up to a date, and a few posts
 /// after it (the date moves up to the oldest post that's still new, so there are few). Back, under You're
-/// All Caught Up: down to a date for each kind of post, as a filter may leave some out.
+/// All Caught Up: down to a date.
 @MainActor @Observable
 final class FeedPlace {
     private static var all: [String: FeedPlace] = [:]
@@ -26,7 +26,7 @@ final class FeedPlace {
     /// As the list was last arranged. They stay as posts are seen, so nothing moves while reading.
     private var date = Date.distantPast
     private var seen: Set<String> = []
-    private var explored: [String: Date] = [:]
+    private(set) var explored = Date.distantFuture
     /// Another one each time it's arranged.
     private(set) var arrangement = 0
     /// Scrolled past since then.
@@ -50,16 +50,21 @@ final class FeedPlace {
         set { CloudSync.save(Array(newValue), forKey: "feedSeen:" + projectID) }
     }
 
-    private var savedExplored: [String: Date] {
-        get { UserDefaults.standard.dictionary(forKey: "feedExplored:" + projectID) as? [String: Date] ?? [:] }
-        set { CloudSync.save(newValue, forKey: "feedExplored:" + projectID) }
+    /// With the page of the last issue explored.
+    private var savedExplored: (date: Date, page: Int)? {
+        get {
+            let saved = UserDefaults.standard.dictionary(forKey: "feedExplored:" + projectID)
+            guard let date = saved?["date"] as? Date, let page = saved?["page"] as? Int else { return nil }
+            return (date, page)
+        }
+        set {
+            let value: [String: Any]? = newValue.map { ["date": $0.date, "page": $0.page] }
+            CloudSync.save(value, forKey: "feedExplored:" + projectID)
+        }
     }
 
-    /// The page of the last one explored, for issues and pull requests.
-    private var savedPages: [String: Int] {
-        get { UserDefaults.standard.dictionary(forKey: "feedPages:" + projectID) as? [String: Int] ?? [:] }
-        set { CloudSync.save(newValue, forKey: "feedPages:" + projectID) }
-    }
+    /// Where to go on listing issues from.
+    var page: Int { savedExplored?.page ?? 1 }
 
     func isNew(_ post: Post) -> Bool {
         post.date > date && !seen.contains(post.key)
@@ -69,31 +74,13 @@ final class FeedPlace {
         if isNew(post) { savedSeen.insert(post.key) }
     }
 
-    func isToExplore(_ post: Post, _ kind: FeedFilter.Kind) -> Bool {
-        !isNew(post) && post.date < explored[kind.rawValue] ?? .distantFuture
+    func isToExplore(_ post: Post) -> Bool {
+        !isNew(post) && post.date < explored
     }
 
-    /// Nothing from here on is to explore.
-    func exploredEnd(of kinds: [FeedFilter.Kind]) -> Date {
-        kinds.compactMap { explored[$0.rawValue] }.max() ?? .distantFuture
-    }
-
-    /// Where to go on listing them from.
-    func page(of kinds: [FeedFilter.Kind]) -> Int {
-        kinds.filter { $0 == .issues || $0 == .pullRequests }.map { savedPages[$0.rawValue] ?? 1 }.min() ?? 1
-    }
-
-    /// - Parameters:
-    ///   - kinds: those listed down to the post.
-    ///   - page: an issue's.
-    func explore(_ post: Post, kinds: [FeedFilter.Kind], page: Int?) {
-        var explored = savedExplored, pages = savedPages
-        for kind in kinds {
-            explored[kind.rawValue] = min(explored[kind.rawValue] ?? .distantFuture, post.date)
-            if let page { pages[kind.rawValue] = max(pages[kind.rawValue] ?? 1, page) }
-        }
-        savedExplored = explored
-        savedPages = pages
+    /// - Parameter page: an issue's.
+    func explore(_ post: Post, page: Int?) {
+        savedExplored = (min(savedExplored?.date ?? .distantFuture, post.date), max(self.page, page ?? 1))
     }
 
     func markAllSeen() {
@@ -105,22 +92,32 @@ final class FeedPlace {
     }
 
     /// Nothing is new in a new project.
-    /// - Parameter end: how far back they're all listed: older ones count as seen.
+    /// - Parameter end: how far back they're all listed.
     func arrange(end: Date) {
-        date = max(savedDate ?? .now, end)
+        date = savedDate ?? .now
         seen = savedSeen
         passed = []
-        explored = savedExplored
+        explored = savedExplored?.date ?? .distantFuture
+        cut(at: end)
         arrangement += 1
+    }
+
+    /// The new posts may go back further than what's listed. The rest of them count as seen, and are
+    /// explored: from there on, all are again.
+    private func cut(at end: Date) {
+        guard end > date else { return }
+        date = end
+        explored = .distantFuture
+        savedExplored = nil
     }
 
     /// For the next time, once they're all here: what's listed now stays as it is.
     func save(_ posts: [Post], end: Date) {
-        let start = date.addingTimeInterval(1)  // from the one at the date on
-        savedExplored = savedExplored.merging(FeedFilter.Kind.allCases.map { ($0.rawValue, start) }) { old, _ in old }
-        let read = savedSeen, listed = max(date, end)
-        let oldestNew = posts.filter { $0.date > listed && !read.contains($0.key) }.map(\.date).min() ?? .distantFuture
-        let last = max(listed, posts.map(\.date).filter { $0 < oldestNew }.max() ?? .distantPast)
+        cut(at: end)
+        if savedExplored == nil { savedExplored = (date.addingTimeInterval(1), 1) }  // from the one at the date on
+        let read = savedSeen
+        let oldestNew = posts.filter { $0.date > date && !read.contains($0.key) }.map(\.date).min() ?? .distantFuture
+        let last = max(date, posts.map(\.date).filter { $0 < oldestNew }.max() ?? .distantPast)
         savedDate = last
         savedSeen = read.intersection(posts.filter { $0.date > last }.map(\.key))
     }
