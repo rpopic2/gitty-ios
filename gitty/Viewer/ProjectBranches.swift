@@ -46,7 +46,6 @@ final class ProjectBranches {
     }
     /// In the list until its bookmark is taken off. The feed's other posts are here too, by their ids.
     private(set) var bookmarked: Set<String> = []
-    var downloading: String? { GitDownloads.shared.branches[projectID] }
     @ObservationIgnored private var autoTask: Task<Bool, Never>?
     @ObservationIgnored private var lastAutoRefresh: (date: Date, worked: Bool)?
 
@@ -167,13 +166,15 @@ final class ProjectBranches {
     /// Listed again from the remote. Nothing is downloaded. A Web project's commits are asked for again
     /// too, the next time they're listed.
     func refresh() async throws {
-        if clone != nil {
-            try await CloneStore.shared.refreshRefs(projectID: projectID)
-        } else {
-            await GitHubHistory.shared.forget(projectID: projectID)
-            _ = try await ProjectStore.shared.refs(for: projectID, refresh: true)
+        try await GitDownloads.shared.refreshing(String(localized: "Branches"), projectID: projectID) {
+            if clone != nil {
+                _ = try await CloneStore.shared.refreshRefs(projectID: projectID)
+            } else {
+                await GitHubHistory.shared.forget(projectID: projectID)
+                _ = try await ProjectStore.shared.refs(for: projectID, refresh: true)
+            }
+            await load()
         }
-        await load()
     }
 
     /// Downloads what its diff needs, without checking it out.

@@ -82,10 +82,7 @@ struct ProjectPage: View {
         clone.map { CloneIndex.shared.isRepository($0) } ?? (project?.webLink != nil)
     }
 
-    /// Pull or Clone going on; a branch's download shows on its row.
-    private var isPulling: Bool { isBusy && branches.downloading == nil }
-
-    /// As the App Store's: the name, how a download is going, and Pull (or Clone), then Cancel in its place.
+    /// As the App Store's: the name, and Pull (or Clone).
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
@@ -93,27 +90,17 @@ struct ProjectPage: View {
                     .font(.title2.bold())
                     .foregroundStyle(.primary)
                     .truncationMode(.middle)
-                Group {
-                    if isPulling {
-                        DownloadStatus(projectID: projectID)
-                    } else {
-                        Text(verbatim: project?.subtitle ?? " ")  // its room kept until it's known
-                    }
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                Text(verbatim: project?.subtitle ?? " ")  // its room kept until it's known
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             .lineLimit(1)
             Spacer()
-            if isPulling {
-                CancelDownloadButton(font: .title2) { GitDownloads.shared.cancel(projectID: projectID) }
-            } else {
-                gitButton
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .disabled(isBusy)
-            }
+            gitButton
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .disabled(isBusy)
         }
         .textCase(nil)
     }
@@ -123,7 +110,7 @@ struct ProjectPage: View {
     private var gitButton: some View {
         if let clone {
             if CloneIndex.shared.isRepository(clone) {
-                Button("Pull") { pull() }
+                Button("Pull") { GitDownloads.shared.pull(projectID: projectID) }
                     .accessibilityHint("Downloads the branch’s latest commits and moves it forward to them")
             }
         } else if let project {
@@ -134,18 +121,11 @@ struct ProjectPage: View {
 
     private func cloneTapped(_ project: ProjectInfo) {
         downloads.run(estimate: repositoryBytes.flatMap { $0 > 0 ? $0 : nil }) { estimate in
-            GitDownloads.shared.start(projectID: projectID, title: String(localized: "Cloning…"), estimate: estimate) { progress in
+            GitDownloads.shared.start(projectID: projectID, title: String(localized: "Cloning…"), estimate: estimate,
+                                      failure: String(localized: "Couldn’t Clone")) { progress in
                 try await CloneStore.shared.clone(project, progress: progress)
-            } onError: { error in
-                await history.failed(String(localized: "Couldn’t Clone"), error)
             }
         }
-    }
-
-    private func pull() {
-        GitDownloads.shared.pull(projectID: projectID, onError: { error in
-            await history.failed(String(localized: "Couldn’t Pull"), error)
-        })
     }
 
     // MARK: Loading
@@ -167,7 +147,7 @@ struct ProjectPage: View {
                 _ = try await ProjectStore.shared.tree(for: projectID, refresh: true)
                 CloneChanges.shared.didChange(projectID)
             } catch {
-                await history.failed(String(localized: "Couldn’t Read the Folder"), error)
+                await GitDownloads.shared.failed(String(localized: "Couldn’t Read the Folder"), error)
             }
             return
         }
@@ -262,9 +242,7 @@ struct ProjectPage: View {
                     .foregroundStyle(.orange)
                     .accessibilityLabel("Bookmarked")
             }
-            if branches.downloading == name {
-                BranchDownloadProgress(projectID: branches.projectID)
-            } else if branches.clone != nil, !branches.fetched.contains(name) {
+            if branches.clone != nil, !branches.fetched.contains(name) {
                 Image(systemName: "icloud.and.arrow.down")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -284,17 +262,11 @@ struct ProjectPage: View {
         }
         .newDot(isUnread, distance: 18)
         .contentShape(Rectangle())
-        return Group {
-            if branches.downloading == name {
-                label  // not a button: its Cancel is one
-            } else {
-                Button { open(Request(name: name)) } label: { label }
-                .accessibilityHint("Shows its diff with the default branch")
-                // It has to be downloaded, but a pull is going on.
-                .disabled(branches.missing(for: name) != nil
-                    && !GitDownloads.shared.canStartBranch(in: branches.projectID))
-            }
-        }
+        return Button { open(Request(name: name)) } label: { label }
+        .accessibilityHint("Shows its diff with the default branch")
+        // It has to be downloaded, but a pull is going on.
+        .disabled(branches.missing(for: name) != nil && !GitDownloads.shared.canStartBranch(in: branches.projectID)
+            || GitDownloads.shared.branches[branches.projectID] == name)  // or it'd start over
         .foregroundStyle(.primary)
         // The dot, 8 wide, has 10 on both sides.
         .listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
@@ -344,38 +316,9 @@ struct ProjectPage: View {
                 }
             } catch is CancellationError {
             } catch {
-                await history.failed(request.checksOut ? String(localized: "Couldn’t Check Out")
-                                                       : String(localized: "Couldn’t Download"), error)
+                await GitDownloads.shared.failed(request.checksOut ? String(localized: "Couldn’t Check Out")
+                                                                   : String(localized: "Couldn’t Download"), error)
             }
         }
-    }
-}
-
-/// "Pulling… 3.2 MB". Its own view, so only it is drawn again as the progress changes.
-private struct DownloadStatus: View {
-    let projectID: String
-
-    var body: some View {
-        if let download = GitDownloads.shared.download(for: projectID) {
-            Text(verbatim: download.title + " " + DownloadGuard.progressText(download.progress, estimate: download.estimate))
-                .monospacedDigit()
-        }
-    }
-}
-
-/// Its own view, as above.
-private struct BranchDownloadProgress: View {
-    let projectID: String
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ProgressView().controlSize(.small)
-            Text(DownloadGuard.progressText(GitDownloads.shared.download(for: projectID)?.progress ?? .start, estimate: nil))
-                .font(.footnote)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            CancelDownloadButton(font: .body) { GitDownloads.shared.cancel(projectID: projectID) }
-        }
-        .fixedSize()
     }
 }

@@ -38,43 +38,6 @@ final class DownloadGuard {
     }
 }
 
-/// In place of a Git download's row while it goes on: how far it's got, and Cancel.
-struct DownloadProgressRow: View {
-    let projectID: String
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .frame(width: 24)  // where the row's symbol was
-            if let download = GitDownloads.shared.download(for: projectID) {
-                Text(download.title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 8)
-                Text(DownloadGuard.progressText(download.progress, estimate: download.estimate))
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                CancelDownloadButton { GitDownloads.shared.cancel(projectID: projectID) }
-            }
-        }
-    }
-}
-
-/// At the end of a row that shows a download's progress.
-struct CancelDownloadButton: View {
-    var font = Font.title3
-    let action: () -> Void
-
-    var body: some View {
-        Button("Cancel", systemImage: "xmark.circle.fill", action: action)
-            .labelStyle(.iconOnly)
-            .font(font)
-            .foregroundStyle(.secondary)
-            .buttonStyle(.borderless)  // only the button, not the whole row
-    }
-}
-
 extension View {
     func downloadConfirmation(_ downloads: DownloadGuard) -> some View {
         modifier(DownloadConfirmation(downloads: downloads))

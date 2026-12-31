@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The Git downloads going on, for the whole app: one at a time for each project. Switching to another
-/// project doesn't stop one.
+/// What's going on behind the pages, for the whole app (`StatusCapsule` shows it): the Git downloads, one
+/// at a time for each project, and what's being refreshed. Switching to another project doesn't stop one.
 @MainActor @Observable
 final class GitDownloads {
     static let shared = GitDownloads()
@@ -19,9 +19,39 @@ final class GitDownloads {
     private(set) var downloads: [String: Download] = [:]
     /// Changes only as one starts or ends.
     private(set) var active: Set<String> = []
+    /// What the remote is being asked about, by project.
+    private(set) var refreshes: [String: [String]] = [:]
+    var problem: Problem?
     /// Being downloaded for its diff, or checked out, by project.
     private(set) var branches: [String: String] = [:]
     @ObservationIgnored private var tasks: [String: Task<Void, any Error>] = [:]
+
+    struct Problem {
+        let title: String
+        let message: String
+        /// GitHub turned it away.
+        let needsSignIn: Bool
+    }
+
+    func isShowing(_ projectID: String) -> Bool {
+        active.contains(projectID) || refreshes[projectID]?.isEmpty == false
+    }
+
+    func failed(_ title: String, _ error: any Error) async {
+        var needsSignIn = false
+        if (error as? GitError)?.isAuthentication == true { needsSignIn = await !GitHubAuth.shared.isSignedIn }
+        problem = Problem(title: title, message: error.localizedDescription, needsSignIn: needsSignIn)
+    }
+
+    /// Shows that `name` is being refreshed while `work` runs.
+    func refreshing<Value>(_ name: String, projectID: String,
+                           _ work: @MainActor () async throws -> Value) async rethrows -> Value {
+        refreshes[projectID, default: []].append(name)
+        defer {
+            if let index = refreshes[projectID]?.firstIndex(of: name) { refreshes[projectID]?.remove(at: index) }
+        }
+        return try await work()
+    }
 
     func download(for projectID: String) -> Download? {
         downloads[projectID]
@@ -65,26 +95,26 @@ final class GitDownloads {
         do { try result.get() } catch { throw task.isCancelled ? CancellationError() as any Error : error }
     }
 
-    func start(projectID: String, title: String, estimate: Int64? = nil, work: @escaping Work,
-               onError: @escaping @MainActor (any Error) async -> Void) {
+    /// `failure`: the alert's title if it fails.
+    func start(projectID: String, title: String, estimate: Int64? = nil, failure: String, work: @escaping Work) {
         Task {
             do {
                 try await run(projectID: projectID, title: title, estimate: estimate, work)
             } catch is CancellationError {
             } catch {
-                await onError(error)
+                await failed(failure, error)
             }
         }
     }
 
     /// `then` once it's done.
-    func pull(projectID: String, then done: @escaping @MainActor () -> Void = {},
-              onError: @escaping @MainActor (any Error) async -> Void) {
-        start(projectID: projectID, title: String(localized: "Pulling…"), work: { progress in
+    func pull(projectID: String, then done: @escaping @MainActor () -> Void = {}) {
+        start(projectID: projectID, title: String(localized: "Pulling…"),
+              failure: String(localized: "Couldn’t Pull")) { progress in
             try await CloneStore.shared.pull(projectID: projectID, progress: progress)
             _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true)  // its file list now
             done()
-        }, onError: onError)
+        }
     }
 
     func cancel(projectID: String) {

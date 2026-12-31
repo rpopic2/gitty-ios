@@ -300,14 +300,8 @@ struct FeedPage: View {
         }
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
-            VStack(spacing: 8) {
-                if isReady, isUpdating {
-                    ProgressView()
-                        .padding(8)
-                        .background(.regularMaterial, in: Circle())
-                }
-                if !history.newCommits.isEmpty { pullCapsule }
-            }
+            // Where the status shows.
+            if !history.newCommits.isEmpty, !GitDownloads.shared.isShowing(branches.projectID) { pullCapsule }
         }
         .overlay(alignment: .bottom) {
             if hasNewBelow {
@@ -336,18 +330,11 @@ struct FeedPage: View {
     }
 
     /// The new commits aren't posts yet: their changes aren't here.
-    @ViewBuilder
     private var pullCapsule: some View {
-        if GitDownloads.shared.active.contains(branches.projectID) {
-            DownloadProgressRow(projectID: branches.projectID)
-                .floating()
-                .padding(.horizontal, Self.margin)
-        } else {
-            Button { history.pull() } label: {
-                Label("Pull \(history.newCommits.count) New Commits", systemImage: "arrow.down.circle").floating()
-            }
-            .buttonStyle(.plain)
+        Button { history.pull() } label: {
+            Label("Pull \(history.newCommits.count) New Commits", systemImage: "arrow.down.circle").floating()
         }
+        .buttonStyle(.plain)
     }
 
     // MARK: Loading
@@ -662,19 +649,17 @@ struct FeedPage: View {
     }
 
     /// Fetched by themselves only if Settings doesn't ask before downloading.
-    @ViewBuilder
     private var olderRow: some View {
-        if GitDownloads.shared.active.contains(branches.projectID) {
-            DownloadProgressRow(projectID: branches.projectID)
-        } else {
-            Button("Fetch Older Commits", systemImage: "arrow.down.circle") { history.fetchOlder() }
-                .frame(maxWidth: .infinity)
-                .onAppear {
-                    guard !AutoUpdate.asksToDownload, fetchedAt != history.commits.count else { return }
-                    fetchedAt = history.commits.count
-                    history.fetchOlder()
-                }
-        }
+        let isBusy = GitDownloads.shared.active.contains(branches.projectID)
+        return Button("Fetch Older Commits", systemImage: "arrow.down.circle") { history.fetchOlder() }
+            .frame(maxWidth: .infinity)
+            .disabled(isBusy)
+            .onAppear {
+                guard !isBusy, !AutoUpdate.asksToDownload, fetchedAt != history.commits.count else { return }
+                fetchedAt = history.commits.count
+                history.fetchOlder()
+            }
+            .id(isBusy)  // appears again once something else is done
     }
 }
 

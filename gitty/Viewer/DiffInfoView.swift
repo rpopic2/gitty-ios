@@ -6,10 +6,6 @@ import UIKit
 /// to show it (Download), and the commits in between.
 struct DiffInfoView: View {
     let diff: DiffModel
-    /// It came up only for the download.
-    var closesOnceDownloaded = false
-    /// By itself, as Settings says not to ask: not again when it's cancelled or fails.
-    @State private var downloadedAtOnce: DiffSpec.Source?
 
     @State private var commit: GitCommit?
     @State private var link: RepoLink?
@@ -18,7 +14,6 @@ struct DiffInfoView: View {
     /// The commits in between.
     @State private var resolved: ResolvedComparison?
     @State private var choosing: Which?
-    @State private var downloadError: String?
     @Environment(\.dismiss) private var dismiss
     /// Another diff, on top (this closes).
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
@@ -71,10 +66,7 @@ struct DiffInfoView: View {
         // Each time the diff's read.
         .task(id: diff.version) {
             await diff.loaded()
-            if diff.needsDownload, !AutoUpdate.asksToDownload, source != downloadedAtOnce {
-                downloadedAtOnce = source
-                download()
-            }
+            if diff.downloadsAtOnce { return download() }
             let projectID = diff.projectID
             totals = nil
             if case .commit(let id) = source {
@@ -84,12 +76,6 @@ struct DiffInfoView: View {
                 resolved = try? await CloneStore.shared.compare(comparison, projectID: projectID)
             }
             totals = await diff.lineTotals()
-        }
-        .alert("Couldn’t Download", isPresented: Binding(get: { downloadError != nil }, set: { if !$0 { downloadError = nil } }),
-               presenting: downloadError) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { message in
-            Text(message)
         }
     }
 
@@ -148,11 +134,8 @@ struct DiffInfoView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            if GitDownloads.shared.active.contains(diff.projectID) {
-                DownloadProgressRow(projectID: diff.projectID)
-            } else {
-                Button(comparison == nil ? "Fetch" : "Download", systemImage: "arrow.down.circle") { download() }
-            }
+            Button(comparison == nil ? "Fetch" : "Download", systemImage: "arrow.down.circle") { download() }
+                .disabled(GitDownloads.shared.active.contains(diff.projectID))
         }
     }
 
@@ -196,30 +179,9 @@ struct DiffInfoView: View {
         }
     }
 
-    // MARK: Loading
-
-    /// Fetches what's missing (nothing is checked out); then the page reads the diff again.
+    /// Goes on without the sheet.
     private func download() {
-        let projectID = diff.projectID, source = source, comparison = comparison
-        let title = comparison == nil ? String(localized: "Fetching…") : String(localized: "Downloading…")
-        Task {
-            do {
-                try await GitDownloads.shared.run(projectID: projectID, title: title) { progress in
-                    if let comparison {
-                        try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: progress)
-                    } else if case .commit(let id) = source {
-                        try await CloneStore.shared.fetchAll(projectID: projectID, progress: progress)
-                        _ = try await CloneStore.shared.commit(projectID: projectID, id: id)
-                    }
-                }
-                if closesOnceDownloaded { dismiss() }
-            } catch is CancellationError {
-            } catch CloneError.missingCommit(_) {
-                downloadError = String(localized: "Fetched, but the commit isn’t there. It may be older than the downloaded history, or its branch was deleted.")
-            } catch {
-                downloadError = error.localizedDescription
-            }
-            diff.load()
-        }
+        diff.download()
+        dismiss()
     }
 }

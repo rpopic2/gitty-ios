@@ -64,6 +64,42 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         }
     }
 
+    /// Settings says not to ask. Not again when it's cancelled or fails.
+    var downloadsAtOnce: Bool {
+        needsDownload && !AutoUpdate.asksToDownload && spec.source != downloaded
+            && !GitDownloads.shared.active.contains(projectID)
+    }
+    @ObservationIgnored private var downloaded: DiffSpec.Source?
+
+    /// Fetches what's missing (nothing is checked out), then reads the diff again.
+    func download() {
+        let source = spec.source, projectID = projectID
+        downloaded = source
+        var comparison: GitComparison?
+        if case .comparison(let base, let head) = source { comparison = GitComparison(base: base, head: head) }
+        let title = comparison == nil ? String(localized: "Fetching…") : String(localized: "Downloading…")
+        Task { [comparison] in
+            let failure = String(localized: "Couldn’t Download")
+            do {
+                try await GitDownloads.shared.run(projectID: projectID, title: title) { progress in
+                    if let comparison {
+                        try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: progress)
+                    } else if case .commit(let id) = source {
+                        try await CloneStore.shared.fetchAll(projectID: projectID, progress: progress)
+                        _ = try await CloneStore.shared.commit(projectID: projectID, id: id)
+                    }
+                }
+            } catch is CancellationError {
+            } catch CloneError.missingCommit(_) {
+                let message = String(localized: "Fetched, but the commit isn’t there. It may be older than the downloaded history, or its branch was deleted.")
+                GitDownloads.shared.problem = GitDownloads.Problem(title: failure, message: message, needsSignIn: false)
+            } catch {
+                await GitDownloads.shared.failed(failure, error)
+            }
+            load()
+        }
+    }
+
     var projectID: String { model.projectID }
 
     var files: [CodeSymbol] { results.filter { $0.kind == .file } }

@@ -53,7 +53,9 @@ final class FeedIssues {
     func refresh() async {
         let list = self.list ?? makeList([])
         self.list = list
-        await list.more(fromStart: true)
+        await GitDownloads.shared.refreshing(String(localized: "Issues"), projectID: projectID) {
+            await list.more(fromStart: true)
+        }
     }
 
     private func makeList(_ saved: [Issue]) -> PagedList<Issue> {

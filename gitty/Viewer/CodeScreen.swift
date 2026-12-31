@@ -23,7 +23,6 @@ final class CodeScreenState {
 
     fileprivate struct DiffInfoItem: Identifiable {
         let diff: DiffModel
-        var closesOnceDownloaded = false
         var id: ObjectIdentifier { ObjectIdentifier(diff) }
     }
 
@@ -223,7 +222,7 @@ struct CodeScreen: View {
     private func dialogs<Content: View>(on screen: Content) -> some View {
         screen
         .sheet(item: $state.diffInfo) { item in
-            DiffInfoView(diff: item.diff, closesOnceDownloaded: item.closesOnceDownloaded)
+            DiffInfoView(diff: item.diff)
                 .environment(\.openURL, followsReferences)
         }
         .alert("Couldn’t Change the Like", isPresented: Binding(get: { Likes.of(projectID).errorMessage != nil },
@@ -535,9 +534,12 @@ struct CodeScreen: View {
         Task {
             // A sheet presented while the page is pushed didn't show.
             try? await Task.sleep(for: .milliseconds(450))
-            if !shown.showsInfo { await diff.loaded() }
-            if shown.showsInfo || diff.needsDownload, cardPath.last == .diff(diff) {
-                state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff, closesOnceDownloaded: !shown.showsInfo && !AutoUpdate.asksToDownload)
+            await diff.loaded()
+            guard cardPath.last == .diff(diff) else { return }
+            if diff.downloadsAtOnce {
+                diff.download()
+            } else if shown.showsInfo || diff.needsDownload {
+                state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff)
             }
         }
     }

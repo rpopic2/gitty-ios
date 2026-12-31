@@ -42,37 +42,32 @@ struct HistoryPage: View {
     /// A local folder's always shows: its remote's commits aren't known.
     @ViewBuilder
     private var pullRow: some View {
-        if let projectID = model.projectID, model.isRepository {
-            if GitDownloads.shared.active.contains(projectID) {
-                DownloadProgressRow(projectID: projectID)
-            } else if let clone = model.clone, clone.hasNewCommits || clone.isLocal {
-                Button { model.pull() } label: {
-                    HStack {
-                        Label("Pull", systemImage: "arrow.triangle.2.circlepath")
-                        Spacer()
-                        if clone.hasNewCommits { Text("New commits").foregroundStyle(.secondary) }
-                    }
+        if model.isRepository, let clone = model.clone, clone.hasNewCommits || clone.isLocal {
+            Button { model.pull() } label: {
+                HStack {
+                    Label("Pull", systemImage: "arrow.triangle.2.circlepath")
+                    Spacer()
+                    if clone.hasNewCommits { Text("New commits").foregroundStyle(.secondary) }
                 }
             }
+            .disabled(isBusy)
         }
     }
 
+    private var isBusy: Bool { model.projectID.map { GitDownloads.shared.active.contains($0) } ?? false }
+
     /// A shallow clone's older commits, fetched only when asked.
-    @ViewBuilder
     private var olderRow: some View {
-        if let projectID = model.projectID, GitDownloads.shared.active.contains(projectID) {
-            DownloadProgressRow(projectID: projectID)
-        } else {
-            Button { model.fetchOlder() } label: {
-                HStack {
-                    Label("Fetch Older", systemImage: "arrow.down.circle")
-                    Spacer()
-                    Text("\(CloneStore.historyStep) commits")
-                        .foregroundStyle(.secondary)
-                }
+        Button { model.fetchOlder() } label: {
+            HStack {
+                Label("Fetch Older", systemImage: "arrow.down.circle")
+                Spacer()
+                Text("\(CloneStore.historyStep) commits")
+                    .foregroundStyle(.secondary)
             }
-            .accessibilityHint(Text("Downloads \(CloneStore.historyStep) older commits from GitHub"))
         }
+        .disabled(isBusy)
+        .accessibilityHint(Text("Downloads \(CloneStore.historyStep) older commits from GitHub"))
     }
 
     private var historySection: some View {
@@ -127,9 +122,6 @@ final class HistoryModel: StackPageContent {
     var toPull: GitCommit?
     /// The one whose diff opens once it's pulled, unless you've left.
     @ObservationIgnored fileprivate var opening: String?
-    /// Something Git was asked for failed.
-    var problem: Problem?
-    var isSigningIn = false
     /// In the clone, without a download.
     private(set) var hasMoreHere = false
     /// Older commits aren't in the clone.
@@ -138,18 +130,6 @@ final class HistoryModel: StackPageContent {
     private(set) var hasLoaded = false
     @ObservationIgnored private var firstLoad: Task<Void, Never>?
     private(set) var errorMessage: String?
-    struct Problem {
-        let title: String
-        let message: String
-        /// GitHub turned it away.
-        let needsSignIn: Bool
-    }
-
-    func failed(_ title: String, _ error: any Error) async {
-        var needsSignIn = false
-        if (error as? GitError)?.isAuthentication == true { needsSignIn = await !GitHubAuth.shared.isSignedIn }
-        problem = Problem(title: title, message: error.localizedDescription, needsSignIn: needsSignIn)
-    }
 
     /// A local folder's may have no Git.
     var isRepository: Bool { clone.map { CloneIndex.shared.isRepository($0) } ?? false }
@@ -206,7 +186,7 @@ final class HistoryModel: StackPageContent {
                 try await ProjectBranches.of(projectID).refresh()
             } catch {
                 worked = false
-                await failed(String(localized: "Couldn’t Refresh"), error)
+                await GitDownloads.shared.failed(String(localized: "Couldn’t Refresh"), error)
             }
         }
         await reload()
@@ -221,9 +201,7 @@ final class HistoryModel: StackPageContent {
     /// `then` once it's done.
     func pull(then done: @escaping @MainActor () -> Void = {}) {
         guard let projectID else { return }
-        GitDownloads.shared.pull(projectID: projectID, then: done) { error in
-            await self.failed(String(localized: "Couldn’t Pull"), error)
-        }
+        GitDownloads.shared.pull(projectID: projectID, then: done)
     }
 
     /// Then its diff opens.
@@ -237,12 +215,13 @@ final class HistoryModel: StackPageContent {
     /// What Pull would bring, asked over Git's own protocol. Not for a file: which commits changed it
     /// takes their files.
     private func findNewCommits() async {
-        guard case .branch = scope, let clone, clone.hasNewCommits,
+        guard case .branch = scope, let projectID, let clone, clone.hasNewCommits,
               case .branch(let name) = clone.ref, let latest = clone.remoteRefs?.commits?[name],
               let link = project?.link, let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo)
         else { return newCommits = [] }
-        newCommits = (try? await RemoteCommits.new(upTo: latest, since: clone.commit, from: remote,
-                                                   token: GitHubAuth.shared.token())) ?? []
+        newCommits = (try? await GitDownloads.shared.refreshing(String(localized: "Commits"), projectID: projectID) {
+            try await RemoteCommits.new(upTo: latest, since: clone.commit, from: remote, token: GitHubAuth.shared.token())
+        }) ?? []
     }
 
     /// Those already in the clone.
@@ -254,12 +233,11 @@ final class HistoryModel: StackPageContent {
     /// Fetches older commits, then lists them.
     func fetchOlder() {
         guard let projectID else { return }
-        GitDownloads.shared.start(projectID: projectID, title: String(localized: "Fetching Older…")) { progress in
+        GitDownloads.shared.start(projectID: projectID, title: String(localized: "Fetching Older…"),
+                                  failure: String(localized: "Couldn’t Download")) { progress in
             try await CloneStore.shared.loadMoreHistory(projectID: projectID, progress: progress)
             self.limit += CloneStore.historyStep
             await self.loadLog()
-        } onError: { error in
-            await self.failed(String(localized: "Couldn’t Download"), error)
         }
     }
 
@@ -270,12 +248,15 @@ final class HistoryModel: StackPageContent {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            let result: GitFileHistory
-            if let filePath {
-                result = try await CloneStore.shared.history(projectID: projectID, path: filePath, limit: limit)
-            } else {
-                result = try await CloneStore.shared.log(projectID: projectID, limit: limit)
+            func read() async throws -> GitFileHistory {
+                if let filePath {
+                    return try await CloneStore.shared.history(projectID: projectID, path: filePath, limit: limit)
+                }
+                return try await CloneStore.shared.log(projectID: projectID, limit: limit)
             }
+            // The first ones, the page waits for itself.
+            let result = try await clone != nil || commits.isEmpty ? read()
+                : GitDownloads.shared.refreshing(String(localized: "Commits"), projectID: projectID) { try await read() }
             commits = result.commits
             hasMoreHere = result.hasMoreHere
             canFetchOlder = result.reachedDownloadedStart
@@ -342,9 +323,9 @@ struct CommitRows: View {
     }
 }
 
-/// What goes with `CommitRows`: loading them, pulling a new one for its diff, and what went wrong.
+/// What goes with `CommitRows`: loading them, and pulling a new one for its diff.
 struct HistoryEvents: ViewModifier {
-    @Bindable var model: HistoryModel
+    let model: HistoryModel
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     func body(content: Content) -> some View {
@@ -358,19 +339,6 @@ struct HistoryEvents: ViewModifier {
                 Button("Pull") { model.pull(opening: commit, in: diffRequests) }
             } message: { _ in
                 Text("Pull downloads the branch’s new commits and moves your files forward to them. Then its diff opens.")
-            }
-            .alert(model.problem?.title ?? "",
-                   isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } }),
-                   presenting: model.problem) { problem in
-                if problem.needsSignIn {
-                    Button("Sign In to GitHub") { model.isSigningIn = true }
-                }
-                Button("OK", role: .cancel) {}
-            } message: { problem in
-                Text(problem.message)
-            }
-            .sheet(isPresented: $model.isSigningIn) {
-                GitHubSignInView { model.isSigningIn = false }
             }
     }
 }
