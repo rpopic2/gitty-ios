@@ -750,7 +750,8 @@ actor CloneStore {
     func blame(projectID: String, path: String) async throws -> [GitBlameHunk] {
         guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
-        return try await serially(projectID) {
+        // In a line of their own: a big file's takes long, and nothing else should wait for it.
+        return try await serially("blame:" + projectID) {
             try Task.checkCancellation()
             return try GitRepository(at: folder).blame(of: path)
         }
