@@ -177,12 +177,13 @@ struct FeedHunks: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(alignment: .topTrailing) {
                         if isPaged, let last = pages[page].last {
-                            Text("File \(last.file)/\(diff.files.count)")
+                            Text("\(Image(systemName: "doc")) \(last.file)/\(diff.files.count)")
                                 .font(.caption2.monospacedDigit())
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
                                 .background(.regularMaterial, in: Capsule())
                                 .padding(5)
+                                .accessibilityLabel("File \(last.file) of \(diff.files.count)")
                         }
                     }
                     if isPaged { PageDots(page: page, count: pages.count, hasMore: diff.hasMore) }
@@ -212,7 +213,7 @@ struct FeedHunks: View {
             }
             .font(.caption2)
             .padding(.leading, 6)
-            .padding(.trailing, 80)  // under the file's number
+            .padding(.trailing, 70)  // under the file's number
             .padding(.vertical, 5)
             ForEach(hunk.lines) { line in
                 Text(line.text)
