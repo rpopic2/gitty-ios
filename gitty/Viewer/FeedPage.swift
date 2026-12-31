@@ -312,8 +312,7 @@ struct FeedPage: View {
             if !isBusy {
                 if fetchedCount > 0 {
                     Button { bringFetched(in: list) } label: {
-                        Text("\(Text.newDot) \(fetchedCount == 1 ? String(localized: "1 New Post") : String(localized: "\(fetchedCount) New Posts"))")
-                            .floating()
+                        Text("\(Text.newDot) \(fetchedText)").floating()
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Goes to them")
@@ -358,6 +357,13 @@ struct FeedPage: View {
     /// The blue dot.
     private func hasDot(_ item: Item) -> Bool {
         wasFetched(item) && !place.read.contains(item.post.key)
+    }
+
+    /// With all the unread ones, if there are others.
+    private var fetchedText: String {
+        let unread = place.unreadCount
+        if unread > fetchedCount { return String(localized: "\(fetchedCount) New · \(unread) Unread") }
+        return fetchedCount == 1 ? String(localized: "1 New Post") : String(localized: "\(fetchedCount) New Posts")
     }
 
     /// To right under what you've reached, so none is skipped.
