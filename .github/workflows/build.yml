@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [dev]
+    branches: [dev, claude/ios-code-review-webview-en4bl0]
     paths-ignore: ["**.md"]
   workflow_dispatch:
 
@@ -21,6 +21,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # Downloading them takes minutes.
+      - uses: actions/cache@v6
+        with:
+          path: build/SourcePackages
+          key: packages-${{ hashFiles('**/Package.resolved') }}
       # Only compiles: installing it needs a signature.
       - name: Build
         run: |
