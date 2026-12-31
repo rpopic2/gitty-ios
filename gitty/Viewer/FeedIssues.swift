@@ -54,7 +54,7 @@ final class FeedIssues {
         let list = self.list ?? makeList([])
         self.list = list
         await GitDownloads.shared.refreshing(String(localized: "Issues"), projectID: projectID) {
-            await list.more(fromStart: true)
+            await list.refresh()
         }
     }
 
@@ -72,7 +72,7 @@ final class FeedIssues {
         let latest = try? await service.lastChanges()
         await pulls
         let found = try await issues
-        if let latest { changes = latest }
+        if let latest { changes.merge(latest) { $1 } }
         return found
     }
 
@@ -103,10 +103,12 @@ final class FeedIssues {
         ref = saved.ref
     }
 
-    func save(commits: [GitCommit], on ref: String?) {
+    /// - Parameter date: how far they're all read. Those after it are saved, and a page at least.
+    func save(commits: [GitCommit], on ref: String?, readTo date: Date) {
         self.commits = Array(commits.prefix(issuePageSize))
         self.ref = ref
-        let issues = Array((list?.items ?? []).prefix(issuePageSize)), ids = Set(issues.map(\.id))
+        let listed = list?.unbroken ?? [], unread = listed.prefix { $0.date > date }.count
+        let issues = Array(listed.prefix(max(issuePageSize, unread))), ids = Set(issues.map(\.id))
         let saved = Saved(issues: issues, changes: changes.filter { ids.contains($0.key) }, commits: self.commits, ref: ref)
         let file = Self.file(of: projectID)
         Task.detached(priority: .utility) {

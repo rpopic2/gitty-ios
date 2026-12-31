@@ -438,7 +438,8 @@ struct FeedPage: View {
         isComplete = true
         if isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil {
             place.save(allPosts, end: listedEnd)
-            kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref)
+            kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref,
+                      readTo: place.savedDate ?? .now)
         }
         if isPulled, !showsAll, suggestions != nil { await loadSuggestions() }
     }

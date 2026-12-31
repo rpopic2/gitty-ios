@@ -42,7 +42,7 @@ final class FeedPlace {
         self.projectID = projectID
     }
 
-    private var savedDate: Date? {
+    private(set) var savedDate: Date? {
         get { UserDefaults.standard.object(forKey: "feedPlace:" + projectID) as? Date }
         set { CloudSync.save(newValue, forKey: "feedPlace:" + projectID) }
     }

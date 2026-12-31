@@ -14,8 +14,11 @@ final class PagedList<Item: Identifiable & Sendable> {
     }
     private(set) var hasMore = true
     private(set) var errorMessage: String?
-    /// Some pages were skipped.
-    private(set) var hasGap = false
+    /// Some pages were skipped after this many.
+    private var gapStart: Int?
+    var hasGap: Bool { gapStart != nil }
+    /// Those before the gap.
+    var unbroken: [Item] { Array(loaded.prefix(gapStart ?? loaded.count)) }
     /// Each item's.
     @ObservationIgnored private(set) var pages: [Item.ID: Int] = [:]
     @ObservationIgnored private var page = 0
@@ -40,7 +43,7 @@ final class PagedList<Item: Identifiable & Sendable> {
     func skip(to next: Int) {
         guard next > page + 1 else { return }
         page = next - 1
-        hasGap = true
+        gapStart = gapStart ?? loaded.count
     }
 
     /// The next page, or the first one again.
@@ -48,16 +51,14 @@ final class PagedList<Item: Identifiable & Sendable> {
         guard !isLoading, hasMore || fromStart else { return }
         isLoading = true
         defer { isLoading = false }
-        if fromStart {
-            page = 0
-            hasGap = false
-        }
+        if fromStart { page = 0 }
         do {
             let new = try await load(page + 1)
             page += 1
             if page == 1 {
                 loaded = []
                 added = []
+                gapStart = nil
             }
             let known = Set(loaded.map(\.id))  // one that changed meanwhile moves the others a place
             loaded += new.filter { !known.contains($0.id) }
@@ -68,6 +69,20 @@ final class PagedList<Item: Identifiable & Sendable> {
             hasMore = false
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+extension PagedList<Issue> {
+    /// The first page again. What was listed after it stays if none is missing in between, or its unread
+    /// posts would count as seen.
+    func refresh() async {
+        let old = unbroken
+        await more(fromStart: true)
+        guard page == 1, let last = loaded.last,
+              let place = old.firstIndex(where: { $0.id == last.id && $0.date == last.date }) else { return }
+        let listed = Set(loaded.map(\.id))
+        loaded += old[(place + 1)...].filter { !listed.contains($0.id) }
+        page = max(1, loaded.count / pageSize)
     }
 }
 
