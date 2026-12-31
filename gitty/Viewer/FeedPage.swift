@@ -47,9 +47,6 @@ struct FeedPage: View {
     @State private var isLoadingMore = false
     /// The last page had nothing the filter lists: the next waits for a tap, or it'd go through them all.
     @State private var foundNothing = false
-    @State private var finder = ListFinder()
-    /// How far down the list was as that tap took it to the top.
-    @State private var jumpedFrom: CGFloat = 0
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
     @State private var size = CGSize.zero
@@ -271,13 +268,10 @@ struct FeedPage: View {
         }
         .listStyle(.plain)
         .scrollIndicators(.hidden)
-        .background(ListFinderView(finder: finder))
-        .onScrollPhaseChange { old, phase, context in
-            let place = context.geometry.contentOffset.y + context.geometry.contentInsets.top
-            // Only the status bar's tap moves the list by itself.
-            if phase == .animating { jumpedFrom = place }
-            if old == .animating, phase == .idle, place < 1, jumpedFrom > size.height / 2 { refreshAtTop() }
-        }
+        .background(StatusBarTap {
+            if let first = items.first { withAnimation { list.scrollTo(first.id, anchor: .top) } }
+            if !isRefreshing { Task { await load(isPulled: true) } }
+        }.ignoresSafeArea())
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .refreshable { await Task { await load(isPulled: true) }.value }  // not cancelled as the list changes
@@ -500,17 +494,6 @@ struct FeedPage: View {
         place.explore(item.post, page: page)
     }
 
-    /// With the spinner a pull shows: SwiftUI can't start that by itself.
-    private func refreshAtTop() {
-        guard let list = finder.list, let spinner = list.refreshControl, !spinner.isRefreshing else { return }
-        spinner.beginRefreshing()
-        list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: true)
-        Task {
-            await load(isPulled: true)
-            spinner.endRefreshing()
-        }
-    }
-
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there.
     private func arrange() {
         place.arrange(end: listedEnd)
@@ -681,36 +664,58 @@ private extension View {
     }
 }
 
-/// The UIKit list under a SwiftUI one.
-@MainActor
-private final class ListFinder {
-    weak var view: UIView?
+/// Behind a list: told of a tap on the status bar in its place, also when the list is at the top already.
+private struct StatusBarTap: UIViewRepresentable {
+    let onTap: () -> Void
 
-    /// The nearest one around the view, which is behind it.
-    var list: UIScrollView? {
-        var place = view?.superview
-        while let around = place {
-            if let found = Self.list(in: around) { return found }
-            place = around.superview
+    func makeUIView(context: Context) -> TapView { TapView() }
+
+    func updateUIView(_ view: TapView, context: Context) {
+        view.onTap = onTap
+        // iOS asks none if there are two.
+        if view.list == nil { view.list = view.findList() }
+        view.list?.scrollsToTop = false
+    }
+
+    final class TapView: UIScrollView, UIScrollViewDelegate {
+        var onTap: () -> Void = {}
+        weak var list: UIScrollView?
+
+        init() {
+            super.init(frame: .zero)
+            delegate = self
+            contentInsetAdjustmentBehavior = .never
+            showsVerticalScrollIndicator = false
         }
-        return nil
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        /// Never at its top: it wouldn't be asked there.
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let size = CGSize(width: bounds.width, height: bounds.height + 1)
+            if contentSize != size { contentSize = size }
+            if contentOffset.y != 1 { contentOffset.y = 1 }
+        }
+
+        func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+            onTap()
+            return false
+        }
+
+        /// The nearest one that can be pulled.
+        func findList() -> UIScrollView? {
+            var place = superview
+            while let around = place {
+                if let found = Self.list(in: around) { return found }
+                place = around.superview
+            }
+            return nil
+        }
+
+        private static func list(in view: UIView) -> UIScrollView? {
+            if let list = view as? UIScrollView, list.refreshControl != nil { return list }
+            return view.subviews.lazy.compactMap { Self.list(in: $0) }.first
+        }
     }
-
-    private static func list(in view: UIView) -> UIScrollView? {
-        if let list = view as? UIScrollView, list.refreshControl != nil { return list }
-        return view.subviews.lazy.compactMap { Self.list(in: $0) }.first
-    }
-}
-
-private struct ListFinderView: UIViewRepresentable {
-    let finder: ListFinder
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        finder.view = view
-        return view
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {}
 }
