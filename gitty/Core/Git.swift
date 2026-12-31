@@ -198,6 +198,7 @@ nonisolated final class GitRepository {
         // libgit2 writes only this fetch's boundaries to the shallow file, and walking another branch
         // would run into parents that aren't here. So every boundary still missing a parent is kept.
         let boundaries = shallowCommits()
+        defer { Usage.shared.add(.git, bytes: Int64(git_remote_stats(remote)?.pointee.received_bytes ?? 0)) }
         try withExtendedLifetime(context) {
             try Git.withStrArray([refspec]) { refspecs in
                 try Git.check(git_remote_fetch(remote, refspecs, &options, nil))
@@ -233,6 +234,7 @@ nonisolated final class GitRepository {
             return git_credential_userpass_plaintext_new(out, "x-access-token", token)
         }
         return try withExtendedLifetime(context) {
+            Usage.shared.add(.git, bytes: 0)  // libgit2 doesn't tell
             try Git.check(git_remote_connect(remote, GIT_DIRECTION_FETCH, &callbacks, nil, nil))
             defer { git_remote_disconnect(remote) }
             var heads: UnsafeMutablePointer<UnsafePointer<git_remote_head>?>?

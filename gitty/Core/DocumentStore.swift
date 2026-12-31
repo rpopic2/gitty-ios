@@ -65,7 +65,7 @@ actor DocumentStore {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 30
-        self.session = URLSession(configuration: configuration)
+        self.session = URLSession(configuration: configuration, delegate: Usage.shared, delegateQueue: nil)
     }
 
     /// Never touches the network.

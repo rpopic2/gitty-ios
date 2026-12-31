@@ -140,6 +140,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         Section("About") {
             LabeledContent("Version", value: Self.version)
+            NavigationLink("Usage") { UsageView() }
             NavigationLink("Open-Source Licenses") { LicensesView() }
         }
     }

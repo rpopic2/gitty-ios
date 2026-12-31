@@ -54,7 +54,7 @@ nonisolated enum RemoteCommits {
         let wants = ids.map { packet("want \($0)\n") }.joined()
         request.httpBody = Data((packet("command=fetch\n") + "0001" + packet("no-progress\n") + packet("filter tree:0\n")
             + wants + options.map(packet).joined() + packet("done\n") + "0000").utf8)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request, delegate: Usage.shared)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
 
         return try inTemporaryRepository(of: remote) { repository in
