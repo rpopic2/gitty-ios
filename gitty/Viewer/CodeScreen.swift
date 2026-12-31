@@ -93,7 +93,7 @@ struct CodeScreen: View {
 
     private var feedLevel: some View {
         BarPage(isHidden: $isBarHidden) {
-            FeedPage(branches: ProjectBranches.of(projectID), filter: shownFilter,
+            FeedPage(branches: ProjectBranches.of(projectID), filter: shownFilter, isBarHidden: isBarHidden,
                      randomFunctions: { await model.randomFunctions() },
                      onOpen: { openPager(at: $0, anchor: nil) },
                      onOpenIssue: { showIssue($0.id, known: $0, atEnd: $1) },

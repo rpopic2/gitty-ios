@@ -13,6 +13,8 @@ struct FeedPage: View {
 
     let branches: ProjectBranches
     let filter: FeedFilter
+    /// The one at the bottom. The capsule at the top hides with it.
+    let isBarHidden: Bool
     let randomFunctions: () async -> [CodeSymbol]
     let onOpen: (CodeSymbol) -> Void
     let onOpenIssue: (Issue, _ atEnd: Bool) -> Void
@@ -32,8 +34,6 @@ struct FeedPage: View {
     @State private var reached = Reached()
     /// The posts here at first (`FeedPlace.Post.key`): any other was fetched since.
     @State private var arranged: Set<String> = []
-    /// How many were just fetched, shown with the unread ones. `nil`: scrolled down since.
-    @State private var fetchedCount: Int?
     /// That was tapped: the fetched ones come before the other new ones.
     @State private var isBrought = false
     /// The issues' texts and comments that show whole, and how much taller that makes their posts.
@@ -53,11 +53,12 @@ struct FeedPage: View {
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(branches: ProjectBranches, filter: FeedFilter,
+    init(branches: ProjectBranches, filter: FeedFilter, isBarHidden: Bool,
          randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
          onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void, onToDo: @escaping () -> Void) {
         self.branches = branches
         self.filter = filter
+        self.isBarHidden = isBarHidden
         self.randomFunctions = randomFunctions
         self.onOpen = onOpen
         self.onOpenIssue = onOpenIssue
@@ -294,11 +295,6 @@ struct FeedPage: View {
             let below = items.dropFirst(reachedItems.count).filter(wasFetched).count
             guard count > old, below > 0 else { return }
             if below <= count - old { isBrought = false }  // you've reached those before
-            fetchedCount = below
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { old, new in
-            // Not as it springs back from a pull, nor before it's been seen.
-            if old > 0, new > old, !isBusy { fetchedCount = nil }
         }
         // The posts don't show behind the status bar.
         .overlay(alignment: .top) {
@@ -308,14 +304,15 @@ struct FeedPage: View {
         }
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
-            // Where the status shows.
-            let hasPull = !isBusy && !history.newCommits.isEmpty
-            let hasCount = !isBusy && !hasPull && fetchedCount != nil && place.unreadCount > 0
+            // With the bar at the bottom, where the status shows.
+            let isShown = !isBarHidden && !isBusy
+            let hasPull = isShown && !history.newCommits.isEmpty
+            let hasCount = isShown && !hasPull && isReady && place.unreadCount > 0
             ZStack {
                 if hasPull { pullCapsule.transition(.opacity) }
-                if hasCount, let fetchedCount {
+                if hasCount {
                     Button { bringFetched(in: list) } label: {
-                        let count = Self.countText(new: fetchedCount, unread: place.unreadCount)
+                        let count = Self.countText(new: items.filter(hasDot).count, unread: place.unreadCount)
                         Text("\(Text.newDot) \(count)")
                             .modifier(BlurIn())
                             .id(count)
@@ -382,7 +379,6 @@ struct FeedPage: View {
 
     /// To right under what you've reached, so none is skipped.
     private func bringFetched(in list: ScrollViewProxy) {
-        fetchedCount = nil
         isBrought = true
         Task {
             try? await Task.sleep(for: .milliseconds(100))  // until they're moved in the list
@@ -530,7 +526,6 @@ struct FeedPage: View {
     private func arrange() {
         place.arrange(end: listedEnd)
         if !isReady { arranged = Set(allPosts.map(\.key)) }
-        fetchedCount = fetchedCount ?? 0
         isReady = true
     }
 
