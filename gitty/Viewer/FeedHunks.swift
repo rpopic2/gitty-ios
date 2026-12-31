@@ -186,7 +186,7 @@ struct FeedHunks: View {
                                 .accessibilityLabel("File \(last.file) of \(diff.files.count)")
                         }
                     }
-                    if isPaged { PageDots(page: page, count: pages.count, hasMore: diff.hasMore) }
+                    if isPaged { PageDots(page: page, count: pages.count, hasMore: diff.hasMore) { self.page = $0 } }
                 }
                 // Two pages ahead.
                 .task(id: [page, diff.hunks.count]) {
@@ -230,12 +230,14 @@ struct FeedHunks: View {
     }
 }
 
-/// Which page it is, as on Instagram: smaller at an end with more.
+/// Which page it is, as on Instagram: smaller at an end with more, and dragged along to go through them.
 private struct PageDots: View {
     let page: Int
     let count: Int
     /// After those counted.
     let hasMore: Bool
+    let onChange: (Int) -> Void
+    @State private var isDragging = false
 
     var body: some View {
         let start = max(0, min(page - 3, count - 7)), end = min(start + 7, count)
@@ -249,7 +251,69 @@ private struct PageDots: View {
         }
         .frame(height: 6)
         .animation(.default, value: page)
+        .background {
+            Capsule()
+                .fill(.quaternary)
+                .padding(.horizontal, -10)
+                .padding(.vertical, -7)
+                .opacity(isDragging ? 1 : 0)
+                .animation(.default, value: isDragging)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle().inset(by: -11))
+        .gesture(SidewaysDrag(isDragging: $isDragging) { steps in
+            let next = min(max(page + steps, 0), count - 1)
+            if next != page { onChange(next) }
+        })
+        .sensoryFeedback(.selection, trigger: page) { _, _ in isDragging }
         .accessibilityElement()
         .accessibilityLabel("Page \(page + 1)")
+    }
+}
+
+/// The list's scrolling waits for it, and it fails at once if it goes up or down: SwiftUI's own could stop
+/// the list there.
+private struct SidewaysDrag: UIGestureRecognizerRepresentable {
+    @Binding var isDragging: Bool
+    /// How many more to the right, since the last time.
+    let onSteps: (Int) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let drag = UIPanGestureRecognizer()
+        drag.maximumNumberOfTouches = 1
+        drag.delegate = context.coordinator
+        return drag
+    }
+
+    func handleUIGestureRecognizerAction(_ drag: UIPanGestureRecognizer, context: Context) {
+        switch drag.state {
+        case .began:
+            isDragging = true
+            drag.setTranslation(.zero, in: drag.view)
+        case .changed:
+            let steps = Int(drag.translation(in: drag.view).x / 12)
+            guard steps != 0 else { return }
+            // Counted from here on, so turning around past the end works at once.
+            drag.setTranslation(.zero, in: drag.view)
+            onSteps(steps)
+        default:
+            isDragging = false
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let drag = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            let speed = drag.velocity(in: drag.view)
+            return abs(speed.x) > abs(speed.y)
+        }
+
+        /// Not the edges': one of them waits for this kind too (`RightEdgeSwipe`).
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && !(other is UIScreenEdgePanGestureRecognizer)
+        }
     }
 }
