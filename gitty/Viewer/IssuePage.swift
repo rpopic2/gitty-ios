@@ -36,7 +36,7 @@ struct IssuePage: View {
                     VStack {
                         if let service = model.writer {
                             CommentField(issue: model.id, projectID: branches.projectID, service: service) { sent in
-                                model.events.add(sent)
+                                model.add(sent)
                                 jumpToEnd(of: list)
                             }
                         }
@@ -205,6 +205,21 @@ final class IssueModel: StackPageContent {
         await load()
         await loadBranch()
         await events.more(fromStart: true)
+        updateFeed()
+    }
+
+    /// A comment just sent.
+    func add(_ event: IssueEvent) {
+        events.add(event)
+        Task {
+            await load()
+            updateFeed()
+        }
+    }
+
+    private func updateFeed() {
+        guard let issue, errorMessage == nil else { return }
+        FeedIssues.of(projectID).update(issue, events: events.hasMore ? [] : events.items)
     }
 
     /// `nil`: gitty can only read there.

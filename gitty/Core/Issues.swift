@@ -42,6 +42,15 @@ nonisolated struct IssueEvent: Identifiable, Codable, Sendable {
         case action(AttributedString, symbolImage: String, date: Date?)
         /// Not listed (who follows it, say), but it counts in its page.
         case other
+
+        /// `nil`: not known, or not listed.
+        var date: Date? {
+            switch self {
+            case .comment(let comment): comment.date
+            case .action(_, _, let date): date
+            case .other: nil
+            }
+        }
     }
 
     let id: String

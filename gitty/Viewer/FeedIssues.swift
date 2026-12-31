@@ -58,6 +58,15 @@ final class FeedIssues {
         }
     }
 
+    /// Its page has loaded it again, so it's been seen.
+    /// - Parameter events: all that happened to it, or none if that isn't known.
+    func update(_ issue: Issue, events: [IssueEvent]) {
+        list?.put(issue)
+        let last = events.filter { $0.content.date != nil }.suffix(3)
+        if let date = last.last?.content.date { changes[issue.id] = IssueChange(events: Array(last), date: date) }
+        FeedPlace.of(projectID).see(FeedPlace.Post(id: "issue:\(issue.id)", date: issue.date))
+    }
+
     private func makeList(_ saved: [Issue]) -> PagedList<Issue> {
         PagedList(saved: saved) { [weak self] page in try await self?.load(page) ?? [] }
     }

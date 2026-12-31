@@ -73,6 +73,14 @@ final class PagedList<Item: Identifiable & Sendable> {
 }
 
 extension PagedList<Issue> {
+    /// At its date's place: the last one says how far back they're listed.
+    func put(_ issue: Issue) {
+        let old = loaded.firstIndex { $0.id == issue.id }
+        guard old != nil || loaded.contains(where: { $0.date < issue.date }) else { return }  // from further back
+        if let old { loaded.remove(at: old) }
+        loaded.insert(issue, at: loaded.firstIndex { $0.date < issue.date } ?? loaded.endIndex)
+    }
+
     /// The latest again. What was listed after them stays, or its unread posts would count as seen: up to
     /// three more pages are loaded to get there. With more than that missing in between, it goes.
     func refresh() async {
@@ -433,7 +441,6 @@ struct PostActions: View {
 /// To add a comment to an issue.
 struct CommentField: View {
     let issue: Int
-    let projectID: String
     let service: any IssueWriter
     let onSent: (IssueEvent) -> Void
     /// Kept until it's sent.
@@ -444,7 +451,6 @@ struct CommentField: View {
 
     init(issue: Int, projectID: String, service: any IssueWriter, onSent: @escaping (IssueEvent) -> Void) {
         self.issue = issue
-        self.projectID = projectID
         self.service = service
         self.onSent = onSent
         _draft = AppStorage(wrappedValue: "", "commentDraft:\(issue):" + projectID)
@@ -491,10 +497,6 @@ struct CommentField: View {
             do {
                 let sent = try await service.comment(on: issue, text: text)
                 draft = ""
-                // Your own comment doesn't make the issue new.
-                if case .comment(let comment) = sent.content {
-                    FeedPlace.of(projectID).see(FeedPlace.Post(id: "issue:\(issue)", date: comment.date))
-                }
                 onSent(sent)
             } catch {
                 errorMessage = error.localizedDescription
