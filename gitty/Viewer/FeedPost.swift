@@ -525,14 +525,16 @@ struct EventRow: View {
     }
 
     private func header(_ text: Text, date: Date?, @ViewBuilder picture: () -> some View) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            picture()
-                .frame(width: 20, height: 20)
-                .accessibilityHidden(true)
-            (date.map { Text("\(text) · \(Text($0, format: .relative(presentation: .named)))") } ?? text)
-                .padding(.vertical, 2)
-        }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
+        (date.map { Text("\(text) · \(Text($0, format: .relative(presentation: .named)))") } ?? text)
+            .padding(.vertical, 2)
+            // Not an `HStack`: to share out the width, it'd lay out the text at no width first, which is slow.
+            .padding(.leading, 26)
+            .overlay(alignment: .topLeading) {
+                picture()
+                    .frame(width: 20, height: 20)
+                    .accessibilityHidden(true)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
     }
 }
