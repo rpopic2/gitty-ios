@@ -1,19 +1,16 @@
 import SwiftUI
 import UIKit
 
-/// A file's info: its name, folder, size and lines, then its whole file, Code, and History.
+/// A file's info: its name, folder, size and lines, then its whole file.
 struct FileInfoView: View {
     let url: URL
     /// The file's card, at the symbol this was opened from.
     let onOpenWholeFile: (() -> Void)?
-    /// The page's symbol.
-    let onShowInCodeLevel: (() -> Void)?
 
-    /// `nil`: a lone file, with no History.
+    /// `nil`: a lone file.
     @State private var location: ProjectFileLocation?
     @State private var sizeSummary: String?
     @Environment(\.dismiss) private var dismiss
-    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     var body: some View {
         InfoSheet(title: "File") {
@@ -31,18 +28,6 @@ struct FileInfoView: View {
                 InfoRow(title: "Whole File", systemImage: "doc.text") {
                     dismiss()
                     onOpenWholeFile()
-                }
-            }
-            if let onShowInCodeLevel {
-                InfoRow(title: "Show in Code Level", systemImage: "list.bullet.indent") {
-                    dismiss()
-                    onShowInCodeLevel()
-                }
-            }
-            if location != nil {
-                InfoRow(title: "History", systemImage: "clock.arrow.circlepath") {
-                    dismiss()
-                    diffRequests?.showHistory(.file(url))
                 }
             }
         }

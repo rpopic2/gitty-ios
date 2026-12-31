@@ -29,7 +29,6 @@ struct SymbolPager: View {
     let onLeave: ((Int, PageAnchor) -> Void)?
     /// With the range in the symbol's text.
     let onComment: (CodeSymbol, NSRange) -> Void
-    /// 1 at the bottom, results pages counting too.
     /// In the caption's fan.
     let stackActions: StackActions?
 
@@ -42,6 +41,7 @@ struct SymbolPager: View {
     @State private var isCaptionMenuOpen = false
     /// Highlighted on every page.
     @Environment(HighlightState.self) private var highlights: HighlightState?
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     /// A page takes its text again when the code font changes.
     @Environment(\.codeTextStyle) private var codeTextStyle
 
@@ -171,8 +171,8 @@ struct SymbolPager: View {
                         SymbolCaption(symbol: current, fileName: current.fileURL.displayFileName,
                                       diffPlace: diffPlace(of: current),
                                       stackActions: stackActions,
-                                      isMenuOpen: $isCaptionMenuOpen,
-                                      onInfo: infoAction(for: current))
+                                      viewItems: viewItems(for: current),
+                                      isMenuOpen: $isCaptionMenuOpen)
                             .padding(.bottom, 8)
                     }
                 }
@@ -189,8 +189,7 @@ struct SymbolPager: View {
             FileInfoView(url: file.url,
                          onOpenWholeFile: file.symbol.flatMap { symbol in
                              onOpenWholeFile.map { open in { open(symbol) } }
-                         },
-                         onShowInCodeLevel: stackActions?.showInCodeLevel.map { show in { show(file.page) } })
+                         })
         }
         .onChange(of: scrolledID) { _, id in
             // The first layout would overwrite it.
@@ -200,10 +199,17 @@ struct SymbolPager: View {
         }
     }
 
-    private func infoAction(for symbol: CodeSymbol) -> () -> Void {
-        let url = symbol.fileURL
-        let from = symbol.kind == .file ? nil : symbol
-        return { infoFile = InfoFile(url: url, page: symbol, symbol: from) }
+    /// Nearest the button first. Named like those of its hold menu in a list (`CodeMenu`).
+    private func viewItems(for symbol: CodeSymbol) -> [FanItem] {
+        let file = symbol.fileURL
+        var items = [FanItem.info { infoFile = InfoFile(url: file, symbol: symbol.kind == .file ? nil : symbol) },
+                     FanItem(id: "history", title: String(localized: "Show History"), symbolImage: "clock.arrow.circlepath",
+                             action: { diffRequests?.showHistory(.file(file)) })]
+        if let show = stackActions?.showInCodeLevel {
+            items.append(FanItem(id: "codeLevel", title: String(localized: "Show in Code Level"),
+                                 symbolImage: "list.bullet.indent", action: { show(symbol) }))
+        }
+        return items
     }
 
     /// "3 of 7"; `nil` for anything but a diff's file.
@@ -266,13 +272,12 @@ final class PageTextView: UIView {
 
 private struct InfoFile: Identifiable {
     let url: URL
-    let page: CodeSymbol
     /// The symbol it was opened from (`nil`: a file's own page), for Whole File.
     let symbol: CodeSymbol?
     var id: URL { url }
 }
 
-/// "name · file" in the bar at the bottom, with Show Info and the stack's actions.
+/// "name · file" in the bar at the bottom, with its menu and the stack's actions.
 private struct SymbolCaption: View {
     let symbol: CodeSymbol
     /// Shown after the symbol's name.
@@ -280,8 +285,8 @@ private struct SymbolCaption: View {
     /// "3 of 7", after a diff's file's name.
     let diffPlace: String?
     let stackActions: StackActions?
+    let viewItems: [FanItem]
     @Binding var isMenuOpen: Bool
-    let onInfo: () -> Void
 
     static var height: CGFloat { StackCaption<EmptyView>.height }
     /// So the text's end isn't hidden behind the caption.
@@ -290,7 +295,7 @@ private struct SymbolCaption: View {
     var body: some View {
         // A diff's file: what happened to it, in place of the file's icon.
         StackCaption(symbolImage: symbol.diff?.change.systemImage ?? symbol.kind.systemImage,
-                     title: symbol.name, actions: stackActions, viewItems: [[.info(onInfo)]],
+                     title: symbol.name, actions: stackActions, viewItems: [viewItems],
                      isMenuOpen: $isMenuOpen) {
             // A file's own page needs nothing more than its name.
             if let diffPlace {
