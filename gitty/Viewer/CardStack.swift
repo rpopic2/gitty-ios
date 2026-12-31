@@ -658,7 +658,7 @@ struct StackCaption<Detail: View>: View {
     }
 }
 
-private extension View {
+extension View {
     @ViewBuilder
     func barGlass() -> some View {
         if #available(iOS 26.0, *) {

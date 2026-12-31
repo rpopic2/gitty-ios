@@ -313,7 +313,8 @@ struct FeedPage: View {
                     pullCapsule
                 } else if let fetchedCount, place.unreadCount > 0 {
                     Button { bringFetched(in: list) } label: {
-                        Text("\(Text.newDot) \(Self.countText(new: fetchedCount, unread: place.unreadCount))").floating()
+                        let count = Self.countText(new: fetchedCount, unread: place.unreadCount)
+                        Text("\(Text.newDot) \(count)").floating(length: count.count)
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Goes to them")
@@ -337,7 +338,13 @@ struct FeedPage: View {
     /// The new commits aren't posts yet: their changes aren't here.
     private var pullCapsule: some View {
         Button { history.pull() } label: {
-            Label("Pull \(history.newCommits.count) New Commits", systemImage: "arrow.down.circle").floating()
+            let title = String(localized: "Pull \(history.newCommits.count) New Commits")
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: "arrow.down.circle").foregroundStyle(.tint)
+            }
+            .floating(length: title.count)
         }
         .buttonStyle(.plain)
     }
@@ -673,12 +680,15 @@ struct FeedPage: View {
 }
 
 private extension View {
-    /// A capsule over the posts.
-    func floating() -> some View {
-        font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14)
+    /// A capsule over the posts, as `StatusCapsule`.
+    /// - Parameter length: of its text.
+    func floating(length: Int) -> some View {
+        font(.subheadline)
+            .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            .background(.regularMaterial, in: Capsule())
+            .contentShape(Capsule())
+            .barGlass()
+            .animation(.smooth(duration: 0.3), value: length)
     }
 }
 

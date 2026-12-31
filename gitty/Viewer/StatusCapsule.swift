@@ -24,13 +24,14 @@ struct StatusCapsule: View {
         var body: some View {
             let download = GitDownloads.shared.download(for: projectID)
             let title = download?.title ?? refreshing
+            let progress = download.map { DownloadGuard.progressText($0.progress, estimate: $0.estimate) } ?? ""
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 if isGrown {
                     Text(verbatim: title)
                         .truncationMode(.middle)
-                    if let download {
-                        Text(DownloadGuard.progressText(download.progress, estimate: download.estimate))
+                    if download != nil {
+                        Text(progress)
                             .font(.footnote)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -44,12 +45,13 @@ struct StatusCapsule: View {
                 }
             }
             .lineLimit(1)
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, isGrown ? 14 : 8)
+            .font(.subheadline)
+            .padding(.horizontal, isGrown ? 16 : 8)
             .padding(.vertical, 8)
-            .background(.regularMaterial, in: Capsule())
+            .barGlass()
             .padding(.horizontal, 16)
-            .animation(.smooth(duration: 0.3), value: title)
+            // Not each time the progress changes, ten times a second: only as it takes more or less room.
+            .animation(.smooth(duration: 0.3), value: title.count + progress.count)
             .task {
                 try? await Task.sleep(for: .milliseconds(300))
                 withAnimation(.smooth(duration: 0.3)) { isGrown = true }
