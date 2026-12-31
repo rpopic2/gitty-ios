@@ -34,6 +34,7 @@ jobs:
       - name: Errors and warnings
         if: always()
         run: |
+          # Another separator than |, which macOS's sed wouldn't read as "or" then.
           grep -E "error: |^$PWD/gitty.*warning: " build.log | sort -u | sed -E \
-            -e "s|^$PWD/([^:]+):([0-9]+):([0-9]+): (fatal )?(error\|warning): (.*)|::\5 file=\1,line=\2,col=\3::\6|" \
-            -e "s|^(xcodebuild: )?error: |::error::|" || true
+            -e "s#^$PWD/([^:]+):([0-9]+):([0-9]+): (fatal )?(error|warning): (.*)#::\5 file=\1,line=\2,col=\3::\6#" \
+            -e "s#^(xcodebuild: )?error: #::error::#" || true
