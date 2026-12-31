@@ -233,18 +233,13 @@ nonisolated struct GitHubIssues: IssueWriter {
     }
 
     private func timelineEnds(of issues: [Issue]) async throws -> [Int: IssueChange] {
-        struct Answer: Decodable {
-            struct Content: Decodable { let repository: [String: Timeline?] }
+        struct Timeline: Decodable {
             /// `nil`: one you can't see.
             struct Nodes: Decodable { let nodes: [Event?] }
-            struct Timeline: Decodable {
-                let number: Int, lastEditedAt: Date?, editor: User?, timelineItems: Nodes, comments: Nodes
-            }
-            let data: Content
+            let number: Int, lastEditedAt: Date?, editor: User?, timelineItems: Nodes, comments: Nodes
         }
-        let data = try await ProjectStore.shared.send("POST", "/graphql", body: ["query": timelineQuery(for: issues)]).data
         var found: [Int: IssueChange] = [:]
-        for case let timeline? in try decode(Answer.self, from: data).data.repository.values {
+        for case let timeline? in try await graphQL([String: Timeline?].self, timelineQuery(for: issues)).values {
             guard let issue = issues.first(where: { $0.id == timeline.number }) else { continue }
             var events = (timeline.timelineItems.nodes + timeline.comments.nodes).compactMap { $0 }.map {
                 IssueEvent(id: $0.key, content: $0.content(in: link, of: issue.id))
@@ -298,7 +293,7 @@ nonisolated struct GitHubIssues: IssueWriter {
             """
         let all = issues.map { "i\($0.id): issueOrPullRequest(number: \($0.id)) { ...issue ...pull }" }.joined(separator: " ")
         return """
-            { repository(owner: "\(link.owner)", name: "\(link.repo)") { \(all) } }
+            \(repositoryQuery(all))
             fragment issue on Issue \(timeline)
             fragment pull on PullRequest \(timeline)
             \(event)
@@ -565,9 +560,31 @@ nonisolated struct GitHubIssues: IssueWriter {
         }
     }
 
+    /// Signed in, only what's needed of them: the list's 100 are over 2 MB, as GitHub doesn't compress it.
     func pullBranches() async throws -> [Int: PullBranch] {
-        let pulls = try await get([Pull].self, "pulls", query: "state=all&sort=updated&direction=desc&per_page=100")
+        if await GitHubAuth.shared.login != nil, let branches = try? await latestPullBranches() { return branches }
+        let pulls = try await get([Pull].self, "pulls", query: "state=all&sort=updated&direction=desc&" + paging(1))
         return Dictionary(pulls.map { ($0.number, $0.branch) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func latestPullBranches() async throws -> [Int: PullBranch] {
+        struct Repository: Decodable {
+            struct Pulls: Decodable { let nodes: [Pull] }
+            struct Pull: Decodable {
+                let number: Int, headRefName: String, baseRefName: String, mergeCommit: Commit?, isCrossRepository: Bool
+            }
+            struct Commit: Decodable { let oid: String }
+            let pullRequests: Pulls
+        }
+        let query = repositoryQuery("""
+            pullRequests(first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
+              number headRefName baseRefName mergeCommit { oid } isCrossRepository
+            } }
+            """)
+        return Dictionary(try await graphQL(Repository.self, query).pullRequests.nodes.map { pull in
+            (pull.number, PullBranch(name: pull.headRefName, base: pull.baseRefName, mergeCommit: pull.mergeCommit?.oid,
+                                     isFork: pull.isCrossRepository))
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     func pullBranch(of id: Int) async throws -> PullBranch {
@@ -586,6 +603,21 @@ nonisolated struct GitHubIssues: IssueWriter {
 
     private func get<Answer: Decodable>(_ type: Answer.Type, _ path: String, query: String? = nil) async throws -> Answer {
         try decode(type, from: try await ProjectStore.shared.api(self.path(path), query: query))
+    }
+
+    private struct GraphQLAnswer<Repository: Decodable>: Decodable {
+        struct Content: Decodable { let repository: Repository }
+        let data: Content
+    }
+
+    private func repositoryQuery(_ fields: String) -> String {
+        "{ repository(owner: \"\(link.owner)\", name: \"\(link.repo)\") { \(fields) } }"
+    }
+
+    /// Only signed in.
+    private func graphQL<Repository: Decodable>(_ type: Repository.Type, _ query: String) async throws -> Repository {
+        let data = try await ProjectStore.shared.send("POST", "/graphql", body: ["query": query]).data
+        return try decode(GraphQLAnswer<Repository>.self, from: data).data.repository
     }
 
     private func decode<Answer: Decodable>(_ type: Answer.Type, from data: Data) throws -> Answer {
