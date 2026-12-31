@@ -40,14 +40,15 @@ struct FeedFilter: Equatable {
 
     /// Its menu: the kinds from the top down, one at a time, a line, then the rest, nearest the button.
     static func menu(_ filter: Binding<FeedFilter>, projectID: String) -> [[FanItem]] {
-        [[FanItem(id: "all", title: String(localized: "Full Timeline"), symbolImage: timelineImage,
-                  isTicked: filter.wrappedValue.showsAll, action: { filter.wrappedValue.showsAll.toggle() }),
-          FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
-                  action: { FeedPlace.of(projectID).markAllSeen() })],
-         ([nil] + Kind.allCases).reversed().map { (kind: Kind?) in
-             let title = kind?.title ?? String(localized: "Everything")
-             return FanItem(id: title, title: title, symbolImage: kind?.symbolImage ?? "square.stack",
-                            isCurrent: filter.wrappedValue.only == kind, action: { filter.wrappedValue.only = kind })
-         }]
+        let kinds: [Kind?] = [nil] + Kind.allCases.map(Optional.some)
+        return [[FanItem(id: "all", title: String(localized: "Full Timeline"), symbolImage: timelineImage,
+                         isTicked: filter.wrappedValue.showsAll, action: { filter.wrappedValue.showsAll.toggle() }),
+                 FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
+                         action: { FeedPlace.of(projectID).markAllSeen() })],
+                kinds.reversed().map { kind in
+                    let title = kind?.title ?? String(localized: "Everything")
+                    return FanItem(id: title, title: title, symbolImage: kind?.symbolImage ?? "square.stack",
+                                   isCurrent: filter.wrappedValue.only == kind, action: { filter.wrappedValue.only = kind })
+                }]
     }
 }
