@@ -39,7 +39,8 @@ nonisolated struct CodebergIssues: IssueService {
     /// From what happened in the repository, the latest first: comments, closing, merging and reviews, but
     /// not labels. The list of all comments starts at the oldest.
     @concurrent
-    func lastChanges() async throws -> [Int: IssueChange] {
+    func lastChanges(of issues: [Issue], page: Int) async throws -> [Int: IssueChange] {
+        guard page == 1, !issues.isEmpty else { return [:] }
         let kinds = [
             "comment_issue": "comment", "comment_pull": "comment",
             "close_issue": "close", "close_pull_request": "close",

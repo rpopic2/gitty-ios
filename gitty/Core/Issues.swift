@@ -117,8 +117,8 @@ nonisolated protocol IssueService: Sendable {
     func toDo() async throws -> ToDoIssues
     /// Comments too. `eventPageSize` at a time, the oldest first.
     func events(of id: Int, page: Int) async throws -> [IssueEvent]
-    /// What last happened to each issue that changed lately, by its number.
-    func lastChanges() async throws -> [Int: IssueChange]
+    /// What last happened to these, by number: as many as it can tell.
+    func lastChanges(of issues: [Issue], page: Int) async throws -> [Int: IssueChange]
     /// Of the pull requests that changed last (in one request), by number.
     func pullBranches() async throws -> [Int: PullBranch]
     func pullBranch(of id: Int) async throws -> PullBranch
@@ -198,97 +198,111 @@ nonisolated struct GitHubIssues: IssueWriter {
         }
     }
 
-    /// From all the issues' latest events and comments: a request for each, however many issues.
+    /// Signed in, one request for all of them. If not (or that failed), all the issues' latest events and
+    /// comments: a request for each, but without mentions, commits, reviews and edits.
     @concurrent
-    func lastChanges() async throws -> [Int: IssueChange] {
+    func lastChanges(of issues: [Issue], page: Int) async throws -> [Int: IssueChange] {
+        if issues.isEmpty { return [:] }
+        if await GitHubAuth.shared.login != nil, let changes = try? await timelineEnds(of: issues) { return changes }
+        guard page == 1 else { return [:] }  // the latest have none of theirs
         async let events = get([Event].self, "issues/events", query: "per_page=100")
         async let comments = get([Event].self, "issues/comments", query: "sort=updated&direction=desc&per_page=100")
-        async let others = commitsAndMentions()  // not among the events
-        let (latestEvents, latestComments) = try await (events, comments)
-        var found: [Int: [(date: Date, event: IssueEvent)]] = [:]
-        for event in latestEvents {
-            guard let id = event.issue?.number else { continue }
-            let content = event.content(in: link, of: id)
-            guard case .action(_, _, let date?) = content else { continue }
-            // The latest come first. At the same moment only the earlier one: merged, which closed it.
-            if found[id]?.last?.date == date { found[id]?.removeLast() }
-            found[id, default: []].append((date, IssueEvent(id: event.key, content: content)))
+        var found: [Int: [IssueEvent]] = [:]
+        for event in try await events.reversed() + comments {
+            guard let id = event.issue?.number ?? event.issueUrl.flatMap({ Int($0.lastPathComponent) }) else { continue }
+            found[id, default: []].append(IssueEvent(id: event.key, content: event.content(in: link, of: id)))
         }
-        for comment in latestComments {
-            guard let id = comment.issueUrl.flatMap({ Int($0.lastPathComponent) }), let date = comment.updatedAt else { continue }
-            found[id, default: []].append((date, IssueEvent(id: comment.key, content: comment.content(in: link, of: id))))
-        }
-        found.merge(await others, uniquingKeysWith: +)
-        return found.mapValues { all in
-            let last = all.sorted { $0.date < $1.date }.suffix(3)
-            return IssueChange(events: last.map(\.event), date: last.last?.date ?? .distantPast)
-        }
+        return found.compactMapValues(Self.change)
     }
 
-    /// Of the issues and pull requests that changed last: the commits since a pull request was opened, and
-    /// where they're mentioned. Only GraphQL has them in one request, and only signed in.
-    private func commitsAndMentions() async -> [Int: [(date: Date, event: IssueEvent)]] {
+    /// - Parameter events: the oldest first.
+    private static func change(from events: [IssueEvent]) -> IssueChange? {
+        var seen: Set<String> = []
+        let last = events.compactMap { event -> (date: Date, event: IssueEvent)? in
+            switch event.content {
+            case .comment(let comment):
+                return seen.insert(event.id).inserted ? (comment.editedAt ?? comment.date, event) : nil
+            // At the same moment only the first: merged, which closed it.
+            case .action(_, _, let date?):
+                return seen.insert("\(date)").inserted ? (date, event) : nil
+            default:
+                return nil
+            }
+        }.sorted { $0.date < $1.date }.suffix(3)
+        return last.last.map { IssueChange(events: last.map(\.event), date: $0.date) }
+    }
+
+    private func timelineEnds(of issues: [Issue]) async throws -> [Int: IssueChange] {
         struct Answer: Decodable {
-            struct Content: Decodable { let repository: Repository }
-            struct Repository: Decodable { let pullRequests: Nodes<Pull>, issues: Nodes<Numbered> }
-            struct Nodes<Node: Decodable>: Decodable { let nodes: [Node] }
-            struct Pull: Decodable { let number: Int, createdAt: Date, commits: Nodes<Pushed>, timelineItems: Nodes<Mention> }
-            struct Numbered: Decodable { let number: Int, timelineItems: Nodes<Mention> }
-            struct Mention: Decodable { let createdAt: Date, actor: Actor?, source: Source }
-            struct Actor: Decodable { let login: String }
-            /// Empty if you can't see it.
-            struct Source: Decodable { let kind: String?, number: Int?, title: String?, url: URL? }
-            struct Pushed: Decodable { let commit: Commit }
-            struct Commit: Decodable { let oid: String, messageHeadline: String, committedDate: Date, author: Author? }
-            struct Author: Decodable { let name: String? }
+            struct Content: Decodable { let repository: [String: Timeline?] }
+            /// `nil`: one you can't see.
+            struct Nodes: Decodable { let nodes: [Event?] }
+            struct Timeline: Decodable {
+                let number: Int, lastEditedAt: Date?, editor: User?, timelineItems: Nodes, comments: Nodes
+            }
             let data: Content
         }
-        let latest = "first: \(issuePageSize), orderBy: {field: UPDATED_AT, direction: DESC}"
-        let mentions = """
-            timelineItems(last: 3, itemTypes: [CROSS_REFERENCED_EVENT]) { nodes { ... on CrossReferencedEvent {
-              createdAt actor { login } source {
-                kind: __typename ... on Issue { number title url } ... on PullRequest { number title url }
-              } } } }
-            """
-        let query = """
-            { repository(owner: "\(link.owner)", name: "\(link.repo)") {
-              pullRequests(\(latest)) { nodes {
-                number createdAt commits(last: 3) { nodes { commit { oid messageHeadline committedDate author { name } } } } \(mentions)
-              } }
-              issues(\(latest)) { nodes { number \(mentions) } }
-            } }
-            """
-        guard await GitHubAuth.shared.login != nil,
-              let data = try? await ProjectStore.shared.send("POST", "/graphql", body: ["query": query]).data,
-              let repository = try? decode(Answer.self, from: data).data.repository else { return [:] }
-        var found: [Int: [(date: Date, event: IssueEvent)]] = [:]
-        for pull in repository.pullRequests.nodes {
-            found[pull.number] = pull.commits.nodes.map(\.commit).filter { $0.committedDate > pull.createdAt }.map { commit in
-                (commit.committedDate, IssueEvent(id: "committed \(commit.oid)", content: Self.committed(
-                    commit.oid, title: commit.messageHeadline, by: commit.author?.name, date: commit.committedDate, in: link)))
+        let data = try await ProjectStore.shared.send("POST", "/graphql", body: ["query": timelineQuery(for: issues)]).data
+        var found: [Int: IssueChange] = [:]
+        for case let timeline? in try decode(Answer.self, from: data).data.repository.values {
+            guard let issue = issues.first(where: { $0.id == timeline.number }) else { continue }
+            var events = (timeline.timelineItems.nodes + timeline.comments.nodes).compactMap { $0 }.map {
+                IssueEvent(id: $0.key, content: $0.content(in: link, of: issue.id))
+            }.filter { $0.content.date.map { $0 > issue.openedAt } ?? false }  // the commits it was opened with
+            if let date = timeline.lastEditedAt {
+                let text = String(localized: "\(timeline.editor?.login ?? "ghost") edited this")
+                events.append(IssueEvent(id: "edited \(date.timeIntervalSince1970)",
+                                         content: .action(AttributedString(text), symbolImage: "pencil", date: date)))
             }
-        }
-        let mentioned = repository.issues.nodes.map { ($0.number, $0.timelineItems.nodes) }
-            + repository.pullRequests.nodes.map { ($0.number, $0.timelineItems.nodes) }
-        for (id, mentions) in mentioned {
-            for mention in mentions {
-                let source = mention.source, date = mention.createdAt
-                guard let number = source.number, let title = source.title, let url = source.url else { continue }
-                let content = Self.mentioned(in: "#\(number) \(title)", at: url, isPullRequest: source.kind == "PullRequest",
-                                             by: mention.actor?.login, date: date, link: link)
-                let event = IssueEvent(id: "cross-referenced \(url) \(date.timeIntervalSince1970)", content: content)
-                found[id, default: []].append((date: date, event: event))
-            }
+            found[issue.id] = Self.change(from: events)
         }
         return found
     }
 
-    private static func mentioned(in title: String, at url: URL, isPullRequest: Bool, by author: String?, date: Date?,
-                                  link: RepoLink) -> IssueEvent.Content {
-        var target = AttributedString(title)
-        target.link = url
-        return .action(AttributedString(String(localized: "\(author ?? "ghost") mentioned this in") + " ") + Reference.linked(target, in: link),
-                       symbolImage: isPullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle", date: date)
+    /// GraphQL, with the names `Event` has. A comment edited last may be from further back.
+    private func timelineQuery(for issues: [Issue]) -> String {
+        let actions = """
+            Assigned Unassigned Labeled Unlabeled Milestoned Demilestoned RenamedTitle Closed Reopened Merged Referenced \
+            CrossReferenced IssueTypeAdded IssueTypeChanged IssueTypeRemoved SubIssueAdded SubIssueRemoved ParentIssueAdded \
+            ParentIssueRemoved BlockedByAdded BlockedByRemoved BlockingAdded BlockingRemoved Connected Disconnected \
+            MarkedAsDuplicate UnmarkedAsDuplicate Pinned Unpinned Locked Unlocked Transferred CommentDeleted ReadyForReview \
+            ConvertToDraft ReviewRequested ReviewRequestRemoved ReviewDismissed BaseRefChanged HeadRefForcePushed \
+            HeadRefRestored AutoMergeEnabled AutoMergeDisabled AddedToMergeQueue RemovedFromMergeQueue
+            """.split(separator: " ").map { "... on \($0)Event { actor { login } createdAt }" }.joined(separator: " ")
+        let comment = "fullDatabaseId user: author { login avatarUrl } body updatedAt: lastEditedAt reactions { totalCount }"
+        let commit = "... on Commit { oid htmlUrl: url }"
+        let pull = "... on PullRequest { number title htmlUrl: url }"
+        let event = """
+            fragment event on Node { event: __typename \(actions)
+              ... on IssueComment { createdAt \(comment) }
+              ... on PullRequestReview { state submittedAt \(comment) }
+              ... on PullRequestCommit { from: commit { oid title: messageHeadline date: committedDate author { name } } }
+              ... on CrossReferencedEvent { from: source { ... on Issue { number title htmlUrl: url } \(pull) } }
+              ... on ReferencedEvent { by: commit { \(commit) } }
+              ... on MergedEvent { by: commit { \(commit) } }
+              ... on ClosedEvent { by: closer { \(commit) \(pull) } }
+              ... on LabeledEvent { label { name } }
+              ... on UnlabeledEvent { label { name } }
+              ... on IssueTypeAddedEvent { issueType { name } }
+              ... on IssueTypeChangedEvent { issueType { name } }
+              ... on AssignedEvent { assignee { ... on Actor { login } } }
+              ... on UnassignedEvent { assignee { ... on Actor { login } } }
+              ... on MilestonedEvent { milestoneTitle }
+              ... on DemilestonedEvent { milestoneTitle }
+              ... on RenamedTitleEvent { currentTitle }
+            }
+            """
+        let timeline = """
+            { number lastEditedAt editor { login } timelineItems(last: 10) { nodes { ...event } }
+              comments(first: 1, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { ...event } } }
+            """
+        let all = issues.map { "i\($0.id): issueOrPullRequest(number: \($0.id)) { ...issue ...pull }" }.joined(separator: " ")
+        return """
+            { repository(owner: "\(link.owner)", name: "\(link.repo)") { \(all) } }
+            fragment issue on Issue \(timeline)
+            fragment pull on PullRequest \(timeline)
+            \(event)
+            """
     }
 
     private static func committed(_ id: String, title: String, by author: String?, date: Date?, in link: RepoLink) -> IssueEvent.Content {
@@ -346,17 +360,32 @@ nonisolated struct GitHubIssues: IssueWriter {
     /// Which of these it has depends on `event`.
     private struct Event: Decodable {
         struct Author: Decodable { let name: String?, date: Date? }
-        struct Source: Decodable { let issue: Mention? }
-        struct Mention: Decodable {
-            struct PullRequest: Decodable {}
-            let number: Int
-            let title: String
-            let htmlUrl: URL
-            let pullRequest: PullRequest?
+        struct Source: Decodable { let issue: Linked? }
+        /// An issue, a pull request or a commit.
+        struct Linked: Decodable {
+            let number: Int?, oid: String?, title: String?, htmlUrl: URL?, date: Date?, author: Author?
+
+            func text(in link: RepoLink) -> AttributedString? {
+                guard let name = oid.map({ String($0.prefix(7)) }) ?? number.map({ "#\($0) \(title ?? "")" }) else { return nil }
+                var text = AttributedString(name)
+                text.link = htmlUrl
+                return Reference.linked(text, in: link)
+            }
         }
-        /// `nil`: a comment just sent.
+        /// `nil`: a comment just sent. GraphQL's are types: "SubIssueAddedEvent".
         private let event: String?
-        private var kind: String { event ?? "commented" }
+        private var kind: String {
+            switch event {
+            case nil, "IssueComment": "commented"
+            case "PullRequestReview": "reviewed"
+            case "PullRequestCommit": "committed"
+            case "CrossReferencedEvent": "cross-referenced"
+            case "RenamedTitleEvent": "renamed"
+            case let event? where event.hasSuffix("Event"):
+                String(event.dropLast(5).reduce("") { $0 + ($1.isUppercase ? "_" : "") + $1.lowercased() }.dropFirst())
+            case let event?: event
+            }
+        }
         let id: Int?
         let user: User?
         let actor: User?
@@ -388,9 +417,17 @@ nonisolated struct GitHubIssues: IssueWriter {
         struct Named: Decodable { let name: String }
         struct Milestone: Decodable { let title: String }
         struct Rename: Decodable { let to: String }
+        // Only GraphQL's. `from`: what mentions it, or its commit.
+        let fullDatabaseId: String?
+        let from: Linked?
+        let by: Linked?
+        let milestoneTitle: String?
+        let currentTitle: String?
+
+        private var number: Int? { id ?? fullDatabaseId.flatMap { Int($0) } }
 
         var key: String {
-            "\(kind) \(id.map(String.init) ?? sha ?? source?.issue?.htmlUrl.absoluteString ?? "") \(createdAt?.timeIntervalSince1970 ?? 0)"
+            "\(kind) \(number.map { String($0) } ?? sha ?? from?.oid ?? (source?.issue ?? from)?.htmlUrl?.absoluteString ?? "") \(createdAt?.timeIntervalSince1970 ?? 0)"
         }
 
         func content(in link: RepoLink, of issue: Int) -> IssueEvent.Content {
@@ -399,31 +436,26 @@ nonisolated struct GitHubIssues: IssueWriter {
                 .action(AttributedString(text) + (target.map { AttributedString(" ") + $0 } ?? AttributedString()),
                         symbolImage: symbolImage, date: createdAt ?? submittedAt ?? author?.date)
             }
-            func target(_ title: String, _ url: URL?) -> AttributedString {
-                var target = AttributedString(title)
-                target.link = url
-                return Reference.linked(target, in: link)
-            }
             func comment(_ title: String? = nil) -> IssueEvent.Content {
-                let post = (kind == "reviewed" ? "pulls/\(issue)/reviews/" : "issues/comments/") + String(id ?? 0)
+                let post = (kind == "reviewed" ? "pulls/\(issue)/reviews/" : "issues/comments/") + String(number ?? 0)
                 return .comment(IssueComment(title: title, author: name, avatar: user?.avatarUrl,
                                       date: createdAt ?? submittedAt ?? .distantPast,
                                       editedAt: updatedAt == createdAt ? nil : updatedAt,
                                       text: IssueText.styled(body ?? "", in: link, post: post), likeCount: reactions?.totalCount ?? 0))
             }
-            let commit = commitId.map { id in
-                // Its address in the API, made the page's.
-                target(String(id.prefix(7)), commitUrl.flatMap {
-                    URL(string: $0.replacingOccurrences(of: "api.github.com/repos/", with: "github.com/")
-                        .replacingOccurrences(of: "/commits/", with: "/commit/"))
-                })
+            // Its address in the API, made the page's.
+            let commitPage = commitUrl.flatMap {
+                URL(string: $0.replacingOccurrences(of: "api.github.com/repos/", with: "github.com/")
+                    .replacingOccurrences(of: "/commits/", with: "/commit/"))
             }
+            let commit = (by ?? Linked(number: nil, oid: commitId, title: nil, htmlUrl: commitPage, date: nil, author: nil))
+                .text(in: link)
             switch kind {
             case "commented":
                 return comment()
             case "reviewed":
                 let hasText = body?.isEmpty == false
-                switch state {
+                switch state?.lowercased() {
                 case "approved":
                     return hasText ? comment(String(localized: "Approved"))
                         : action(String(localized: "\(name) approved this"), "checkmark.circle")
@@ -435,18 +467,20 @@ nonisolated struct GitHubIssues: IssueWriter {
                         : action(String(localized: "\(name) reviewed this"), "eye")
                 }
             case "cross-referenced":
-                guard let issue = source?.issue else { return .other }
-                return GitHubIssues.mentioned(in: "#\(issue.number) \(issue.title)", at: issue.htmlUrl,
-                                              isPullRequest: issue.pullRequest != nil, by: name, date: createdAt, link: link)
+                guard let issue = source?.issue ?? from, let text = issue.text(in: link) else { return .other }
+                let isPullRequest = issue.htmlUrl?.pathComponents.contains("pull") == true
+                return action(String(localized: "\(name) mentioned this in"),
+                              isPullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle", text)
             case "referenced":
                 guard let commit else { return .other }
                 return action(String(localized: "\(name) mentioned this in commit"), "arrow.turn.down.right", commit)
             case "committed":
-                guard let sha else { return .other }
-                return GitHubIssues.committed(sha, title: String((message ?? sha).prefix { $0 != "\n" }), by: author?.name,
-                                              date: createdAt ?? author?.date, in: link)
+                guard let sha = sha ?? from?.oid else { return .other }
+                return GitHubIssues.committed(sha, title: String((message ?? from?.title ?? sha).prefix { $0 != "\n" }),
+                                              by: (author ?? from?.author)?.name,
+                                              date: createdAt ?? author?.date ?? from?.date, in: link)
             case "closed":
-                return commit.map { action(String(localized: "\(name) closed this in commit"), "checkmark.circle", $0) }
+                return commit.map { action(String(localized: "\(name) closed this in"), "checkmark.circle", $0) }
                     ?? action(String(localized: "\(name) closed this"), "checkmark.circle")
             case "merged":
                 return commit.map { action(String(localized: "\(name) merged this in commit"), "arrow.triangle.merge", $0) }
@@ -458,9 +492,9 @@ nonisolated struct GitHubIssues: IssueWriter {
             case "unlabeled":
                 return action(String(localized: "\(name) removed the label \(label?.name ?? "")"), "tag.slash")
             case "milestoned":
-                return action(String(localized: "\(name) added this to the milestone \(milestone?.title ?? "")"), "flag")
+                return action(String(localized: "\(name) added this to the milestone \(milestone?.title ?? milestoneTitle ?? "")"), "flag")
             case "demilestoned":
-                return action(String(localized: "\(name) removed this from the milestone \(milestone?.title ?? "")"), "flag.slash")
+                return action(String(localized: "\(name) removed this from the milestone \(milestone?.title ?? milestoneTitle ?? "")"), "flag.slash")
             case "issue_type_added", "issue_type_changed":
                 return action(String(localized: "\(name) set the type to \(issueType?.name ?? "")"), "tag")
             case "assigned":
@@ -468,7 +502,7 @@ nonisolated struct GitHubIssues: IssueWriter {
             case "unassigned":
                 return action(String(localized: "\(name) unassigned \(assignee?.login ?? "")"), "person.slash")
             case "renamed":
-                return action(String(localized: "\(name) renamed this to “\(rename?.to ?? "")”"), "pencil")
+                return action(String(localized: "\(name) renamed this to “\(rename?.to ?? currentTitle ?? "")”"), "pencil")
             // Someone only follows it now, or the branch went after merging.
             case "subscribed", "unsubscribed", "mentioned", "head_ref_deleted":
                 return .other

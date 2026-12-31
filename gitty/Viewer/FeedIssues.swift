@@ -74,15 +74,18 @@ final class FeedIssues {
     private func load(_ page: Int) async throws -> [Issue] {
         guard let link = await ProjectStore.shared.project(id: projectID)?.forgeLink,
               let service = link.forge.issues(of: link) else { return [] }
-        guard page == 1 else { return try await service.issues(page: page, onlyOpen: false) }
+        let found = try await service.issues(page: page, onlyOpen: false)
+        let known = list?.items ?? []
+        let changed = found.filter { issue in
+            let isTold = changes[issue.id]?.explains(issue) == true
+                && known.contains { $0.id == issue.id && $0.date == issue.date }
+            return issue.isUpdated && !isTold
+        }
         // With what the posts show under them, or they'd grow.
-        async let issues = service.issues(page: 1, onlyOpen: false)
-        async let pulls: Void = PullBranches.of(projectID).loadLatest()
-        let latest = try? await service.lastChanges()
-        await pulls
-        let found = try await issues
-        // Only so many are asked for: what was known may be later.
-        if let latest { changes.merge(latest) { $1.date < $0.date ? $0 : $1 } }
+        async let told = service.lastChanges(of: changed, page: page)
+        if page == 1 { await PullBranches.of(projectID).loadLatest() }
+        let latest = (try? await told) ?? [:]
+        changes.merge(latest) { $1.date < $0.date ? $0 : $1 }  // what was known may be later
         return found
     }
 
