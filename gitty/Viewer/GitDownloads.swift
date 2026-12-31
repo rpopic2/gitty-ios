@@ -107,13 +107,11 @@ final class GitDownloads {
         }
     }
 
-    /// `then` once it's done.
-    func pull(projectID: String, then done: @escaping @MainActor () -> Void = {}) {
+    func pull(projectID: String) {
         start(projectID: projectID, title: String(localized: "Pulling…"),
               failure: String(localized: "Couldn’t Pull")) { progress in
             try await CloneStore.shared.pull(projectID: projectID, progress: progress)
             _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true)  // its file list now
-            done()
         }
     }
 

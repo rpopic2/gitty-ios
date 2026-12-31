@@ -34,6 +34,8 @@ struct FeedPage: View {
     @State private var reached = Reached()
     /// The posts here at first (`FeedPlace.Post.key`): any other was fetched since.
     @State private var arranged: Set<String> = []
+    /// Of the fetched ones, those listed while more is asked for: the rest come in together, once all is known.
+    @State private var listedFetched: Set<String>?
     /// That was tapped: the fetched ones come before the other new ones.
     @State private var isBrought = false
     /// The issues' texts and comments that show whole, and how much taller that makes their posts.
@@ -138,7 +140,10 @@ struct FeedPage: View {
     /// that merged it.
     private var known: [Item] {
         let pulled = PullBranches.of(branches.projectID).names
-        var posts = commits.filter { !$0.isMerge }.map(PostItem.commit)
+        let here = Set(commits.map(\.id))
+        // The new ones aren't downloaded yet: their posts are without their changes.
+        let new = history.newCommits.filter { !here.contains($0.id) }
+        var posts = (new + commits).filter { !$0.isMerge }.map(PostItem.commit)
         posts += branches.names.filter { !pulled.contains($0) }.map(PostItem.branch)
         posts += (issues?.items ?? []).map(PostItem.issue)
         return posts.map { Item(id: $0.id, date: $0.date(in: branches) ?? .distantPast, subject: .post($0)) }
@@ -164,7 +169,7 @@ struct FeedPage: View {
     /// Down to where every list with more to come has got: past it, more would be put in over what's read.
     private func ordered(_ known: [Item], under top: [Item]) -> [Item] {
         // The latest first.
-        let listed = known.filter { $0.date >= end && isListed($0) }.sorted { $0.date > $1.date }
+        let listed = known.filter { $0.date >= end && isListed($0) && !isWaiting($0) }.sorted { $0.date > $1.date }
         var past = showsAll ? listed : listed.filter { place.isToExplore($0.post) }
         if showsCommits, history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
             past.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
@@ -336,7 +341,7 @@ struct FeedPage: View {
             .listRowSeparator(.hidden)
     }
 
-    /// The new commits aren't posts yet: their changes aren't here.
+    /// The new commits' posts are without their changes until then.
     private var pullCapsule: some View {
         Button { history.pull() } label: {
             let title = String(localized: "Pull \(history.newCommits.count) New Commits")
@@ -360,6 +365,11 @@ struct FeedPage: View {
 
     private func wasFetched(_ item: Item) -> Bool {
         item.kind != nil && place.isNew(item.post) && !arranged.contains(item.post.key)
+    }
+
+    /// For what else is new.
+    private func isWaiting(_ item: Item) -> Bool {
+        listedFetched.map { wasFetched(item) && !$0.contains(item.post.key) } ?? false
     }
 
     /// The blue dot.
@@ -419,7 +429,7 @@ struct FeedPage: View {
 
     /// `nil`: its hunks don't show. Only a clone's do: from GitHub, it'd be a request for each.
     private func hunksProject(_ commit: GitCommit) -> ProjectInfo? {
-        !commit.isBoundary && branches.clone != nil ? project : nil
+        !commit.isBoundary && branches.clone != nil && !history.isNew(commit) ? project : nil
     }
 
     /// On opening, on coming back to the app, near You're All Caught Up, and on a pull: that one asks
@@ -432,14 +442,14 @@ struct FeedPage: View {
         defer { if isPulled { isRefreshing = false } else { isUpdating = false } }
         await kept.readSaved()
         project = await ProjectStore.shared.project(id: branches.projectID)
-        async let isListed = isPulled ? history.refresh() : branches.updateAutomatically()
+        listedFetched = Set(known.filter(wasFetched).map(\.post.key))
+        async let isListed = loadCommits(isPulled: isPulled)
         if isAsked {
             if let link, link.forge.issues(of: link) != nil { await kept.refresh() }
             kept.askedAt = .now
         }
         let isUpToDate = await isListed && isAllowed
-        await history.loadOnce()
-        if isUpToDate, !isPulled { await history.reload() }
+        listedFetched = nil
         if isPulled || !isReady { arrange() }
         isComplete = true
         if isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil {
@@ -448,6 +458,15 @@ struct FeedPage: View {
                       readTo: place.savedDate ?? .now)
         }
         if isPulled, !showsAll, suggestions != nil { await loadSuggestions() }
+    }
+
+    /// The branches too. The new ones are pulled meanwhile.
+    /// - Returns: whether they're the latest.
+    private func loadCommits(isPulled: Bool) async -> Bool {
+        let isListed = await isPulled ? history.refresh() : branches.updateAutomatically()
+        await history.loadOnce()
+        if isListed, !isPulled { await history.reload() }
+        return isListed
     }
 
     /// In random order, by how likely each kind is, however many it has. Without a connection, or the
@@ -537,10 +556,8 @@ struct FeedPage: View {
         isReady = true
     }
 
-    /// Whatever the filter leaves out, and the commits to pull: they're still new.
-    private var allPosts: [FeedPlace.Post] {
-        known.map(\.post) + history.newCommits.filter { !$0.isMerge }.map { FeedPlace.Post(id: "commit:" + $0.id, date: $0.date) }
-    }
+    /// Whatever the filter leaves out: it's still new.
+    private var allPosts: [FeedPlace.Post] { known.map(\.post) }
 
     private var listedEnd: Date {
         [history.hasMoreHere ? history.commits.last?.date : nil, issues?.hasMore == true ? issues?.items.last?.date : nil]
@@ -557,7 +574,7 @@ struct FeedPage: View {
         switch item.subject {
         case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
             post(item, title: commit.summary, url: link?.webURL(ofCommit: commit.id),
-                 onTap: { diffRequests?.showCommit(commit) }) {
+                 onTap: { history.open(commit, in: diffRequests) }) {
                 PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: hasDot(item),
                            detail: "\(commit.author) · \(commit.shortID)", date: commit.date, symbolImage: "plusminus",
                            avatar: link?.avatar(ofEmail: commit.email))
