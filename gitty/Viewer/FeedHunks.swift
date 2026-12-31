@@ -21,11 +21,11 @@ nonisolated struct FeedDiff: Sendable {
     }
 
     let hunks: [Hunk]
-    /// Some files weren't read.
+    /// Some hunks or files were left out.
     let isCut: Bool
 
-    /// No more files are read past either.
-    private static let maxLines = 120, maxFiles = 10
+    /// With the files' names: no more are read past it.
+    private static let maxLines = 120
     /// Of one line, however long.
     private static let maxLength = 400
 
@@ -36,15 +36,23 @@ nonisolated struct FeedDiff: Sendable {
         let folder = project.folder.map { $0.isEmpty ? "" : $0 + "/" } ?? ""
         let changes = all.filter { filter.matches(String($0.path.dropFirst(folder.count))) }
         var hunks: [Hunk] = []
-        var fileCount = 0, lineCount = 0
-        for change in changes.prefix(maxFiles) where lineCount < maxLines {
-            fileCount += 1
+        var lineCount = 0, isCut = false
+        for change in changes {
+            guard lineCount < maxLines else {
+                isCut = true
+                break
+            }
+            lineCount += 1
             let patch = (try? await DiffContents.patch(of: change.path, sides: sides, projectID: project.id)) ?? ""
             let found = DiffContents.hunks(of: UnifiedDiff(patch))
             if found.isEmpty {
                 hunks.append(Hunk(id: hunks.count, path: change.path, change: change.kind, line: nil, lines: []))
             }
-            for hunk in found where lineCount < maxLines {
+            for hunk in found {
+                guard lineCount < maxLines else {
+                    isCut = true
+                    break
+                }
                 let first = hunk.lines.firstIndex { $0.kind == .added || $0.kind == .removed } ?? 0
                 let shown = hunk.lines.prefix(maxLines)
                 hunks.append(Hunk(id: hunks.count, path: change.path, change: change.kind,
@@ -54,7 +62,7 @@ nonisolated struct FeedDiff: Sendable {
                 lineCount += shown.count
             }
         }
-        return FeedDiff(hunks: hunks, isCut: fileCount < changes.count)
+        return FeedDiff(hunks: hunks, isCut: isCut)
     }
 
     /// Colored together: a comment can span lines.
