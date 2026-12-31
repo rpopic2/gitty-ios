@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The start of a commit's changes, for its post.
+/// A commit's changes as far as they're read, for its post.
 nonisolated struct FeedDiff: Sendable {
     struct Line: Identifiable, Sendable {
         let id: Int
@@ -13,6 +13,8 @@ nonisolated struct FeedDiff: Sendable {
     /// Without lines: a file that isn't text, or only moved.
     struct Hunk: Identifiable, Sendable {
         let id: Int
+        /// Which of the files, from 1.
+        let file: Int
         let path: String
         let change: GitChange.Kind
         /// Its first change, in the newer version. `nil` for a deleted file.
@@ -20,49 +22,52 @@ nonisolated struct FeedDiff: Sendable {
         var lines: [Line]
     }
 
-    let hunks: [Hunk]
-    /// Some hunks or files were left out.
-    let isCut: Bool
+    private(set) var hunks: [Hunk] = []
+    /// Those the project's filter lets through.
+    let files: [GitChange]
+    private let sides: DiffSides
+    private var readFiles = 0
+    /// The last read file's, not colored yet.
+    private var waiting: ArraySlice<[UnifiedDiff.Line]> = []
 
-    /// With the files' names: no more are read past it.
+    /// Of one hunk: no page has room for more.
     private static let maxLines = 120
     /// Of one line, however long.
     private static let maxLength = 400
 
-    static func read(commit: String, project: ProjectInfo, theme: SyntaxTheme) async -> FeedDiff? {
-        guard let (sides, all, _) = try? await DiffContents.changes(DiffSpec(source: .commit(commit)), project: project)
-        else { return nil }
+    var hasMore: Bool { !waiting.isEmpty || readFiles < files.count }
+
+    init(commit: String, project: ProjectInfo) async {
+        let found = try? await DiffContents.changes(DiffSpec(source: .commit(commit)), project: project)
         let filter = ProjectFilterStore.standard.filter(for: project.id)
         let folder = project.folder.map { $0.isEmpty ? "" : $0 + "/" } ?? ""
-        let changes = all.filter { filter.matches(String($0.path.dropFirst(folder.count))) }
-        var hunks: [Hunk] = []
-        var lineCount = 0, isCut = false
-        for change in changes {
-            guard lineCount < maxLines else {
-                isCut = true
-                break
-            }
-            lineCount += 1
-            let patch = (try? await DiffContents.patch(of: change.path, sides: sides, projectID: project.id)) ?? ""
-            let found = DiffContents.hunks(of: UnifiedDiff(patch))
-            if found.isEmpty {
-                hunks.append(Hunk(id: hunks.count, path: change.path, change: change.kind, line: nil, lines: []))
-            }
-            for hunk in found {
-                guard lineCount < maxLines else {
-                    isCut = true
-                    break
+        files = (found?.changes ?? []).filter { filter.matches(String($0.path.dropFirst(folder.count))) }
+        sides = found?.sides ?? DiffSides(commit: commit, before: commit, after: commit)
+    }
+
+    /// About three pages.
+    mutating func readMore(project: ProjectInfo, theme: SyntaxTheme) async {
+        var rows = 0
+        while rows < 120, hasMore {
+            guard let lines = waiting.popFirst() else {
+                let change = files[readFiles]
+                readFiles += 1
+                let patch = (try? await DiffContents.patch(of: change.path, sides: sides, projectID: project.id)) ?? ""
+                waiting = DiffContents.hunks(of: UnifiedDiff(patch)).map { $0.lines }[...]
+                if waiting.isEmpty {
+                    hunks.append(Hunk(id: hunks.count, file: readFiles, path: change.path, change: change.kind,
+                                      line: nil, lines: []))
+                    rows += 2
                 }
-                let first = hunk.lines.firstIndex { $0.kind == .added || $0.kind == .removed } ?? 0
-                let shown = hunk.lines.prefix(maxLines)
-                hunks.append(Hunk(id: hunks.count, path: change.path, change: change.kind,
-                                  line: hunk.lines[first...].lazy.compactMap(\.newNumber).first
-                                      ?? hunk.lines.last?.newNumber,
-                                  lines: lines(of: shown, path: change.path, theme: theme)))
-                lineCount += shown.count
+                continue
             }
+            let change = files[readFiles - 1]
+            let first = lines.firstIndex { $0.kind == .added || $0.kind == .removed } ?? 0
+            hunks.append(Hunk(id: hunks.count, file: readFiles, path: change.path, change: change.kind,
+                              line: lines[first...].lazy.compactMap(\.newNumber).first ?? lines.last?.newNumber,
+                              lines: Self.lines(of: lines.prefix(Self.maxLines), path: change.path, theme: theme)))
+            rows += 2 + min(lines.count, 40)  // a taller one is cut
         }
-        return FeedDiff(hunks: hunks, isCut: isCut)
     }
 
     /// Colored together: a comment can span lines.
@@ -77,15 +82,15 @@ nonisolated struct FeedDiff: Sendable {
     }
 
     /// As many hunks on each as fit; one taller than a page is cut. Counted, not measured: the font's
-    /// letters are all as wide.
+    /// letters are all as wide. What's read later only adds to the last page, and more pages.
     func pages(columns: Int, rows: Int) -> [[Hunk]] {
         var pages: [[Hunk]] = []
         var used = 0
         for hunk in hunks {
-            var height = 1  // its path
+            var height = 2  // its path
             let fitting = hunk.lines.prefix { line in
-                height += max(1, (line.length + columns - 1) / columns)
-                return height <= rows
+                height += line.length <= columns ? 1 : line.length / columns + 2  // it wraps between words
+                return height < rows  // with room for the "…"
             }
             var shown = hunk
             shown.lines = Array(hunk.lines.prefix(max(1, fitting.count)))
@@ -108,16 +113,28 @@ nonisolated struct FeedDiff: Sendable {
 @MainActor @Observable
 final class FeedDiffs {
     private(set) var read: [String: FeedDiff] = [:]
-    @ObservationIgnored private var started: Set<String> = []
+    @ObservationIgnored private var reading: Set<String> = []
 
+    /// The first pages.
     func load(_ commit: String, project: ProjectInfo, theme: SyntaxTheme) async {
-        guard started.insert(commit).inserted else { return }
-        read[commit] = await Task.detached { await FeedDiff.read(commit: commit, project: project, theme: theme) }.value
-            ?? FeedDiff(hunks: [], isCut: false)
+        if read[commit] == nil { await readMore(commit, project: project, theme: theme) }
+    }
+
+    func readMore(_ commit: String, project: ProjectInfo, theme: SyntaxTheme) async {
+        let known = read[commit]
+        guard known?.hasMore != false, reading.insert(commit).inserted else { return }
+        read[commit] = await Task.detached {
+            var diff: FeedDiff
+            if let known { diff = known } else { diff = await FeedDiff(commit: commit, project: project) }
+            await diff.readMore(project: project, theme: theme)
+            return diff
+        }.value
+        reading.remove(commit)
     }
 }
 
-/// A commit's hunks, read as its post shows. Those that don't fit on the screen are on pages to the side.
+/// A commit's hunks, read as its post shows. Those that don't fit on the screen are on pages to
+/// the side, read as they're swiped to.
 struct FeedHunks: View {
     let commit: String
     let project: ProjectInfo
@@ -132,16 +149,18 @@ struct FeedHunks: View {
         if let diff = diffs.read[commit] {
             let font = codeTextStyle.uiFont(size: max(9, codeTextStyle.size - 2))  // `previewFont`
             let letter = ("0" as NSString).size(withAttributes: [.font: font]).width
-            let pages = diff.pages(columns: max(10, Int((size.width - 12) / letter)),
-                                   rows: max(6, Int(size.height / font.lineHeight)))
+            let lineHeight = font.lineHeight.rounded(.up)
+            let rows = max(6, Int(size.height / lineHeight))
+            let pages = diff.pages(columns: max(10, Int((size.width - 12) / letter)), rows: rows)
+            let isPaged = pages.count > 1 || diff.hasMore
+            let page = min(self.page ?? 0, pages.count - 1)
             if !pages.isEmpty {
                 VStack(spacing: 10) {
                     ScrollView(.horizontal) {
-                        HStack(alignment: .top, spacing: 0) {
+                        LazyHStack(alignment: .top, spacing: 0) {
                             ForEach(pages.indices, id: \.self) { index in
                                 VStack(alignment: .leading, spacing: 0) {
                                     ForEach(pages[index]) { hunk($0) }
-                                    if diff.isCut, index == pages.count - 1 { Text(verbatim: "…").padding(6) }
                                 }
                                 .containerRelativeFrame(.horizontal, alignment: .leading)
                             }
@@ -150,13 +169,15 @@ struct FeedHunks: View {
                     }
                     .scrollTargetBehavior(.paging)
                     .scrollPosition(id: $page)
+                    // The same for all pages: the post doesn't grow as they're read.
+                    .frame(height: isPaged ? CGFloat(rows) * lineHeight : nil)
                     .scrollIndicators(.hidden)
                     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                     .background(Color(uiColor: .secondarySystemBackground))
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(alignment: .topTrailing) {
-                        if pages.count > 1 {
-                            Text(verbatim: "\((page ?? 0) + 1)/\(pages.count)")
+                        if isPaged, let last = pages[page].last {
+                            Text("File \(last.file)/\(diff.files.count)")
                                 .font(.caption2.monospacedDigit())
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
@@ -164,17 +185,12 @@ struct FeedHunks: View {
                                 .padding(5)
                         }
                     }
-                    if pages.count > 1 {
-                        HStack(spacing: 4) {
-                            ForEach(pages.indices, id: \.self) { index in
-                                Circle()
-                                    .fill(index == page ?? 0 ? Color.accentColor : Color(uiColor: .systemGray4))
-                                    .frame(width: 6, height: 6)
-                            }
-                        }
-                        .animation(.default, value: page)
-                        .accessibilityHidden(true)  // the number says it
-                    }
+                    if isPaged { PageDots(page: page, count: pages.count, hasMore: diff.hasMore) }
+                }
+                // Two pages ahead.
+                .task(id: [page, diff.hunks.count]) {
+                    guard page + 2 >= pages.count else { return }
+                    await diffs.readMore(commit, project: project, theme: codeTextStyle.theme)
                 }
             }
         } else {
@@ -196,7 +212,7 @@ struct FeedHunks: View {
             }
             .font(.caption2)
             .padding(.leading, 6)
-            .padding(.trailing, 44)  // under the page's number
+            .padding(.trailing, 80)  // under the file's number
             .padding(.vertical, 5)
             ForEach(hunk.lines) { line in
                 Text(line.text)
@@ -210,5 +226,29 @@ struct FeedHunks: View {
         .contentShape(Rectangle())
         .onTapGesture { onTap(hunk) }  // a button would take the swipe
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Which page it is, as on Instagram: smaller at an end with more.
+private struct PageDots: View {
+    let page: Int
+    let count: Int
+    /// After those counted.
+    let hasMore: Bool
+
+    var body: some View {
+        let start = max(0, min(page - 3, count - 7)), end = min(start + 7, count)
+        HStack(spacing: 4) {
+            ForEach(start..<end, id: \.self) { index in
+                let fromEnd = min(start > 0 ? index - start : 2, hasMore || end < count ? end - 1 - index : 2)
+                Circle()
+                    .fill(index == page ? Color.accentColor : Color(uiColor: .systemGray4))
+                    .frame(width: index == page || fromEnd > 1 ? 6 : fromEnd == 1 ? 4.5 : 3)
+            }
+        }
+        .frame(height: 6)
+        .animation(.default, value: page)
+        .accessibilityElement()
+        .accessibilityLabel("Page \(page + 1)")
     }
 }
