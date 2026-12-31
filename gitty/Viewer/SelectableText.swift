@@ -4,10 +4,9 @@ import UIKit
 /// A text whose parts can be selected: SwiftUI's own copies only all of it, and in a list not even that.
 struct SelectableText: View {
     let text: AttributedString
-    var textStyle = UIFont.TextStyle.subheadline
 
     var body: some View {
-        MeasuredOnce { SelectableTextView(text: text, textStyle: textStyle) }
+        MeasuredOnce { SelectableTextView(text: text) }
     }
 }
 
@@ -39,7 +38,6 @@ private nonisolated struct MeasuredOnce: Layout {
 
 private struct SelectableTextView: UIViewRepresentable {
     let text: AttributedString
-    let textStyle: UIFont.TextStyle
     @Environment(\.openURL) private var openURL
     /// Made again when it changes.
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -74,7 +72,7 @@ private struct SelectableTextView: UIViewRepresentable {
 
     /// As `Text` shows it: UIKit doesn't know Markdown's bold, italics and code.
     private var styled: NSAttributedString {
-        let font = UIFont.preferredFont(forTextStyle: textStyle)
+        let font = UIFont.preferredFont(forTextStyle: .subheadline)
         let result = NSMutableAttributedString(string: String(text.characters),
                                                attributes: [.font: font, .foregroundColor: UIColor.label])
         for run in text.runs {

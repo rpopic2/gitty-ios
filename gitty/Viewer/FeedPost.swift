@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 /// A list read a page at a time.
 @MainActor @Observable
@@ -155,8 +156,6 @@ struct PostHeader: View {
     /// Just fetched.
     let isNew: Bool
     var font = Font.headline
-    /// The title: as `SelectableText`, in its own font.
-    var isSelectable = false
     let detail: String
     /// `nil`: not known.
     let date: Date?
@@ -189,13 +188,9 @@ struct PostHeader: View {
             .frame(width: 36, height: 36)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                if isSelectable {
-                    SelectableText(text: title, textStyle: .headline)
-                } else {
-                    (isNew ? Text("\(Text.newDot) \(Text(title))") : Text(title))
-                        .font(font)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                (isNew ? Text("\(Text.newDot) \(Text(title))") : Text(title))
+                    .font(font)
+                    .fixedSize(horizontal: false, vertical: true)
                 times
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -358,11 +353,9 @@ extension Issue {
 struct IssueHeader: View {
     let issue: Issue
     let isNew: Bool
-    /// On its page: the title can be selected.
-    var isWhole = false
 
     var body: some View {
-        PostHeader(title: AttributedString(issue.title), isNew: isNew, isSelectable: isWhole,
+        PostHeader(title: AttributedString(issue.title), isNew: isNew,
                    detail: "\(issue.author) · \(kind) #\(issue.id) · \(state)", date: issue.stateDate, dateSeparator: " ",
                    symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar)
     }
@@ -379,22 +372,28 @@ struct IssueHeader: View {
     }
 }
 
-/// At a post's top right: its page on the forge's site. Nothing without one.
-struct OpenOnForge: View {
+/// What holding a post brings up.
+struct PostMenu: ViewModifier {
+    let title: String
+    /// An issue's or a pull request's.
+    let number: Int?
     let link: RepoLink?
+    /// Its page on the forge's site.
     let url: URL?
     @Environment(\.openURL) private var openURL
 
-    var body: some View {
-        if let link, let url {
-            Button { openURL(url) } label: {
-                Image(systemName: "arrow.up.forward.square")
-                    .frame(width: 36, height: 36, alignment: .trailing)
-                    .contentShape(Rectangle())
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button("Copy Title", systemImage: "doc.on.doc") { UIPasteboard.general.string = title }
+                if let number {
+                    Button("Copy Number", systemImage: "number") { UIPasteboard.general.string = "#\(number)" }
+                }
+                if let link, let url {
+                    Button("Open on \(link.forge.name)", systemImage: "arrow.up.forward.square") { openURL(url) }
+                }
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Open on \(link.forge.name)")
-        }
     }
 }
 

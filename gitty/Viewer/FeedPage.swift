@@ -548,7 +548,8 @@ struct FeedPage: View {
     private func row(_ item: Item) -> some View {
         switch item.subject {
         case .commit(let commit):
-            post(item, url: link?.webURL(ofCommit: commit.id), onTap: { diffRequests?.showCommit(commit) }) {
+            post(item, title: commit.summary, url: link?.webURL(ofCommit: commit.id),
+                 onTap: { diffRequests?.showCommit(commit) }) {
                 PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: hasDot(item),
                            detail: "\(commit.author) · \(commit.shortID)", date: commit.date, symbolImage: "plusminus",
                            avatar: link?.avatar(ofEmail: commit.email))
@@ -570,7 +571,7 @@ struct FeedPage: View {
                 }
             }
         case .branch(let name):
-            post(item, url: link?.webURL(ofBranch: name),
+            post(item, title: name, url: link?.webURL(ofBranch: name),
                  onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
                 PostHeader(title: AttributedString(name), isNew: hasDot(item), font: .headline.monospaced(),
                            detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Branch"),
@@ -617,7 +618,7 @@ struct FeedPage: View {
         // Closed, its text rarely matters anymore. Updated, you've likely read it: about half of what fits.
         let limit = issue.state == .closed || issue.state == .merged ? 0 : issue.isUpdated ? 12 : nil
         return HeightLimit(height: maxPostHeight + parts.reduce(0) { $0 + (expanded[$1] ?? 0) }) {
-            post(item, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
+            post(item, title: issue.title, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
                 IssueHeader(issue: issue, isNew: hasDot(item))
             } content: {
                 IssueContent(issue: issue, branches: branches, lineLimit: expanded[item.postID] == nil ? limit : nil) {
@@ -628,20 +629,17 @@ struct FeedPage: View {
     }
 
     /// Too tall, the content gives way first, then the comments.
-    private func post(_ item: Item, url: URL?, issue: Issue? = nil, onTap: @escaping () -> Void,
+    private func post(_ item: Item, title: String, url: URL?, issue: Issue? = nil, onTap: @escaping () -> Void,
                       @ViewBuilder header: () -> some View, @ViewBuilder content: () -> some View,
                       @ViewBuilder media: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top) {
-                    header()
-                    OpenOnForge(link: link, url: url)
-                }
-                .layoutPriority(1)
+                header()
+                    .layoutPriority(1)
                 content()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .modifier(PostMenu(title: title, number: issue?.id, link: link, url: url))
             .onTapGesture {  // a button would take the links' taps
                 saw(item)
                 onTap()
