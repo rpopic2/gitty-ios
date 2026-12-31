@@ -142,16 +142,18 @@ actor GitHubHistory {
 
         let sha: String
         let inner: Inner
+        nonisolated struct Parent: Decodable {}
+        let parents: [Parent]
         let files: [File]?
 
         enum CodingKeys: String, CodingKey {
-            case sha, inner = "commit", files
+            case sha, inner = "commit", parents, files
         }
 
         var commit: GitCommit {
             GitCommit(id: sha, summary: String(inner.message.prefix { $0 != "\n" }), message: inner.message,
                       author: inner.author?.name ?? "", email: inner.author?.email ?? "",
-                      date: inner.author?.date ?? .distantPast)
+                      date: inner.author?.date ?? .distantPast, isMerge: parents.count > 1)
         }
     }
 

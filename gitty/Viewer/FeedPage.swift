@@ -140,10 +140,12 @@ struct FeedPage: View {
         history.commits.isEmpty ? kept.commits(on: project?.ref) : history.commits
     }
 
-    /// All that's known, in no order.
+    /// All that's known, in no order. Not what a pull request's post says already: its branch, and the commit
+    /// that merged it.
     private var known: [Item] {
-        var items = commits.map { Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0)) }
-        items += branches.names.map { Item(id: $0, date: branches.dates[$0] ?? .distantPast, subject: .branch($0)) }
+        let pulled = PullBranches.of(branches.projectID).names
+        var items = commits.filter { !$0.isMerge }.map { Item(id: "commit:" + $0.id, date: $0.date, subject: .commit($0)) }
+        items += branches.names.filter { !pulled.contains($0) }.map { Item(id: $0, date: branches.dates[$0] ?? .distantPast, subject: .branch($0)) }
         items += (issues?.items ?? []).map { Item(id: "issue:\($0.id)", date: $0.date, subject: .issue($0)) }
         return items
     }
@@ -423,7 +425,7 @@ struct FeedPage: View {
 
     /// `nil`: its hunks don't show. Only a clone's do: from GitHub, it'd be a request for each.
     private func hunksProject(_ commit: GitCommit) -> ProjectInfo? {
-        !commit.isBoundary && !commit.isMerge && branches.clone != nil ? project : nil
+        !commit.isBoundary && branches.clone != nil ? project : nil
     }
 
     /// On opening, on coming back to the app, near You're All Caught Up, and on a pull: that one asks
@@ -531,7 +533,7 @@ struct FeedPage: View {
 
     /// Whatever the filter leaves out, and the commits to pull: they're still new.
     private var allPosts: [FeedPlace.Post] {
-        known.map(\.post) + history.newCommits.map { FeedPlace.Post(id: "commit:" + $0.id, date: $0.date) }
+        known.map(\.post) + history.newCommits.filter { !$0.isMerge }.map { FeedPlace.Post(id: "commit:" + $0.id, date: $0.date) }
     }
 
     private var listedEnd: Date {

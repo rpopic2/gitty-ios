@@ -13,12 +13,25 @@ final class PullBranches {
         return branches
     }
 
-    /// By number.
-    private(set) var known: [Int: PullBranch] = [:]
+    /// By number. Saved, or the feed would list their branches until it's loaded.
+    private(set) var known: [Int: PullBranch] = [:] {
+        didSet {
+            guard known != oldValue else { return }
+            UserDefaults.standard.set(try? JSONEncoder().encode(known), forKey: "pullBranches:" + projectID)
+        }
+    }
     private let projectID: String
 
     private init(projectID: String) {
         self.projectID = projectID
+        if let saved = UserDefaults.standard.data(forKey: "pullBranches:" + projectID) {
+            known = (try? JSONDecoder().decode([Int: PullBranch].self, from: saved)) ?? [:]
+        }
+    }
+
+    /// Those a pull request came from.
+    var names: Set<String> {
+        Set(known.values.filter { !$0.isFork }.flatMap { [$0.name, "origin/" + $0.name] })  // a folder lists `origin/x`
     }
 
     /// Those that changed lately. Failing, the line just doesn't show.

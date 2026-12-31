@@ -48,7 +48,7 @@ nonisolated struct GitCommit: Identifiable, Hashable, Codable, Sendable {
     let date: Date
     /// The oldest commit downloaded: what it changed isn't known (its parent isn't here).
     var isBoundary = false
-    /// Its changes are those of the commits it brings in. Known in a clone only.
+    /// Its changes are those of the commits it brings in.
     var isMerge = false
 
     var shortID: String { String(id.prefix(7)) }

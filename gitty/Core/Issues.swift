@@ -72,7 +72,7 @@ nonisolated struct IssueChange: Codable, Sendable {
 nonisolated enum MergeMethod: String, CaseIterable, Sendable { case merge, squash, rebase }
 
 /// Where a pull request's changes are.
-nonisolated struct PullBranch: Sendable {
+nonisolated struct PullBranch: Codable, Equatable, Sendable {
     let name: String
     /// What it goes into.
     let base: String
