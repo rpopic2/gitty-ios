@@ -635,7 +635,7 @@ struct CodeScreen: View {
         openDiffCard(of: place.entry, anchor: place.anchor, in: diff)
     }
 
-    /// `nil`: the diff couldn't be read, or the filter leaves the file out.
+    /// The line in the middle of the screen. `nil`: the diff couldn't be read, or the filter leaves the file out.
     private func place(ofPath path: String, line: Int?, in diff: DiffModel) async -> (entry: CodeSymbol, anchor: PageAnchor)? {
         await diff.loaded()
         guard let entry = diff.files.first(where: { $0.diff?.path == path || $0.diff?.oldPath == path }) else { return nil }
@@ -644,7 +644,8 @@ struct CodeScreen: View {
             await diff.hunksLoaded(of: entry.fileURL)
             start = diff.wholeDiffLine(ofNewLine: line, path: part.path)
         }
-        return (entry, PageAnchor(line: start, screenY: 160))
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        return (entry, PageAnchor(line: start, screenY: window?.bounds.midY ?? 160))
     }
 
     /// The file's whole diff, at the hunk tapped, that line staying where it was on screen.

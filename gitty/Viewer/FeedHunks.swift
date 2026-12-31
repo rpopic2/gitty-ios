@@ -17,7 +17,8 @@ nonisolated struct FeedDiff: Sendable {
         let file: Int
         let path: String
         let change: GitChange.Kind
-        /// Its first change, in the newer version. `nil` for a deleted file.
+        /// The one above its first change, in the newer version: removed lines have no number there. `nil`:
+        /// the change is at the file's start.
         let line: Int?
         var lines: [Line]
     }
@@ -64,7 +65,7 @@ nonisolated struct FeedDiff: Sendable {
             let change = files[readFiles - 1]
             let first = lines.firstIndex { $0.kind == .added || $0.kind == .removed } ?? 0
             hunks.append(Hunk(id: hunks.count, file: readFiles, path: change.path, change: change.kind,
-                              line: lines[first...].lazy.compactMap(\.newNumber).first ?? lines.last?.newNumber,
+                              line: lines[..<first].last?.newNumber,
                               lines: Self.lines(of: lines.prefix(Self.maxLines), path: change.path, theme: theme)))
             rows += 2 + min(lines.count, 40)  // a taller one is cut
         }
