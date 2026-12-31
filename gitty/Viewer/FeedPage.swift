@@ -32,6 +32,7 @@ struct FeedPage: View {
     /// By a pull.
     @State private var isRefreshing = false
     @State private var reached = Reached()
+    @State private var issueNumbers = IssueNumbers()
     /// The posts here at first (`FeedPlace.Post.key`): any other was fetched since.
     @State private var arranged: Set<String> = []
     /// Of the fetched ones, those listed while more is asked for: the rest come in together, once all is known.
@@ -110,6 +111,11 @@ struct FeedPage: View {
         var arrangement = 0
     }
 
+    /// `PostItem.issueNumbers`, by `FeedPlace.Post.key`: found once, as the order is made often.
+    private final class IssueNumbers {
+        var known: [String: [Int]] = [:]
+    }
+
     private var reachedItems: [Item] {
         guard reached.filter == filter, reached.arrangement == place.arrangement else { return [] }
         // None are while a page covers them.
@@ -183,10 +189,42 @@ struct FeedPage: View {
         }
         let new = listed.filter { place.isNew($0.post) }.reversed()
         let waiting = new.filter { !wasFetched($0) }, fetched = new.filter(wasFetched)
-        var items = isBrought ? fetched + waiting : waiting + fetched
+        var items = grouped(isBrought ? fetched + waiting : waiting + fetched)
         guard isComplete else { return items + past }
         items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
         return suggestions == nil ? items : items + mixed(past, under: items + top)
+    }
+
+    /// Those about the same issue together, where the first of them is: the issue, its commits, then its
+    /// pull request.
+    private func grouped(_ items: [Item]) -> [Item] {
+        var groups: [[Item]] = []
+        var places: [Int: Int] = [:]  // of an issue's group
+        for item in items {
+            let issues = numbers(of: item)
+            let found = Set(issues.compactMap { places[$0] }).sorted()
+            let place = found.first ?? groups.count
+            if found.isEmpty { groups.append([]) }
+            // It's about several: their groups become one.
+            for other in found.dropFirst() {
+                groups[place] += groups[other]
+                groups[other] = []
+                places = places.mapValues { $0 == other ? place : $0 }
+            }
+            groups[place].append(item)
+            for number in issues { places[number] = place }
+        }
+        return groups.flatMap { group in
+            [FeedFilter.Kind.issues, .branches, .commits, .pullRequests].flatMap { kind in group.filter { $0.kind == kind } }
+        }
+    }
+
+    private func numbers(of item: Item) -> [Int] {
+        guard case .post(let post) = item.subject else { return [] }
+        if let known = issueNumbers.known[item.post.key] { return known }
+        let found = post.issueNumbers
+        issueNumbers.known[item.post.key] = found
+        return found
     }
 
     /// With the suggestions: each time, a post is next in 30 of 100. The rest of them follow once there are

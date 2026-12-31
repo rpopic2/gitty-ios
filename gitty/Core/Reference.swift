@@ -10,6 +10,8 @@ nonisolated enum Reference: Equatable, Sendable {
     case image(URL, post: String)
 
     private static let scheme = "gitty-reference"
+    // Not `\w` or `\b`: a Korean particle comes right after what it's about ("#1826은").
+    private static let issuePattern = #"(?<![0-9A-Za-z_/#&])#([1-9][0-9]*)(?![0-9A-Za-z_])"#
 
     init?(_ url: URL) {
         guard url.scheme == Self.scheme else { return nil }
@@ -90,7 +92,6 @@ nonisolated enum Reference: Equatable, Sendable {
                 result[range].link = reference(plain[name])?.url
             }
         }
-        // Not `\w` or `\b`: a Korean particle comes right after what it's about ("#1826은").
         // A hash has both digits and letters, so that a number or a word isn't one.
         mark(#"(?<![0-9A-Za-z_/#.@-])(?=[a-f]*[0-9])(?=[0-9]*[a-f])([0-9a-f]{7,40})(?![0-9A-Za-z_/-])"#, inCode: true) {
             .commit(String($0))
@@ -101,8 +102,18 @@ nonisolated enum Reference: Equatable, Sendable {
             URL(string: String($0)).flatMap { Reference($0, of: link) }
         }
         if link.forge.issues(of: link) != nil {
-            mark(#"(?<![0-9A-Za-z_/#&])#([1-9][0-9]*)(?![0-9A-Za-z_])"#, inCode: false) { Int($0).map { .issue($0) } }
+            mark(issuePattern, inCode: false) { Int($0).map { .issue($0) } }
         }
         return result
+    }
+
+    /// The numbers of those it mentions ("#1558").
+    /// - Parameter closing: only those it closes ("Closes #1558"), as the forges read it.
+    static func issues(in text: String, closing: Bool) -> [Int] {
+        let pattern = (closing ? #"(?i)(?<![a-z])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+"# : "") + issuePattern
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            Range(match.range(at: 1), in: text).flatMap { Int(text[$0]) }
+        }
     }
 }

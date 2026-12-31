@@ -30,6 +30,18 @@ enum PostItem: Identifiable {
         }
     }
 
+    /// The issues it's about, by number: its own too, as a squashed pull request's commit names it.
+    var issueNumbers: [Int] {
+        switch self {
+        case .commit(let commit): Reference.issues(in: commit.summary, closing: false)
+        case .branch: []
+        case .issue(let issue) where issue.isPullRequest:
+            [issue.id] + Reference.issues(in: issue.title, closing: false)
+                + Reference.issues(in: String(issue.text.characters), closing: true)
+        case .issue(let issue): [issue.id]
+        }
+    }
+
     static func read(_ id: String, projectID: String) async throws -> PostItem? {
         let parts = id.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return .branch(id) }
