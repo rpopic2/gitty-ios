@@ -1026,18 +1026,8 @@ struct CodeScreen: View {
                             viewImage: filter?.wrappedValue.symbolImage ?? "",
                             isFiltered: filter?.wrappedValue.isOn == true,
                             levels: levels.filter { $0.level != level }.map(\.item), isMenuOpen: isMenuOpen) {
-            if level == .feed {
-                let count = FeedPlace.of(projectID).unreadCount
-                if count > 0 {
-                    NewDot()
-                    Text(verbatim: "\(count)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .accessibilityLabel("\(count) unread")
-                }
-            } else if isNew, level != .project {
-                NewDot()
-            }
+            // They're posts in the feed.
+            if isNew, level != .project, level != .feed { NewDot() }
         }
     }
 
