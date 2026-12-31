@@ -317,6 +317,8 @@ struct FeedPage: View {
                     Button { bringFetched(in: list) } label: {
                         let count = Self.countText(new: fetchedCount, unread: place.unreadCount)
                         Text("\(Text.newDot) \(count)")
+                            .id(count)
+                            .transition(.blurReplace)
                             .padding(.horizontal, 16)
                             .floating(length: count.count)
                     }
