@@ -74,8 +74,6 @@ struct FeedPage: View {
         case issue(Issue)
         case suggestion(Issue, IssueSuggestion)
         case function(CodeSymbol)
-        /// The commits Pull would bring: without their changes, they aren't posts yet.
-        case toPull
         case caughtUp
         /// Where the downloaded commits end.
         case olderCommits
@@ -104,7 +102,7 @@ struct FeedPage: View {
             case .commit: .commits
             case .branch: .branches
             case .issue(let issue): issue.isPullRequest ? .pullRequests : .issues
-            case .suggestion, .function, .toPull, .caughtUp, .olderCommits: nil
+            case .suggestion, .function, .caughtUp, .olderCommits: nil
             }
         }
     }
@@ -162,7 +160,7 @@ struct FeedPage: View {
         let current = Dictionary((inOrder + all).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let stay = top.compactMap { item -> Item? in
             switch item.subject {
-            case .toPull, .olderCommits: current[item.id]  // they go once they're done
+            case .olderCommits: current[item.id]  // it goes once it's done
             default: current[item.id] ?? item
             }
         }
@@ -179,15 +177,13 @@ struct FeedPage: View {
             past.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
                         at: past.firstIndex { $0.date < last.date } ?? past.endIndex)
         }
-        let toPull = showsCommits && !history.newCommits.isEmpty ? [Item(id: "pull:", date: .now, subject: .toPull)] : []
         guard !showsAll else {
             // After the last new one. Another id: made again when the filter changes, its suggestions load.
             let seen = past.lastIndex { $0.kind != nil && place.isNew($0.post) }.map { $0 + 1 } ?? 0
             if isComplete { past.insert(Item(id: "caughtUp:all", date: .now, subject: .caughtUp), at: seen) }
-            return toPull + past
+            return past
         }
         var items = Array(listed.filter { place.isNew($0.post) }.reversed())
-        items += toPull
         guard isComplete else { return items + past }
         items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
         return suggestions == nil ? items : items + mixed(past, under: items + top)
@@ -305,10 +301,13 @@ struct FeedPage: View {
         }
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
-            if isReady, isUpdating {
-                ProgressView()
-                    .padding(8)
-                    .background(.regularMaterial, in: Circle())
+            VStack(spacing: 8) {
+                if isReady, isUpdating {
+                    ProgressView()
+                        .padding(8)
+                        .background(.regularMaterial, in: Circle())
+                }
+                if !history.newCommits.isEmpty { pullCapsule }
             }
         }
         .overlay(alignment: .bottom) {
@@ -316,11 +315,7 @@ struct FeedPage: View {
                 Button {
                     if let first = firstBelow(in: self.items) { withAnimation { list.scrollTo(first, anchor: .top) } }
                 } label: {
-                    Label("New Posts", systemImage: "arrow.down")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.regularMaterial, in: Capsule())
+                    Label("New Posts", systemImage: "arrow.down").floating()
                 }
                 .buttonStyle(.plain)
                 .padding(.bottom, isBarHidden ? 8 : StackCaption<EmptyView>.height + 20)
@@ -340,6 +335,21 @@ struct FeedPage: View {
         ProgressView()
             .frame(maxWidth: .infinity)
             .listRowSeparator(.hidden)
+    }
+
+    /// The new commits aren't posts yet: their changes aren't here.
+    @ViewBuilder
+    private var pullCapsule: some View {
+        if GitDownloads.shared.active.contains(branches.projectID) {
+            DownloadProgressRow(projectID: branches.projectID)
+                .floating()
+                .padding(.horizontal, Self.margin)
+        } else {
+            Button { history.pull() } label: {
+                Label("Pull \(history.newCommits.count) New Commits", systemImage: "arrow.down.circle").floating()
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     // MARK: Loading
@@ -577,13 +587,6 @@ struct FeedPage: View {
             issuePost(item, issue)
         case .function(let symbol):
             FeedFunction(symbol: symbol, functions: functions) { onOpen(symbol) }
-        case .toPull:
-            if GitDownloads.shared.active.contains(branches.projectID) {
-                DownloadProgressRow(projectID: branches.projectID)
-            } else {
-                Button("Pull \(history.newCommits.count) New Commits", systemImage: "arrow.down.circle") { history.pull() }
-                    .frame(maxWidth: .infinity)
-            }
         case .caughtUp:
             ContentUnavailableView {
                 Label("You’re All Caught Up", systemImage: "checkmark.circle")
@@ -610,7 +613,7 @@ struct FeedPage: View {
             Label(issue.isPullRequest ? "Open PR" : "Open Issue", systemImage: issue.symbolImage)
         case .suggestion(_, .forgotten): Label("Forgotten", systemImage: "moon.zzz")
         case .function: Label("Random Function", systemImage: "dice")
-        case .commit, .branch, .issue, .toPull, .caughtUp, .olderCommits: nil
+        case .commit, .branch, .issue, .caughtUp, .olderCommits: nil
         }
     }
 
@@ -684,6 +687,16 @@ struct FeedPage: View {
                     history.fetchOlder()
                 }
         }
+    }
+}
+
+private extension View {
+    /// A capsule over the posts.
+    func floating() -> some View {
+        font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
     }
 }
 
