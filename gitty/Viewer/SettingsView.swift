@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .default
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
+    @AppStorage(CodeTextStyle.wrapsLinesKey) private var wrapsLines = true
     /// Occurrences matches only identifiers of the selection's kind.
     @AppStorage(OccurrenceTerm.sameKindKey) private var occurrencesSameKind = true
 
@@ -65,6 +66,7 @@ struct SettingsView: View {
                 Picker("Colors", selection: $syntaxTheme) {
                     ForEach(SyntaxTheme.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+                Toggle("Wrap Lines", isOn: $wrapsLines)
             }
             .frame(height: lineHeight)
             CodePreviewLine(font: codeFont, size: codeFontSize, theme: syntaxTheme)
@@ -232,7 +234,7 @@ private struct CodePreviewLine: View {
 
     var body: some View {
         Text(SyntaxColoring.shared.attributed("int main(void) { return 0; } // hi", fileExtension: "c", theme: theme))
-            .font(CodeTextStyle(font: font, size: CGFloat(size)).swiftUIFont)
+            .font(CodeTextStyle(font: font, size: CGFloat(size), theme: theme, wrapsLines: true).swiftUIFont)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .accessibilityHidden(true)

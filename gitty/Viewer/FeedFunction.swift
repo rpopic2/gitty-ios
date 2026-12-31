@@ -39,6 +39,7 @@ struct FeedFunction: View {
                         background: Color(uiColor: .secondarySystemBackground))
                     .font(codeTextStyle.previewFont)
                     .multilineTextAlignment(.leading)
+                    .modifier(CodeLines())
                     .padding(6)
                     .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
             }

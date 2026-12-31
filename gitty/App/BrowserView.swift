@@ -23,11 +23,12 @@ struct BrowserView: View {
     @AppStorage(CodeTextStyle.fontKey) private var codeFont: CodeFont = .default
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
+    @AppStorage(CodeTextStyle.wrapsLinesKey) private var wrapsLines = true
 
     @State private var cardPath: [CardRoute] = []
 
     private var codeTextStyle: CodeTextStyle {
-        CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme)
+        CodeTextStyle(font: codeFont, size: CGFloat(codeFontSize), theme: syntaxTheme, wrapsLines: wrapsLines)
     }
 
     // In parts: too much for the compiler to type-check as one chain.

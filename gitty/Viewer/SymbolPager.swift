@@ -253,6 +253,10 @@ final class PageTextView: UIView {
     var shift: CGFloat = 0 {
         didSet { if shift != oldValue { setNeedsLayout() } }
     }
+    /// Its longest line's: it scrolls sideways. `nil`: they wrap.
+    var lineWidth: CGFloat? {
+        didSet { if lineWidth != oldValue { setNeedsLayout() } }
+    }
 
     init(textView: UITextView) {
         self.textView = textView
@@ -267,6 +271,10 @@ final class PageTextView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         textView.frame = CGRect(x: -shift, y: 0, width: bounds.width + shift, height: bounds.height)
+        let container = textView.textContainer, insets = textView.textContainerInset
+        container.widthTracksTextView = lineWidth == nil
+        // At least the page's: a changed line's background goes across all of it.
+        container.size.width = max(textView.frame.width - insets.left - insets.right, lineWidth ?? 0)
     }
 }
 
@@ -367,6 +375,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         if #available(iOS 26.0, *) {
             textView.topEdgeEffect.isHidden = true  // nothing covers the top of a page
         }
+        textView.isDirectionalLockEnabled = true
         textView.delegate = context.coordinator
         if onRefresh != nil {
             let refreshControl = UIRefreshControl()
@@ -429,6 +438,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
                                           bottom: base.bottom, right: base.right + insets.trailing)
         if textView.textContainerInset != containerInset {
             textView.textContainerInset = containerInset
+            page.setNeedsLayout()
         }
 
         guard coordinator.textID != textID else {
@@ -441,15 +451,17 @@ struct ReadOnlyTextView: UIViewRepresentable {
             ?? positionURL.flatMap { ReadingPositionStore.standard.position(for: $0) }
         coordinator.textID = textID
         textView.attributedText = text
+        page.lineWidth = context.environment.codeTextStyle.wrapsLines ? nil : ceil(text.size().width) + page.shift + 1
         coordinator.textChanged()
         coordinator.updateHighlight(in: textView)
         textView.contentOffset.y = -contentInset.top
         guard let place else { return }
-        Task { @MainActor [weak textView] in
+        Task { @MainActor [weak page] in
             // Once the page has its width, so the lines wrap where they'll stay.
-            for _ in 0..<5 where (textView?.bounds.width ?? 0) == 0 { await Task.yield() }
-            guard let textView else { return }
-            textView.layoutIfNeeded()
+            for _ in 0..<5 where (page?.bounds.width ?? 0) == 0 { await Task.yield() }
+            guard let page else { return }
+            page.layoutIfNeeded()
+            let textView = page.textView
             coordinator.scroll(to: place, in: textView)
         }
     }

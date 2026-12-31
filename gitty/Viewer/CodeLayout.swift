@@ -60,7 +60,8 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
                                     range: NSRange(location: 0, length: attributed.length))
         }
         let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
-        let width = max(1, key.width + shift)
+        // Not wrapped, what's past the edge isn't drawn.
+        let width = key.style.wrapsLines ? max(1, key.width + shift) : 100_000
         let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
             framesetter, CFRange(location: 0, length: 0), nil,
             CGSize(width: width, height: .greatestFiniteMagnitude), nil)

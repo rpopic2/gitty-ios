@@ -151,7 +151,8 @@ struct FeedHunks: View {
             let letter = ("0" as NSString).size(withAttributes: [.font: font]).width
             let lineHeight = font.lineHeight.rounded(.up)
             let rows = max(6, Int(size.height / lineHeight))
-            let pages = diff.pages(columns: max(10, Int((size.width - 12) / letter)), rows: rows)
+            let columns = codeTextStyle.wrapsLines ? max(10, Int((size.width - 12) / letter)) : .max
+            let pages = diff.pages(columns: columns, rows: rows)
             let isPaged = pages.count > 1 || diff.hasMore
             let page = min(self.page ?? 0, pages.count - 1)
             if !pages.isEmpty {
@@ -218,6 +219,7 @@ struct FeedHunks: View {
             ForEach(hunk.lines) { line in
                 Text(line.text)
                     .font(codeTextStyle.previewFont)
+                    .modifier(CodeLines())
                     .padding(.horizontal, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(line.kind == .added ? Color.green.opacity(0.16)

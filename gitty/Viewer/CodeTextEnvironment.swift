@@ -8,6 +8,22 @@ extension EnvironmentValues {
     @Entry var codeMark: String? = nil
 }
 
+/// Code as SwiftUI text: its lines are cut at the edge if they don't wrap.
+struct CodeLines: ViewModifier {
+    @Environment(\.codeTextStyle) private var codeTextStyle
+
+    func body(content: Content) -> some View {
+        if codeTextStyle.wrapsLines {
+            content
+        } else {
+            content
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
+        }
+    }
+}
+
 extension CodeTextStyle {
     /// The pages' font for SwiftUI text, at a fixed size. The same `Font` each time, so a redrawn title
     /// compares equal and isn't laid out again.

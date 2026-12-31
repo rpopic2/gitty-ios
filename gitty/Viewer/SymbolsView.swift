@@ -1445,6 +1445,7 @@ struct CodePreviewText: View {
             .font(codeTextStyle.previewFont)
             .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
             .lineLimit(SymbolIndexer.previewLineCount)
+            .modifier(CodeLines())
     }
 }
 
@@ -1549,18 +1550,23 @@ private struct SymbolCodeText: View {
             Color.clear.frame(height: 0)
         } else if let remembered = block.rememberedHeight, remembered.key == layoutKey {
             // Laid out before: as tall as it was, so it doesn't grow once it's laid out again.
-            Text(verbatim: block.placeholder)
+            placeholder
                 .frame(height: remembered.height, alignment: .topLeading)
                 .clipped()
         } else if let lines = block.estimatedLines, lines > 0, let layoutKey {
             // About as tall as it'll be: coming in shorter and growing, rows above kept moving the list
             // on scrolling up.
-            Text(verbatim: block.placeholder)
+            placeholder
                 .frame(height: CGFloat(lines) * layoutKey.style.lineHeight, alignment: .topLeading)
                 .clipped()
         } else {
-            Text(verbatim: block.placeholder)
+            placeholder
         }
+    }
+
+    private var placeholder: some View {
+        Text(verbatim: block.placeholder)
+            .modifier(CodeLines())
     }
 
     /// While peeking, slid right with its line numbers.

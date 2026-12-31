@@ -185,11 +185,14 @@ nonisolated enum CodeFont: String, CaseIterable, Sendable {
 nonisolated struct CodeTextStyle: Equatable, Hashable, Sendable {
     var font: CodeFont
     var size: CGFloat
-    var theme: SyntaxTheme = .default
+    var theme: SyntaxTheme
+    /// Off, a page scrolls sideways, and anywhere else long lines are cut.
+    var wrapsLines: Bool
 
     static let fontKey = "codeFont"
     static let sizeKey = "codeFontSize"
     static let themeKey = "syntaxTheme"
+    static let wrapsLinesKey = "wrapsLines"
     static let defaultSize: CGFloat = 13
     static let sizes: ClosedRange<Double> = 9...24
 
@@ -200,7 +203,7 @@ nonisolated struct CodeTextStyle: Equatable, Hashable, Sendable {
         let size = defaults.object(forKey: sizeKey) as? Double ?? Double(defaultSize)
         let theme = defaults.string(forKey: themeKey).flatMap(SyntaxTheme.init(rawValue:)) ?? .default
         return CodeTextStyle(font: font, size: CGFloat(min(max(size, sizes.lowerBound), sizes.upperBound)),
-                             theme: theme)
+                             theme: theme, wrapsLines: defaults.object(forKey: wrapsLinesKey) as? Bool ?? true)
     }
 
     var uiFont: UIFont {
