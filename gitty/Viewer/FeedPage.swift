@@ -614,9 +614,12 @@ struct FeedPage: View {
     }
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
-        let parts = [item.postID] + kept.updates(of: issue).map(\.id)
-        // Closed, its text rarely matters anymore. Updated, you've likely read it: about half of what fits.
-        let limit = issue.state == .closed || issue.state == .merged ? 0 : issue.isUpdated ? 12 : nil
+        let updates = kept.updates(of: issue)
+        let parts = [item.postID] + updates.map(\.id)
+        // Just closed, its text rarely matters anymore. Updated, you've likely read it: about half of what fits.
+        let isClosed = issue.state == .closed || issue.state == .merged
+        let isLast = (updates.last?.content.date ?? issue.stateDate).timeIntervalSince(issue.stateDate) < 5  // not to the second
+        let limit = isClosed && isLast ? 0 : issue.isUpdated ? 12 : nil
         return HeightLimit(height: maxPostHeight + parts.reduce(0) { $0 + (expanded[$1] ?? 0) }) {
             post(item, title: issue.title, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
                 IssueHeader(issue: issue, isNew: hasDot(item))
