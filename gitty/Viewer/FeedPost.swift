@@ -251,10 +251,10 @@ private nonisolated struct AfterLetter: Layout {
 struct CutText: View {
     let text: AttributedString
     /// `nil`: cut only by the height it's given.
-    var lineLimit: Int? = nil
+    let lineLimit: Int?
     var background = Color(uiColor: .systemBackground)
-    /// "read more" was tapped: with how much taller all of it is. `nil`: the text around takes the tap.
-    var onExpand: ((CGFloat) -> Void)? = nil
+    /// "read more" was tapped: with how much taller all of it is.
+    let onExpand: (CGFloat) -> Void
     /// Not cut.
     @State private var fullLayout: Text.Layout?
     @State private var fullHeight: CGFloat = 0
@@ -276,13 +276,12 @@ struct CutText: View {
                                 .fixedSize()
                                 .padding(.leading, 4)
                                 .contentShape(Rectangle().inset(by: -12))
-                                .onTapGesture { onExpand?(fullHeight - place.size.height + 1) }  // for rounding
+                                .onTapGesture { onExpand(fullHeight - place.size.height + 1) }  // for rounding
                                 // Over the rest of the line, with the "…" the system puts there.
                                 .frame(maxWidth: .infinity, minHeight: line.typographicBounds.rect.height, alignment: .bottomLeading)
                                 .background(background)
                         }
                     }
-                    .allowsHitTesting(onExpand != nil)
                     .accessibilityHidden(true)
                 }
             }

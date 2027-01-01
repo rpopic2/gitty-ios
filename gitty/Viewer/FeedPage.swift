@@ -16,8 +16,6 @@ struct FeedPage: View {
     let showsAll: Bool
     /// The one at the bottom. The capsule at the top hides with it.
     let isBarHidden: Bool
-    let randomFunctions: () async -> [CodeSymbol]
-    let onOpen: (CodeSymbol) -> Void
     let onOpenIssue: (Issue, _ atEnd: Bool) -> Void
     let onToDo: () -> Void
     /// The checked-out branch's.
@@ -43,7 +41,6 @@ struct FeedPage: View {
     /// The issues' texts and comments that show whole, and how much taller that makes their posts.
     @State private var expanded: [String: CGFloat] = [:]
     @State private var diffs = FeedDiffs()
-    @State private var functions = FeedFunctions()
     /// Under You're All Caught Up, among the old posts. Both wait for them, as one may be on top.
     @State private var suggestions: [Item]?
     /// Once it's near the screen.
@@ -61,13 +58,10 @@ struct FeedPage: View {
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     init(branches: ProjectBranches, showsAll: Bool, isBarHidden: Bool,
-         randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
          onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void, onToDo: @escaping () -> Void) {
         self.branches = branches
         self.showsAll = showsAll
         self.isBarHidden = isBarHidden
-        self.randomFunctions = randomFunctions
-        self.onOpen = onOpen
         self.onOpenIssue = onOpenIssue
         self.onToDo = onToDo
         _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
@@ -77,7 +71,6 @@ struct FeedPage: View {
         case post(PostItem)
         /// `nil`: it's a bookmark.
         case suggestion(PostItem, IssueSuggestion?)
-        case function(CodeSymbol)
         case caughtUp
         /// Where the downloaded commits end.
         case olderCommits
@@ -449,8 +442,6 @@ struct FeedPage: View {
             case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
                 guard let project = hunksProject(commit) else { continue }
                 Task { await diffs.load(commit.id, project: project, theme: codeTextStyle.theme) }
-            case .function(let symbol):
-                Task { await functions.load(symbol, theme: codeTextStyle.theme) }
             default: continue
             }
         }
@@ -527,13 +518,10 @@ struct FeedPage: View {
     }
 
     /// In random order, by how likely each kind is, however many it has. Without a connection, or the
-    /// feed's issues, there are only functions, and bookmarks that aren't issues.
+    /// feed's issues, there are only bookmarks that aren't issues.
     private func loadSuggestions() async {
-        // Of the other 70 (times 5): functions, open, forgotten, bookmarks.
-        let chances = [1, 4, 2, 7]
-        var lists = [await randomFunctions().map { symbol in
-            Item(id: "function:\(symbol.id)", date: .distantPast, subject: .function(symbol))
-        }]
+        let chances = [4, 2, 7]  // open, forgotten, bookmarks
+        var lists: [[Item]] = []
         let service = issues?.hasLoaded != true ? nil : link.flatMap { $0.forge.issues(of: $0) }
         // All at once: the old posts wait for them.
         let loading = IssueSuggestion.allCases.map { suggestion in
@@ -620,7 +608,7 @@ struct FeedPage: View {
         case .post(.issue(let issue)), .suggestion(.issue(let issue), _):
             let pull = PullBranches.of(branches.projectID).known[issue.id]
             branch = pull.flatMap { $0.isFork ? nil : branches.listed($0.name) }
-        case .function, .caughtUp, .olderCommits:
+        case .caughtUp, .olderCommits:
             break
         }
         if let branch, branches.unread.contains(branch) { branches.markRead([branch]) }
@@ -678,8 +666,6 @@ struct FeedPage: View {
             } content: {} media: {}
         case .post(.issue(let issue)), .suggestion(.issue(let issue), _):
             issuePost(item, issue)
-        case .function(let symbol):
-            FeedFunction(symbol: symbol, functions: functions) { onOpen(symbol) }
         case .caughtUp:
             ContentUnavailableView {
                 CaughtUpLabel(place: place)
@@ -709,7 +695,6 @@ struct FeedPage: View {
                                        : Label("Open Issue", systemImage: "smallcircle.filled.circle")
         case .suggestion(_, .forgotten?): Label("Forgotten", systemImage: "moon.zzz")
         case .suggestion(_, nil): Label("Bookmarked", systemImage: "bookmark")
-        case .function: Label("Random Function", systemImage: "dice")
         case .post, .caughtUp, .olderCommits: nil
         }
     }
