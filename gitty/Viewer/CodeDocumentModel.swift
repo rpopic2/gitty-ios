@@ -210,14 +210,13 @@ final class CodeDocumentModel {
                 await index.load(folders, in: project)
                 // A big folder in steps.
                 for start in stride(from: 0, to: files.count, by: 48) where symbolCount < Self.backgroundSymbolLimit {
+                    GitDownloads.shared.symbols(of: projectID, read: 1 - Double(unread.count) / Double(self.files.count))
                     let batch = files[start..<min(start + 48, files.count)]
                     let results = await index.read(Array(batch))
                     guard !Task.isCancelled else { break }
                     take(results, of: batch)
                     for case .indexed(let file) in results { symbolCount += file.symbols.count }
                     if ContinuousClock.now - lastPublish > .seconds(3) {
-                        // With the list, so what's quickly read from the saved index doesn't show.
-                        GitDownloads.shared.symbols(of: projectID, read: 1 - Double(unread.count) / Double(self.files.count))
                         await publishSymbols().value
                         lastPublish = .now
                     }
