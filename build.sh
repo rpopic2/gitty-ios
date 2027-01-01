@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pulls, builds gitty, and installs it on the devices listed in devices.txt (yours alone, not in Git):
+# Pulls, builds gitty, and installs it on the devices listed in devices.local (yours alone, not in Git):
 # one name on each line, as `xcrun devicectl list devices` has it, and `mac` for this Mac.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -91,7 +91,7 @@ then
 fi
 echo "build succeeded"
 
-if [ ! -f devices.txt ]; then echo "not installed: list your devices in devices.txt"; exit; fi
+if [ ! -f devices.local ]; then echo "not installed: list your devices in devices.local"; exit; fi
 
 # All at once, so one that fails or hangs doesn't hold up the others.
 trap 'kill 0' INT
@@ -103,7 +103,7 @@ while read -r name || [ -n "$name" ]; do
         *) (install "$name" || exit 1) </dev/null & ;;
     esac
     pids+=($!)
-done <devices.txt
+done <devices.local
 failed=0
 for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || failed=1; done
 exit $failed

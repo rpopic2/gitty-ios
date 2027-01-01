@@ -69,4 +69,4 @@ build/
 *.xcuserstate
 
 # Whose devices build.sh installs on
-/devices.txt
+/devices.local

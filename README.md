@@ -17,7 +17,7 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 
 - Xcode with the iOS 18 SDK or later. iOS 18.0+, iPhone and iPad, and Apple Silicon Macs (My Mac, Designed for iPad).
 - Open `gitty.xcodeproj`. The Swift packages (tree-sitter grammars, libgit2) resolve by themselves.
-- `./build.sh` pulls, shows the new commits' messages, builds, and installs gitty on the devices named in `devices.txt` (not in Git): one on each line, as `xcrun devicectl list devices` names them, and `mac` for this Mac.
+- `./build.sh` pulls, shows the new commits' messages, builds, and installs gitty on the devices named in `devices.local` (not in Git): one on each line, as `xcrun devicectl list devices` names them, and `mac` for this Mac.
 - `gitty/` is a synchronized folder: new files join the target automatically. The default actor isolation is `MainActor`; code that runs off the main thread is `nonisolated`.
 - **Between devices**, how far each feed was read, the read branches and the bookmarks go through iCloud's key-value storage (`CloudSync`). It needs the iCloud capability with Key-value storage on, so a paid developer account; without it they stay on the device. Bookmarks are kept by repository, so a local folder has those of its `origin`.
 - **Private repositories** use gitty's GitHub App, signed in with the device flow. Its client ID and name are in `GitHubAppConfig` (`gitty/Core/GitHubAuth.swift`). For your own app, create a GitHub App with Device Flow on and read and write Contents (to merge pull requests and delete their branches), Issues and Pull requests (for likes and comments), and put its values there.
