@@ -121,52 +121,34 @@ struct SymbolsView: View, Equatable {
             .modifier(PeekShift(peek: peek))  // the whole list slides while peeking
     }
 
-    /// A symbol (its title, then its code), or a folder's header.
-    private enum TableRow {
-        case symbol(CodeSymbol, indent: Int)
-        case folder(FolderRows.Header)
-    }
-
     /// A folded file's symbols aren't in the table at all: thousands of empty rows made scrolling lag.
-    private var plainRows: [(id: Int, row: TableRow)] {
+    private var plainRows: [FolderRows.Item] {
         let collapsed = collapsed
         let scope = collapseScope
-        var rows: [(id: Int, row: TableRow)] = []
-        for symbol in symbols where !collapsed.isHidden(symbol, scope: scope) {
-            rows.append((id: symbol.id, row: TableRow.symbol(symbol, indent: 0)))
-        }
-        return rows
+        return symbols.filter { !collapsed.isHidden($0, scope: scope) }
+            .map { FolderRows.Item(id: $0.id, content: .symbol($0, indent: 0)) }
     }
 
     /// Each folder's header is a row above its files.
-    private func groupedRows(_ groups: [FolderGroup]) -> [(id: Int, row: TableRow)] {
+    private func groupedRows(_ groups: [FolderGroup]) -> [FolderRows.Item] {
         let collapsed = collapsed
         let scope = collapseScope
-        let tree = folderTrees.tree(of: groups)
-        let layout = FolderRows(groups: groups, tree: tree,
-                                isGroupOpen: { collapsed.isGroupOpen($0, scope: scope) },
-                                isFolded: { collapsed.isFolderFolded($0.path, scope: scope) },
-                                isShown: { !collapsed.isHidden($0, scope: scope) })
-        var rows: [(id: Int, row: TableRow)] = []
-        for item in layout.items {
-            switch item.content {
-            case .header(let header): rows.append((id: item.id, row: TableRow.folder(header)))
-            case .symbol(let symbol, let indent): rows.append((id: item.id, row: TableRow.symbol(symbol, indent: indent)))
-            }
-        }
-        return rows
+        return FolderRows(groups: groups, tree: folderTrees.tree(of: groups),
+                          isGroupOpen: { collapsed.isGroupOpen($0, scope: scope) },
+                          isFolded: { collapsed.isFolderFolded($0.path, scope: scope) },
+                          isShown: { !collapsed.isHidden($0, scope: scope) }).items
     }
 
     /// Each title and row is made as it comes on screen.
-    private func table(_ rows: [(id: Int, row: TableRow)]) -> some View {
-        var byID: [Int: TableRow] = [:]
+    private func table(_ rows: [FolderRows.Item]) -> some View {
+        var byID: [Int: FolderRows.Item.Content] = [:]
         var sections: [CodeTableSection] = []
         byID.reserveCapacity(rows.count)
         sections.reserveCapacity(rows.count)
         for entry in rows {
-            if byID[entry.id] == nil { byID[entry.id] = entry.row }
-            switch entry.row {
-            case .folder:
+            if byID[entry.id] == nil { byID[entry.id] = entry.content }
+            switch entry.content {
+            case .header:
                 sections.append(CodeTableSection(id: entry.id, hasHeader: false, hasRow: true))
             case .symbol(let symbol, _):
                 sections.append(CodeTableSection(id: entry.id, hasHeader: true, hasRow: hasCode(symbol)))
@@ -184,7 +166,7 @@ struct SymbolsView: View, Equatable {
         let row: (Int) -> AnyView = { id in
             switch byID[id] {
             case .symbol(let symbol, _)?: view.inEnvironment(view.code(for: symbol), id: id)
-            case .folder(let folder)?: view.inEnvironment(view.folderRowHeader(folder), id: id)
+            case .header(let header)?: view.inEnvironment(view.folderHeader(header), id: id)
             case nil: AnyView(EmptyView())
             }
         }
@@ -196,7 +178,7 @@ struct SymbolsView: View, Equatable {
         }
         let estimatedRow: (Int) -> CGFloat = { id in
             switch byID[id] {
-            case .folder?: 50
+            case .header?: 50
             case .symbol(let symbol, _)?:
                 CGFloat(blocks.estimatedLineCount(of: symbol)) * lineHeight + 16
             case nil: 0
@@ -210,7 +192,7 @@ struct SymbolsView: View, Equatable {
             view.tableMenu(byID[id], part: part)
         }
         let rowBackground: (Int) -> Color = { id in
-            if case .folder? = byID[id] { Color(uiColor: .systemGroupedBackground) } else { Color(uiColor: RawTextStyle.backgroundColor) }
+            if case .header? = byID[id] { Color(uiColor: .systemGroupedBackground) } else { Color(uiColor: RawTextStyle.backgroundColor) }
         }
         return CodeTable(
             sections: sections, header: header, row: row, rowBackground: rowBackground, isRowEmpty: isRowEmpty, menu: menu,
@@ -287,31 +269,19 @@ struct SymbolsView: View, Equatable {
         if let change { onBarCollapsedChange(change) }
     }
 
-    @ViewBuilder
-    private func folderRowHeader(_ header: FolderRows.Header) -> some View {
+    private func folderHeader(_ header: FolderRows.Header) -> FolderHeader {
+        let collapsed = collapsed
+        let scope = collapseScope
         switch header {
-        case .folder(let group, let label, let indent): folderHeader(group, label: label, indent: indent)
-        case .group(let node, let label, let indent): groupHeader(node, label: label, indent: indent)
+        case .folder(let group, let label, let indent):
+            return FolderHeader(path: label.isEmpty ? rootFolderName : label, fileCount: group.fileCount,
+                                isFolded: collapsed.isFolderFolded(group.path, scope: scope), indent: indent,
+                                onToggle: { collapsed.toggleFolder(group.path, scope: scope) })
+        case .group(let node, let label, let indent):
+            return FolderHeader(path: label, fileCount: node.fileCount,
+                                isFolded: !collapsed.isGroupOpen(node.path, scope: scope), indent: indent,
+                                onToggle: { collapsed.toggleGroup(node.path, scope: scope) })
         }
-    }
-
-    /// A folder with many folders under it.
-    private func groupHeader(_ node: FolderTree.Node, label: String, indent: Int) -> some View {
-        let collapsed = collapsed
-        let scope = collapseScope
-        let isOpen = collapsed.isGroupOpen(node.path, scope: scope)
-        let toggle = { collapsed.toggleGroup(node.path, scope: scope) }
-        return FolderHeader(path: label, fileCount: node.fileCount, isFolded: !isOpen, indent: indent, onToggle: toggle)
-    }
-
-    /// - Parameter label: its path from the group it's in ("" for the project's top files).
-    private func folderHeader(_ group: FolderGroup, label: String, indent: Int) -> some View {
-        let collapsed = collapsed
-        let scope = collapseScope
-        let isFolded = collapsed.isFolderFolded(group.path, scope: scope)
-        let toggle = { collapsed.toggleFolder(group.path, scope: scope) }
-        return FolderHeader(path: label.isEmpty ? rootFolderName : label, fileCount: group.fileCount,
-                            isFolded: isFolded, indent: indent, onToggle: toggle)
     }
 
     /// Made when it opens. Its preview is the folder's whole path (the header cuts a long one short)
@@ -339,9 +309,7 @@ struct SymbolsView: View, Equatable {
             fileCount = group.fileCount
         }
         return CodeTableMenu(menu: UIMenu(children: items), preview: {
-            let controller = UIHostingController(rootView: FolderPathPreview(path: path, fileCount: fileCount))
-            controller.preferredContentSize = controller.sizeThatFits(in: CGSize(width: 320, height: 600))
-            return controller
+            menuPreview(FolderPathPreview(path: path, fileCount: fileCount))
         }, onPreviewTap: nil)
     }
 
@@ -355,19 +323,21 @@ struct SymbolsView: View, Equatable {
     }
 
     /// Made as it opens.
-    private func tableMenu(_ row: TableRow?, part: CodeTableMenuPart) -> CodeTableMenu? {
+    private func tableMenu(_ row: FolderRows.Item.Content?, part: CodeTableMenuPart) -> CodeTableMenu? {
         switch (row, part) {
-        case (.folder(let header)?, .row):
+        case (.header(let header)?, .row):
             return folderMenu(header)
         case (.symbol(let symbol, _)?, _):
-            let menu = contextMenu(for: symbol, part: part == .title ? .title : .code)
+            let menu = contextMenu(for: symbol, part: part)
             let style = codeTextStyle
             // A file's: where it is, not the start of its text.
             let path = symbol.kind == .file ? pathInProject(symbol.fileURL) : nil
             // Tapping the preview opens the card.
             return CodeTableMenu(menu: menu.menu(),
-                                 preview: { path.map { FilePathPreview.controller(name: symbol.name, path: $0) }
-                                     ?? menu.preview(style: style) },
+                                 preview: {
+                                     if let path { return menuPreview(FilePathPreview(name: symbol.name, path: path)) }
+                                     return menuPreview(CodeMenuPreview(symbol: symbol).environment(\.codeTextStyle, style))
+                                 },
                                  onPreviewTap: { menu.onOpen(symbol) })
         default:
             return nil
@@ -400,7 +370,7 @@ struct SymbolsView: View, Equatable {
     }
 
     /// With a small preview, not a snapshot of what may be hundreds of lines (see `CodeMenu`).
-    private func contextMenu(for symbol: CodeSymbol, part: CodeMenu.Part) -> CodeMenu {
+    private func contextMenu(for symbol: CodeSymbol, part: CodeTableMenuPart) -> CodeMenu {
         let onOpen = onOpen
         let onOpenURL = onOpenURL
         let blocks = codeBlocks
@@ -490,9 +460,8 @@ private struct CodeHeader: View {
                     toggle(isCollapsed)
                 } label: {
                     if symbol.kind == .file {
-                        FileTitle(name: symbol.name, count: symbolCount, isFolded: isCollapsed,
-                                  isDownloaded: symbol.isDownloaded, isDownloading: isDownloading,
-                                  isIndexed: symbol.isIndexed, indent: indent, change: symbol.diff?.change)
+                        FileTitle(symbol: symbol, count: symbolCount, isFolded: isCollapsed,
+                                  isDownloading: isDownloading, indent: indent)
                             .onAppear {
                                 if !symbol.isIndexed { onNeedsSymbols(symbol.fileURL) }
                             }
@@ -500,8 +469,7 @@ private struct CodeHeader: View {
                         // Collapsed, the title has its line's number. Otherwise the code draws it,
                         // above its first line, so it scrolls away with the code instead of staying
                         // with the pinned title.
-                        SymbolTitle(symbol: symbol, isCollapsed: isCollapsed, canCollapse: canCollapse(isCollapsed),
-                                    fileExtension: symbol.fileURL.pathExtension)
+                        SymbolTitle(symbol: symbol, isCollapsed: isCollapsed, canCollapse: canCollapse(isCollapsed))
                             .overlay(alignment: .leading) {
                                 if isCollapsed { PeekLineNumber(peek: peek, line: symbol.line) }
                             }
@@ -540,42 +508,39 @@ private struct CodeHeader: View {
 
 /// A file's title, bigger than a symbol's: its name, how many symbols it has, and a chevron.
 private struct FileTitle: View {
-    let name: String
+    let symbol: CodeSymbol
+    /// A diff's file's: its hunks.
     let count: Int
     let isFolded: Bool
-    /// If not: grayed, with a download mark, no chevron or count.
-    let isDownloaded: Bool
     let isDownloading: Bool
-    /// If not: no count yet.
-    let isIndexed: Bool
     /// Steps in, in line with its folder's header (inside a group).
     let indent: Int
-    /// A diff's file: how it changed (`count` is its hunks).
-    let change: GitChange.Kind?
 
     var body: some View {
+        // If not: grayed, with a download mark, no chevron or count.
+        let isDownloaded = symbol.isDownloaded
         HStack(spacing: 8) {
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .rotationEffect(.degrees(isFolded ? 0 : 90))
                 .opacity(isDownloaded ? 1 : 0)
-            if let change {
+            if let change = symbol.diff?.change {
                 ChangeBadge(change: change)
             }
-            Text(name)
+            Text(symbol.name)
                 .font(.headline)
                 .foregroundStyle(isDownloaded ? .primary : .secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if isDownloaded, isIndexed {
+            if isDownloaded, symbol.isIndexed {
                 Text("· \(count)")
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            if isDownloading || !isIndexed {
+            if isDownloading || !symbol.isIndexed {
                 ProgressView()
             } else if !isDownloaded {
                 Image(systemName: "arrow.down.circle")
@@ -587,7 +552,7 @@ private struct FileTitle: View {
         .frame(minHeight: 44)  // on the bar's material: its section's (`CodeTable`)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isDownloaded ? Text("\(name), \(count) symbols") : Text("\(name), not downloaded"))
+        .accessibilityLabel(isDownloaded ? Text("\(symbol.name), \(count) symbols") : Text("\(symbol.name), not downloaded"))
         .accessibilityValue(isDownloaded ? (isFolded ? Text("Folded") : Text("Unfolded")) : Text(verbatim: ""))
         .accessibilityHint(!isDownloaded ? Text("Downloads the file")
             : count == 0 ? (isFolded ? Text("Shows the file’s text") : Text("Hides the file’s text"))
@@ -702,15 +667,13 @@ private struct FolderRows {
     ///   - isShown: whether a symbol shows (not in a folded file).
     init(groups: [FolderGroup], tree: FolderTree?, isGroupOpen: (String) -> Bool,
          isFolded: (FolderGroup) -> Bool, isShown: (CodeSymbol) -> Bool) {
-        func add(_ header: Header) {
+        func addHeader(_ header: Header) {
             let hash = UInt(bitPattern: header.key.hashValue) >> 1
             items.append(Item(id: -1 - Int(hash), content: .header(header)))
         }
-        /// `fileIndent`: one step in from its header inside a group (0 outside).
-        func add(_ group: FolderGroup, label: String, indent: Int, fileIndent: Int? = nil) {
-            add(.folder(group, label: label, indent: indent))
+        func add(_ group: FolderGroup, label: String, indent: Int, fileIndent: Int) {
+            addHeader(.folder(group, label: label, indent: indent))
             guard !isFolded(group) else { return }
-            let fileIndent = fileIndent ?? indent + 1
             for symbol in group.symbols where isShown(symbol) {
                 items.append(Item(id: symbol.id, content: .symbol(symbol, indent: fileIndent)))
             }
@@ -726,19 +689,19 @@ private struct FolderRows {
             for path in node.children {
                 guard let child = tree.node(path) else { continue }
                 if child.isGroup {
-                    add(.group(child, label: relative(child.path, to: node.path), indent: indent))
+                    addHeader(.group(child, label: relative(child.path, to: node.path), indent: indent))
                     guard isGroupOpen(child.path) else { continue }
                     addChildren(of: child, indent: indent + 1)
-                    if let own = child.group { add(own, label: child.name, indent: indent + 1) }
+                    if let own = child.group { add(own, label: child.name, indent: indent + 1, fileIndent: indent + 2) }
                 } else {
                     for group in (child.group.map { [$0] } ?? []) + child.below {
-                        add(group, label: relative(group.path, to: node.path), indent: indent)
+                        add(group, label: relative(group.path, to: node.path), indent: indent, fileIndent: indent + 1)
                     }
                 }
             }
         }
         addChildren(of: tree.root, indent: 0)
-        if let own = tree.root.group { add(own, label: "", indent: 0) }
+        if let own = tree.root.group { add(own, label: "", indent: 0, fileIndent: 1) }
     }
 }
 
@@ -792,8 +755,6 @@ private struct SymbolTitle: View {
     let isCollapsed: Bool
     /// A one-line symbol has nothing to collapse, so no chevron.
     let canCollapse: Bool
-    /// For its colors.
-    let fileExtension: String
     @Environment(\.codeTextStyle) private var codeTextStyle
 
     var body: some View {
@@ -816,7 +777,7 @@ private struct SymbolTitle: View {
         .padding(.leading, RawTextStyle.insets.left)
         .padding(.trailing, 12)
         .padding(.vertical, 4)
-        .frame(minHeight: symbol.kind == .file ? 36 : Self.minHeight)
+        .frame(minHeight: Self.minHeight)
         .background(.bar)  // its own too: on its section's alone, it showed clear
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -826,27 +787,19 @@ private struct SymbolTitle: View {
         .accessibilityAddTraits(canCollapse ? [.isHeader, .isButton] : .isHeader)
     }
 
-    @ViewBuilder
     private var title: some View {
-        switch symbol.kind {
-        case .file:
-            Text(symbol.name)
-                .font(.subheadline.weight(.semibold))
-        case .lines:
-            Text(symbol.name)
-                .font(codeTextStyle.swiftUIFont)
-                .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
-        case .hunk:
-            // A hunk's: the code the change is in (or its lines).
-            Text(SyntaxColoring.shared.attributed(symbol.name, fileExtension: fileExtension, theme: codeTextStyle.theme))
-                .font(codeTextStyle.swiftUIFont)
-                .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
-        default:
-            Text(SyntaxColoring.shared.attributed(CodeHeader.declaration(of: symbol), fileExtension: fileExtension,
-                                                  theme: codeTextStyle.theme))
-                .font(codeTextStyle.swiftUIFont)
-                .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
+        Group {
+            if symbol.kind == .lines {
+                Text(symbol.name)
+            } else {
+                // A hunk's: the code the change is in (or its lines).
+                let code = symbol.kind == .hunk ? symbol.name : CodeHeader.declaration(of: symbol)
+                Text(SyntaxColoring.shared.attributed(code, fileExtension: symbol.fileURL.pathExtension,
+                                                      theme: codeTextStyle.theme))
+            }
         }
+        .font(codeTextStyle.swiftUIFont)
+        .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
     }
 }
 
@@ -864,7 +817,6 @@ private final class CodeBlock {
     @ObservationIgnored private var indent = 0
     /// The symbol, or for a type, up to its first member.
     private let range: NSRange
-    private let fileExtension: String
     private let theme: SyntaxTheme
     /// Read and colored, once.
     @ObservationIgnored private var texts: [CodeText]?
@@ -874,11 +826,10 @@ private final class CodeBlock {
     /// Roughly, before its text is read (`nil`: not known).
     let estimatedLines: Int?
 
-    init(symbol: CodeSymbol, range: NSRange, fileExtension: String, theme: SyntaxTheme, estimatedLines: Int?) {
+    init(symbol: CodeSymbol, range: NSRange, theme: SyntaxTheme, estimatedLines: Int?) {
         self.symbol = symbol
         self.range = range
         self.estimatedLines = estimatedLines
-        self.fileExtension = fileExtension
         self.theme = theme
     }
 
@@ -892,7 +843,7 @@ private final class CodeBlock {
         let file = symbol.fileURL
         let range = range
         let preview = symbol.preview
-        let fileExtension = fileExtension
+        let fileExtension = file.pathExtension
         let highlighted = theme != .none
         // The title shows the declaration: the code leaves its line out.
         let dropsDeclaration = symbol.kind != .file && symbol.kind != .lines && symbol.kind != .hunk
@@ -1040,7 +991,6 @@ private final class CodeBlockStore {
         if theme != self.theme {
             blocks.removeAll()
             laidOut.removeAll()
-            laidOutOrder.removeAll()
         }
         self.theme = theme
     }
@@ -1050,8 +1000,7 @@ private final class CodeBlockStore {
         let key = Key(file: symbol.fileURL, range: range, kind: symbol.kind, line: symbol.line,
                       fileVersion: symbol.fileVersion)
         if let block = blocks[key] { return block }
-        let block = CodeBlock(symbol: symbol, range: range, fileExtension: symbol.fileURL.pathExtension, theme: theme,
-                              estimatedLines: estimatedLines(of: symbol))
+        let block = CodeBlock(symbol: symbol, range: range, theme: theme, estimatedLines: estimatedLines(of: symbol))
         blocks[key] = block
         return block
     }
@@ -1122,9 +1071,7 @@ private final class CodeBlockStore {
 
     /// The ones used longest ago let their layouts go.
     static let laidOutLimit = 120
-    private var laidOut: [ObjectIdentifier: CodeBlock] = [:]
-    /// The one used longest ago first.
-    private var laidOutOrder: [ObjectIdentifier] = []
+    private var laidOut: [CodeBlock] = []
 
     /// Prepares it first, then the next few below and above it, so they're at their final height before
     /// they're on screen: a block coming in above, then growing, made scrolling up jump.
@@ -1146,13 +1093,9 @@ private final class CodeBlockStore {
     func prepare(_ symbol: CodeSymbol, for key: CodeLayoutKey, isVisible: Bool) {
         let block = block(for: symbol)
         block.prepare(for: key, isVisible: isVisible)
-        let id = ObjectIdentifier(block)
-        laidOutOrder.removeAll { $0 == id }
-        laidOutOrder.append(id)
-        laidOut[id] = block
-        while laidOutOrder.count > Self.laidOutLimit {
-            laidOut.removeValue(forKey: laidOutOrder.removeFirst())?.discardLayout()
-        }
+        laidOut.removeAll { $0 === block }
+        laidOut.append(block)
+        while laidOut.count > Self.laidOutLimit { laidOut.removeFirst().discardLayout() }
     }
 }
 
@@ -1175,8 +1118,7 @@ private struct SymbolCode: View {
         VStack(spacing: 0) {
             if isShown {
                 let block = store.block(for: symbol)
-                SymbolCodeText(block: block, peek: peek, blames: blames, file: symbol.fileURL,
-                               layoutKey: store.layoutKey, onOpen: onOpen)
+                SymbolCodeText(block: block, peek: peek, blames: blames, layoutKey: store.layoutKey, onOpen: onOpen)
                     .onAppear { store.appeared(symbol) }
                     // A new theme's block, or its file's new text's, while this is on screen.
                     .onChange(of: ObjectIdentifier(block)) { store.appeared(symbol) }
@@ -1213,10 +1155,8 @@ struct CodeTextActions {
 /// or for all the block shows. UIKit's, made only when it opens: SwiftUI's was made for every row each
 /// time it was drawn.
 private struct CodeMenu {
-    enum Part { case title, code }
-
     let symbol: CodeSymbol
-    let part: Part
+    let part: CodeTableMenuPart
     let onOpen: (CodeSymbol) -> Void
     /// A results page's (see `SymbolsView.onShowInCodeLevel`).
     let onShowInCodeLevel: ((CodeSymbol) -> Void)?
@@ -1244,15 +1184,6 @@ private struct CodeMenu {
         ])
     }
 
-    /// The title and first lines.
-    func preview(style: CodeTextStyle) -> UIViewController {
-        let file = symbol.fileURL
-        let controller = UIHostingController(rootView: CodeMenuPreview(symbol: symbol, fileExtension: file.pathExtension)
-            .environment(\.codeTextStyle, style))
-        controller.preferredContentSize = controller.sizeThatFits(in: CGSize(width: 320, height: 600))
-        return controller
-    }
-
     private func action(_ title: String.LocalizationValue, _ image: String,
                         _ handler: @escaping () -> Void) -> UIAction {
         UIAction(title: String(localized: title), image: UIImage(systemName: image)) { _ in handler() }
@@ -1277,7 +1208,7 @@ private struct CodeMenu {
             }
             items.append(action("Copy", "doc.on.doc") { UIPasteboard.general.string = text })
             items.append(action("Share", "square.and.arrow.up") { TextSharer.share(text) { _ in } })
-        case .code:
+        case .row:
             items.append(action("Definition", "magnifyingglass") {
                 withCode { range, fileText in
                     // A long selection searches with its start, as on a page.
@@ -1360,16 +1291,29 @@ private struct CodeMenu {
     }
 }
 
+@MainActor
+private func menuPreview(_ content: some View) -> UIViewController {
+    let controller = UIHostingController(rootView: content)
+    controller.preferredContentSize = controller.sizeThatFits(in: CGSize(width: 320, height: 600))
+    return controller
+}
+
+/// A symbol's title and first lines.
 private struct CodeMenuPreview: View {
     let symbol: CodeSymbol
-    let fileExtension: String
+    @Environment(\.codeTextStyle) private var codeTextStyle
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(symbol.name, systemImage: symbol.kind.systemImage)
                 .font(.headline)
                 .lineLimit(1)
-            CodePreviewText(symbol: symbol, fileExtension: fileExtension)
+            Text(SyntaxColoring.shared.attributed(TabExpansion.expand(symbol.preview),
+                                                  fileExtension: symbol.fileURL.pathExtension, theme: codeTextStyle.theme))
+                .font(codeTextStyle.previewFont)
+                .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
+                .lineLimit(SymbolIndexer.previewLineCount)
+                .modifier(CodeLines())
         }
         .padding(16)
         .frame(width: 320, alignment: .leading)
@@ -1377,31 +1321,10 @@ private struct CodeMenuPreview: View {
     }
 }
 
-struct CodePreviewText: View {
-    let symbol: CodeSymbol
-    let fileExtension: String
-    @Environment(\.codeTextStyle) private var codeTextStyle
-
-    var body: some View {
-        Text(SyntaxColoring.shared.attributed(TabExpansion.expand(symbol.preview), fileExtension: fileExtension,
-                                              theme: codeTextStyle.theme))
-            .font(codeTextStyle.previewFont)
-            .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
-            .lineLimit(SymbolIndexer.previewLineCount)
-            .modifier(CodeLines())
-    }
-}
-
 /// Its name, and its path in full, wrapped.
 private struct FilePathPreview: View {
     let name: String
     let path: String
-
-    static func controller(name: String, path: String) -> UIViewController {
-        let controller = UIHostingController(rootView: FilePathPreview(name: name, path: path))
-        controller.preferredContentSize = controller.sizeThatFits(in: CGSize(width: 320, height: 600))
-        return controller
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1427,7 +1350,6 @@ private struct SymbolCodeText: View {
     let peek: CodePeek
     /// Its file's, while the peek shows it.
     let blames: BlameStore
-    let file: URL
     let layoutKey: CodeLayoutKey?
     /// An occurrences page's word, or else the identifier highlighted on pages.
     @Environment(\.codeMark) private var codeMark
@@ -1468,7 +1390,7 @@ private struct SymbolCodeText: View {
             }
             // The first time it shows for this file, and for its text once that changes.
             .task(id: peek.isBlameShown ? block.symbol.fileVersion : nil) {
-                if peek.isBlameShown { await blames.load(file, version: block.symbol.fileVersion) }
+                if peek.isBlameShown { await blames.load(block.symbol.fileURL, version: block.symbol.fileVersion) }
             }
     }
 
@@ -1513,7 +1435,7 @@ private struct SymbolCodeText: View {
     /// While peeking, slid right with its line numbers.
     private func piece(_ layout: CodePieceLayout) -> some View {
         CodePieceView(layout: layout, firstFileLine: block.firstLine, isPeeking: peek.isActive,
-                      blame: peek.isBlameShown ? blames.blame(for: file, version: block.symbol.fileVersion) : nil,
+                      blame: peek.isBlameShown ? blames.blame(for: block.symbol.fileURL, version: block.symbol.fileVersion) : nil,
                       mark: codeMark ?? highlights?.current?.name)
             .contentShape(Rectangle())
             // Where in the piece (for the line) and where on screen (for where it goes on the page).
