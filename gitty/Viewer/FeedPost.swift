@@ -563,7 +563,9 @@ struct ReadCheck: View {
     var body: some View {
         KeyframeAnimator(initialValue: Look(), trigger: place.checks) { look in
             let stretch = reducesMotion ? 0 : look.stretch
-            RoundedRectangle(cornerRadius: 17)
+            let top = 17 * (1 - stretch)  // square at first: the post goes on above the screen
+            UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: 17,
+                                   bottomTrailingRadius: 17, topTrailingRadius: top)
                 .fill(.green)
                 .frame(width: 34 + (postWidth - 34) * stretch, height: 34 + 17 * stretch)
                 .overlay {
