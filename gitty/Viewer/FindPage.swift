@@ -53,7 +53,7 @@ struct FindPage: View {
     let onOpenIssue: (Int, Issue?) -> Void
     @State private var isEditing: Bool
     @State private var isBarHidden = false
-    @State private var actions: BranchActions
+    @State private var toDelete: BranchDeletion?
     @Environment(\.dismiss) private var dismiss
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
@@ -61,7 +61,6 @@ struct FindPage: View {
          onOpenIssue: @escaping (Int, Issue?) -> Void) {
         self.model = model
         self.branches = branches
-        _actions = State(initialValue: BranchActions(branches: branches))
         self.stackActions = stackActions
         self.onOpenIssue = onOpenIssue
         // Come forward to again, it's not being typed anymore.
@@ -89,7 +88,7 @@ struct FindPage: View {
                 .ignoresSafeArea(.keyboard)
             }
         }
-        .modifier(BranchDialogs(actions: actions))
+        .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))
         .onChange(of: branches.refs?.branches) { model.branchesChanged() }
         .onChange(of: CloneChanges.shared.changes[branches.projectID]) { model.projectChanged() }
     }
@@ -146,7 +145,7 @@ struct FindPage: View {
                 case .commit(let commit):
                     CommitButton(commit: commit) { open(item) }
                 case .branch(let name):
-                    BranchRow(name: name, actions: actions) { open(item) }
+                    BranchRow(name: name, branches: branches, toDelete: $toDelete) { open(item) }
                 case .issue:
                     PostRow(item, in: branches) { open(item) }
                 }
@@ -219,7 +218,7 @@ struct FindPage: View {
             } else {
                 diffRequests?.showCommit(commit, showsInfo: false)
             }
-        case .branch(let name): actions.showDiff(of: name, in: diffRequests)
+        case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name))
         case .issue(let issue): onOpenIssue(issue.id, issue)
         }
     }

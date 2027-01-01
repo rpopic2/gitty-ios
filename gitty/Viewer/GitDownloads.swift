@@ -110,17 +110,16 @@ final class GitDownloads {
         downloads[projectID]
     }
 
-    /// Nothing is going on, or another branch, whose place it takes.
-    func canStartBranch(in projectID: String) -> Bool {
-        !active.contains(projectID) || branches[projectID] != nil
+    /// Nothing is going on, or another branch, whose place `branch` takes.
+    func canStart(branch: String?, in projectID: String) -> Bool {
+        !active.contains(projectID) || branch != nil && branches[projectID] != nil
     }
 
-    /// Runs `work`, unless something else is going on (see `canStartBranch`): then, or cancelled, it
+    /// Runs `work`, unless something else is going on (see `canStart`): then, or cancelled, it
     /// throws `CancellationError`. However it ends, the views showing the project are told.
     func run(projectID: String, title: String, branch: String?,
              _ work: @escaping Work) async throws {
-        guard !active.contains(projectID) || (branch != nil && canStartBranch(in: projectID))
-        else { throw CancellationError() }
+        guard canStart(branch: branch, in: projectID) else { throw CancellationError() }
         tasks[projectID]?.cancel()
         ProjectBranches.of(projectID).stopUpdating()
         let shown = Download(title: title)

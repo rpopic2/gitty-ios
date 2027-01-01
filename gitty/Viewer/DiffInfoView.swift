@@ -102,7 +102,7 @@ struct DiffInfoView: View {
                     .foregroundStyle(.secondary)
             }
             Button(comparison == nil ? "Fetch" : "Download", systemImage: "arrow.down.circle") { download() }
-                .disabled(GitDownloads.shared.active.contains(diff.projectID))
+                .disabled(!diff.canStartDownload)
         }
     }
 

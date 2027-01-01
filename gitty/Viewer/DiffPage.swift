@@ -65,9 +65,16 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
     /// Settings says not to ask. Not again when it's cancelled or fails.
     var downloadsAtOnce: Bool {
         needsDownload && !AutoUpdate.asksToDownload && !hasDownloaded
-            && !GitDownloads.shared.active.contains(projectID)
+            && canStartDownload
     }
+
+    var canStartDownload: Bool { GitDownloads.shared.canStart(branch: branch, in: projectID) }
     @ObservationIgnored private var hasDownloaded = false
+
+    /// What it's compared, downloaded in another's place.
+    private var branch: String? {
+        if case .comparison(_, let head) = spec.source { head.label } else { nil }
+    }
 
     /// Fetches what's missing (nothing is checked out), then reads the diff again.
     func download() {
@@ -75,11 +82,12 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         hasDownloaded = true
         var comparison: GitComparison?
         if case .comparison(let base, let head) = source { comparison = GitComparison(base: base, head: head) }
-        let title = comparison == nil ? String(localized: "Fetching…") : String(localized: "Downloading…")
+        let branch = branch
+        let title = branch.map { String(localized: "Downloading \($0)…") } ?? String(localized: "Fetching…")
         Task { [comparison] in
             let failure = String(localized: "Couldn’t Download")
             do {
-                try await GitDownloads.shared.run(projectID: projectID, title: title, branch: nil) { progress in
+                try await GitDownloads.shared.run(projectID: projectID, title: title, branch: branch) { progress in
                     if let comparison {
                         try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: progress)
                     } else if case .commit(let id) = source {

@@ -108,12 +108,6 @@ final class ProjectBranches {
         GitComparison(base: defaultBranch.map { .branch($0) } ?? .checkedOut, head: .branch(name))
     }
 
-    /// What to download first for its diff: itself, or the default branch (`nil`: both are here).
-    func missing(for name: String) -> String? {
-        guard clone != nil else { return nil }
-        return [name, defaultBranch].compactMap { $0 }.first { !fetched.contains($0) }
-    }
-
     /// The remote's latest commit on a downloaded branch, if it isn't here.
     func newCommit(on name: String) -> String? {
         guard let here = latest[name], let listed = refs?.commits?[name], listed != here.id else { return nil }
@@ -177,15 +171,6 @@ final class ProjectBranches {
                 _ = try await ProjectStore.shared.refs(for: projectID, refresh: true)
             }
             await load()
-        }
-    }
-
-    /// Downloads what its diff needs, without checking it out.
-    func download(_ name: String) async throws {
-        let comparison = comparison(for: name), id = projectID
-        try await GitDownloads.shared.run(projectID: id, title: String(localized: "Downloading \(name)…"),
-                                          branch: name) {
-            try await CloneStore.shared.download(for: comparison, projectID: id, progress: $0)
         }
     }
 
