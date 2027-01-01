@@ -1,13 +1,14 @@
 import SwiftUI
 
 /// What's going on behind the open project's pages, at the top of each: the Git operation, or else the
-/// pull request being merged or closed, what's being refreshed, or why that failed. What a page waits for itself shows in the page.
+/// pull request being merged or closed, a project being deleted, what's being refreshed, or why that
+/// failed. What a page waits for itself shows in the page.
 struct StatusCapsule: View {
     let projectID: String
 
     var body: some View {
         let download = GitDownloads.shared.download(for: projectID)
-        let title = download?.title ?? GitDownloads.shared.changes[projectID] ?? refreshing
+        let title = download?.title ?? GitDownloads.shared.changes[projectID] ?? deleting ?? refreshing
         let failure = title == nil ? GitDownloads.shared.failures[projectID] : nil
         ZStack {
             // It gets what it shows from here, so it still has it as it goes.
@@ -21,6 +22,10 @@ struct StatusCapsule: View {
             }
         }
         .animation(.floating, value: [title != nil, failure != nil])
+    }
+
+    private var deleting: String? {
+        GitDownloads.shared.deletions.last.map { String(localized: "Deleting \($0)…") }
     }
 
     /// "Refreshing Branches and Issues…"

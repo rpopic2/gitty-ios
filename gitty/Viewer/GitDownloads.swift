@@ -23,6 +23,8 @@ final class GitDownloads {
     private(set) var refreshes: [String: [String]] = [:]
     /// The pull request being merged or closed, by project: "Merging #12…".
     var changes: [String: String] = [:]
+    /// The projects being deleted, or their clones. Shown whatever's open, the list of projects too.
+    private(set) var deletions: [String] = []
     /// An alert shows it (`GitProblemAlert`).
     var problem: Problem?
     /// Why the last refresh failed, by project, until `StatusCapsule` has shown it.
@@ -41,7 +43,7 @@ final class GitDownloads {
 
     func isShowing(_ projectID: String) -> Bool {
         active.contains(projectID) || changes[projectID] != nil || refreshes[projectID]?.isEmpty == false
-            || failures[projectID] != nil
+            || failures[projectID] != nil || !deletions.isEmpty
     }
 
     func failed(_ title: String, _ error: any Error) async {
@@ -73,6 +75,15 @@ final class GitDownloads {
             if let index = refreshes[projectID]?.firstIndex(of: name) { refreshes[projectID]?.remove(at: index) }
         }
         return try await work()
+    }
+
+    /// Shows that it's being deleted while `work` runs, which goes on for a while with the app in the background.
+    func deleting(_ name: String, _ work: @MainActor () async -> Void) async {
+        let task = UIApplication.shared.beginBackgroundTask()
+        deletions.append(name)
+        await work()
+        if let index = deletions.firstIndex(of: name) { deletions.remove(at: index) }
+        UIApplication.shared.endBackgroundTask(task)
     }
 
     func download(for projectID: String) -> Download? {

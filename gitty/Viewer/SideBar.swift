@@ -174,7 +174,7 @@ struct SideBarView: View {
     private func deleteClone(of project: ProjectInfo) {
         GitDownloads.shared.cancel(projectID: project.id)  // a pull going on
         Task {
-            await CloneStore.shared.delete(projectID: project.id)
+            await GitDownloads.shared.deleting(project.title) { await CloneStore.shared.delete(projectID: project.id) }
             CloneChanges.shared.didChange(project.id)
         }
     }
@@ -191,7 +191,7 @@ struct SideBarView: View {
         let bookmarks = ProjectBranches.bookmarksKey(of: project.id)
         let sharesBookmarks = projects.contains { ProjectBranches.bookmarksKey(of: $0.id) == bookmarks }
         Task {
-            await CloneStore.shared.delete(projectID: project.id)
+            await GitDownloads.shared.deleting(project.title) { await CloneStore.shared.delete(projectID: project.id) }
             await ProjectStore.shared.remove(id: project.id)
             if let prefix {
                 await DocumentStore.shared.deleteDownloads(under: prefix)

@@ -73,7 +73,9 @@ struct BrowserView: View {
             }
         }
         .overlay(alignment: .top) {
-            if !screens.wrappedValue.isEmpty { StatusCapsule(projectID: openProjectID).id(openProjectID) }
+            // Over the list of projects, no project's: only what's being deleted.
+            let projectID = screens.wrappedValue.isEmpty ? "" : openProjectID
+            StatusCapsule(projectID: projectID).id(projectID)
         }
         .modifier(GitProblemAlert())
         .sheet(isPresented: $review.isComposing) { ReviewComposer(draft: review) }
