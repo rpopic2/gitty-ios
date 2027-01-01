@@ -7,17 +7,18 @@ struct UsageView: View {
     var body: some View {
         ScrollView {
             Text(verbatim: report)
+                .monospaced()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
         }
         .navigationTitle("Usage")
         .toolbar {
-            Button("Reset", role: .destructive) {
+            Button("Reset") {
                 Usage.shared.reset()
                 report = Self.report()
             }
-            Button("Copy") { UIPasteboard.general.string = report }
+            .tint(.red)
         }
         .onAppear { report = Self.report() }
     }
