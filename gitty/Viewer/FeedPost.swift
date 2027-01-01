@@ -512,7 +512,7 @@ private struct PopButton<Label: View>: View {
     }
 }
 
-/// Pops up where an unread post went off the screen. Its own view, so the feed isn't drawn again for it.
+/// Pops up where a post went off the screen, the first time. Its own view, so the feed isn't drawn again for it.
 struct ReadCheck: View {
     let place: FeedPlace
 

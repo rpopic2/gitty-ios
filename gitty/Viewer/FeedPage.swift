@@ -294,7 +294,7 @@ struct FeedPage: View {
                     .onDisappear { reached.shown.remove(item.id) }
                     // Its end went off the top of the screen.
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 40 } action: { was, isPassed in
-                        if isPassed, !was { passed(items[...index]) }
+                        if isPassed, !was, passed(items[...index]) { place.checks += 1 }
                     }
                     .postRow()
             }
@@ -572,11 +572,11 @@ struct FeedPage: View {
 
     /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
     /// stay seen when you scroll back.
-    private func passed(_ items: ArraySlice<Item>) {
+    /// - Returns: whether there were any.
+    private func passed(_ items: ArraySlice<Item>) -> Bool {
         let new = items.filter(\.isPost).reversed().prefix { place.passed.insert("\(showsAll) \($0.post.key)").inserted }
-        let unread = place.unreadCount
         for item in new.reversed() { saw(item) }
-        if place.unreadCount > 0, place.unreadCount < unread { place.checks += 1 }  // after the last one, All Caught Up bounces
+        return !new.isEmpty
     }
 
     private func saw(_ item: Item) {
@@ -664,7 +664,7 @@ struct FeedPage: View {
                 .onScrollVisibilityChange(threshold: 0.95) { isShown in
                     let items = self.items
                     guard isShown, let end = items.firstIndex(where: { $0.id == item.id }) else { return }
-                    passed(items[..<end])
+                    _ = passed(items[..<end])
                     guard place.unreadCount == 0, !place.read.isEmpty, place.read != place.celebrated else { return }
                     place.celebrated = place.read
                     catchUps += 1
