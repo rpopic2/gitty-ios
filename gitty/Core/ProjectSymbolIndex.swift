@@ -194,13 +194,13 @@ actor ProjectSymbolIndex {
         unsavedFiles = [:]
     }
 
-    /// All at once: Swift runs as many as there are cores. Each with its `freshnessKey`; those gone aren't
+    /// All at once, with the caller's priority: Swift runs as many as there are cores. Each with its `freshnessKey`; those gone aren't
     /// in the result, nor the rest once it's cancelled.
     private func parse(_ files: [URL: String]) async -> [URL: Result] {
         let store = store
         return await withTaskGroup(of: (URL, Result)?.self) { group in
             for (url, key) in files {
-                group.addTask(priority: .utility) {
+                group.addTask {
                     guard !Task.isCancelled, let document = await store.cached(url) else { return nil }
                     return (url, Usage.shared.readingSymbols { Self.result(of: document, key: key) })
                 }

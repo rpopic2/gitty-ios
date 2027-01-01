@@ -53,13 +53,12 @@ final class CodeDocumentModel {
     @ObservationIgnored private var notTextFiles: Set<URL> = []
     @ObservationIgnored private var listingTask: Task<Void, Never>?
     /// The files whose symbols aren't known, or are from an older text.
-    @ObservationIgnored private var pendingSet: Set<URL> = []
-    /// The same, in path order.
-    @ObservationIgnored private var pendingFiles: [URL] = []
-    @ObservationIgnored private var nextPending = 0
-    /// Read first: their titles came on screen (`askedFiles`: all that ever did).
-    @ObservationIgnored private var priorityFiles: [URL] = []
+    @ObservationIgnored private var unread: Set<URL> = []
+    /// Those left to read, the next one last. The ones read since because they showed are still in it.
+    @ObservationIgnored private var waiting: [URL] = []
+    /// Their titles came on screen: read at once, beside the others.
     @ObservationIgnored private var askedFiles: Set<URL> = []
+    @ObservationIgnored private var askedTask: Task<Void, Never>?
     @ObservationIgnored private var indexingTask: Task<Void, Never>?
     @ObservationIgnored private var indexingProject: ProjectInfo?
     /// Past it, only the files that show are read: a project as big as Linux has millions.
@@ -123,21 +122,19 @@ final class CodeDocumentModel {
                 Self.merging(saved, notDownloadedFrom: tree, of: project, matching: filter)
             }.value
             guard !Task.isCancelled else { return }
-            indexingTask?.cancel()  // it reads for the old list
-            indexingTask = nil
+            stopReading()  // it's for the old list
             self.checkout = checkout
             loadError = listed.isEmpty ? failure : nil
             files = listed
             filePlaces = Dictionary(files.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
             notTextFiles = []
-            pendingFiles = files.filter { !$0.file.isIndexed || stale.contains($0.url) }.map(\.url)
-            pendingSet = Set(pendingFiles)
-            nextPending = 0
-            priorityFiles = Array(askedFiles.intersection(pendingSet))
+            waiting = files.reversed().filter { !$0.file.isIndexed || stale.contains($0.url) }.map(\.url)
+            unread = Set(waiting)
             indexingProject = project
             await publishSymbols().value  // the list first
             guard !Task.isCancelled else { return }
             startIndexing()
+            readAsked()
         }
     }
 
@@ -151,94 +148,92 @@ final class CodeDocumentModel {
                 notTextFiles.insert(file)
             }
         }
-        pendingSet.subtract(batch)  // those gone, or unreadable, too
+        unread.subtract(batch)  // those gone, or unreadable, too
+        if skippedFiles > 0 { skippedFiles = unread.count }
     }
 
     /// Its title came on screen: read it next.
     func needsSymbols(of file: URL) {
         askedFiles.insert(file)
-        guard pendingSet.contains(file), !priorityFiles.contains(file) else { return }
-        priorityFiles.append(file)
-        startIndexing()
+        readAsked()
+    }
+
+    private func readAsked() {
+        guard askedTask == nil else { return }
+        askedTask = Task {
+            while !Task.isCancelled {
+                let files = askedFiles.intersection(unread)
+                guard !files.isEmpty else { return askedTask = nil }
+                await read(Array(files))
+                try? await Task.sleep(for: .milliseconds(300))  // what shows meanwhile is read together
+            }
+        }
     }
 
     /// These files' symbols are in the list once it returns.
     func read(_ urls: [URL]) async {
-        let urls = urls.filter(pendingSet.contains)
+        let urls = urls.filter(unread.contains)
         guard !urls.isEmpty, let project = indexingProject else { return }
-        take(await ProjectSymbolIndex.shared.index(urls, in: project), of: urls)
+        let results = await ProjectSymbolIndex.shared.index(urls, in: project)
+        guard !Task.isCancelled else { return }
+        take(results, of: urls)
         await publishSymbols().value
     }
 
     /// Another project was opened.
     func close() {
         listingTask?.cancel()
-        indexingTask?.cancel()
-        indexingTask = nil
+        stopReading()
         GitDownloads.shared.symbols(of: projectID, read: nil)
     }
 
-    /// Reads the files whose symbols aren't known, those on screen first, so that a search is ready.
-    /// The list is published only now and then: each time builds it whole.
+    private func stopReading() {
+        indexingTask?.cancel()
+        indexingTask = nil
+        askedTask?.cancel()
+        askedTask = nil
+    }
+
+    /// Reads the files whose symbols aren't known, so that a search is ready. The list is published only
+    /// now and then: each time builds it whole.
     private func startIndexing() {
-        guard indexingTask == nil, let project = indexingProject else { return }
-        indexingTask = Task {
+        guard let project = indexingProject else { return }
+        // Lower than what's read because it shows, so that goes first.
+        indexingTask = Task(priority: .utility) {
             var lastPublish = ContinuousClock.now
-            var symbolCount = files.reduce(0) { $0 + $1.symbols.count }
-            var hasNew = false
-            let hadPending = !pendingSet.isEmpty
-            while !Task.isCancelled {
-                let isPriority = !priorityFiles.isEmpty
-                let batch = nextBatch(symbolCount: symbolCount)
-                if !batch.isEmpty {
-                    let results = await ProjectSymbolIndex.shared.index(batch, in: project)
-                    guard !Task.isCancelled else { return }
-                    take(results, of: batch)
-                    for case .indexed(let file) in results { symbolCount += file.symbols.count }
-                    hasNew = true
-                } else if !hasNew {
-                    break
-                }
-                // Files on screen, and the last ones, soon.
-                let interval: Duration = isPriority || batch.isEmpty ? .milliseconds(300) : .seconds(3)
-                let wait = interval - (ContinuousClock.now - lastPublish)
-                if wait <= .zero {
+            var symbolCount = files.reduce(0) { $0 + (unread.contains($1.url) ? 0 : $1.symbols.count) }
+            let hadUnread = !unread.isEmpty
+            while !Task.isCancelled, symbolCount < Self.backgroundSymbolLimit {
+                let batch = nextBatch()
+                guard !batch.isEmpty else { break }
+                let results = await ProjectSymbolIndex.shared.index(batch, in: project)
+                guard !Task.isCancelled else { return }
+                take(results, of: batch)
+                for case .indexed(let file) in results { symbolCount += file.symbols.count }
+                if ContinuousClock.now - lastPublish > .seconds(3) {
                     // With the list, so what's quickly read from the saved index doesn't show.
-                    if symbolCount < Self.backgroundSymbolLimit {
-                        let read = 1 - Double(pendingSet.count) / Double(max(1, files.count))
-                        GitDownloads.shared.symbols(of: projectID, read: pendingSet.isEmpty ? nil : read)
-                    }
+                    GitDownloads.shared.symbols(of: projectID, read: 1 - Double(unread.count) / Double(files.count))
                     await publishSymbols().value
-                    hasNew = false
                     lastPublish = .now
-                } else if batch.isEmpty {
-                    try? await Task.sleep(for: wait)
                 }
             }
+            if hadUnread { await publishSymbols().value }
             guard !Task.isCancelled else { return }
             indexingTask = nil
             GitDownloads.shared.symbols(of: projectID, read: nil)
-            skippedFiles = pendingSet.count
+            skippedFiles = unread.count
             prepareSearch()
-            if hadPending {
+            if hadUnread {
                 await ProjectSymbolIndex.shared.saveIndex()
                 ProjectSizes.shared.invalidate(project.id)
             }
         }
     }
 
-    /// Empty: none for now.
-    private func nextBatch(symbolCount: Int) -> [URL] {
-        guard priorityFiles.isEmpty else {
-            let batch = Array(priorityFiles.prefix(24))
-            priorityFiles.removeFirst(batch.count)
-            return batch
-        }
+    private func nextBatch() -> [URL] {
         var batch: [URL] = []
-        while symbolCount < Self.backgroundSymbolLimit, batch.count < 48, nextPending < pendingFiles.count {
-            let file = pendingFiles[nextPending]
-            nextPending += 1
-            if pendingSet.contains(file) { batch.append(file) }
+        while batch.count < 48, let file = waiting.popLast() {
+            if unread.contains(file) { batch.append(file) }
         }
         return batch
     }
