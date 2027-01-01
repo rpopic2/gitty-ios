@@ -62,37 +62,33 @@ struct StatusCapsule: View {
         @State private var isShown = false
 
         var body: some View {
-            ZStack {
-                if isShown {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                            .animation(.floating, value: title)  // slides to its place
-                        Text(verbatim: title)
-                            .truncationMode(.middle)
-                            .modifier(BlurIn())
-                            .id(title)
-                        if let progress {
-                            Text(progress)
-                                .font(.footnote)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .fixedSize()
-                        }
-                        if let onCancel {
-                            Button("Cancel", systemImage: "xmark.circle.fill", action: onCancel)
-                                .labelStyle(.iconOnly)
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                                .buttonStyle(.plain)
-                        }
-                    }
-                    .lineLimit(1)
-                    .padding(.horizontal, 16)
-                    .modifier(Floating())
-                    .padding(.horizontal, 16)
-                    .transition(.opacity)
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                    .animation(.floating, value: title)  // slides to its place
+                Text(verbatim: title)
+                    .truncationMode(.middle)
+                    .modifier(BlurIn())
+                    .id(title)
+                if let progress {
+                    Text(progress)
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                if let onCancel {
+                    Button("Cancel", systemImage: "xmark.circle.fill", action: onCancel)
+                        .labelStyle(.iconOnly)
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
                 }
             }
+            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .modifier(Floating())
+            .padding(.horizontal, 16)
+            .opacity(isShown ? 1 : 0)
             .animation(.floating, value: isShown)
             .task {
                 guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
