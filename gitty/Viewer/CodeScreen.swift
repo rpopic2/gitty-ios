@@ -6,7 +6,8 @@ enum Screen: Hashable {
     case feed
     case code
     case toDo
-    case page(CardRoute)
+    /// It zooms out of the one under it. `nil`: the Code level, or the feed.
+    case page(CardRoute, under: CardRoute?)
 }
 
 /// What the open project's screens share. Each screen is a `CodeScreen`, gone once it's swiped away;
@@ -46,8 +47,7 @@ struct CodeScreen: View {
     let screen: Screen?
     @Bindable var state: CodeScreenState
     private var model: CodeDocumentModel { state.model }
-    /// No view in the list is marked as the zoom's source (that tracking cost scrolling), so it zooms
-    /// from the middle of the screen.
+    /// The pages' zoom.
     let pagerNamespace: Namespace.ID
     /// Under the stack's pages.
     @Binding var levels: [Screen]
@@ -74,20 +74,22 @@ struct CodeScreen: View {
         case .feed: feedLevel
         case .code: codeLevel
         case .toDo: toDoLevel
-        case .page(let route):
+        case .page(let route, let under):
             Group {
                 switch route {
-                case .card(let card): cardView(card, route: route)
-                case .results(let search): resultsView(search, route: route)
-                case .diff(let diff): diffView(diff, route: route)
-                case .occurrences(let search): occurrencesView(search, route: route)
-                case .history(let history): historyView(history, route: route)
-                case .issue(let issue): issueView(issue, route: route)
-                case .image(let image): imageView(image, route: route)
-                case .find(let find): findView(find, route: route)
+                case .card(let card): cardView(card)
+                case .results(let search): resultsView(search)
+                case .diff(let diff): diffView(diff)
+                case .occurrences(let search): occurrencesView(search)
+                case .history(let history): historyView(history)
+                case .issue(let issue): issueView(issue)
+                case .image(let image): imageView(image)
+                case .find(let find): findView(find)
                 }
             }
             .environment(\.openURL, followsReferences)
+            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
+            .navigationTransition(.zoom(sourceID: under.map { AnyHashable($0) } ?? Self.screenSourceID, in: pagerNamespace))
             .id(route)  // another stack's page in the same place is a fresh one
         }
     }
@@ -198,8 +200,7 @@ struct CodeScreen: View {
         }
         .onChange(of: diffRequests?.historyToShow) {
             guard let file = diffRequests?.historyToShow else { return }
-            cardPath.append(.history(HistoryModel(scope: .file(file),
-                                                  source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)))
+            cardPath.append(.history(HistoryModel(scope: .file(file))))
             diffRequests?.didShowHistory()
         }
         .onChange(of: diffRequests?.cloneCount) { downloads.clone(projectID) }
@@ -228,7 +229,7 @@ struct CodeScreen: View {
 
     private var content: some View {
         document
-        // For pages opened at the lines tapped (see `screenSourceID`).
+        // Not its rows: that tracking cost scrolling.
         .matchedTransitionSource(id: Self.screenSourceID, in: pagerNamespace)
     }
 
@@ -286,7 +287,7 @@ struct CodeScreen: View {
             collapsed: .shared,
             onShowCommit: { showBlameCommit(projectID: $0, id: $1, focus: $2) },
             showsWholeFiles: true,
-            textActions: codeTextActions(from: nil),
+            textActions: codeTextActions,
             // New lists wait until it stops.
             onScrollingChange: { model.setListScrolling($0) }
         )
@@ -298,14 +299,11 @@ struct CodeScreen: View {
     private static let screenSourceID = AnyHashable("codeScreen")
 
     private func openPager(at symbol: CodeSymbol, anchor: PageAnchor?) {
-        // Where its code was tapped, the page fades in over those lines instead of zooming from the
-        // middle.
-        cardPath = [.card(StackedCard(symbols: model.listSymbols, initialID: symbol.id, anchor: anchor,
-                                      zoomSource: anchor == nil ? AnyHashable(symbol.id) : Self.screenSourceID))]
+        cardPath = [.card(StackedCard(symbols: model.listSymbols, initialID: symbol.id, anchor: anchor))]
     }
 
     /// Opened from the list, or from results.
-    private func cardView(_ card: StackedCard, route: CardRoute) -> some View {
+    private func cardView(_ card: StackedCard) -> some View {
         SymbolPager(
             symbols: card.symbols,
             initialID: card.initialID,
@@ -314,8 +312,8 @@ struct CodeScreen: View {
             text: model.text(of:),
             onRefresh: { await model.refresh(file: $0) },
             symbolSearchTerm: { symbolSearchTerm(forSelection: $0) },
-            onSearchSymbols: { searchInStack(for: $0, from: route) },
-            onFindOccurrences: { findOccurrences(of: $0, from: route) },
+            onSearchSymbols: { searchInStack(for: $0) },
+            onFindOccurrences: { findOccurrences(of: $0) },
             onOpenWholeFile: { openWholeFile(from: $0) },
             pageAnchors: card.pageAnchors,
             onLeave: { card.leftAnchors[$0] = $1 },
@@ -331,13 +329,10 @@ struct CodeScreen: View {
             },
             stackActions: stackActions
         )
-        // A results page stacked on it zooms out of it.
-        .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-        .navigationTransition(.zoom(sourceID: card.zoomSource, in: pagerNamespace))
     }
 
     /// Each keeps its own search and results, so coming back to it is instant.
-    private func resultsView(_ search: StackSearch, route: CardRoute) -> some View {
+    private func resultsView(_ search: StackSearch) -> some View {
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
                          stackActions: stackActions,
                          onOpenURL: { url in
@@ -349,25 +344,20 @@ struct CodeScreen: View {
                          recentQueries: { RecentNamesStore.searches.names(for: projectID) },
                          onSearched: { noteSearched(search) },
                          shownCount: shownCount(in: search.collapsed)) { symbols, query, bar in
-            resultsList(symbols, query: query, bar: bar, route: route, collapsed: search.collapsed,
+            resultsList(symbols, query: query, bar: bar, collapsed: search.collapsed,
                         onNeedsSymbols: { model.needsSymbols(of: $0) },
                         onOpen: { openStackedCard(at: $0, anchor: $1, from: search) })
         }
-        // Its cards zoom out of it, and it out of its card.
-        .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-        .navigationTransition(.zoom(sourceID: search.source, in: pagerNamespace))
     }
 
-    private func diffView(_ diff: DiffModel, route: CardRoute) -> some View {
+    private func diffView(_ diff: DiffModel) -> some View {
         StackResultsView(search: diff, stackActions: stackActions,
                          onInfo: { state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff) },
                          shownCount: shownCount(in: diff.collapsed)) { symbols, query, bar in
-            resultsList(symbols, query: query, bar: bar, route: route, collapsed: diff.collapsed,
+            resultsList(symbols, query: query, bar: bar, collapsed: diff.collapsed,
                         onNeedsSymbols: { diff.loadHunks(of: $0) },
                         onOpen: { openDiffCard(at: $0, anchor: $1, in: diff) })
         }
-        .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-        .navigationTransition(.zoom(sourceID: diff.source, in: pagerNamespace))
     }
 
     private func shownCount(in collapsed: CollapsedCodeStore) -> ([CodeSymbol]) -> Int {
@@ -399,7 +389,7 @@ struct CodeScreen: View {
     }
 
     /// As code blocks, like the Code level's.
-    private func resultsList(_ symbols: [CodeSymbol], query: String, bar: ResultsBar, route: CardRoute,
+    private func resultsList(_ symbols: [CodeSymbol], query: String, bar: ResultsBar,
                              collapsed: CollapsedCodeStore,
                              onNeedsSymbols: @escaping (URL) -> Void,
                              onOpen open: @escaping (CodeSymbol, PageAnchor?) -> Void) -> some View {
@@ -423,7 +413,7 @@ struct CodeScreen: View {
             onOpenURL: { onOpen($0) },
             collapsed: collapsed,
             onShowCommit: { showBlameCommit(projectID: $0, id: $1, focus: $2) },
-            textActions: codeTextActions(from: route),
+            textActions: codeTextActions,
             onShowInCodeLevel: { showInCodeLevel($0) }
         )
         .equatable()
@@ -464,10 +454,10 @@ struct CodeScreen: View {
         )
     }
 
-    /// From a symbol's hold menu; the pages go on top of `page` (`nil`: the Code level).
-    private func codeTextActions(from page: CardRoute?) -> CodeTextActions {
-        CodeTextActions(onSearch: { searchInStack(for: $0, from: page) },
-                        onFindOccurrences: { findOccurrences(of: $0, from: page) },
+    /// From a symbol's hold menu.
+    private var codeTextActions: CodeTextActions {
+        CodeTextActions(onSearch: { searchInStack(for: $0) },
+                        onFindOccurrences: { findOccurrences(of: $0) },
                         onComment: { range, file, text in commentOnCode(range, in: file, text: text, isSelected: false) },
                         onCommentOnDiff: { commentOnDiff(model.diffSelection(forHunk: $0)) })
     }
@@ -492,8 +482,7 @@ struct CodeScreen: View {
     private func showDiff(_ shown: DiffRequests.DiffToShow) {
         // The sheet it was chosen in closes.
         state.diffInfo = nil
-        let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
-        let diff = DiffModel(shown.diff, name: shown.name, source: source, model: model)
+        let diff = DiffModel(shown.diff, name: shown.name, model: model)
         cardPath.append(.diff(diff))
         switch shown.diff.source {
         case .commit(let id):
@@ -520,7 +509,7 @@ struct CodeScreen: View {
     /// A file's card alone, once the diff is read. If it can't be: on top of the diff's page, which says why.
     private func showFileDiff(_ shown: DiffRequests.DiffToShow, path: String) async {
         let under = cardPath
-        let diff = DiffModel(shown.diff, name: shown.name, source: Self.screenSourceID, model: model)
+        let diff = DiffModel(shown.diff, name: shown.name, model: model)
         let place = await self.place(ofPath: path, line: shown.line, in: diff)
         guard cardPath == under else { return }  // something else was opened meanwhile
         guard let place else { return showDiff(shown) }
@@ -530,23 +519,17 @@ struct CodeScreen: View {
 
     private func showIssue(_ id: Int, known: Issue? = nil, atEnd: Bool = false) {
         state.diffInfo = nil  // a link in it
-        let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
         let latest = atEnd ? FeedIssues.of(projectID).changes[id]?.events ?? [] : []
-        cardPath.append(.issue(IssueModel(id: id, issue: known, latest: latest, projectID: projectID, source: source,
-                                          startsAtEnd: atEnd)))
+        cardPath.append(.issue(IssueModel(id: id, issue: known, latest: latest, projectID: projectID, startsAtEnd: atEnd)))
     }
 
-    private func issueView(_ issue: IssueModel, route: CardRoute) -> some View {
+    private func issueView(_ issue: IssueModel) -> some View {
         IssuePage(model: issue, branches: ProjectBranches.of(projectID),
                   stackActions: stackActions)
-            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-            .navigationTransition(.zoom(sourceID: issue.source, in: pagerNamespace))
     }
 
-    private func imageView(_ image: ImageModel, route: CardRoute) -> some View {
+    private func imageView(_ image: ImageModel) -> some View {
         ImagePage(model: image, stackActions: stackActions)
-            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-            .navigationTransition(.zoom(sourceID: image.source, in: pagerNamespace))
     }
 
     /// `Reference`'s links open on top of the stack, others as ever.
@@ -572,16 +555,12 @@ struct CodeScreen: View {
                 }
             }
         case .image(let image, let post):
-            let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
-            cardPath.append(.image(ImageModel(url: image, post: post, projectID: projectID, source: source)))
+            cardPath.append(.image(ImageModel(url: image, post: post, projectID: projectID)))
         }
     }
 
-    private func historyView(_ history: HistoryModel, route: CardRoute) -> some View {
+    private func historyView(_ history: HistoryModel) -> some View {
         HistoryPage(model: history, stackActions: stackActions)
-            // Its diffs zoom out of it, and it out of its card.
-            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-            .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
     }
 
     /// The line in the middle of the screen. `nil`: the diff couldn't be read, or the filter leaves the file out.
@@ -605,8 +584,7 @@ struct CodeScreen: View {
     }
 
     private func openDiffFile(_ entry: CodeSymbol, anchor: PageAnchor, in diff: DiffModel) {
-        cardPath.append(.card(StackedCard(symbols: diff.files, initialID: entry.id, anchor: anchor,
-                                          zoomSource: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)))
+        cardPath.append(.card(StackedCard(symbols: diff.files, initialID: entry.id, anchor: anchor)))
     }
 
     /// The symbol's file's card, on top of the stack, opened at the symbol.
@@ -614,35 +592,28 @@ struct CodeScreen: View {
         guard let entry = model.listSymbols.first(where: { $0.kind == .file && $0.fileURL == symbol.fileURL })
         else { return }
         cardPath.append(.card(StackedCard(symbols: [entry], initialID: entry.id,
-                                          anchor: PageAnchor(line: max(0, symbol.line - 1), screenY: 160),
-                                          zoomSource: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)))
+                                          anchor: PageAnchor(line: max(0, symbol.line - 1), screenY: 160))))
     }
 
-    /// A search's results, on top of `card` (`nil`: the Code level).
+    /// A search's results, on top of the stack.
     /// - Parameter startsEditing: a new, empty search, its field focused.
-    private func searchInStack(for query: String, from card: CardRoute?, startsEditing: Bool = false) {
-        let source = card.map { AnyHashable($0) } ?? Self.screenSourceID
-        let search = StackSearch(query: query, source: source, startsEditing: startsEditing, model: model)
-        cardPath.append(.results(search))
+    private func searchInStack(for query: String, startsEditing: Bool = false) {
+        cardPath.append(.results(StackSearch(query: query, startsEditing: startsEditing, model: model)))
     }
 
     /// Each starts a new search, on top.
     private var searchKinds: [FanItem] {
         [FanItem(id: "symbols", title: String(localized: "Symbols"), symbolImage: "curlybraces",
-                 action: { searchInStack(for: "", from: cardPath.last, startsEditing: true) })]
+                 action: { searchInStack(for: "", startsEditing: true) })]
             + FindKind.kinds(for: projectID).map { kind in
-                FanItem(id: kind.rawValue, title: kind.title, symbolImage: kind.symbolImage, action: {
-                    let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
-                    cardPath.append(.find(FindModel(kind: kind, projectID: projectID, source: source)))
-                })
+                FanItem(id: kind.rawValue, title: kind.title, symbolImage: kind.symbolImage,
+                        action: { cardPath.append(.find(FindModel(kind: kind, projectID: projectID))) })
             }
     }
 
-    private func findView(_ find: FindModel, route: CardRoute) -> some View {
+    private func findView(_ find: FindModel) -> some View {
         FindPage(model: find, branches: ProjectBranches.of(projectID),
                  stackActions: stackActions, onOpenIssue: { showIssue($0, known: $1) }, onLookUpBranch: { lookUpBranch($0) })
-            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-            .navigationTransition(.zoom(sourceID: find.source, in: pagerNamespace))
     }
 
     // MARK: Stacks set aside
@@ -788,71 +759,65 @@ struct CodeScreen: View {
         let list = model.listSymbols
         guard !list.isEmpty else { return nil }
         var path: [CardRoute] = []
-        var source: AnyHashable = Self.screenSourceID
         for page in stack.pages {
             let route: CardRoute
             switch page.kind {
             case .card:
-                guard let card = remadeCard(page, in: list, source: source) else { continue }
+                guard let card = remadeCard(page, in: list) else { continue }
                 route = .card(card)
             case .search:
                 guard let query = page.query else { continue }
                 if let diff = page.diff {
-                    route = .diff(DiffModel(diff, name: query, source: source, model: model))
+                    route = .diff(DiffModel(diff, name: query, model: model))
                 } else {
-                    route = .results(StackSearch(query: query, source: source, model: model))
+                    route = .results(StackSearch(query: query, model: model))
                 }
             case .occurrences:
                 guard let query = page.query else { continue }
-                route = .occurrences(occurrenceSearch(for: OccurrenceTerm(text: query, identifier: nil), source: source,
-                                                       over: path))
+                route = .occurrences(occurrenceSearch(for: OccurrenceTerm(text: query, identifier: nil), over: path))
             case .history:
                 guard let file = page.path.flatMap({ URL(string: model.collapseScope + $0) }) else { continue }
-                route = .history(HistoryModel(scope: .file(file), source: source))
+                route = .history(HistoryModel(scope: .file(file)))
             case .project: continue
             case .issue:
                 guard let id = page.query.flatMap({ Int($0) }) else { continue }
-                route = .issue(IssueModel(id: id, projectID: projectID, source: source))
+                route = .issue(IssueModel(id: id, projectID: projectID))
             case .image:
                 guard case .image(let url, let post)? = page.query.flatMap({ URL(string: $0) }).flatMap({ Reference($0) })
                 else { continue }
-                route = .image(ImageModel(url: url, post: post, projectID: projectID, source: source))
+                route = .image(ImageModel(url: url, post: post, projectID: projectID))
             case .find:
                 guard let kind = page.find, let query = page.query else { continue }
-                route = .find(FindModel(kind: kind, query: query, projectID: projectID, source: source))
+                route = .find(FindModel(kind: kind, query: query, projectID: projectID))
             }
             path.append(route)
-            source = AnyHashable(route)
         }
         return path.isEmpty ? nil : path
     }
 
     /// If its symbol's gone: its file's card. A diff's shows that file's changes.
-    private func remadeCard(_ page: SetAsidePage, in list: [CodeSymbol], source: AnyHashable) -> StackedCard? {
+    private func remadeCard(_ page: SetAsidePage, in list: [CodeSymbol]) -> StackedCard? {
         guard let path = page.path, let file = URL(string: model.collapseScope + path) else { return nil }
         if let part = page.part {
             let entry = CodeSymbol(id: 0, name: file.displayFileName, kind: .file, range: NSRange(location: 0, length: 0),
                                    line: 1, preview: "", fileURL: file, diff: part)
-            return StackedCard(symbols: [entry], initialID: entry.id, anchor: page.anchor, zoomSource: source)
+            return StackedCard(symbols: [entry], initialID: entry.id, anchor: page.anchor)
         }
         let inFile = list.filter { $0.fileURL == file }
         if let kept = page.symbol,
            let symbol = inFile.filter({ $0.kind.rawValue == kept.kind && $0.name == kept.name })
                .min(by: { abs($0.range.location - kept.location) < abs($1.range.location - kept.location) }) {
-            return StackedCard(symbols: list, initialID: symbol.id, anchor: page.anchor, zoomSource: source)
+            return StackedCard(symbols: list, initialID: symbol.id, anchor: page.anchor)
         }
         guard let entry = inFile.first(where: { $0.kind == .file }) else { return nil }
-        return StackedCard(symbols: list, initialID: entry.id, anchor: page.symbol == nil ? page.anchor : nil,
-                           zoomSource: source)
+        return StackedCard(symbols: list, initialID: entry.id, anchor: page.symbol == nil ? page.anchor : nil)
     }
 
     // MARK: Occurrences
 
-    /// Where a word is used in the project's downloaded files that pass its filter, on top of `card`
-    /// (`nil`: the Code level). The pages highlight it.
-    private func findOccurrences(of query: OccurrenceTerm, from card: CardRoute?) {
-        let search = occurrenceSearch(for: query, source: card.map { AnyHashable($0) } ?? Self.screenSourceID,
-                                      over: cardPath)
+    /// Where a word is used in the project's downloaded files that pass its filter. The pages highlight it.
+    private func findOccurrences(of query: OccurrenceTerm) {
+        let search = occurrenceSearch(for: query, over: cardPath)
         // Of its kind, with Same Kind; any identifier of the name otherwise.
         let term = query.text
         if let identifier = query.identifier {
@@ -864,7 +829,7 @@ struct CodeScreen: View {
     }
 
     /// See `findOccurrences`. The top diff among `pages` has its own files.
-    private func occurrenceSearch(for query: OccurrenceTerm, source: AnyHashable, over pages: [CardRoute]) -> OccurrenceSearch {
+    private func occurrenceSearch(for query: OccurrenceTerm, over pages: [CardRoute]) -> OccurrenceSearch {
         var files: [OccurrenceFile] = []
         var skipped = 0
         let symbols = model.listSymbols
@@ -884,32 +849,27 @@ struct CodeScreen: View {
             start = end
         }
         let diff = pages.compactMap { if case .diff(let diff) = $0 { diff } else { nil } }.last
-        return OccurrenceSearch(query: query, source: source, files: files, skippedFiles: skipped, diff: diff)
+        return OccurrenceSearch(query: query, files: files, skippedFiles: skipped, diff: diff)
     }
 
-    private func occurrencesView(_ search: OccurrenceSearch, route: CardRoute) -> some View {
+    private func occurrencesView(_ search: OccurrenceSearch) -> some View {
         // The same page as a search's.
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
                          stackActions: stackActions,
                          shownCount: { _ in search.count }) { entries, query, bar in
-            resultsList(entries, query: query, bar: bar, route: route, collapsed: search.collapsed,
+            resultsList(entries, query: query, bar: bar, collapsed: search.collapsed,
                         onNeedsSymbols: { model.needsSymbols(of: $0) },
-                        onOpen: { openOccurrence($0, anchor: $1, in: search, route: route) })
+                        onOpen: { openOccurrence($0, anchor: $1, in: search) })
             .environment(\.codeMark, query)  // what it found, marked
         }
-        // Its cards zoom out of it, and it out of its card.
-        .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
-        .navigationTransition(.zoom(sourceID: search.source, in: pagerNamespace))
     }
 
     /// The symbol an occurrence is in (or the lines around it), at its line, paging through the others.
     /// A file's title opens the file.
-    private func openOccurrence(_ symbol: CodeSymbol, anchor: PageAnchor?, in search: OccurrenceSearch,
-                                route: CardRoute) {
+    private func openOccurrence(_ symbol: CodeSymbol, anchor: PageAnchor?, in search: OccurrenceSearch) {
         guard let place = search.places[symbol.id] else {
             guard symbol.kind == .file else { return }
-            cardPath.append(.card(StackedCard(symbols: [symbol], initialID: symbol.id, anchor: nil,
-                                              zoomSource: AnyHashable(route))))
+            cardPath.append(.card(StackedCard(symbols: [symbol], initialID: symbol.id, anchor: nil)))
             return
         }
         // A line tapped stays where it was on screen; otherwise it's a little way down.
@@ -918,7 +878,7 @@ struct CodeScreen: View {
             ?? PageAnchor(line: place.line, screenY: screenY)
         let others = search.pageLines.mapValues { PageAnchor(line: $0, screenY: screenY) }
         cardPath.append(.card(StackedCard(symbols: search.pages, initialID: place.page, anchor: first,
-                                          zoomSource: AnyHashable(route), pageAnchors: others)))
+                                          pageAnchors: others)))
     }
 
     private func openStackedCard(at symbol: CodeSymbol, anchor: PageAnchor?, from search: StackSearch) {
@@ -928,8 +888,7 @@ struct CodeScreen: View {
         let anchor = symbol.kind == .file
             ? search.lineQuery.map { PageAnchor(line: $0.line - 1, screenY: 160) } ?? anchor
             : anchor
-        cardPath.append(.card(StackedCard(symbols: search.results, initialID: symbol.id, anchor: anchor,
-                                          zoomSource: AnyHashable(CardRoute.results(search)))))
+        cardPath.append(.card(StackedCard(symbols: search.results, initialID: symbol.id, anchor: anchor)))
     }
 
     private func savedListSymbolID() -> Int? {

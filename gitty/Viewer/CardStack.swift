@@ -31,7 +31,6 @@ final class StackedCard: StackPageContent {
     /// The page it opens on, not the one on screen (`currentID`).
     private(set) var initialID: Int
     private(set) var anchor: PageAnchor?
-    let zoomSource: AnyHashable
     /// See `SymbolPager.pageAnchors`.
     private(set) var pageAnchors: [Int: PageAnchor]
     /// The symbol on screen, once it has opened.
@@ -39,12 +38,10 @@ final class StackedCard: StackPageContent {
     /// Where its pages were left, by symbol.
     @ObservationIgnored var leftAnchors: [Int: PageAnchor] = [:]
 
-    init(symbols: [CodeSymbol], initialID: Int, anchor: PageAnchor?, zoomSource: AnyHashable,
-         pageAnchors: [Int: PageAnchor] = [:]) {
+    init(symbols: [CodeSymbol], initialID: Int, anchor: PageAnchor?, pageAnchors: [Int: PageAnchor] = [:]) {
         self.symbols = symbols
         self.initialID = initialID
         self.anchor = anchor
-        self.zoomSource = zoomSource
         self.pageAnchors = pageAnchors
     }
 
@@ -95,7 +92,6 @@ extension ResultsPageSearch {
 /// A search: the files whose name contains it (each with its symbols), then the symbols it matches.
 @MainActor @Observable
 final class StackSearch: ResultsPageSearch, StackPageContent {
-    let source: AnyHashable
     /// Edited on the results page.
     var query: String {
         didSet { if query != oldValue { start() } }
@@ -111,10 +107,9 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(query: String, source: AnyHashable, startsEditing: Bool = false, model: CodeDocumentModel) {
+    init(query: String, startsEditing: Bool = false, model: CodeDocumentModel) {
         self.startsEditing = startsEditing
         self.query = query
-        self.source = source
         self.model = model
         start()
     }

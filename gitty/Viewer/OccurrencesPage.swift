@@ -27,8 +27,6 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         }
     }
     private(set) var resultsQuery = ""
-    /// The card it was found from.
-    let source: AnyHashable
     /// Each file's entry, then its occurrences' lines.
     private(set) var entries: [CodeSymbol] = []
     private(set) var version = 0
@@ -65,9 +63,8 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     @ObservationIgnored private var nextPageID = 20_000_000
 
     /// - Parameter diff: the files it changes are its own, in place of those in `files`.
-    init(query: OccurrenceTerm, source: AnyHashable, files: [OccurrenceFile], skippedFiles: Int, diff: DiffModel?) {
+    init(query: OccurrenceTerm, files: [OccurrenceFile], skippedFiles: Int, diff: DiffModel?) {
         lookup = query
-        self.source = source
         self.files = files
         self.skippedFiles = skippedFiles
         self.diff = diff

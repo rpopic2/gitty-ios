@@ -62,7 +62,7 @@ struct FeedPage: View {
         self.isBarHidden = isBarHidden
         self.onOpenIssue = onOpenIssue
         self.onToDo = onToDo
-        _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: Self.symbolName))
+        _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID)))
     }
 
     private enum Subject {

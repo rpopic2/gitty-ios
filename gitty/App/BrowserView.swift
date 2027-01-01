@@ -88,9 +88,12 @@ struct BrowserView: View {
 
     /// The levels, then the stack's pages.
     private var screens: Binding<[Screen]> {
-        Binding(get: { (openProjectID.isEmpty ? [] : levels) + cardPath.map { Screen.page($0) } },
+        Binding(get: {
+                    let under: [CardRoute?] = [nil] + cardPath.map { $0 }
+                    return (openProjectID.isEmpty ? [] : levels) + zip(cardPath, under).map { Screen.page($0, under: $1) }
+                },
                 set: { screens in
-                    cardPath = screens.compactMap { if case .page(let page) = $0 { page } else { nil } }
+                    cardPath = screens.compactMap { if case .page(let page, under: _) = $0 { page } else { nil } }
                     levels = screens.filter { if case .page = $0 { false } else { true } }
                 })
     }

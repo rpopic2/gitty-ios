@@ -93,7 +93,6 @@ struct HistoryPage: View {
 @MainActor @Observable
 final class HistoryModel: StackPageContent {
     let scope: HistoryScope
-    let source: AnyHashable
     private(set) var projectID: String?
     /// In the repository (`nil`: the branch's history, or a file outside projects).
     private(set) var filePath: String?
@@ -122,9 +121,8 @@ final class HistoryModel: StackPageContent {
         if case .file = scope { 300 } else { 100 }
     }
 
-    init(scope: HistoryScope, source: AnyHashable) {
+    init(scope: HistoryScope) {
         self.scope = scope
-        self.source = source
         if case .file = scope { limit = 300 } else { limit = 100 }
         if case .branch(let id) = scope { projectID = id }
     }

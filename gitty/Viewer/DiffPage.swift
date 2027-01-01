@@ -5,7 +5,6 @@ import Observation
 /// in place (`compare`). It looks like a search's results, with the diff's name in the capsule.
 @MainActor @Observable
 final class DiffModel: ResultsPageSearch, StackPageContent {
-    let source: AnyHashable
     private(set) var spec: DiffSpec
     private(set) var query: String
     /// The files the filter lets through: each one's entry, then its hunks once read (`loadHunks`).
@@ -28,9 +27,8 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let model: CodeDocumentModel
 
-    init(_ spec: DiffSpec, name: String, source: AnyHashable, model: CodeDocumentModel) {
+    init(_ spec: DiffSpec, name: String, model: CodeDocumentModel) {
         self.spec = spec
-        self.source = source
         self.model = model
         query = name
         load()

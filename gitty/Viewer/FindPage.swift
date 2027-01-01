@@ -233,7 +233,6 @@ final class FindModel: StackPageContent {
     private static let maxCommits = 20_000
 
     let kind: FindKind
-    let source: AnyHashable
     var query: String {
         didSet { if query != oldValue { changed() } }
     }
@@ -254,11 +253,10 @@ final class FindModel: StackPageContent {
     @ObservationIgnored private var allowedCommits = FindModel.step
     @ObservationIgnored private var reading: Task<Void, any Error>?
 
-    init(kind: FindKind, query: String = "", projectID: String, source: AnyHashable) {
+    init(kind: FindKind, query: String = "", projectID: String) {
         self.kind = kind
         self.query = query
         self.projectID = projectID
-        self.source = source
         openIssues = kind != .issue ? nil : PagedList {
             try await Self.issues(of: projectID)?.issues(page: $0, onlyOpen: true) ?? []
         }

@@ -136,7 +136,6 @@ struct IssuePage: View {
 @MainActor @Observable
 final class IssueModel: StackPageContent {
     let id: Int
-    let source: AnyHashable
     let events: PagedList<IssueEvent>
     private(set) var issue: Issue?
     private(set) var link: RepoLink?
@@ -151,11 +150,10 @@ final class IssueModel: StackPageContent {
     /// - Parameters:
     ///   - issue: as the feed has it.
     ///   - latest: what last happened to it, shown until all of it is loaded.
-    init(id: Int, issue: Issue? = nil, latest: [IssueEvent] = [], projectID: String, source: AnyHashable, startsAtEnd: Bool = false) {
+    init(id: Int, issue: Issue? = nil, latest: [IssueEvent] = [], projectID: String, startsAtEnd: Bool = false) {
         self.id = id
         self.issue = issue
         self.projectID = projectID
-        self.source = source
         isGoingToEnd = startsAtEnd
         events = PagedList(saved: latest, pageSize: eventPageSize) { page in
             let link = await ProjectStore.shared.project(id: projectID)?.forgeLink

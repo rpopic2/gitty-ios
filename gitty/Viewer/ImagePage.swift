@@ -45,18 +45,16 @@ final class ImageModel: StackPageContent {
     let url: URL
     /// See `Reference.image`.
     let post: String
-    let source: AnyHashable
     private(set) var image: UIImage?
     /// The file, if it's an animated one (GIF, APNG).
     private(set) var animation: Data?
     private(set) var errorMessage: String?
     private let projectID: String
 
-    init(url: URL, post: String, projectID: String, source: AnyHashable) {
+    init(url: URL, post: String, projectID: String) {
         self.url = url
         self.post = post
         self.projectID = projectID
-        self.source = source
     }
 
     /// An attachment's address has no name.
