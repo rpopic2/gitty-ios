@@ -26,9 +26,7 @@ struct HistoryPage: View {
         } bar: { isMenuOpen in
             StackCaption(symbolImage: Self.symbolName,
                          title: model.title, actions: stackActions, isMenuOpen: isMenuOpen) {
-                if model.isLoading && model.commits.isEmpty {
-                    ProgressView().controlSize(.small)
-                } else {
+                if !model.commits.isEmpty {
                     Text(verbatim: "· \(model.commits.count)")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
