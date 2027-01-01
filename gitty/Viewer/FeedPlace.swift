@@ -36,6 +36,10 @@ final class FeedPlace {
     /// The new ones the feed lists, read or not.
     var listedNew: Set<String> = []
     var unreadCount: Int { listedNew.subtracting(read).count }
+    /// How many times `ReadCheck` came up.
+    var checks = 0
+    /// What was read when You're All Caught Up last bounced: only once for each time.
+    @ObservationIgnored var celebrated: Set<String> = []
     @ObservationIgnored private let projectID: String
 
     private init(projectID: String) {

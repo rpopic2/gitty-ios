@@ -460,7 +460,7 @@ struct PostActions: View {
                 if issue.likeCount != nil {
                     let likes = Likes.of(branches.projectID)
                     let isLiked = likes.isLiked(issue)
-                    Button { likes.toggle(issue) } label: {
+                    PopButton(isOn: isLiked, action: { likes.toggle(issue) }) {
                         count(likes.count(of: issue), symbolImage: isLiked ? "heart.fill" : "heart")
                             .foregroundStyle(isLiked ? Color.red : Color.primary)
                     }
@@ -471,7 +471,7 @@ struct PostActions: View {
                     .accessibilityLabel("\(issue.commentCount) comments")
             }
             Spacer()
-            Button { branches.toggleBookmark(id) } label: {
+            PopButton(isOn: isBookmarked, action: { branches.toggleBookmark(id) }) {
                 Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                     .foregroundStyle(isBookmarked ? Color.orange : Color.primary)
             }
@@ -491,6 +491,46 @@ struct PostActions: View {
                     .monospacedDigit()
             }
         }
+    }
+}
+
+/// Its icon bounces as it's turned on, not off.
+private struct PopButton<Label: View>: View {
+    let isOn: Bool
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+    @State private var pops = 0
+
+    var body: some View {
+        Button {
+            if !isOn { pops += 1 }
+            action()
+        } label: {
+            label().symbolEffect(.bounce, value: pops)
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: pops)
+    }
+}
+
+/// Pops up where an unread post went off the screen. Its own view, so the feed isn't drawn again for it.
+struct ReadCheck: View {
+    let place: FeedPlace
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .font(.title)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, .green)
+            .phaseAnimator([false, true], trigger: place.checks) { check, isShown in
+                check
+                    .scaleEffect(isShown ? 1 : 0.3)
+                    .opacity(isShown ? 1 : 0)
+            } animation: { isShown in
+                isShown ? .bouncy(duration: 0.3) : .easeOut(duration: 0.25).delay(0.25)
+            }
+            .sensoryFeedback(.impact(weight: .light), trigger: place.checks)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

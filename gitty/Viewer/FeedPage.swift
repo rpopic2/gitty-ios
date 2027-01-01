@@ -52,6 +52,8 @@ struct FeedPage: View {
     @State private var foundNothing = false
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
+    /// How many times You're All Caught Up bounced.
+    @State private var catchUps = 0
     @State private var size = CGSize.zero
     /// Of a commit's, over its changes.
     @ScaledMetric(relativeTo: .subheadline) private var textHeight: CGFloat = 150
@@ -367,6 +369,7 @@ struct FeedPage: View {
             }
             .animation(.floating, value: [hasPull, hasCount])
         }
+        .overlay(alignment: .top) { ReadCheck(place: place) }
         // A local folder's files are yours: only the button moves them.
         .onChange(of: history.newCommits.count, initial: true) { _, count in
             if count > 0, !AutoUpdate.asksToDownload, history.clone?.isLocal == false { history.pull() }
@@ -571,7 +574,9 @@ struct FeedPage: View {
     /// stay seen when you scroll back.
     private func passed(_ items: ArraySlice<Item>) {
         let new = items.filter(\.isPost).reversed().prefix { place.passed.insert("\(showsAll) \($0.post.key)").inserted }
+        let unread = place.unreadCount
         for item in new.reversed() { saw(item) }
+        if place.unreadCount > 0, place.unreadCount < unread { place.checks += 1 }  // after the last one, All Caught Up bounces
     }
 
     private func saw(_ item: Item) {
@@ -647,6 +652,8 @@ struct FeedPage: View {
         case .caughtUp:
             ContentUnavailableView {
                 Label("You’re All Caught Up", systemImage: "checkmark.circle")
+                    .symbolEffect(.bounce, value: catchUps)
+                    .sensoryFeedback(.success, trigger: catchUps)
             } description: {
                 Text("Pull down to look for new posts.")
             } actions: {
@@ -656,7 +663,11 @@ struct FeedPage: View {
                 // The last new ones may not get to scroll off.
                 .onScrollVisibilityChange(threshold: 0.95) { isShown in
                     let items = self.items
-                    if isShown, let end = items.firstIndex(where: { $0.id == item.id }) { passed(items[..<end]) }
+                    guard isShown, let end = items.firstIndex(where: { $0.id == item.id }) else { return }
+                    passed(items[..<end])
+                    guard place.unreadCount == 0, !place.read.isEmpty, place.read != place.celebrated else { return }
+                    place.celebrated = place.read
+                    catchUps += 1
                 }
         case .olderCommits:
             olderRow
