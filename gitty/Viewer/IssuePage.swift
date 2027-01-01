@@ -27,22 +27,28 @@ struct IssuePage: View {
                             IssueContent(issue: issue, branches: branches)
                         }
                         PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
-                                    onComments: { jumpToEnd(of: list) })
+                                    onComments: { jump(to: Self.end, in: list) })
                     }
                     .postRow()
                     EventRows(events: model.events)
                     VStack {
                         if let service = model.writer {
                             CommentField(issue: model.id, projectID: branches.projectID, service: service,
-                                         onTyping: { jumpToEnd(of: list) }) { sent in
+                                         onTyping: { jump(to: Self.field, in: list) }) { sent in
                                 model.add(sent)
-                                jumpToEnd(of: list)
+                                jump(to: Self.end, in: list)
                             }
                         }
                     }
                     .postRow()
                     .listRowSeparator(.hidden)
-                    .id(Self.end)
+                    .id(Self.field)
+                    // The bar's room. A row, as scrolling to one may not count the list's margins.
+                    Color.clear
+                        .frame(height: StackCaption<EmptyView>.height + 12)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .id(Self.end)
                 } else if let message = model.errorMessage {
                     Text(message).foregroundStyle(.red)
                 } else {
@@ -54,7 +60,6 @@ struct IssuePage: View {
             .modifier(PostTextSize())
             .listStyle(.plain)
             .scrollDismissesKeyboard(.interactively)
-            .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
             .refreshable { await Task { await model.refresh() }.value }  // not cancelled as the list changes
             .onScrollPhaseChange { _, phase in if phase == .interacting { hasScrolled = true } }
             .opacity(isAtEnd || !model.startsAtEnd ? 1 : 0)
@@ -83,7 +88,13 @@ struct IssuePage: View {
         }
         .task {
             let loading = Task { await model.loadOnce() }
-            if model.startsAtEnd { await Task { await startAtEnd(of: list) }.value }
+            if model.startsAtEnd {
+                await Task {
+                    await startAtEnd(of: list)
+                    await loading.value
+                    await stayAtEnd(of: list)  // its branch's line moved it down
+                }.value
+            }
             await loading.value
         }
     }
@@ -117,7 +128,7 @@ struct IssuePage: View {
 
     // MARK: Scrolling
 
-    private static let end = "end"
+    private static let field = "field", end = "end"
 
     /// With what the feed knew, then with all of it, unless you've scrolled.
     private func startAtEnd(of list: ScrollViewProxy) async {
@@ -145,11 +156,11 @@ struct IssuePage: View {
     }
 
     /// Where the latest comments and the field to add one are.
-    private func jumpToEnd(of list: ScrollViewProxy) {
+    private func jump(to row: String, in list: ScrollViewProxy) {
         Task {
             await loadEvents()
             try? await Task.sleep(for: .milliseconds(100))  // until they're in the list
-            withAnimation { list.scrollTo(Self.end, anchor: .bottom) }
+            withAnimation { list.scrollTo(row, anchor: .bottom) }
         }
     }
 }
