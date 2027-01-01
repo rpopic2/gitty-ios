@@ -238,7 +238,7 @@ final class HistoryModel: StackPageContent {
     }
 }
 
-/// A commit in a list. Hold it for its hash, its info, or what's changed since it.
+/// A commit in a list. Hold it for its hash or its info.
 struct CommitButton: View {
     let commit: GitCommit
     let projectID: String
@@ -259,10 +259,6 @@ struct CommitButton: View {
                 }
                 Button("Show Info", systemImage: "info.circle") {
                     diffRequests?.showCommit(commit, showsInfo: true)
-                }
-                Button("Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
-                    diffRequests?.showComparison(GitComparison(base: .commit(commit.id), head: .checkedOut),
-                                                 showsInfo: true)
                 }
                 if isUnseen {
                     Button("Mark All as Seen", systemImage: "checkmark.circle") {
