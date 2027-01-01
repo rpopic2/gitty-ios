@@ -29,9 +29,9 @@ actor ProjectSymbolIndex {
     }
 
     private let store = DocumentStore.shared
-    private var cache: [URL: Entry] = [:]
-    /// For `index`, a batch at a time.
+    /// The files listed last, the open project's, and what's known of them.
     private var listed: [URL: DocumentMetadata] = [:]
+    private var cache: [URL: Entry] = [:]
 
     /// Its raw URL for the project's folder.
     static func prefix(of project: ProjectInfo) -> String? {
@@ -85,7 +85,9 @@ actor ProjectSymbolIndex {
             files = await store.downloads().filter(passes)
                 .sorted { $0.url.absoluteString.localizedStandardCompare($1.url.absoluteString) == .orderedAscending }
         }
+        guard !Task.isCancelled else { return ([], []) }  // another project's may be listed already
         listed = Dictionary(files.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        cache = cache.filter { listed[$0.key] != nil }
         var stale: Set<URL> = []
         let found = files.compactMap { metadata -> FileSymbols? in
             guard let entry = cache[metadata.url] else { return Self.unindexed(metadata.url) }
@@ -109,14 +111,7 @@ actor ProjectSymbolIndex {
     /// early when cancelled.
     func index(_ urls: [URL], in project: ProjectInfo) async -> [Result] {
         guard let prefix = Self.prefix(of: project) else { return [] }
-        var metadata: [URL: DocumentMetadata] = [:]
-        for url in urls { metadata[url] = listed[url] }
-        if metadata.count < urls.count {  // listed since (downloaded from its title, say)
-            let wanted = Set(urls)
-            for document in await store.downloads() where wanted.contains(document.url) {
-                metadata[document.url] = document
-            }
-        }
+        let listed = listed
         // By path: the same file on another branch is known by it.
         func path(_ url: URL) -> String { String(url.absoluteString.dropFirst(prefix.count)) }
         var results: [Result] = []
@@ -132,7 +127,7 @@ actor ProjectSymbolIndex {
         for folder in order {
             let shard = openShard(Self.shardURL(projectID: project.id, folder: folder))
             for url in byFolder[folder] ?? [] {
-                guard let meta = metadata[url] else { continue }  // deleted meanwhile
+                guard let meta = listed[url] else { continue }  // deleted meanwhile
                 let key = Self.freshnessKey(meta)
                 if let cached = shard[path(url)], cached.key == key {
                     let result = cached.result(for: url)
@@ -150,8 +145,9 @@ actor ProjectSymbolIndex {
             let shardURL = Self.shardURL(projectID: project.id, folder: folder)
             var shard = openShard(shardURL)
             for url in changed {
-                guard let result = parsed[url], let key = toParse[url], let meta = metadata[url] else { continue }
-                cache[url] = Entry(fetchedAt: meta.fetchedAt, result: result)
+                guard let result = parsed[url], let key = toParse[url], let meta = listed[url] else { continue }
+                // Not if they were listed again meanwhile.
+                if self.listed[url] == meta { cache[url] = Entry(fetchedAt: meta.fetchedAt, result: result) }
                 shard[path(url)] = SavedFile(key: key, result: result)
                 results.append(result)
             }
