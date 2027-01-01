@@ -12,21 +12,37 @@ nonisolated enum SymbolIndexer {
     static func fileEntry(of file: URL, text: String) -> CodeSymbol {
         CodeSymbol(id: 0, name: file.lastPathComponent, kind: .file,
                    range: NSRange(location: 0, length: (text as NSString).length),
-                   line: 1, preview: preview(of: text), fileURL: file)
+                   line: 1, preview: preview(of: text.utf16), fileURL: file)
     }
 
-    /// With its tabs expanded.
-    static func preview<Lines: StringProtocol>(of text: Lines) -> String {
-        text.split(separator: "\n", maxSplits: previewLineCount, omittingEmptySubsequences: false)
-            .prefix(previewLineCount)
-            .map { TabExpansion.expand(String($0)).replacingOccurrences(of: "\r", with: "") }
-            .joined(separator: "\n")
+    /// Its first lines, with tabs as `TabExpansion` has them. In one pass: a big project has a million.
+    static func preview<Units: Sequence<unichar>>(of text: Units) -> String {
+        var shown: [unichar] = [], line = 1, column = 0
+        for unit in text {
+            switch unit {
+            case 9:
+                let spaces = TabExpansion.tabWidth - column % TabExpansion.tabWidth
+                shown.append(contentsOf: repeatElement(32, count: spaces))
+                column += spaces
+            case 10:
+                if line == previewLineCount { return shown.text }
+                shown.append(unit)
+                line += 1
+                column = 0
+            case 13:
+                column = 0
+            default:
+                shown.append(unit)
+                column += 1
+            }
+        }
+        return shown.text
     }
 
     /// Empty for a language it doesn't know.
     static func index(_ text: String, of file: URL) -> [CodeSymbol] {
         guard let language = SymbolLanguage.forExtension(file.pathExtension) else { return [] }
-        let original = text as NSString
+        let units = Array(text.utf16), original = NSString(characters: units, length: units.count)
         let prepared = language.prepare(original)
         let parser = Parser()
         // `parse(_:)` feeds UTF-16, so node ranges are NSRanges. `prepare` keeps the length, so they
@@ -38,7 +54,7 @@ nonisolated enum SymbolIndexer {
         // Resolved, so the query's predicates apply.
         let matches = language.query.execute(in: tree).resolve(with: .init(string: prepared))
         let definitions = collectDefinitions(matches)
-        let builder = SymbolBuilder(file: file, text: original, language: language)
+        let builder = SymbolBuilder(file: file, units: units, text: original, language: language)
         let kept = keepTopLevel(definitions, language: language, builder: builder)
         return kept.enumerated().map { index, item in
             builder.symbol(id: index, for: item.definition, name: item.name)
@@ -150,6 +166,8 @@ nonisolated enum SymbolIndexer {
 
 nonisolated private struct SymbolBuilder {
     let file: URL
+    /// `text`'s.
+    let units: [unichar]
     let text: NSString
     let language: SymbolLanguage
 
@@ -184,7 +202,7 @@ nonisolated private struct SymbolBuilder {
             kind: definition.kind ?? .global,
             range: range,
             line: Int(node.pointRange.lowerBound.row) + 1,
-            preview: preview(of: body),
+            preview: SymbolIndexer.preview(of: units[body.location..<NSMaxRange(body)]),
             fileURL: file,
             isOneLine: text.rangeOfCharacter(from: .newlines, options: [], range: range).location == NSNotFound
         )
@@ -232,8 +250,11 @@ nonisolated private struct SymbolBuilder {
         }
         return NSRange(location: range.location, length: end - range.location)
     }
+}
 
-    private func preview(of range: NSRange) -> String {
-        SymbolIndexer.preview(of: text.substring(with: range))
+nonisolated extension [unichar] {
+    /// Swift is slow at UTF-16, and nearly all code is ASCII.
+    var text: String {
+        allSatisfy { $0 < 128 } ? String(decoding: map { UInt8($0) }, as: UTF8.self) : String(decoding: self, as: UTF16.self)
     }
 }

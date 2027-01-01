@@ -95,6 +95,6 @@ nonisolated enum CMacroBlanking {
                 units[k] = space
             }
         }
-        return String(decoding: units, as: UTF16.self)
+        return units.text
     }
 }
