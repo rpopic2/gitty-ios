@@ -137,10 +137,7 @@ struct FeedPage: View {
     /// that merged it.
     private var known: [Item] {
         let pulled = PullBranches.of(branches.projectID).names
-        let here = Set(commits.map(\.id))
-        // The new ones aren't downloaded yet: their posts are without their changes.
-        let new = history.newCommits.filter { !here.contains($0.id) }
-        var posts = (new + commits).filter { !$0.isMerge }.map(PostItem.commit)
+        var posts = commits.filter { !$0.isMerge }.map(PostItem.commit)
         posts += branches.names.filter { !pulled.contains($0) }.map(PostItem.branch)
         posts += (issues?.items ?? []).map(PostItem.issue)
         return posts.map { Item(id: $0.id, date: $0.date(in: branches) ?? .distantPast, subject: .post($0)) }
@@ -373,7 +370,7 @@ struct FeedPage: View {
             .listRowSeparator(.hidden)
     }
 
-    /// The new commits' posts are without their changes until then.
+    /// The new commits have posts from then on.
     private var pullCapsule: some View {
         Button { history.pull() } label: {
             let title = String(localized: "Pull \(history.newCommits.count) New Commits")
@@ -459,7 +456,7 @@ struct FeedPage: View {
 
     /// `nil`: its hunks don't show. Only a clone's do: from GitHub, it'd be a request for each.
     private func hunksProject(_ commit: GitCommit) -> ProjectInfo? {
-        !commit.isBoundary && branches.clone != nil && !history.isNew(commit) ? project : nil
+        !commit.isBoundary && branches.clone != nil ? project : nil
     }
 
     /// On opening, on coming back to the app, near You're All Caught Up, and on a pull: that one asks
@@ -483,7 +480,9 @@ struct FeedPage: View {
         if isPulled || !isReady { arrange() }
         isComplete = true
         if isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil {
-            place.save(allPosts, end: listedEnd)
+            // Those not pulled aren't here yet: without them, they'd count as seen.
+            let notPulled = history.newCommits.map { FeedPlace.Post(id: PostItem.commit($0).id, date: $0.date) }
+            place.save(allPosts + notPulled, end: listedEnd)
             kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref,
                       readTo: place.savedDate ?? .now)
         }
@@ -637,7 +636,7 @@ struct FeedPage: View {
     private func row(_ item: Item) -> some View {
         switch item.subject {
         case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
-            post(item, .commit(commit), onTap: { history.open(commit, in: diffRequests) }) {
+            post(item, .commit(commit), onTap: { diffRequests?.showCommit(commit) }) {
                 PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: hasDot(item),
                            detail: "\(commit.author) · \(commit.shortID)", date: commit.date, symbolImage: "plusminus",
                            avatar: link?.avatar(ofEmail: commit.email))

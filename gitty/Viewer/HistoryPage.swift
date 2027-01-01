@@ -118,10 +118,6 @@ final class HistoryModel: StackPageContent {
     private(set) var commits: [GitCommit] = []
     /// The remote's, not pulled yet.
     private(set) var newCommits: [GitCommit] = []
-    /// A new commit tapped: asks to pull, when Settings says so.
-    var toPull: GitCommit?
-    /// The one whose diff opens once it's pulled, unless you've left.
-    @ObservationIgnored fileprivate var opening: GitCommit?
     /// In the clone, without a download.
     private(set) var hasMoreHere = false
     /// Older commits aren't in the clone.
@@ -201,25 +197,6 @@ final class HistoryModel: StackPageContent {
     func pull() {
         guard let projectID else { return }
         GitDownloads.shared.pull(projectID: projectID)
-    }
-
-    func isNew(_ commit: GitCommit) -> Bool { newCommits.contains { $0.id == commit.id } }
-
-    /// Its diff, pulled first if it's new.
-    func open(_ commit: GitCommit, in diffRequests: DiffRequests?) {
-        if !isNew(commit) {
-            diffRequests?.showCommit(commit)
-        } else if AutoUpdate.asksToDownload {
-            toPull = commit
-        } else {
-            pull(opening: commit)
-        }
-    }
-
-    /// Then its diff opens (`HistoryEvents`), also when it was being pulled already.
-    fileprivate func pull(opening commit: GitCommit) {
-        opening = commit
-        pull()
     }
 
     /// What Pull would bring, asked over Git's own protocol. Not for a file: which commits changed it
@@ -311,27 +288,15 @@ struct CommitButton: View {
     }
 }
 
-/// What goes with a list of commits: loading them, and pulling a new one for its diff.
+/// Loads a list of commits, again when the clone changes.
 struct HistoryEvents: ViewModifier {
     let model: HistoryModel
-    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     func body(content: Content) -> some View {
         content
             .task { await model.loadOnce() }
             .onChange(of: CloneChanges.shared.changes[model.projectID ?? ""]) {
-                // Failed or cancelled, it isn't here.
-                if let commit = model.opening, model.clone?.hasNewCommits == false { diffRequests?.showCommit(commit) }
-                model.opening = nil
                 Task { await model.reload() }
-            }
-            .onDisappear { model.opening = nil }
-            .confirmationDialog("This commit isn’t downloaded",
-                                isPresented: Binding(get: { model.toPull != nil }, set: { if !$0 { model.toPull = nil } }),
-                                titleVisibility: .visible, presenting: model.toPull) { commit in
-                Button("Pull") { model.pull(opening: commit) }
-            } message: { _ in
-                Text("Pull downloads the branch’s new commits and moves your files forward to them. Then its diff opens.")
             }
     }
 }
