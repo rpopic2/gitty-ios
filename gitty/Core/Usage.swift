@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// What gitty costs on this device: its requests, their data, and the processor's time (iOS doesn't tell
-/// an app how much battery it used). Saved when gitty leaves the screen.
+/// an app how much battery it used).
 nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     static let shared = Usage()
 
@@ -46,6 +46,7 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         lock.withLock {
             update()
             counts = Counts()
+            update()
         }
     }
 
@@ -53,7 +54,6 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         lock.withLock {
             update()
             openedAt = isOnScreen ? .now : nil
-            UserDefaults.standard.set(try? JSONEncoder().encode(counts), forKey: Self.countsKey)
         }
     }
 
@@ -61,6 +61,7 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         lock.withLock {
             counts.kinds[kind, default: Count()].requests += 1
             counts.kinds[kind, default: Count()].bytes += bytes
+            update()
         }
     }
 
@@ -97,6 +98,7 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
 
     // MARK: Time (with the lock)
 
+    /// Saves it all too, with each request: gitty may be stopped before it leaves the screen.
     private func update() {
         let processorTime = Self.seconds(CLOCK_PROCESS_CPUTIME_ID), now = Date.now
         counts.processorTime += processorTime - lastProcessorTime
@@ -105,6 +107,7 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
             counts.openTime += now.timeIntervalSince(openedAt)
             self.openedAt = now
         }
+        UserDefaults.standard.set(try? JSONEncoder().encode(counts), forKey: Self.countsKey)
     }
 
     /// The processor's, for this thread or since gitty was launched.
