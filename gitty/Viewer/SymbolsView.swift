@@ -178,7 +178,7 @@ struct SymbolsView: View, Equatable {
         }
         let estimatedRow: (Int) -> CGFloat = { id in
             switch byID[id] {
-            case .header?: 50
+            case .header?: SymbolTitleHeight.file
             case .symbol(let symbol, _)?:
                 CGFloat(blocks.estimatedLines(of: symbol)) * lineHeight + 16
             case nil: 0
@@ -267,19 +267,28 @@ struct SymbolsView: View, Equatable {
         if let change { onBarCollapsedChange(change) }
     }
 
-    private func folderHeader(_ header: FolderRows.Header) -> FolderHeader {
+    private func folderHeader(_ header: FolderRows.Header) -> some View {
         let collapsed = collapsed
         let scope = collapseScope
+        let name: String, count: Int, isFolded: Bool, indent: Int, toggle: () -> Void
         switch header {
-        case .folder(let group, let label, let indent):
-            return FolderHeader(path: label.isEmpty ? rootFolderName : label, fileCount: group.fileCount,
-                                isFolded: collapsed.isFolderFolded(group.path, scope: scope), indent: indent,
-                                onToggle: { collapsed.toggleFolder(group.path, scope: scope) })
-        case .group(let node, let label, let indent):
-            return FolderHeader(path: label, fileCount: node.fileCount,
-                                isFolded: !collapsed.isGroupOpen(node.path, scope: scope), indent: indent,
-                                onToggle: { collapsed.toggleGroup(node.path, scope: scope) })
+        case .folder(let group, let label, let steps):
+            (name, count, indent) = (label.isEmpty ? rootFolderName : label, group.fileCount, steps)
+            isFolded = collapsed.isFolderFolded(group.path, scope: scope)
+            toggle = { collapsed.toggleFolder(group.path, scope: scope) }
+        case .group(let node, let label, let steps):
+            (name, count, indent) = (label, node.fileCount, steps)
+            isFolded = !collapsed.isGroupOpen(node.path, scope: scope)
+            toggle = { collapsed.toggleGroup(node.path, scope: scope) }
         }
+        return Button(action: toggle) {
+            FoldTitle(name: name, truncation: .head, count: count, isFolded: isFolded, indent: indent) {
+                Image(systemName: "folder.fill").foregroundStyle(.tint)
+            } end: {}
+                .accessibilityLabel("\(name), \(count) files")
+                .accessibilityHint(isFolded ? Text("Shows the folder’s files") : Text("Hides the folder’s files"))
+        }
+        .buttonStyle(.plain)
     }
 
     /// Made when it opens. Its preview is the folder's whole path (the header cuts a long one short)
@@ -432,6 +441,7 @@ private struct CodeHeader: View {
     let scope: String
     /// Steps in (inside a group).
     let indent: Int
+    /// A diff's file's: its hunks.
     let symbolCount: Int
     let isDownloading: Bool
     /// A not-downloaded file's title was tapped.
@@ -447,8 +457,7 @@ private struct CodeHeader: View {
             toggle(isCollapsed)
         } label: {
             if symbol.kind == .file {
-                FileTitle(symbol: symbol, count: symbolCount, isFolded: isCollapsed,
-                          isDownloading: isDownloading, indent: indent)
+                fileTitle(isCollapsed)
                     .onAppear {
                         if !symbol.isIndexed { onNeedsSymbols(symbol.fileURL) }
                     }
@@ -463,6 +472,24 @@ private struct CodeHeader: View {
             }
         }
         .buttonStyle(.plain)
+    }
+
+    private func fileTitle(_ isFolded: Bool) -> some View {
+        let isDownloaded = symbol.isDownloaded
+        return FoldTitle(name: symbol.name, truncation: .middle, count: isDownloaded && symbol.isIndexed ? symbolCount : nil,
+                         isFolded: isDownloaded ? isFolded : nil, indent: indent) {
+            if let change = symbol.diff?.change { ChangeBadge(change: change) }
+        } end: {
+            if isDownloading || !symbol.isIndexed {
+                ProgressView()
+            } else if !isDownloaded {
+                Image(systemName: "arrow.down.circle").foregroundStyle(.tint)
+            }
+        }
+        .accessibilityLabel(isDownloaded ? Text("\(symbol.name), \(symbolCount) symbols") : Text("\(symbol.name), not downloaded"))
+        .accessibilityHint(!isDownloaded ? Text("Downloads the file")
+            : symbolCount == 0 ? (isFolded ? Text("Shows the file’s text") : Text("Hides the file’s text"))
+            : isFolded ? Text("Shows the file’s symbols") : Text("Hides the file’s symbols"))
     }
 
     /// A one-line symbol has nothing under its title.
@@ -491,57 +518,47 @@ private struct CodeHeader: View {
     }
 }
 
-/// A file's title, bigger than a symbol's: its name, how many symbols it has, and a chevron.
-private struct FileTitle: View {
-    let symbol: CodeSymbol
-    /// A diff's file's: its hunks.
-    let count: Int
-    let isFolded: Bool
-    let isDownloading: Bool
-    /// Steps in, in line with its folder's header (inside a group).
+/// A folder's or a file's title, bigger than a symbol's.
+private struct FoldTitle<Mark: View, End: View>: View {
+    let name: String
+    let truncation: Text.TruncationMode
+    /// `nil`: not known yet.
+    let count: Int?
+    /// `nil`: nothing to unfold (a file that isn't downloaded). Grayed, without a chevron.
+    let isFolded: Bool?
+    /// Steps in (inside a group).
     let indent: Int
+    @ViewBuilder let mark: Mark
+    @ViewBuilder let end: End
 
     var body: some View {
-        // If not: grayed, with a download mark, no chevron or count.
-        let isDownloaded = symbol.isDownloaded
         HStack(spacing: 8) {
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .rotationEffect(.degrees(isFolded ? 0 : 90))
-                .opacity(isDownloaded ? 1 : 0)
-            if let change = symbol.diff?.change {
-                ChangeBadge(change: change)
-            }
-            Text(symbol.name)
+                .rotationEffect(.degrees(isFolded == true ? 0 : 90))
+                .opacity(isFolded == nil ? 0 : 1)
+            mark
+            Text(name)
                 .font(.headline)
-                .foregroundStyle(isDownloaded ? .primary : .secondary)
+                .foregroundStyle(isFolded == nil ? .secondary : .primary)
                 .lineLimit(1)
-                .truncationMode(.middle)
-            if isDownloaded, symbol.isIndexed {
+                .truncationMode(truncation)
+            if let count {
                 Text("· \(count)")
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            if isDownloading || !symbol.isIndexed {
-                ProgressView()
-            } else if !isDownloaded {
-                Image(systemName: "arrow.down.circle")
-                    .foregroundStyle(.tint)
-            }
+            end
         }
         .padding(.leading, 16 + CGFloat(indent) * 16)
         .padding(.trailing, 16)
-        .frame(minHeight: 44)  // on the bar's material: its section's (`CodeTable`)
+        .frame(minHeight: SymbolTitleHeight.file)  // its background is its row's or section's
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isDownloaded ? Text("\(symbol.name), \(count) symbols") : Text("\(symbol.name), not downloaded"))
-        .accessibilityValue(isDownloaded ? (isFolded ? Text("Folded") : Text("Unfolded")) : Text(verbatim: ""))
-        .accessibilityHint(!isDownloaded ? Text("Downloads the file")
-            : count == 0 ? (isFolded ? Text("Shows the file’s text") : Text("Hides the file’s text"))
-            : isFolded ? Text("Shows the file’s symbols") : Text("Hides the file’s symbols"))
+        .accessibilityValue(isFolded.map { $0 ? Text("Folded") : Text("Unfolded") } ?? Text(verbatim: ""))
         .accessibilityAddTraits([.isHeader, .isButton])
     }
 }
@@ -568,49 +585,6 @@ private struct FolderPathPreview: View {
         }
         .padding(16)
         .frame(width: 320, alignment: .leading)
-    }
-}
-
-private struct FolderHeader: View {
-    let path: String
-    let fileCount: Int
-    let isFolded: Bool
-    /// How many groups it's in.
-    let indent: Int
-    let onToggle: () -> Void
-
-    var body: some View {
-        // Bigger than a file's title, and on another background, so a folder doesn't look like one of
-        // its files.
-        Button(action: onToggle) {
-            HStack(spacing: 10) {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(isFolded ? 0 : 90))
-                Image(systemName: "folder.fill")
-                    .foregroundStyle(.tint)
-                Text(path)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                Text("· \(fileCount)")
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-            }
-            .padding(.leading, 16 + CGFloat(indent) * 16)
-            .padding(.trailing, 16)
-            .frame(minHeight: 50)  // on its row's background (`rowBackground`)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(path), \(fileCount) files")
-        .accessibilityValue(isFolded ? Text("Folded") : Text("Unfolded"))
-        .accessibilityHint(isFolded ? Text("Shows the folder’s files") : Text("Hides the folder’s files"))
-        .accessibilityAddTraits([.isHeader, .isButton])
     }
 }
 
