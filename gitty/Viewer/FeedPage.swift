@@ -49,7 +49,6 @@ struct FeedPage: View {
     @State private var foundNothing = false
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
-    /// How many times You're All Caught Up bounced.
     @State private var size = CGSize.zero
     /// Of a commit's, over its changes.
     @ScaledMetric(relativeTo: .subheadline) private var textHeight: CGFloat = 150
