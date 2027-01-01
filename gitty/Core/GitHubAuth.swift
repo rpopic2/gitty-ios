@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// gitty's GitHub App (see the README). Neither value is secret: the device flow needs only the Client
+/// gitty's GitHub App. Your own needs Device Flow on, and read and write for Contents, Issues and Pull requests. Neither value is secret: the device flow needs only the Client
 /// ID.
 nonisolated enum GitHubAppConfig {
     /// From its settings page on GitHub.

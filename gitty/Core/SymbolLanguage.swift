@@ -47,7 +47,9 @@ private nonisolated final class LazyQuery: @unchecked Sendable {
     }
 }
 
-/// What symbols and highlighting need to know about a language. To add one, see the README.
+/// What symbols and highlighting need to know about a language. To add one: its grammar's package (or one in
+/// `Packages/`), `highlights-<name>.scm` and `symbols-<name>.scm` in `gitty/Languages`, and an entry in `all`.
+/// In both, the later pattern wins; only `#eq?`, `#match?`, `#any-of?` and their `not-` forms work.
 nonisolated struct SymbolLanguage: Sendable {
     let name: String
     let fileExtensions: Set<String>
