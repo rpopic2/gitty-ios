@@ -748,17 +748,19 @@ private struct FolderRows {
 
 /// Worked out again only when the folders change. Not observed.
 private final class FolderTreeCache {
-    private var key: [Int] = []
-    private var tree: FolderTree?
+    /// Kept, so that a new list's array can't be at the same address.
+    private var groups: [FolderGroup] = []
+    private var tree = FolderTree([])
 
     func tree(of groups: [FolderGroup]) -> FolderTree {
-        let key = [groups.count, groups.first?.symbols.first?.id ?? -1, groups.last?.symbols.last?.id ?? -1,
-                   groups.reduce(0) { $0 + $1.symbols.count }]
-        if key != self.key || tree == nil {
-            self.key = key
+        let isSame = groups.withUnsafeBufferPointer { new in
+            self.groups.withUnsafeBufferPointer { $0.baseAddress == new.baseAddress }
+        }
+        if !isSame {
+            self.groups = groups
             tree = FolderTree(groups)
         }
-        return tree!
+        return tree
     }
 }
 
