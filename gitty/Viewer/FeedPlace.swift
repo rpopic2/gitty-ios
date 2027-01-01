@@ -38,7 +38,7 @@ final class FeedPlace {
     var unreadCount: Int { listedNew.subtracting(read).count }
     /// How many times `ReadCheck` came up.
     var checks = 0
-    /// You're All Caught Up is green, until there are unread posts again.
+    /// You're All Caught Up has its check, until there are unread posts again.
     var isCelebrated = false
     @ObservationIgnored private let projectID: String
 

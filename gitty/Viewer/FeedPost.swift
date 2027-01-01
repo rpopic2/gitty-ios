@@ -512,23 +512,21 @@ private struct PopButton<Label: View>: View {
     }
 }
 
-/// As you get to it, its check is drawn and its title turns green. Its own view, as `ReadCheck`.
+/// As you get to it, its green check is drawn. Its own view, as `ReadCheck`.
 struct CaughtUpLabel: View {
     let place: FeedPlace
 
     var body: some View {
-        let isGreen = place.isCelebrated
+        let isDrawn = place.isCelebrated
         Label {
             Text("You’re All Caught Up")
-                .foregroundStyle(isGreen ? .green : .primary)
-                .animation(.smooth(duration: 0.8), value: isGreen)
         } icon: {
             Image(systemName: "checkmark.circle")
                 .foregroundStyle(.green)
-                .modifier(DrawnOn(isHidden: !isGreen))
+                .modifier(DrawnOn(isHidden: !isDrawn))
         }
         // Not if there was nothing to read.
-        .sensoryFeedback(.success, trigger: isGreen) { _, isGreen in isGreen && !place.read.isEmpty }
+        .sensoryFeedback(.success, trigger: isDrawn) { _, isDrawn in isDrawn && !place.read.isEmpty }
     }
 }
 
