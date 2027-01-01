@@ -653,7 +653,7 @@ struct FeedPage: View {
             ContentUnavailableView {
                 CaughtUpLabel(place: place)
             } description: {
-                Text("Pull down to look for new posts.")
+                Text("You’ve seen all new posts.")
             } actions: {
                 Button("To Do", systemImage: ToDoPage.symbolName, action: onToDo)
                     .buttonStyle(.borderless)  // only the button, not the whole row
