@@ -54,7 +54,7 @@ struct BarPage<Content: View, Bar: View>: View {
 
     private func scrolled(_ place: ScrollGeometry) {
         scroll.tracker.isCollapsed = isHidden
-        let change = scroll.tracker.scrolled(
+        let change = scroll.tracker.moved(
             to: place.contentOffset.y, top: -place.contentInsets.top,
             bottom: place.contentSize.height + place.contentInsets.bottom - place.containerSize.height,
             isUserScrolling: scroll.phase == .interacting || scroll.phase == .decelerating,

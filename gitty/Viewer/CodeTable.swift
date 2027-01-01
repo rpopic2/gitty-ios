@@ -24,16 +24,6 @@ struct CodeTableMenu {
     let onPreviewTap: (() -> Void)?
 }
 
-/// For the bar collapsing (`BarCollapseTracker`).
-struct CodeTableScroll {
-    let offset: CGFloat
-    let top: CGFloat
-    let bottom: CGFloat
-    let isUserScrolling: Bool
-    let isCoasting: Bool
-    let contentHeight: CGFloat
-}
-
 /// The Code level's list in UIKit: a table whose section headers stick to the top, each title and row a
 /// SwiftUI view (`UIHostingConfiguration`). Only the rows on screen are made: SwiftUI's lazy stack took
 /// half a second for a new list.
@@ -60,7 +50,7 @@ struct CodeTable: UIViewRepresentable {
     let onTopSectionChange: (Int) -> Void
     /// Later top sections are the reader's.
     let onPositioned: () -> Void
-    let onScroll: (CodeTableScroll) -> Void
+    let onScroll: (UIScrollView) -> Void
     let onBeginDragging: (CGFloat) -> Void
     let onScrollingChange: (Bool) -> Void
     /// Reads what rows' heights depend on (what's collapsed), to be told when it changes.
@@ -470,15 +460,7 @@ struct CodeTable: UIViewRepresentable {
                 }
                 return
             }
-            let inset = scrollView.adjustedContentInset
-            parent.onScroll(CodeTableScroll(
-                offset: scrollView.contentOffset.y,
-                top: -inset.top,
-                bottom: scrollView.contentSize.height - scrollView.bounds.height + inset.bottom,
-                isUserScrolling: scrollView.isTracking || scrollView.isDecelerating,
-                isCoasting: scrollView.isDecelerating,
-                contentHeight: scrollView.contentSize.height
-            ))
+            parent.onScroll(scrollView)
             reportTop()
             showMoreIfNearEnd(scrollView)
         }

@@ -718,13 +718,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            let inset = scrollView.adjustedContentInset
-            let change = tracker.scrolled(
-                to: scrollView.contentOffset.y, top: -inset.top,
-                bottom: scrollView.contentSize.height + inset.bottom - scrollView.bounds.height,
-                isUserScrolling: scrollView.isTracking || scrollView.isDecelerating,
-                isCoasting: scrollView.isDecelerating, contentHeight: scrollView.contentSize.height
-            )
+            let change = tracker.scrolled(scrollView)
             if let change { parent.onScrollDown(change) }
         }
 

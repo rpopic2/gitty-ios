@@ -223,7 +223,7 @@ struct SymbolsView: View, Equatable {
                 if scroll.isPositioned, let symbol = blocks.symbol(withID: id) { report(symbol) }
             },
             onPositioned: { scroll.isPositioned = true },
-            onScroll: { position in view.scrolled(position) },
+            onScroll: { view.scrolled($0) },
             onBeginDragging: { scroll.tracker.beginDrag(at: $0) },
             onScrollingChange: onScrollingChange,
             observeHeights: { [collapsed, blocks] in
@@ -281,13 +281,9 @@ struct SymbolsView: View, Equatable {
     }
 
     /// The bar collapses or expands with it, like Safari's.
-    private func scrolled(_ position: CodeTableScroll) {
+    private func scrolled(_ table: UIScrollView) {
         scroll.tracker.isCollapsed = isBarCollapsed()
-        let change = scroll.tracker.scrolled(
-            to: position.offset, top: position.top, bottom: position.bottom,
-            isUserScrolling: position.isUserScrolling, isCoasting: position.isCoasting,
-            contentHeight: position.contentHeight
-        )
+        let change = scroll.tracker.scrolled(table)
         if let change { onBarCollapsedChange(change) }
     }
 

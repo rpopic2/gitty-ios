@@ -1,11 +1,11 @@
-import CoreGraphics
+import UIKit
 
 /// Decides when the bottom bar collapses, like Safari's: scrolling 10pt down collapses it, 10pt up
 /// expands it, and it's expanded at both ends. While a fling coasts, only movement in its direction
 /// counts: the other way is the list correcting its offset. While dragging, so is a move as the
 /// content's height changes.
-nonisolated struct BarCollapseTracker {
-    var threshold: CGFloat = 10
+struct BarCollapseTracker {
+    private static let threshold: CGFloat = 10
     var isCollapsed = false
 
     private var lastOffset: CGFloat = 0
@@ -20,14 +20,22 @@ nonisolated struct BarCollapseTracker {
         dragDirection = 0
     }
 
+    /// Returns the new state when it changes.
+    mutating func scrolled(_ view: UIScrollView) -> Bool? {
+        let inset = view.adjustedContentInset
+        return moved(to: view.contentOffset.y, top: -inset.top,
+                     bottom: view.contentSize.height - view.bounds.height + inset.bottom,
+                     isUserScrolling: view.isTracking || view.isDecelerating,
+                     isCoasting: view.isDecelerating, contentHeight: view.contentSize.height)
+    }
+
     /// Returns the new state when it changes. `top` and `bottom` are the offsets at the content's ends,
     /// `isUserScrolling` is dragging or coasting (not a programmatic scroll).
-    mutating func scrolled(to offset: CGFloat, top: CGFloat, bottom: CGFloat, isUserScrolling: Bool,
-                           isCoasting: Bool = false, contentHeight: CGFloat? = nil) -> Bool? {
+    mutating func moved(to offset: CGFloat, top: CGFloat, bottom: CGFloat, isUserScrolling: Bool,
+                        isCoasting: Bool, contentHeight: CGFloat) -> Bool? {
         let delta = offset - lastOffset
         lastOffset = offset
-        let resized = contentHeight != nil && lastContentHeight != nil
-            && abs(contentHeight! - lastContentHeight!) > 0.5
+        let resized = lastContentHeight.map { abs(contentHeight - $0) > 0.5 } ?? false
         lastContentHeight = contentHeight
         let against = dragDirection != 0 && delta != 0 && (delta > 0) != (dragDirection > 0)
         let isCorrection = against && (isCoasting || resized)
@@ -39,9 +47,9 @@ nonisolated struct BarCollapseTracker {
         } else if isUserScrolling, delta != 0, !isCorrection {
             if (delta > 0) != (accumulated > 0) { accumulated = 0 }  // direction changed
             accumulated += delta
-            if accumulated > threshold {
+            if accumulated > Self.threshold {
                 wanted = true
-            } else if accumulated < -threshold {
+            } else if accumulated < -Self.threshold {
                 wanted = false
             }
         }

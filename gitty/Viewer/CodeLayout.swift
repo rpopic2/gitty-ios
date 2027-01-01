@@ -31,7 +31,7 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
     private let shift: CGFloat
 
     /// - Parameter indent: in spaces: the code is drawn that far left. A line indented less is cut off.
-    init(_ text: CodeText, key: CodeLayoutKey, indent: Int = 0) {
+    init(_ text: CodeText, key: CodeLayoutKey, indent: Int) {
         self.key = key
         firstLine = text.firstLine
         diffLines = text.diffLines
@@ -95,14 +95,16 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
         lineStarts = starts
     }
 
+    /// A row's.
+    private func top(of row: Int) -> CGFloat {
+        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+        CTLineGetTypographicBounds(lines[row], &ascent, &descent, &leading)
+        return height - origins[row].y - ascent
+    }
+
     /// The line at `y` (counted from the block's first), and where its first row starts in this piece.
     func line(atY y: CGFloat) -> (line: Int, top: CGFloat)? {
         guard !lines.isEmpty else { return nil }
-        func top(of row: Int) -> CGFloat {
-            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-            CTLineGetTypographicBounds(lines[row], &ascent, &descent, &leading)
-            return height - origins[row].y - ascent
-        }
         var row = 0
         while row + 1 < lines.count, top(of: row + 1) <= y { row += 1 }
         guard let start = lineStarts.last(where: { $0.row <= row }) ?? lineStarts.first else { return nil }
@@ -111,11 +113,6 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
 
     /// Each line (counted from the block's first), with its rows' top and bottom.
     func lineRows() -> [(line: Int, top: CGFloat, bottom: CGFloat)] {
-        func top(of row: Int) -> CGFloat {
-            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-            CTLineGetTypographicBounds(lines[row], &ascent, &descent, &leading)
-            return height - origins[row].y - ascent
-        }
         var rows: [(line: Int, top: CGFloat, bottom: CGFloat)] = []
         for (index, start) in lineStarts.enumerated() where start.row < origins.count {
             let next = index + 1 < lineStarts.count ? lineStarts[index + 1].row : lines.count
@@ -185,9 +182,9 @@ struct CodePieceView: UIViewRepresentable {
     /// In its file.
     let firstFileLine: Int
     let isPeeking: Bool
-    var blame: BlameStore.FileBlame? = nil
+    let blame: BlameStore.FileBlame?
     /// See `CodePieceLayout.rects(of:)`.
-    var mark: String? = nil
+    let mark: String?
 
     func makeUIView(context: Context) -> CodePieceUIView {
         CodePieceUIView()
@@ -330,12 +327,10 @@ nonisolated struct PageAnchor: Codable, Hashable, Sendable {
     let screenY: CGFloat
 }
 
-/// Who last changed a piece's lines: "Kim · 3y" at the first line of each commit's run, and a bar
-/// beside it, stronger the more recent.
-final class CodeBlameView: UIView {
+/// What a piece draws beside or behind its code.
+class CodeOverlayView: UIView {
     var layout: CodePieceLayout?
     var firstFileLine = 1
-    var hunks: [GitBlameHunk] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -346,6 +341,12 @@ final class CodeBlameView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+
+/// Who last changed a piece's lines: "Kim · 3y" at the first line of each commit's run, and a bar
+/// beside it, stronger the more recent.
+final class CodeBlameView: CodeOverlayView {
+    var hunks: [GitBlameHunk] = []
 
     override func draw(_ rect: CGRect) {
         guard let layout, !hunks.isEmpty else { return }
@@ -403,19 +404,7 @@ final class CodeBlameView: UIView {
 }
 
 /// Green for added lines, red for removed ones, across the block's whole width.
-final class CodeDiffBackgroundView: UIView {
-    var layout: CodePieceLayout?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isOpaque = false
-        backgroundColor = .clear
-        isUserInteractionEnabled = false
-        contentMode = .redraw
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
+final class CodeDiffBackgroundView: CodeOverlayView {
     override func draw(_ rect: CGRect) {
         guard let layout, let marks = layout.diffLines else { return }
         for row in layout.lineRows() {
@@ -436,20 +425,7 @@ final class CodeDiffBackgroundView: UIView {
     }
 }
 
-final class CodeLineNumbersView: UIView {
-    var layout: CodePieceLayout?
-    var firstFileLine = 1
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isOpaque = false
-        backgroundColor = .clear
-        isUserInteractionEnabled = false
-        contentMode = .redraw
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
+final class CodeLineNumbersView: CodeOverlayView {
     override func draw(_ rect: CGRect) {
         guard let layout, let context = UIGraphicsGetCurrentContext() else { return }
         layout.drawNumbers(in: context, right: bounds.width - CodePeek.numberGap, firstFileLine: firstFileLine)

@@ -220,14 +220,8 @@ struct PostTable: UIViewRepresentable {
         // MARK: Scrolling
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            let inset = scrollView.adjustedContentInset
             tracker.isCollapsed = parent.isBarHidden
-            let change = tracker.scrolled(
-                to: scrollView.contentOffset.y, top: -inset.top,
-                bottom: scrollView.contentSize.height - scrollView.bounds.height + inset.bottom,
-                isUserScrolling: scrollView.isTracking || scrollView.isDecelerating,
-                isCoasting: scrollView.isDecelerating, contentHeight: scrollView.contentSize.height
-            )
+            let change = tracker.scrolled(scrollView)
             // Later: this may be in a view update.
             if let change { DispatchQueue.main.async { [weak self] in self?.parent.isBarHidden = change } }
         }
