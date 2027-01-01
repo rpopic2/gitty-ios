@@ -13,6 +13,40 @@ import TreeSitterTSX
 import TreeSitterTypeScript
 import TreeSitterZig
 
+/// Compiled when it's first needed: all the languages' together froze the app for half a second.
+private nonisolated final class LazyQuery: @unchecked Sendable {
+    private let resource: String
+    private let language: Language
+    private let lock = NSLock()
+    private var compiled: Query?
+
+    init(resource: String, language: Language) {
+        self.resource = resource
+        self.language = language
+    }
+
+    var query: Query {
+        lock.withLock {
+            if let compiled { return compiled }
+            let query = compile()
+            compiled = query
+            return query
+        }
+    }
+
+    /// A missing or broken query is a bug in the app.
+    private func compile() -> Query {
+        guard let url = Bundle.main.url(forResource: resource, withExtension: "scm") else {
+            fatalError("\(resource).scm is missing from the app bundle")
+        }
+        do {
+            return try Query(language: language, url: url)
+        } catch {
+            fatalError("\(resource).scm doesn't compile: \(error)")
+        }
+    }
+}
+
 /// What symbols and highlighting need to know about a language. To add one, see the README.
 nonisolated struct SymbolLanguage: Sendable {
     let name: String
@@ -31,10 +65,12 @@ nonisolated struct SymbolLanguage: Sendable {
     /// Instead of the usual space (HTML's `#`).
     let prefixSeparator: String?
     let prepare: @Sendable (NSString) -> String
+    private let symbols: LazyQuery
+    private let highlights: LazyQuery
     /// `symbols-<name>.scm`.
-    let query: Query
+    var query: Query { symbols.query }
     /// `highlights-<name>.scm`.
-    let highlightsQuery: Query
+    var highlightsQuery: Query { highlights.query }
 
     init(
         name: String,
@@ -60,20 +96,8 @@ nonisolated struct SymbolLanguage: Sendable {
         self.qualifiesMembers = qualifiesMembers
         self.prefixSeparator = prefixSeparator
         self.prepare = prepare
-        query = Self.load(queryResource, for: language)
-        highlightsQuery = Self.load(highlightsResource, for: language)
-    }
-
-    /// A missing or broken query is a bug in the app.
-    private static func load(_ resource: String, for language: Language) -> Query {
-        guard let url = Bundle.main.url(forResource: resource, withExtension: "scm") else {
-            fatalError("\(resource).scm is missing from the app bundle")
-        }
-        do {
-            return try Query(language: language, url: url)
-        } catch {
-            fatalError("\(resource).scm doesn't compile: \(error)")
-        }
+        symbols = LazyQuery(resource: queryResource, language: language)
+        highlights = LazyQuery(resource: highlightsResource, language: language)
     }
 
     static let c = SymbolLanguage(
