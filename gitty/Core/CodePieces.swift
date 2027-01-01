@@ -4,27 +4,6 @@ import Foundation
 nonisolated enum CodePieces {
     static let linesPerPiece = 100
 
-    /// Without the newline between two pieces. One piece even for empty text.
-    static func ranges(in text: NSString) -> [NSRange] {
-        var ranges: [NSRange] = []
-        var start = 0
-        var lines = 0
-        var index = 0
-        while index < text.length {
-            let found = text.range(of: "\n", options: .literal, range: NSRange(location: index, length: text.length - index))
-            guard found.location != NSNotFound else { break }
-            lines += 1
-            index = NSMaxRange(found)
-            if lines == linesPerPiece, index < text.length {
-                ranges.append(NSRange(location: start, length: found.location - start))
-                start = index
-                lines = 0
-            }
-        }
-        ranges.append(NSRange(location: start, length: text.length - start))
-        return ranges
-    }
-
     /// With its tabs expanded, and as far left as its first line: without the white space before
     /// `range`, unless there's code there too.
     static func code(in range: NSRange, of text: NSString) -> String {
@@ -63,15 +42,24 @@ nonisolated struct DiffLineMark: Equatable, Sendable {
 }
 
 nonisolated extension CodePieces {
-    /// The text is parsed once, whole.
-    static func texts(_ text: String, fileExtension: String, highlighted: Bool) -> [CodeText] {
-        let utf16 = text as NSString
+    /// Colored whole, then without line `dropped` (from 0): the declaration, which the title shows. Each
+    /// piece knows its first line in the whole code, so line numbers and taps stay right. Empty when that
+    /// line was all there is.
+    static func texts(_ text: String, leavingOut dropped: Int?, fileExtension: String, highlighted: Bool) -> [CodeText] {
         let colored = highlighted
             ? (SyntaxHighlighter.runs(in: text, fileExtension: fileExtension) ?? []).filter { $0.category != nil }
             : []
+        let utf16 = text as NSString
+        var starts = [0]  // each line's, and one past the end
+        for (index, unit) in text.utf16.enumerated() where unit == 0x0A { starts.append(index + 1) }
+        let count = starts.count
+        starts.append(utf16.length + 1)
+        let parts = dropped.map { [0..<min($0, count), min($0 + 1, count)..<count] } ?? [0..<count]
         var next = 0
-        var firstLine = 0
-        return ranges(in: utf16).map { range in
+        return parts.flatMap { part in
+            stride(from: part.lowerBound, to: part.upperBound, by: linesPerPiece).map { ($0, min($0 + linesPerPiece, part.upperBound)) }
+        }.map { first, end in
+            let range = NSRange(location: starts[first], length: starts[end] - 1 - starts[first])  // not its last newline
             while next < colored.count, NSMaxRange(colored[next].range) <= range.location { next += 1 }
             var runs: [SyntaxHighlighter.Run] = []
             var index = next
@@ -83,10 +71,7 @@ nonisolated extension CodePieces {
                 }
                 index += 1
             }
-            let string = utf16.substring(with: range)
-            let piece = CodeText(string: string, runs: runs, firstLine: firstLine)
-            firstLine += string.utf8.reduce(1) { $0 + ($1 == 0x0A ? 1 : 0) }
-            return piece
+            return CodeText(string: utf16.substring(with: range), runs: runs, firstLine: first)
         }
     }
 }

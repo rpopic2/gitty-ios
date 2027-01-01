@@ -851,19 +851,13 @@ private final class CodeBlock {
                 texts = made
             }
             if texts == nil {
-                let plain: String
-                var fromPreview = false
-                if let loaded = await FileTextCache.shared.code(of: range, in: file, priority: priority) {
-                    plain = loaded.code.trimmingTrailingWhitespace()
-                    firstLine = loaded.firstLine
-                } else {
-                    plain = preview
-                    fromPreview = true  // starts at the declaration
-                }
+                let loaded = await FileTextCache.shared.code(of: range, in: file, priority: priority)
+                let plain = (loaded?.code ?? preview).trimmingTrailingWhitespace()
+                firstLine = loaded?.firstLine ?? declarationLine  // the preview starts there
                 // Its line in the code: after any comment above the definition.
-                let dropped = dropsDeclaration ? (fromPreview ? 0 : max(0, declarationLine - firstLine)) : nil
+                let dropped = dropsDeclaration ? max(0, declarationLine - firstLine) : nil
                 let made = await Task.detached(priority: priority) {
-                    CodeBlock.texts(plain, leavingOut: dropped, fileExtension: fileExtension, highlighted: highlighted)
+                    CodePieces.texts(plain, leavingOut: dropped, fileExtension: fileExtension, highlighted: highlighted)
                 }.value
                 self.texts = made
                 texts = made
@@ -877,29 +871,6 @@ private final class CodeBlock {
         }
     }
 
-    /// The code's pieces, without line `dropped` (0-based; the declaration, which the title shows),
-    /// each numbered with its lines in the whole code, so line numbers and taps stay right. Empty when
-    /// that line was all there is.
-    nonisolated static func texts(_ plain: String, leavingOut dropped: Int?, fileExtension: String,
-                                  highlighted: Bool) -> [CodeText] {
-        let lines = plain.components(separatedBy: "\n")
-        guard let dropped, dropped < lines.count else {
-            return CodePieces.texts(plain, fileExtension: fileExtension, highlighted: highlighted)
-        }
-        var result: [CodeText] = []
-        if dropped > 0 {
-            result += CodePieces.texts(lines[..<dropped].joined(separator: "\n"), fileExtension: fileExtension,
-                                       highlighted: highlighted)
-        }
-        let after = lines[(dropped + 1)...].joined(separator: "\n")
-        if !after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            result += CodePieces.texts(after, fileExtension: fileExtension, highlighted: highlighted).map {
-                CodeText(string: $0.string, runs: $0.runs, firstLine: $0.firstLine + dropped + 1)
-            }
-        }
-        return result
-    }
-
     /// A hunk's lines, colored as its file's, each marked added, removed or unchanged with its number.
     nonisolated static func diffTexts(_ lines: [UnifiedDiff.Line], fileExtension: String,
                                       highlighted: Bool) -> [CodeText] {
@@ -907,12 +878,9 @@ private final class CodeBlock {
         let marks = lines.map { line in
             DiffLineMark(kind: line.kind, number: line.kind == .removed ? line.oldNumber : line.newNumber ?? line.oldNumber)
         }
-        return CodePieces.texts(plain, fileExtension: fileExtension, highlighted: highlighted).map { piece in
-            let count = piece.string.split(separator: "\n", omittingEmptySubsequences: false).count
-            let start = min(piece.firstLine, marks.count)
-            let end = min(start + count, marks.count)
-            return CodeText(string: piece.string, runs: piece.runs, firstLine: piece.firstLine,
-                            diffLines: Array(marks[start..<end]))
+        return CodePieces.texts(plain, leavingOut: nil, fileExtension: fileExtension, highlighted: highlighted).map { piece in
+            CodeText(string: piece.string, runs: piece.runs, firstLine: piece.firstLine,
+                     diffLines: Array(marks.dropFirst(piece.firstLine).prefix(CodePieces.linesPerPiece)))
         }
     }
 
