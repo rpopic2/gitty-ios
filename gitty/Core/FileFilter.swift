@@ -125,33 +125,25 @@ private nonisolated struct GlobMatcher {
     }
 }
 
-nonisolated struct ProjectFilterStore: @unchecked Sendable {
-    static let standard = ProjectFilterStore(defaults: .standard)
-
-    private let defaults: UserDefaults
-
-    init(defaults: UserDefaults) {
-        self.defaults = defaults
+nonisolated enum ProjectFilterStore {
+    static func text(for projectID: String) -> String {
+        UserDefaults.standard.string(forKey: key(for: projectID)) ?? ""
     }
 
-    func text(for projectID: String) -> String {
-        defaults.string(forKey: key(for: projectID)) ?? ""
-    }
-
-    func filter(for projectID: String) -> FileFilter {
+    static func filter(for projectID: String) -> FileFilter {
         FileFilter(text(for: projectID))
     }
 
-    func save(_ text: String, for projectID: String) {
+    static func save(_ text: String, for projectID: String) {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
-            defaults.removeObject(forKey: key(for: projectID))
+            UserDefaults.standard.removeObject(forKey: key(for: projectID))
         } else {
-            defaults.set(trimmed, forKey: key(for: projectID))
+            UserDefaults.standard.set(trimmed, forKey: key(for: projectID))
         }
     }
 
-    private func key(for projectID: String) -> String {
+    private static func key(for projectID: String) -> String {
         "projectFilter:" + projectID
     }
 }

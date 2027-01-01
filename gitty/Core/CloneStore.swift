@@ -46,17 +46,11 @@ extension ProjectInfo {
 nonisolated final class CloneIndex: @unchecked Sendable {
     static let shared = CloneIndex()
 
-    static let defaultDirectory = URL.applicationSupportDirectory.appending(path: "Clones", directoryHint: .isDirectory)
-
-    let directory: URL
+    let directory = URL.applicationSupportDirectory.appending(path: "Clones", directoryHint: .isDirectory)
     private let lock = NSLock()
     private var records: [String: CloneRecord]?
     /// Listed once per checkout.
     private var fileLists: [String: [DocumentMetadata]] = [:]
-
-    init(directory: URL = CloneIndex.defaultDirectory) {
-        self.directory = directory
-    }
 
     private var indexURL: URL { directory.appending(path: "clones.json") }
 
@@ -249,14 +243,9 @@ actor CloneStore {
     /// Few, so it's quick: each one brings the files it changed.
     static let historyStep = 10
 
-    private let index: CloneIndex
-    private let documents: DocumentStore
+    private let index = CloneIndex.shared
+    private let documents = DocumentStore.shared
     private var running: [String: Task<Void, Never>] = [:]
-
-    init(index: CloneIndex = .shared, documents: DocumentStore = .shared) {
-        self.index = index
-        self.documents = documents
-    }
 
     func record(forProject projectID: String) -> CloneRecord? {
         index.record(forProject: projectID)

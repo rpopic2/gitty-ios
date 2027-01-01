@@ -58,20 +58,11 @@ nonisolated enum GitHubAuthError: LocalizedError, Equatable {
 
 // MARK: - Keychain
 
-/// A protocol, so memory can stand in for the Keychain.
-nonisolated protocol CredentialStore: Sendable {
-    func load() -> GitHubCredential?
-    func save(_ credential: GitHubCredential)
-    func delete()
-}
-
 /// Readable after the first unlock, never synced or restored to another device.
-nonisolated struct KeychainCredentialStore: CredentialStore {
-    var service = "gitty.github"
-
+nonisolated struct CredentialStore {
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: service,
+         kSecAttrService as String: "gitty.github",
          kSecAttrAccount as String: "github"]
     }
 
@@ -103,51 +94,24 @@ nonisolated struct KeychainCredentialStore: CredentialStore {
     }
 }
 
-// MARK: - Requests
-
-/// Adds the GitHub token to requests that need it. `ProjectStore` and `DocumentStore` use it.
-nonisolated protocol RequestAuthorizer: Sendable {
-    /// `nil`: signed out, or not a GitHub host.
-    func authorization(for url: URL) async -> String?
-    /// GitHub answered 401 to it.
-    func tokenRejected() async
-}
-
 // MARK: - Sign-in
 
 /// Sign in with GitHub's device flow. The token (a GitHub App's, for the repositories you install
 /// it on: it reads them, and likes and comments on their issues) goes only to GitHub's hosts, and works as the password for Git over HTTPS (user
 /// `x-access-token`).
-actor GitHubAuth: RequestAuthorizer {
+actor GitHubAuth {
     static let shared = GitHubAuth()
 
     /// Nothing else ever sees the token.
     nonisolated static let tokenHosts: Set<String> = ["api.github.com", "raw.githubusercontent.com"]
 
-    private let store: any CredentialStore
-    private let session: URLSession
-    private let clientID: String
-    private let sleep: @Sendable (Duration) async throws -> Void
-    private let now: @Sendable () -> Date
+    private let store = CredentialStore()
+    private let session = URLSession.uncached()
+    private let clientID = GitHubAppConfig.clientID
 
     private var credential: GitHubCredential?
     private var didLoad = false
     private var refreshTask: Task<GitHubCredential?, Never>?
-
-    init(store: any CredentialStore = KeychainCredentialStore(),
-         configuration: URLSessionConfiguration = .ephemeral,
-         clientID: String = GitHubAppConfig.clientID,
-         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-         now: @escaping @Sendable () -> Date = { .now }) {
-        self.store = store
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 30
-        self.session = URLSession(configuration: configuration, delegate: Usage.shared, delegateQueue: nil)
-        self.clientID = clientID
-        self.sleep = sleep
-        self.now = now
-    }
 
     var isSignedIn: Bool { loadCredential() != nil }
 
@@ -156,7 +120,7 @@ actor GitHubAuth: RequestAuthorizer {
     /// Refreshed first if it has expired. `nil` when signed out, or it couldn't be.
     func token() async -> String? {
         guard let credential = loadCredential() else { return nil }
-        guard let expiresAt = credential.expiresAt, expiresAt <= now().addingTimeInterval(60) else {
+        guard let expiresAt = credential.expiresAt, expiresAt <= Date.now.addingTimeInterval(60) else {
             return credential.accessToken
         }
         // Several downloads can find it expired at once.
@@ -168,16 +132,14 @@ actor GitHubAuth: RequestAuthorizer {
         return refreshed?.accessToken
     }
 
+    /// Adds the token to a request. `nil`: signed out, or not a GitHub host.
     func authorization(for url: URL) async -> String? {
         guard url.scheme == "https", let host = url.host()?.lowercased(), Self.tokenHosts.contains(host)
         else { return nil }
         return await token().map { "Bearer " + $0 }
     }
 
-    func tokenRejected() {
-        signOut()
-    }
-
+    /// Also when GitHub answers 401 to the token.
     func signOut() {
         store.delete()
         credential = nil
@@ -203,11 +165,11 @@ actor GitHubAuth: RequestAuthorizer {
 
     /// Waits until the code is entered on GitHub, then saves the token.
     func finishSignIn(_ code: DeviceCode) async throws -> GitHubCredential {
-        let deadline = now().addingTimeInterval(TimeInterval(code.expiresIn))
+        let deadline = Date.now.addingTimeInterval(TimeInterval(code.expiresIn))
         var interval = max(code.interval, 1)
         while true {
-            try await sleep(.seconds(interval))
-            guard now() < deadline else { throw GitHubAuthError.codeExpired }
+            try await Task.sleep(for: .seconds(interval))
+            guard Date.now < deadline else { throw GitHubAuthError.codeExpired }
             let response = try await requestToken([
                 "client_id": clientID,
                 "device_code": code.deviceCode,
@@ -215,7 +177,7 @@ actor GitHubAuth: RequestAuthorizer {
             ])
             switch response.error {
             case nil:
-                guard var credential = response.credential(now: now()) else {
+                guard var credential = response.credential else {
                     throw GitHubAuthError.badStatus(0)
                 }
                 credential.login = await fetchLogin(token: credential.accessToken)
@@ -254,7 +216,7 @@ actor GitHubAuth: RequestAuthorizer {
     /// Signs out if that isn't possible.
     private func refresh(_ old: GitHubCredential) async -> GitHubCredential? {
         guard let refreshToken = old.refreshToken,
-              (old.refreshExpiresAt ?? .distantFuture) > now()
+              (old.refreshExpiresAt ?? .distantFuture) > Date.now
         else {
             signOut()
             return nil
@@ -264,7 +226,7 @@ actor GitHubAuth: RequestAuthorizer {
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
         ])
-        guard let response, response.error == nil, var credential = response.credential(now: now()) else {
+        guard let response, response.error == nil, var credential = response.credential else {
             signOut()
             return nil
         }
@@ -282,13 +244,13 @@ actor GitHubAuth: RequestAuthorizer {
         let error_description: String?
         let interval: Int?
 
-        func credential(now: Date) -> GitHubCredential? {
+        var credential: GitHubCredential? {
             guard let access_token else { return nil }
             return GitHubCredential(
                 accessToken: access_token,
-                expiresAt: expires_in.map { now.addingTimeInterval(TimeInterval($0)) },
+                expiresAt: expires_in.map { Date.now.addingTimeInterval(TimeInterval($0)) },
                 refreshToken: refresh_token,
-                refreshExpiresAt: refresh_token_expires_in.map { now.addingTimeInterval(TimeInterval($0)) },
+                refreshExpiresAt: refresh_token_expires_in.map { Date.now.addingTimeInterval(TimeInterval($0)) },
                 login: nil
             )
         }

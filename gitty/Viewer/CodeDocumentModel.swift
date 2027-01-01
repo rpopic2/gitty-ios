@@ -47,7 +47,6 @@ final class CodeDocumentModel {
     /// While text is on screen.
     var refreshError: String?
 
-    private let store: DocumentStore
     @ObservationIgnored private var files: [ProjectSymbolIndex.FileSymbols] = []
     @ObservationIgnored private var filePlaces: [URL: Int] = [:]
     /// Found while indexing: left out of the list.
@@ -79,9 +78,8 @@ final class CodeDocumentModel {
     @ObservationIgnored private var latest: (version: Int, symbols: [CodeSymbol])?
     @ObservationIgnored private var searchIndex: (version: Int, task: Task<SymbolSearch.Index, Never>)?
 
-    init(projectID: String, store: DocumentStore) {
+    init(projectID: String) {
         self.projectID = projectID
-        self.store = store
     }
 
     // MARK: - Loading
@@ -112,7 +110,7 @@ final class CodeDocumentModel {
     func refresh(file: URL) async {
         guard await pullIfCloned(file) == nil else { return }
         do {
-            _ = try await store.fetch(file)
+            _ = try await DocumentStore.shared.fetch(file)
             ProjectSizes.shared.invalidate(projectID)
             forgetPageTexts()
             listFiles()  // only the changed one is read again
@@ -146,7 +144,7 @@ final class CodeDocumentModel {
                 }
             }
             let checkout = Checkout(project)
-            let filter = ProjectFilterStore.standard.filter(for: projectID)
+            let filter = ProjectFilterStore.filter(for: projectID)
             let (saved, stale) = await ProjectSymbolIndex.shared.listing(in: project, matching: filter)
             let listed = await Task.detached(priority: .userInitiated) { [project, tree] in
                 Self.merging(saved, notDownloadedFrom: tree, of: project, matching: filter)
@@ -299,7 +297,7 @@ final class CodeDocumentModel {
         downloadingFiles.insert(file)
         Task {
             do {
-                _ = try await store.fetch(file)
+                _ = try await DocumentStore.shared.fetch(file)
                 ProjectSizes.shared.invalidate(projectID)
             } catch {
                 refreshError = error.localizedDescription
@@ -380,7 +378,7 @@ final class CodeDocumentModel {
 
     /// Those of the files the filter lets through.
     func filtered(diffCards: [CodeSymbol]) -> [CodeSymbol] {
-        let filter = ProjectFilterStore.standard.filter(for: projectID)
+        let filter = ProjectFilterStore.filter(for: projectID)
         guard !filter.isEmpty else { return diffCards }
         let scope = collapseScope
         return diffCards.filter { card in
@@ -484,9 +482,8 @@ final class CodeDocumentModel {
 
     /// `nil` until it's loaded.
     func fullText(of file: URL) -> NSAttributedString? {
-        let store = store
-        return pageText(.file(file)) {
-            guard let document = await store.cached(file) else { return nil }
+        pageText(.file(file)) {
+            guard let document = await DocumentStore.shared.cached(file) else { return nil }
             let rendered = await Task.detached(priority: .userInitiated) {
                 RawTextStyle.render(document)
             }.value

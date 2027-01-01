@@ -117,3 +117,14 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         return [usage.ru_utime, usage.ru_stime].reduce(0) { $0 + Double($1.tv_sec) + Double($1.tv_usec) / 1_000_000 }
     }
 }
+
+nonisolated extension URLSession {
+    /// For what gitty keeps itself. Each has its own.
+    static func uncached() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 30
+        return URLSession(configuration: configuration, delegate: Usage.shared, delegateQueue: nil)
+    }
+}

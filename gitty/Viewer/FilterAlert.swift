@@ -21,9 +21,9 @@ struct FilterAlert: ViewModifier {
     }
 
     private func apply(_ text: String) {
-        let old = ProjectFilterStore.standard.filter(for: projectID)
-        ProjectFilterStore.standard.save(text, for: projectID)
-        guard ProjectFilterStore.standard.filter(for: projectID) != old else { return }
+        let old = ProjectFilterStore.filter(for: projectID)
+        ProjectFilterStore.save(text, for: projectID)
+        guard ProjectFilterStore.filter(for: projectID) != old else { return }
         CloneChanges.shared.didChangeFilter(projectID)
     }
 }

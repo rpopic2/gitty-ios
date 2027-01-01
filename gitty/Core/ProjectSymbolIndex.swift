@@ -28,14 +28,10 @@ actor ProjectSymbolIndex {
         let result: Result
     }
 
-    private let store: DocumentStore
+    private let store = DocumentStore.shared
     private var cache: [URL: Entry] = [:]
     /// For `index`, a batch at a time.
     private var listed: [URL: DocumentMetadata] = [:]
-
-    init(store: DocumentStore = .shared) {
-        self.store = store
-    }
 
     /// Its raw URL for the project's folder.
     static func prefix(of project: ProjectInfo) -> String? {

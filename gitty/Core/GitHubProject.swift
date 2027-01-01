@@ -361,24 +361,8 @@ nonisolated struct ProjectRefs: Codable, Equatable, Sendable {
 actor ProjectStore {
     static let shared = ProjectStore()
 
-    static let defaultDirectory: URL = URL.applicationSupportDirectory
-        .appending(path: "Projects", directoryHint: .isDirectory)
-
-    private let directory: URL
-    private let session: URLSession
-    /// For private repositories, and a higher request limit.
-    private let authorizer: (any RequestAuthorizer)?
-
-    init(directory: URL = ProjectStore.defaultDirectory,
-         configuration: URLSessionConfiguration = .ephemeral,
-         authorizer: (any RequestAuthorizer)? = GitHubAuth.shared) {
-        self.directory = directory
-        self.authorizer = authorizer
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 30
-        self.session = URLSession(configuration: configuration, delegate: Usage.shared, delegateQueue: nil)
-    }
+    private let directory = URL.applicationSupportDirectory.appending(path: "Projects", directoryHint: .isDirectory)
+    private let session = URLSession.uncached()
 
     // MARK: Projects
 
@@ -635,8 +619,9 @@ actor ProjectStore {
         return try await fetch(request, url: url)
     }
 
+    /// With the token, for private repositories and a higher request limit.
     private func fetch(_ request: URLRequest, url: URL) async throws -> (Data, URLResponse) {
-        guard let authorization = await authorizer?.authorization(for: url) else {
+        guard let authorization = await GitHubAuth.shared.authorization(for: url) else {
             return try await session.data(for: request)
         }
         var signedIn = request
@@ -644,7 +629,7 @@ actor ProjectStore {
         let (data, response) = try await session.data(for: signedIn)
         guard (response as? HTTPURLResponse)?.statusCode == 401 else { return (data, response) }
         // Revoked or expired: ask again without it (public repositories still work).
-        await authorizer?.tokenRejected()
+        await GitHubAuth.shared.signOut()
         return try await session.data(for: request)
     }
 

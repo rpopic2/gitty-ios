@@ -44,33 +44,14 @@ nonisolated enum DocumentStoreError: LocalizedError, Equatable {
 actor DocumentStore {
     static let shared = DocumentStore()
 
-    static let defaultDirectory: URL = URL.applicationSupportDirectory
-        .appending(path: "Documents", directoryHint: .isDirectory)
-
-    private let directory: URL
-    private let session: URLSession
-    /// For private repositories. It decides which hosts get the token.
-    private let authorizer: (any RequestAuthorizer)?
-    private let clones: CloneIndex?
+    private let directory = URL.applicationSupportDirectory.appending(path: "Documents", directoryHint: .isDirectory)
+    private let session = URLSession.uncached()
+    private let clones = CloneIndex.shared
     private var directoryReady = false
-
-    init(directory: URL = DocumentStore.defaultDirectory,
-         configuration: URLSessionConfiguration = .ephemeral,
-         authorizer: (any RequestAuthorizer)? = GitHubAuth.shared,
-         clones: CloneIndex? = .shared) {
-        self.directory = directory
-        self.authorizer = authorizer
-        self.clones = clones
-        // Our saved copy is the only cache.
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 30
-        self.session = URLSession(configuration: configuration, delegate: Usage.shared, delegateQueue: nil)
-    }
 
     /// Never touches the network.
     func cached(_ url: URL) -> StoredDocument? {
-        if let cloned = clones?.document(for: url) { return cloned }
+        if let cloned = clones.document(for: url) { return cloned }
         let paths = paths(for: url)
         guard let metadataBytes = try? Data(contentsOf: paths.metadata),
               let metadata = try? JSONDecoder().decode(DocumentMetadata.self, from: metadataBytes),
@@ -86,7 +67,7 @@ actor DocumentStore {
         let downloaded = files
             .filter { $0.pathExtension == "json" }
             .compactMap { try? JSONDecoder().decode(DocumentMetadata.self, from: Data(contentsOf: $0)) }
-        let list = (downloaded + (clones?.allFiles() ?? [])).sorted { $0.fetchedAt > $1.fetchedAt }
+        let list = (downloaded + clones.allFiles()).sorted { $0.fetchedAt > $1.fetchedAt }
         savedList = list
         return list
     }
@@ -131,8 +112,8 @@ actor DocumentStore {
     /// Asks the server first whether a saved copy changed. On failure that copy is left as it is.
     func fetch(_ url: URL) async throws -> FetchResult {
         // A cloned file is as current as its checkout. One that isn't there is gone from the project.
-        if let cloned = clones?.document(for: url) { return .notModified(cloned) }
-        if clones?.location(of: url) != nil { throw DocumentStoreError.notInProject }
+        if let cloned = clones.document(for: url) { return .notModified(cloned) }
+        if clones.location(of: url) != nil { throw DocumentStoreError.notInProject }
         let existing = cached(url)
 
         var request = URLRequest(url: url)
@@ -145,11 +126,11 @@ actor DocumentStore {
             }
         }
 
-        let authorization = await authorizer?.authorization(for: url)
+        let authorization = await GitHubAuth.shared.authorization(for: url)
         var (data, response) = try await send(request, authorization: authorization)
         if authorization != nil, (response as? HTTPURLResponse)?.statusCode == 401 {
             // Revoked or expired: forget it and try once without it.
-            await authorizer?.tokenRejected()
+            await GitHubAuth.shared.signOut()
             (data, response) = try await send(request, authorization: nil)
         }
         guard let http = response as? HTTPURLResponse else { throw DocumentStoreError.notHTTP }

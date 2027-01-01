@@ -55,12 +55,10 @@ final class SetAsideStore {
     }
 
     private(set) var stacks: [String: [SetAsideStack]]
-    @ObservationIgnored private let defaults: UserDefaults
     private static let key = "setAsideStacks"
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        let saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+    private init() {
+        let saved = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
         stacks = saved?.stacks ?? [:]
     }
 
@@ -86,6 +84,6 @@ final class SetAsideStore {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(Saved(stacks: stacks)) else { return }
-        defaults.set(data, forKey: Self.key)
+        UserDefaults.standard.set(data, forKey: Self.key)
     }
 }

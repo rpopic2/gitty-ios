@@ -26,7 +26,7 @@ nonisolated struct SharedReview: Codable, Equatable, Sendable, Identifiable {
 final class ReviewDraft {
     /// The review in the composer and the dock.
     private(set) var projectID: String {
-        didSet { defaults.set(projectID, forKey: Self.projectKey) }
+        didSet { UserDefaults.standard.set(projectID, forKey: Self.projectKey) }
     }
     private var reviews: [String: ProjectReview] {
         didSet { save() }
@@ -43,12 +43,11 @@ final class ReviewDraft {
     /// Changes whenever the cursor should go to the end of the text.
     private(set) var cursorRequest = UUID()
 
-    @ObservationIgnored private let defaults: UserDefaults
     private static let reviewsKey = "projectReviews"
     private static let projectKey = "reviewProject"
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    init() {
+        let defaults = UserDefaults.standard
         reviews = defaults.data(forKey: Self.reviewsKey)
             .flatMap { try? JSONDecoder().decode([String: ProjectReview].self, from: $0) } ?? [:]
         projectID = defaults.string(forKey: Self.projectKey) ?? ""
@@ -124,7 +123,7 @@ final class ReviewDraft {
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(reviews) { defaults.set(data, forKey: Self.reviewsKey) }
+        if let data = try? JSONEncoder().encode(reviews) { UserDefaults.standard.set(data, forKey: Self.reviewsKey) }
     }
 }
 

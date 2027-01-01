@@ -448,7 +448,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         // Refreshed text keeps the place on screen. First text goes to the place to open at, or a
         // file's saved one.
         let place = coordinator.currentAnchor(in: textView) ?? startAnchor
-            ?? positionURL.flatMap { ReadingPositionStore.standard.position(for: $0) }
+            ?? positionURL.flatMap { ReadingPositionStore.position(for: $0) }
         coordinator.textID = textID
         textView.attributedText = text
         page.lineWidth = context.environment.codeTextStyle.wrapsLines ? nil : ceil(text.size().width) + page.shift + 1
@@ -837,7 +837,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         func save(_ textView: UITextView) {
             guard let anchor = currentAnchor(in: textView) else { return }
             onPlace?(anchor)
-            if let positionURL { ReadingPositionStore.standard.save(anchor, for: positionURL) }
+            if let positionURL { ReadingPositionStore.save(anchor, for: positionURL) }
         }
 
         /// The line at the top of the page, and where it starts on screen.

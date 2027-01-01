@@ -7,13 +7,8 @@ actor FileTextCache {
 
     static let capacity = 64
 
-    private let store: DocumentStore
     private var texts: [URL: String] = [:]
     private var order: [URL] = []
-
-    init(store: DocumentStore = .shared) {
-        self.store = store
-    }
 
     /// Tabs expanded, with its first line and indentation. `nil` if the file isn't saved.
     nonisolated func code(of range: NSRange, in file: URL,
@@ -47,9 +42,8 @@ actor FileTextCache {
             return text
         }
         if let reading = reading[file] { return await reading.value }
-        let store = store
         let read = Task.detached(priority: .userInitiated) { () -> String? in
-            guard let document = await store.cached(file) else { return nil }
+            guard let document = await DocumentStore.shared.cached(file) else { return nil }
             return RawTextDecoder.decode(document.data, contentType: document.metadata.contentType)
         }
         reading[file] = read

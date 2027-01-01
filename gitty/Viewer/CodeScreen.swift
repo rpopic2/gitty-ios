@@ -37,7 +37,7 @@ final class CodeScreenState {
     fileprivate var pendingReopen: SetAsideStack?
 
     init(projectID: String) {
-        model = CodeDocumentModel(projectID: projectID, store: .shared)
+        model = CodeDocumentModel(projectID: projectID)
     }
 }
 
@@ -892,13 +892,13 @@ struct CodeScreen: View {
     }
 
     private func savedListSymbolID() -> Int? {
-        ReadingPositionStore.standard.symbolsPosition(for: projectID)?
+        ReadingPositionStore.symbolsPosition(for: projectID)?
             .symbolID(in: model.listSymbols, scope: model.collapseScope)
     }
 
     /// The symbol in the middle of the Code list, to come back to.
     private func saveListPosition(_ symbol: CodeSymbol) {
-        ReadingPositionStore.standard.saveSymbolsPosition(SymbolsPosition(symbol, scope: model.collapseScope),
+        ReadingPositionStore.saveSymbolsPosition(SymbolsPosition(symbol, scope: model.collapseScope),
                                                           for: projectID)
     }
 
@@ -952,7 +952,7 @@ struct CodeScreen: View {
     private var projectItems: [FanItem] {
         var items = [FanItem(id: "files", title: String(localized: "Filter Files…"), symbolImage: "line.3.horizontal.decrease.circle",
                              action: {
-                                 fileFilter = ProjectFilterStore.standard.text(for: projectID)
+                                 fileFilter = ProjectFilterStore.text(for: projectID)
                                  isFilteringFiles = true
                              })]
         guard !GitDownloads.shared.active.contains(projectID) else { return items }

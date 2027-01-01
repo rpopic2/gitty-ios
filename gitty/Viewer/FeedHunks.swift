@@ -40,7 +40,7 @@ nonisolated struct FeedDiff: Sendable {
 
     init(commit: String, project: ProjectInfo) async {
         let found = try? await DiffContents.changes(DiffSpec(source: .commit(commit)), project: project)
-        let filter = ProjectFilterStore.standard.filter(for: project.id)
+        let filter = ProjectFilterStore.filter(for: project.id)
         let folder = project.folder.map { $0.isEmpty ? "" : $0 + "/" } ?? ""
         files = (found?.changes ?? []).filter { filter.matches(String($0.path.dropFirst(folder.count))) }
         sides = found?.sides ?? DiffSides(commit: commit, before: commit, after: commit)

@@ -27,40 +27,32 @@ nonisolated struct SymbolsPosition: Codable, Equatable, Sendable {
 }
 
 /// A file page's reading position per file, the Code list's per project.
-nonisolated struct ReadingPositionStore: @unchecked Sendable {
-    static let standard = ReadingPositionStore(defaults: .standard)
-
-    private let defaults: UserDefaults
-
-    init(defaults: UserDefaults) {
-        self.defaults = defaults
-    }
-
-    func position(for url: URL) -> PageAnchor? {
-        guard let data = defaults.data(forKey: key(for: url)) else { return nil }
+nonisolated enum ReadingPositionStore {
+    static func position(for url: URL) -> PageAnchor? {
+        guard let data = UserDefaults.standard.data(forKey: key(for: url)) else { return nil }
         return try? JSONDecoder().decode(PageAnchor.self, from: data)
     }
 
-    func save(_ position: PageAnchor, for url: URL) {
+    static func save(_ position: PageAnchor, for url: URL) {
         guard let data = try? JSONEncoder().encode(position) else { return }
-        defaults.set(data, forKey: key(for: url))
+        UserDefaults.standard.set(data, forKey: key(for: url))
     }
 
-    func symbolsPosition(for projectID: String) -> SymbolsPosition? {
-        guard let data = defaults.data(forKey: symbolsKey(for: projectID)) else { return nil }
+    static func symbolsPosition(for projectID: String) -> SymbolsPosition? {
+        guard let data = UserDefaults.standard.data(forKey: symbolsKey(for: projectID)) else { return nil }
         return try? JSONDecoder().decode(SymbolsPosition.self, from: data)
     }
 
-    func saveSymbolsPosition(_ position: SymbolsPosition, for projectID: String) {
+    static func saveSymbolsPosition(_ position: SymbolsPosition, for projectID: String) {
         guard let data = try? JSONEncoder().encode(position) else { return }
-        defaults.set(data, forKey: symbolsKey(for: projectID))
+        UserDefaults.standard.set(data, forKey: symbolsKey(for: projectID))
     }
 
-    private func key(for url: URL) -> String {
+    private static func key(for url: URL) -> String {
         "readingPosition:" + url.absoluteString
     }
 
-    private func symbolsKey(for projectID: String) -> String {
+    private static func symbolsKey(for projectID: String) -> String {
         "symbolsPosition:" + projectID
     }
 }
