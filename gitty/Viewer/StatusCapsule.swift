@@ -112,7 +112,8 @@ private extension FetchProgress {
         case .receiving: break
         }
         guard receivedBytes > 0 else { return String(localized: "Connecting…") }
-        return Int64(receivedBytes).formatted(.byteCount(style: .file)) + " · " + percent
+        // Not `.byteCount`: it leaves out ".0", and the capsule would shrink and grow.
+        return (Double(receivedBytes) / 1_000_000).formatted(.number.precision(.fractionLength(1))) + " MB · " + percent
     }
 }
 
