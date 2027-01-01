@@ -52,9 +52,9 @@ struct CodeScreen: View {
     /// Under the stack's pages.
     @Binding var levels: [Screen]
     @State private var isBarHidden = false
-    /// As ticked in its menu. The feed follows once that's closed.
-    @State private var feedFilter = FeedFilter()
-    @State private var shownFilter = FeedFilter()
+    /// Full Timeline, as ticked in its menu, in every project. The feed follows once that's closed.
+    @AppStorage("feedShowsAll") private var isTimelineTicked = false
+    @State private var showsTimeline = UserDefaults.standard.bool(forKey: "feedShowsAll")
     @State private var isFilteringFiles = false
     @State private var fileFilter = ""
     @State private var downloads = DownloadGuard()
@@ -94,16 +94,16 @@ struct CodeScreen: View {
 
     private var feedLevel: some View {
         BarPage(isHidden: $isBarHidden) {
-            FeedPage(branches: ProjectBranches.of(projectID), filter: shownFilter, isBarHidden: isBarHidden,
+            FeedPage(branches: ProjectBranches.of(projectID), showsAll: showsTimeline, isBarHidden: isBarHidden,
                      randomFunctions: { await model.randomFunctions() },
                      onOpen: { openPager(at: $0, anchor: nil) },
                      onOpenIssue: { showIssue($0.id, known: $0, atEnd: $1) },
                      onToDo: { go(to: .toDo) })
                 .modifier(PostTextSize())
         } bar: { isMenuOpen in
-            levelBar(from: .feed, filter: $feedFilter, isMenuOpen: isMenuOpen)
-                .onChange(of: isMenuOpen.wrappedValue ? nil : feedFilter) { _, filter in
-                    if let filter { shownFilter = filter }
+            levelBar(from: .feed, isMenuOpen: isMenuOpen)
+                .onChange(of: isMenuOpen.wrappedValue ? nil : isTimelineTicked) { _, isTicked in
+                    if let isTicked { showsTimeline = isTicked }
                 }
         }
         .environment(\.openURL, followsReferences)
@@ -991,8 +991,7 @@ struct CodeScreen: View {
     }
 
     /// - Parameter level: its menu has the others.
-    private func levelBar(from level: Screen, filter: Binding<FeedFilter>? = nil,
-                          isMenuOpen: Binding<Bool>) -> some View {
+    private func levelBar(from level: Screen, isMenuOpen: Binding<Bool>) -> some View {
         let symbolImage = ProjectInfo.symbolImage(forID: projectID)
         let levels: [(level: Screen, item: FanItem)] = [
             (.feed, FanItem(id: "feed", title: String(localized: "Feed"), symbolImage: FeedPage.symbolName,
@@ -1002,15 +1001,32 @@ struct CodeScreen: View {
             (.toDo, FanItem(id: "toDo", title: String(localized: "To Do"), symbolImage: ToDoPage.symbolName,
                             action: { go(to: .toDo) })),
         ]
-        var viewItems = filter.map { FeedFilter.menu($0, projectID: projectID) } ?? [[]]
-        if level == .feed || level == .code { viewItems[0] += projectItems }
+        let viewItems: [[FanItem]] = switch level {
+        case .feed: [feedItems + projectItems]
+        case .code: [projectItems]
+        default: []
+        }
+        let isTimeline = level == .feed && isTimelineTicked
         return StackCaption(symbolImage: symbolImage, title: model.title,
                             actions: StackActions(searchKinds: searchKinds, stacks: setAsideItems),
-                            viewItems: viewItems.filter { !$0.isEmpty },
-                            viewImage: filter?.wrappedValue.symbolImage ?? "ellipsis",
-                            isFiltered: filter?.wrappedValue.isOn == true,
+                            viewItems: viewItems, viewImage: isTimeline ? Self.timelineImage : "ellipsis",
+                            isFiltered: isTimeline,
                             levels: levels.filter { $0.level != level }.map(\.item), isMenuOpen: isMenuOpen) {}
         .modifier(FilterAlert(isPresented: $isFilteringFiles, text: $fileFilter, projectID: projectID))
+    }
+
+    private static let timelineImage = "calendar.day.timeline.left"
+
+    private var feedItems: [FanItem] {
+        [FanItem(id: "all", title: String(localized: "Full Timeline"), symbolImage: Self.timelineImage,
+                 isTicked: isTimelineTicked, action: { isTimelineTicked.toggle() }),
+         FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
+                 action: {
+                     FeedPlace.of(projectID).markAllSeen()
+                     UnseenCommits.shared.markAllSeen(in: projectID)
+                     let branches = ProjectBranches.of(projectID)
+                     branches.markRead(Array(branches.unread))
+                 })]
     }
 
     /// For the whole project, whichever page shows.

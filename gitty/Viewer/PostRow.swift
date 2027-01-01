@@ -14,7 +14,12 @@ enum PostItem: Identifiable {
         }
     }
 
-    var kind: FeedFilter.Kind {
+    /// In the order of those about the same issue.
+    enum Kind: CaseIterable {
+        case issues, branches, commits, pullRequests
+    }
+
+    var kind: Kind {
         switch self {
         case .commit: .commits
         case .branch: .branches

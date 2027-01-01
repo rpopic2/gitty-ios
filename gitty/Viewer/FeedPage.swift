@@ -12,7 +12,8 @@ struct FeedPage: View {
     private static let lookahead = 5
 
     let branches: ProjectBranches
-    let filter: FeedFilter
+    /// Seen or not, the latest first.
+    let showsAll: Bool
     /// The one at the bottom. The capsule at the top hides with it.
     let isBarHidden: Bool
     let randomFunctions: () async -> [CodeSymbol]
@@ -48,7 +49,7 @@ struct FeedPage: View {
     /// Once it's near the screen.
     @State private var isLoadingSuggestions = false
     @State private var isLoadingMore = false
-    /// The last page had nothing the filter lists: the next waits for a tap, or it'd go through them all.
+    /// The last page had nothing to list: the next waits for a tap, or it'd go through them all.
     @State private var foundNothing = false
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
@@ -59,11 +60,11 @@ struct FeedPage: View {
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(branches: ProjectBranches, filter: FeedFilter, isBarHidden: Bool,
+    init(branches: ProjectBranches, showsAll: Bool, isBarHidden: Bool,
          randomFunctions: @escaping () async -> [CodeSymbol], onOpen: @escaping (CodeSymbol) -> Void,
          onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void, onToDo: @escaping () -> Void) {
         self.branches = branches
-        self.filter = filter
+        self.showsAll = showsAll
         self.isBarHidden = isBarHidden
         self.randomFunctions = randomFunctions
         self.onOpen = onOpen
@@ -100,7 +101,7 @@ struct FeedPage: View {
         }
 
         /// `nil`: not a post, or one shown again.
-        var kind: FeedFilter.Kind? {
+        var kind: PostItem.Kind? {
             if case .post(let post) = subject { post.kind } else { nil }
         }
     }
@@ -110,7 +111,7 @@ struct FeedPage: View {
         var items: [Item] = []
         /// On screen now. As the list opens, it's more for a moment: the rows start out short.
         var shown: Set<String> = []
-        var filter: FeedFilter?
+        var showsAll: Bool?
         var arrangement = 0
     }
 
@@ -120,7 +121,7 @@ struct FeedPage: View {
     }
 
     private var reachedItems: [Item] {
-        guard reached.filter == filter, reached.arrangement == place.arrangement else { return [] }
+        guard reached.showsAll == showsAll, reached.arrangement == place.arrangement else { return [] }
         // None are while a page covers them.
         guard let last = reached.items.lastIndex(where: { reached.shown.contains($0.id) }) else { return reached.items }
         return Array(reached.items[...last])
@@ -129,16 +130,10 @@ struct FeedPage: View {
     /// `nil` for a folder that isn't on a forge.
     private var link: RepoLink? { project?.forgeLink }
 
-    private var showsAll: Bool { filter.showsAll }
-    private var showsCommits: Bool { filter.lists(.commits) }
-    private var hasMoreCommits: Bool { showsCommits && history.hasMoreHere }
+    private var hasMoreCommits: Bool { history.hasMoreHere }
     private var hasMoreIssues: Bool {
-        guard let issues, filter.lists(.issues) || filter.lists(.pullRequests) else { return false }
+        guard let issues else { return false }
         return issues.hasMore && !issues.items.isEmpty
-    }
-
-    private func isListed(_ item: Item) -> Bool {
-        item.kind.map(filter.lists) ?? true
     }
 
     private var commits: [GitCommit] {
@@ -178,14 +173,14 @@ struct FeedPage: View {
     /// Down to where every list with more to come has got: past it, more would be put in over what's read.
     private func ordered(_ known: [Item], under top: [Item]) -> [Item] {
         // The latest first.
-        let listed = known.filter { $0.date >= end && isListed($0) && !isWaiting($0) }.sorted { $0.date > $1.date }
+        let listed = known.filter { $0.date >= end && !isWaiting($0) }.sorted { $0.date > $1.date }
         var past = showsAll ? listed : listed.filter { place.isToExplore($0.post) }
-        if showsCommits, history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
+        if history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
             past.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
                         at: past.firstIndex { $0.date < last.date } ?? past.endIndex)
         }
         guard !showsAll else {
-            // After the last new one. Another id: made again when the filter changes, its suggestions load.
+            // After the last new one. Another id: made again when `showsAll` changes, its suggestions load.
             let seen = past.lastIndex { $0.kind != nil && place.isNew($0.post) }.map { $0 + 1 } ?? 0
             if isComplete { past.insert(Item(id: "caughtUp:all", date: .now, subject: .caughtUp), at: seen) }
             return past
@@ -218,7 +213,7 @@ struct FeedPage: View {
             for number in issues { places[number] = place }
         }
         return groups.flatMap { group in
-            [FeedFilter.Kind.issues, .branches, .commits, .pullRequests].flatMap { kind in group.filter { $0.kind == kind } }
+            PostItem.Kind.allCases.flatMap { kind in group.filter { $0.kind == kind } }
         }
     }
 
@@ -235,9 +230,8 @@ struct FeedPage: View {
     private func mixed(_ posts: [Item], under new: [Item]) -> [Item] {
         let listed = Set(new.map(\.id))
         var left = (suggestions ?? []).filter { item in
-            // With a filter, only what it's for.
-            guard case .suggestion(let post, _) = item.subject else { return filter.only == nil }
-            return filter.lists(post.kind) && !listed.contains(item.postID)
+            guard case .suggestion = item.subject else { return true }
+            return !listed.contains(item.postID)
         }[...]
         // Not a post as well: once older posts came, its suggestion would go, and move the others.
         let suggested = Set(left.map(\.postID))
@@ -444,7 +438,7 @@ struct FeedPage: View {
         reached.shown.insert(items[index].id)
         guard index >= count else { return }
         reached.items = Array(items[...index])
-        reached.filter = filter
+        reached.showsAll = showsAll
         reached.arrangement = place.arrangement
     }
 
@@ -603,7 +597,7 @@ struct FeedPage: View {
         place.see(item.post)
         clearDot(of: item)
         // Only with all of them here: the others would be skipped.
-        guard isComplete, !showsAll, filter.only == nil, history.errorMessage == nil,
+        guard isComplete, !showsAll, history.errorMessage == nil,
               issues.map({ $0.hasLoaded && $0.errorMessage == nil }) ?? true,
               item.kind != nil, place.isToExplore(item.post) else { return }
         // One that came in later is still under it.
@@ -639,7 +633,6 @@ struct FeedPage: View {
         isReady = true
     }
 
-    /// Whatever the filter leaves out: it's still new.
     private var allPosts: [FeedPlace.Post] { known.map(\.post) }
 
     private var listedEnd: Date {
@@ -712,7 +705,8 @@ struct FeedPage: View {
     private func label(of item: Item) -> Label<Text, Image>? {
         switch item.subject {
         case .suggestion(let post, .random?):
-            Label(post.kind == .pullRequests ? "Open PR" : "Open Issue", systemImage: post.kind.symbolImage)
+            post.kind == .pullRequests ? Label("Open PR", systemImage: "arrow.triangle.pull")
+                                       : Label("Open Issue", systemImage: "smallcircle.filled.circle")
         case .suggestion(_, .forgotten?): Label("Forgotten", systemImage: "moon.zzz")
         case .suggestion(_, nil): Label("Bookmarked", systemImage: "bookmark")
         case .function: Label("Random Function", systemImage: "dice")
