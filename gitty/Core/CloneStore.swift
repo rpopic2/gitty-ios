@@ -495,13 +495,14 @@ actor CloneStore {
 
     /// `git pull --prune --ff-only`, in a clone or a local folder. The new commits are marked
     /// (`UnseenCommits`). Refused over an uncommitted change it would overwrite, or commits of the
-    /// branch's own. The other downloaded branches' new commits are fetched too, nothing more. Returns
-    /// whether anything changed in what's checked out.
-    @discardableResult
-    func pull(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Bool {
+    /// branch's own. The other downloaded branches' new commits are fetched too, nothing more.
+    func pull(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         guard let before = index.record(forProject: projectID) else { throw CloneError.notCloned }
         // A folder without Git: there's only reading it again.
-        guard index.isRepository(before) else { return try await refreshLocal(projectID: projectID) }
+        guard index.isRepository(before) else {
+            try await refreshLocal(projectID: projectID)
+            return
+        }
         let folder = index.folder(of: before)
         let token = await GitHubAuth.shared.token()
         let ref = before.ref
@@ -558,8 +559,11 @@ actor CloneStore {
         }
         await UnseenCommits.shared.add(new, for: projectID)
         // Its edits too.
-        if before.isLocal { return try await refreshLocal(projectID: projectID) || commit != before.commit }
-        guard var record = index.record(forProject: projectID) else { return false }
+        if before.isLocal {
+            try await refreshLocal(projectID: projectID)
+            return
+        }
+        guard var record = index.record(forProject: projectID) else { return }
         record.depth = depth
         if case .branch(let name) = ref { record.remoteRefs?.commits?[name] = commit }
         let isMoved = commit != record.commit
@@ -569,7 +573,6 @@ actor CloneStore {
         }
         index.save(record)
         if isMoved { await documents.clonesChanged() }
-        return isMoved
     }
 
     /// A checkout's progress, reported as a download's last phase.
