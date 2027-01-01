@@ -60,7 +60,7 @@ struct FeedPage: View {
         self.showsAll = showsAll
         self.isBarHidden = isBarHidden
         self.onOpenIssue = onOpenIssue
-        _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID)))
+        _history = State(initialValue: HistoryModel(projectID: branches.projectID))
     }
 
     private enum Subject {
@@ -313,9 +313,12 @@ struct FeedPage: View {
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .refreshable { await Task { await load(isPulled: true) }.value }  // not cancelled as the list changes
-        .modifier(HistoryEvents(model: history))
+        .onChange(of: CloneChanges.shared.changes[branches.projectID]) { Task { await history.reload() } }
         // Not each time it's come back to from another screen.
-        .task { if !isComplete { await Task { await load(isPulled: false) }.value } }
+        .task {
+            Task { await history.loadOnce() }
+            if !isComplete { await Task { await load(isPulled: false) }.value }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await load(isPulled: false) }
         }
@@ -348,7 +351,9 @@ struct FeedPage: View {
         // A local folder's files are yours: only the button moves them.
         .onChange(of: notPulled, initial: true) { old, new in
             // Not as they come in: only the first time, when both are the same, and for more.
-            if !new.isEmpty, old == new || !new.isSubset(of: old), !AutoUpdate.asksToDownload, history.clone?.isLocal == false { history.pull() }
+            if !new.isEmpty, old == new || !new.isSubset(of: old), !AutoUpdate.asksToDownload, history.clone?.isLocal == false {
+                GitDownloads.shared.pull(projectID: branches.projectID)
+            }
         }
         // Read again, with other files.
         .onChange(of: CloneChanges.shared.filters[branches.projectID]) { diffs = FeedDiffs() }
@@ -364,7 +369,7 @@ struct FeedPage: View {
 
     /// The new commits have posts from then on.
     private func pullCapsule(_ count: Int) -> some View {
-        Button { history.pull() } label: {
+        Button { GitDownloads.shared.pull(projectID: branches.projectID) } label: {
             let title = count == 1 ? String(localized: "Pull 1 New Commit") : String(localized: "Pull \(count) New Commits")
             Label {
                 Text(title)
@@ -738,15 +743,17 @@ struct FeedPage: View {
     /// Fetched by themselves only if Settings doesn't ask before downloading.
     private var olderRow: some View {
         let isBusy = GitDownloads.shared.active.contains(branches.projectID)
-        return Button("Fetch Older Commits", systemImage: "arrow.down.circle") { history.fetchOlder() }
+        return Button("Fetch Older Commits", systemImage: "arrow.down.circle") {
+            GitDownloads.shared.fetchOlder(projectID: branches.projectID)
+        }
             .frame(maxWidth: .infinity)
             .disabled(isBusy)
             .onAppear {
                 guard !isBusy, !AutoUpdate.asksToDownload, fetchedAt != history.commits.count else { return }
                 fetchedAt = history.commits.count
-                history.fetchOlder()
+                GitDownloads.shared.fetchOlder(projectID: branches.projectID)
             }
-            .id(isBusy)  // appears again once something else is done
+            .id(isBusy ? -1 : history.commits.count)  // appears again once something else is done, and for the next ones
     }
 }
 

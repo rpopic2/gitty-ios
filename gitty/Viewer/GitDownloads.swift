@@ -137,6 +137,15 @@ final class GitDownloads {
         }
     }
 
+    /// The checked-out branch's.
+    func fetchOlder(projectID: String) {
+        start(projectID: projectID, title: String(localized: "Fetching Older…"), estimate: nil,
+              failure: String(localized: "Couldn’t Download")) { progress in
+            try await CloneStore.shared.loadMoreHistory(of: [], step: CloneStore.historyStep, projectID: projectID,
+                                                        progress: progress)
+        }
+    }
+
     func cancel(projectID: String) {
         tasks[projectID]?.cancel()
     }

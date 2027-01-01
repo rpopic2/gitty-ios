@@ -5,12 +5,12 @@ import SwiftUI
 /// A page of a stack set aside, as kept across launches: enough to make it again. (While the app runs,
 /// the pages themselves are kept; see `CodeScreen`.)
 nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
-    /// `project`: from before it was a level. Without it, none of the stacks kept could be read.
+    /// `project` and `history` are from before they were a level and a commit search. Without them, none of
+    /// the stacks kept could be read.
     enum Kind: String, Codable, Sendable { case card, search, occurrences, history, project = "diffs", issue, image, find }
 
     var kind: Kind
-    /// From where the project's files are, so it's the same on another branch. `nil` for a branch's
-    /// History.
+    /// From where the project's files are, so it's the same on another branch. A card's, or a file's history.
     var path: String? = nil
     /// The symbol a card was on (`nil`: the whole file).
     var symbol: SymbolRef? = nil

@@ -80,7 +80,6 @@ struct CodeScreen: View {
                 case .results(let search): resultsView(search)
                 case .diff(let diff): diffView(diff)
                 case .occurrences(let search): occurrencesView(search)
-                case .history(let history): historyView(history)
                 case .issue(let issue): issueView(issue)
                 case .image(let image): imageView(image)
                 case .find(let find): findView(find)
@@ -198,7 +197,8 @@ struct CodeScreen: View {
         }
         .onChange(of: diffRequests?.historyToShow) {
             guard let file = diffRequests?.historyToShow else { return }
-            cardPath.append(.history(HistoryModel(scope: .file(file))))
+            cardPath.append(.find(FindModel(kind: .commit, query: "", file: file.path(under: model.collapseScope),
+                                            projectID: projectID)))
             diffRequests?.didShowHistory()
         }
         .onChange(of: diffRequests?.cloneCount) { downloads.clone(projectID) }
@@ -416,10 +416,9 @@ struct CodeScreen: View {
         case .results(let search): (search.query.isEmpty ? String(localized: "New Search") : search.query, search.symbolName)
         case .diff(let diff): (diff.query, diff.symbolName)
         case .occurrences(let search): (search.query, search.symbolName)
-        case .history(let history): (history.title, HistoryPage.symbolName)
         case .issue(let issue): (issue.title, issue.symbolImage)
         case .image(let image): (image.title, ImageModel.symbolName)
-        case .find(let find): (find.title, find.kind.symbolImage)
+        case .find(let find): (find.title, find.symbolImage)
         }
     }
 
@@ -542,10 +541,6 @@ struct CodeScreen: View {
         }
     }
 
-    private func historyView(_ history: HistoryModel) -> some View {
-        HistoryPage(model: history, stackActions: stackActions)
-    }
-
     /// The line in the middle of the screen. `nil`: the diff couldn't be read, or the filter leaves the file out.
     private func place(ofPath path: String, line: Int?, in diff: DiffModel) async -> (entry: CodeSymbol, anchor: PageAnchor)? {
         await diff.loaded()
@@ -590,7 +585,7 @@ struct CodeScreen: View {
                  action: { searchInStack(for: "", startsEditing: true) })]
             + FindKind.kinds(for: projectID).map { kind in
                 FanItem(id: kind.rawValue, title: kind.title, symbolImage: kind.symbolImage,
-                        action: { cardPath.append(.find(FindModel(kind: kind, query: "", projectID: projectID))) })
+                        action: { cardPath.append(.find(FindModel(kind: kind, query: "", file: nil, projectID: projectID))) })
             }
     }
 
@@ -668,17 +663,13 @@ struct CodeScreen: View {
                 pages.append(SetAsidePage(kind: .search, query: diff.query, diff: diff.spec))
             case .occurrences(let search):
                 pages.append(SetAsidePage(kind: .occurrences, query: search.query))
-            case .history(let history):
-                var page = SetAsidePage(kind: .history)
-                if case .file(let url) = history.scope { page.path = path(of: url) }
-                pages.append(page)
             case .issue(let issue):
                 pages.append(SetAsidePage(kind: .issue, query: String(issue.id)))
             case .image(let image):
                 let reference = Reference.image(image.url, post: image.post)
                 pages.append(SetAsidePage(kind: .image, query: reference.url?.absoluteString))
             case .find(let find):
-                pages.append(SetAsidePage(kind: .find, query: find.text, find: find.kind))
+                pages.append(SetAsidePage(kind: .find, path: find.file, query: find.text, find: find.kind))
             }
         }
         let stack = SetAsideStack(id: UUID(), pages: pages, title: top.title, symbolImage: top.image)
@@ -707,7 +698,7 @@ struct CodeScreen: View {
             switch page {
             case .card(let card): card.startWhereLeft()
             case .diff(let diff): diff.refilter()  // the filter may have changed since
-            case .results, .occurrences, .history, .issue, .image, .find: break
+            case .results, .occurrences, .issue, .image, .find: break
             }
         }
         cardPath = path
@@ -757,9 +748,6 @@ struct CodeScreen: View {
             case .occurrences:
                 guard let query = page.query else { continue }
                 route = .occurrences(occurrenceSearch(for: OccurrenceTerm(text: query, identifier: nil), over: path))
-            case .history:
-                guard let file = page.path.flatMap({ URL(string: model.collapseScope + $0) }) else { continue }
-                route = .history(HistoryModel(scope: .file(file)))
             case .project: continue
             case .issue:
                 guard let id = page.query.flatMap({ Int($0) }) else { continue }
@@ -768,9 +756,9 @@ struct CodeScreen: View {
                 guard case .image(let url, let post)? = page.query.flatMap({ URL(string: $0) }).flatMap({ Reference($0) })
                 else { continue }
                 route = .image(ImageModel(url: url, post: post, projectID: projectID))
-            case .find:
-                guard let kind = page.find, let query = page.query else { continue }
-                route = .find(FindModel(kind: kind, query: query, projectID: projectID))
+            case .find, .history:
+                route = .find(FindModel(kind: page.find ?? .commit, query: page.query ?? "",
+                                        file: page.path.map { $0.removingPercentEncoding ?? $0 }, projectID: projectID))
             }
             path.append(route)
         }

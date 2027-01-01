@@ -9,8 +9,6 @@ enum CardRoute: Hashable {
     case results(StackSearch)
     case diff(DiffModel)
     case occurrences(OccurrenceSearch)
-    /// The checked-out branch's or a file's.
-    case history(HistoryModel)
     case issue(IssueModel)
     case image(ImageModel)
     case find(FindModel)

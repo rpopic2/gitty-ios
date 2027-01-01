@@ -65,7 +65,7 @@ struct FindPage: View {
         self.stackActions = stackActions
         self.onOpenIssue = onOpenIssue
         // Come forward to again, it's not being typed anymore.
-        _isEditing = State(initialValue: model.text.isEmpty)
+        _isEditing = State(initialValue: model.text.isEmpty && model.file == nil)
     }
 
     var body: some View {
@@ -75,7 +75,7 @@ struct FindPage: View {
                 .background(Color(uiColor: .systemGroupedBackground))
         } bar: { isMenuOpen in
             if !isEditing {
-                StackCaption(symbolImage: model.kind.symbolImage, title: model.title,
+                StackCaption(symbolImage: model.symbolImage, title: model.title,
                              actions: stackActions, isMenuOpen: isMenuOpen, onEditSearch: { isEditing = true }) {}
             }
         }
@@ -97,12 +97,12 @@ struct FindPage: View {
     /// Before anything was typed: back to where it was.
     private func close() {
         isEditing = false
-        if model.text.isEmpty { dismiss() }
+        if model.text.isEmpty, model.file == nil { dismiss() }
     }
 
     @ViewBuilder
     private var content: some View {
-        if model.text.isEmpty {
+        if model.text.isEmpty, model.file == nil {
             RecentQueriesList(queries: model.kind.recent.names(for: branches.projectID), onChoose: {
                 model.query = $0
                 model.submit()
@@ -132,7 +132,7 @@ struct FindPage: View {
             ContentUnavailableView {
                 Label("No Results", systemImage: "magnifyingglass")
             } actions: {
-                if model.hasMore { lookFurther }
+                furtherBack
             }
         } else {
             ContentUnavailableView("Press Return to Search", systemImage: "magnifyingglass")
@@ -153,22 +153,29 @@ struct FindPage: View {
             }
             if let message = model.errorMessage {
                 Text(message).foregroundStyle(.red)
-            } else if model.hasMore {
-                if model.asksForMore {
-                    lookFurther
-                } else {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .onAppear { model.showMore() }
-                        .id(model.results.count)
-                }
+            } else if model.hasMore, !model.asksForMore {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .onAppear { model.showMore() }
+                    .id(model.results.count)
+            } else {
+                furtherBack
             }
         }
     }
 
-    private var lookFurther: some View {
-        Button("Look Further Back", systemImage: "arrow.down.circle") { model.showMore() }
-            .disabled(model.isPending)
+    /// The clone's start is reached: older ones are a download.
+    @ViewBuilder
+    private var furtherBack: some View {
+        if model.hasMore {
+            Button("Look Further Back", systemImage: "arrow.down.circle") { model.showMore() }
+                .disabled(model.isPending)
+        } else if model.canFetchOlder {
+            Button("Fetch Older Commits", systemImage: "arrow.down.circle") {
+                GitDownloads.shared.fetchOlder(projectID: branches.projectID)
+            }
+            .disabled(GitDownloads.shared.active.contains(branches.projectID))
+        }
     }
 
     /// The latest to change first.
@@ -206,7 +213,12 @@ struct FindPage: View {
         noteSearched()
         isEditing = false
         switch item {
-        case .commit(let commit): diffRequests?.showCommit(commit, showsInfo: false)
+        case .commit(let commit):
+            if let file = model.file {
+                diffRequests?.showFile(file, line: nil, of: commit)
+            } else {
+                diffRequests?.showCommit(commit, showsInfo: false)
+            }
         case .branch(let name): actions.showDiff(of: name, in: diffRequests)
         case .issue(let issue): onOpenIssue(issue.id, issue)
         }
@@ -227,6 +239,8 @@ final class FindModel: StackPageContent {
     private static let maxCommits = 20_000
 
     let kind: FindKind
+    /// Only the commits that changed it: its history. From the repository's root.
+    let file: String?
     var query: String {
         didSet { if query != oldValue { changed() } }
     }
@@ -243,12 +257,17 @@ final class FindModel: StackPageContent {
     /// The checked-out branch's latest, as many as were needed.
     @ObservationIgnored private var commits: [GitCommit] = []
     private var hasMoreCommits = true
-    /// How many of a Web project's may be read.
-    @ObservationIgnored private var allowedCommits = FindModel.step
+    /// Older ones aren't in the clone.
+    private(set) var canFetchOlder = false
+    /// How many were looked through: a file changed in few of them.
+    @ObservationIgnored private var looked = 0
+    /// Until it's asked for more (`asksForMore`).
+    @ObservationIgnored private var allowed = FindModel.step
     @ObservationIgnored private var reading: Task<Void, any Error>?
 
-    init(kind: FindKind, query: String, projectID: String) {
+    init(kind: FindKind, query: String, file: String?, projectID: String) {
         self.kind = kind
+        self.file = file
         self.query = query
         self.projectID = projectID
         openIssues = kind != .issue ? nil : PagedList(saved: [], pageSize: issuePageSize) {
@@ -260,19 +279,22 @@ final class FindModel: StackPageContent {
     deinit { task?.cancel() }
 
     var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var title: String { text.isEmpty ? kind.title : text }
+    var title: String {
+        text.isEmpty ? file.map { String($0.split(separator: "/").last ?? "") } ?? kind.title : text
+    }
+    var symbolImage: String { file == nil ? kind.symbolImage : "clock.arrow.circlepath" }
 
     var hasMore: Bool { kind != .issue && results.count >= limit || kind == .commit && hasMoreCommits }
 
-    /// Few may match, and it'd send a request after another.
-    var asksForMore: Bool { kind == .commit && !isCloned && !text.isEmpty }
+    /// Few may match: it'd send a request after another, or look through the whole clone for a file.
+    var asksForMore: Bool { kind == .commit && (isCloned ? file != nil : !text.isEmpty) }
 
     private var isCloned: Bool { CloneIndex.shared.record(forProject: projectID) != nil }
 
     func showMore() {
         guard !isPending else { return }
         limit += Self.step
-        allowedCommits = commits.count + Self.step
+        allowed = looked + Self.step
         search()
     }
 
@@ -307,6 +329,7 @@ final class FindModel: StackPageContent {
     func projectChanged() {
         guard kind == .commit else { return }
         commits = []
+        looked = 0
         hasMoreCommits = true
         search()
     }
@@ -350,7 +373,7 @@ final class FindModel: StackPageContent {
             return try await link.issues.search(text).map { .issue($0) }
         case .commit:
             var found = await matches(text)
-            while found.count < limit, hasMoreCommits, isCloned || commits.count < allowedCommits {
+            while found.count < limit, hasMoreCommits, !asksForMore || looked < allowed {
                 try await readMore()
                 try Task.checkCancellation()
                 found = await matches(text)
@@ -386,9 +409,11 @@ final class FindModel: StackPageContent {
     private func readMore() async throws {
         let task: Task<Void, any Error> = reading ?? Task {
             defer { reading = nil }
-            let count = max(Self.step, isCloned ? commits.count * 4 : commits.count + Self.step)
-            let log = try await CloneStore.shared.log(projectID: projectID, path: nil, limit: count)
+            let count = max(Self.step, isCloned ? looked * 4 : looked + Self.step)
+            let log = try await CloneStore.shared.log(projectID: projectID, path: file, limit: count)
             commits = log.commits
+            looked = count
+            canFetchOlder = log.reachedDownloadedStart
             hasMoreCommits = log.hasMoreHere && count < Self.maxCommits
         }
         reading = task
