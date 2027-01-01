@@ -8,7 +8,7 @@ struct StatusCapsule: View {
 
     var body: some View {
         let download = GitDownloads.shared.download(for: projectID)
-        let title = download?.title ?? GitDownloads.shared.changes[projectID] ?? deleting ?? refreshing
+        let title = download?.title ?? GitDownloads.shared.activity(in: projectID)
         let failure = title == nil ? GitDownloads.shared.failures[projectID] : nil
         ZStack {
             // It gets what it shows from here, so it still has it as it goes.
@@ -22,16 +22,6 @@ struct StatusCapsule: View {
             }
         }
         .animation(.floating, value: [title != nil, failure != nil])
-    }
-
-    private var deleting: String? {
-        GitDownloads.shared.deletions.last.map { String(localized: "Deleting \($0)…") }
-    }
-
-    /// "Refreshing Branches and Issues…"
-    private var refreshing: String? {
-        guard let refreshes = GitDownloads.shared.refreshes[projectID], !refreshes.isEmpty else { return nil }
-        return String(localized: "Refreshing \(Set(refreshes).sorted().formatted(.list(type: .and)))…")
     }
 
     /// Tap it for the whole message.

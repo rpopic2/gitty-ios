@@ -18,12 +18,8 @@ final class GitDownloads {
     private(set) var downloads: [String: Download] = [:]
     /// Changes only as one starts or ends.
     private(set) var active: Set<String> = []
-    /// What the remote is being asked about, by project.
-    private(set) var refreshes: [String: [String]] = [:]
-    /// The pull request being merged or closed, by project: "Merging #12…".
-    var changes: [String: String] = [:]
-    /// The projects being deleted, or their clones. Shown whatever's open, the list of projects too.
-    private(set) var deletions: [String] = []
+    /// What else is going on.
+    private var activities: [Activity] = []
     /// An alert shows it (`GitProblemAlert`).
     var problem: Problem?
     /// Why the last refresh failed, by project, until `StatusCapsule` has shown it.
@@ -40,9 +36,30 @@ final class GitDownloads {
         let needsSignIn: Bool
     }
 
+    private struct Activity: Equatable {
+        /// `nil`: shown whatever's open, the list of projects too.
+        let projectID: String?
+        /// "Merging #12…", or what a refresh asks about: "Issues".
+        let name: String
+        let isRefresh: Bool
+    }
+
+    private func showing<Value>(_ activity: Activity, _ work: @MainActor () async throws -> Value) async rethrows -> Value {
+        activities.append(activity)
+        defer { if let index = activities.firstIndex(of: activity) { activities.remove(at: index) } }
+        return try await work()
+    }
+
+    /// "Merging #12…", or else "Refreshing Branches and Issues…".
+    func activity(in projectID: String) -> String? {
+        let shown = activities.filter { $0.projectID == nil || $0.projectID == projectID }
+        if let other = shown.last(where: { !$0.isRefresh }) { return other.name }
+        let refreshed = Set(shown.map(\.name)).sorted()
+        return refreshed.isEmpty ? nil : String(localized: "Refreshing \(refreshed.formatted(.list(type: .and)))…")
+    }
+
     func isShowing(_ projectID: String) -> Bool {
-        active.contains(projectID) || changes[projectID] != nil || refreshes[projectID]?.isEmpty == false
-            || failures[projectID] != nil || !deletions.isEmpty
+        active.contains(projectID) || activity(in: projectID) != nil || failures[projectID] != nil
     }
 
     func failed(_ title: String, _ error: any Error) async {
@@ -68,20 +85,24 @@ final class GitDownloads {
     /// Shows that `name` is being refreshed while `work` runs. The first of them is another try.
     func refreshing<Value>(_ name: String, projectID: String,
                            _ work: @MainActor () async throws -> Value) async rethrows -> Value {
-        if refreshes[projectID]?.isEmpty != false { failures[projectID] = nil }
-        refreshes[projectID, default: []].append(name)
-        defer {
-            if let index = refreshes[projectID]?.firstIndex(of: name) { refreshes[projectID]?.remove(at: index) }
-        }
-        return try await work()
+        if !activities.contains(where: { $0.projectID == projectID && $0.isRefresh }) { failures[projectID] = nil }
+        return try await showing(Activity(projectID: projectID, name: name, isRefresh: true), work)
+    }
+
+    /// A pull request is being merged or closed: one at a time.
+    func isChanging(_ projectID: String) -> Bool {
+        activities.contains { $0.projectID == projectID && !$0.isRefresh }
+    }
+
+    /// Shows `title` while `work` runs.
+    func changing(_ title: String, projectID: String, _ work: @MainActor () async -> Void) async {
+        await showing(Activity(projectID: projectID, name: title, isRefresh: false), work)
     }
 
     /// Shows that it's being deleted while `work` runs, which goes on for a while with the app in the background.
     func deleting(_ name: String, _ work: @MainActor () async -> Void) async {
         let task = UIApplication.shared.beginBackgroundTask()
-        deletions.append(name)
-        await work()
-        if let index = deletions.firstIndex(of: name) { deletions.remove(at: index) }
+        await showing(Activity(projectID: nil, name: String(localized: "Deleting \(name)…"), isRefresh: false), work)
         UIApplication.shared.endBackgroundTask(task)
     }
 

@@ -137,7 +137,7 @@ struct IssuePage: View {
     /// Whether it can be merged or closed, GitHub says.
     private var viewItems: [[FanItem]] {
         guard let issue = model.issue, branch != nil, model.writer != nil,
-              GitDownloads.shared.changes[branches.projectID] == nil else { return [] }
+              !GitDownloads.shared.isChanging(branches.projectID) else { return [] }
         let close = FanItem(id: "close", title: String(localized: "Close…"), symbolImage: "xmark.circle",
                             isDestructive: true, action: { asksToClose = true })
         switch issue.state {
@@ -270,16 +270,16 @@ final class IssueModel: StackPageContent {
     /// - Parameter title: the top capsule's, also once the page is left.
     private func change(title: String, failure: String, _ work: @escaping (any IssueWriter) async throws -> Void,
                         then: @escaping () async -> Void) {
-        guard let writer, GitDownloads.shared.changes[projectID] == nil else { return }
-        GitDownloads.shared.changes[projectID] = title
+        guard let writer, !GitDownloads.shared.isChanging(projectID) else { return }
         Task {
-            defer { GitDownloads.shared.changes[projectID] = nil }
-            do {
-                try await work(writer)
-                await refresh()
-                await then()
-            } catch {
-                await GitDownloads.shared.failed(failure, error)
+            await GitDownloads.shared.changing(title, projectID: projectID) {
+                do {
+                    try await work(writer)
+                    await refresh()
+                    await then()
+                } catch {
+                    await GitDownloads.shared.failed(failure, error)
+                }
             }
         }
     }
