@@ -158,13 +158,11 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         if let target = FileLineQuery(query) {
             // That line of the files it names.
             task = Task { [weak self] in
-                let all = model.listSymbols
-                let files = await Task.detached(priority: .userInitiated) {
-                    OccurrenceFile.files(in: target.files(in: all))
-                }.value
+                var named: [CodeSymbol] = []
+                if let index = await model.index() { named = await target.files(in: index) }
                 var lines = OccurrenceList()
                 // One that isn't downloaded, or is shorter, is only its title.
-                await OccurrenceSearch.search(files) { file in
+                await OccurrenceSearch.search(OccurrenceFile.files(in: named)) { file in
                     guard let text = await FileTextCache.shared.text(of: file.url),
                           let range = target.range(in: text as NSString) else { return [] }
                     return OccurrenceSearch.find([range], in: text, file: file)
@@ -182,9 +180,7 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         }
         task = Task { [weak self] in
             if let index = await model.index(), !Task.isCancelled {
-                let files = await Task.detached(priority: .userInitiated) {
-                    FileNameSearch.symbols(inFilesNamed: query, in: index.symbols)
-                }.value
+                let files = await FileNameSearch.symbols(inFilesNamed: query, in: index)
                 var listed: [CodeSymbol] = []
                 var listedIDs: Set<Int> = []
                 for await matches in SymbolSearch.stream(query, in: index) {

@@ -34,10 +34,11 @@ nonisolated struct FileLineQuery: Equatable, Sendable {
 
     /// Each with its entry and symbols. A path's end must match; a name alone matches as file search
     /// does.
-    func files(in symbols: [CodeSymbol]) -> [CodeSymbol] {
+    @concurrent
+    func files(in index: SymbolSearch.Index) async -> [CodeSymbol] {
         let name = String(file.split(separator: "/").last ?? "")
         guard !name.isEmpty else { return [] }
-        let named = FileNameSearch.symbols(inFilesNamed: name, in: symbols)
+        let named = await FileNameSearch.symbols(inFilesNamed: name, in: index)
         guard file.contains("/") else { return named }
         let tail = "/" + file.lowercased().drop { $0 == "/" }
         return named.filter { symbol in
@@ -49,21 +50,21 @@ nonisolated struct FileLineQuery: Equatable, Sendable {
 
 nonisolated enum FileNameSearch {
     /// The files whose name matches, the best first, each with its entry and symbols (they come
-    /// together in `symbols`).
-    static func symbols(inFilesNamed query: String, in symbols: [CodeSymbol]) -> [CodeSymbol] {
+    /// together in `index`). Not all of them once the task is cancelled.
+    @concurrent
+    static func symbols(inFilesNamed query: String, in index: SymbolSearch.Index) async -> [CodeSymbol] {
+        let symbols = index.symbols
         let search = SymbolSearch.Query(query)
         guard !search.text.isEmpty else { return symbols }
         var matches: [(range: Range<Int>, rank: Int)] = []
         var start = 0
-        while start < symbols.count {
+        while start < symbols.count, !Task.isCancelled {
             var end = start + 1
             while end < symbols.count, symbols[end].kind != .file, symbols[end].fileURL == symbols[start].fileURL {
                 end += 1
             }
-            let entry = symbols[start]
-            let name = entry.kind == .file ? entry.name : entry.fileURL.lastPathComponent
             // 5 and under: the name contains the query.
-            if let rank = SymbolSearch.rank(search, SymbolSearch.Index.Entry(name, separator: ".")), rank <= 5 {
+            if let rank = SymbolSearch.rank(search, index.entries[start]), rank <= 5 {
                 matches.append((start..<end, rank))
             }
             start = end
