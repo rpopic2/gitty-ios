@@ -1,7 +1,8 @@
 #!/bin/bash
 # Pulls, builds gitty, and installs it on the devices listed in devices.local (yours alone, not in Git):
 # one name on each line, as `xcrun devicectl list devices` has it, and `mac` for this Mac.
-# With -c, only if the pull changed something.
+# ./build.sh [-c] [branch]: switches to the branch first (none: stays on this one). With -c, it builds only
+# if there's something new.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -76,12 +77,25 @@ install_mac() {
     fi
 }
 
-git status --short --branch
+only_new= branch=
+for arg in "$@"; do
+    case $arg in
+        -c) only_new=1 ;;
+        -*) echo "usage: ./build.sh [-c] [branch]"; exit 1 ;;
+        *) branch=$arg ;;
+    esac
+done
+
 old=$(git rev-parse HEAD)
+if [ -n "$branch" ]; then
+    git fetch --quiet  # it may be new
+    git switch --quiet "$branch"
+fi
+git status --short --branch
 git pull --quiet --ff-only
 # What's new, the oldest first.
 git --no-pager log --reverse --format='- %s' "$old..HEAD"
-if [ "${1:-}" = -c ] && [ "$old" = "$(git rev-parse HEAD)" ]; then echo "nothing new, not built"; exit; fi
+if [ -n "$only_new" ] && [ "$old" = "$(git rev-parse HEAD)" ]; then echo "nothing new, not built"; exit; fi
 
 mkdir -p build
 echo "building…"
