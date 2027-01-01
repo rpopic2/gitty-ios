@@ -76,9 +76,7 @@ struct FindPage: View {
         } bar: { isMenuOpen in
             if !isEditing {
                 StackCaption(symbolImage: model.kind.symbolImage, title: model.title,
-                             actions: stackActions, isMenuOpen: isMenuOpen, onEditSearch: { isEditing = true }) {
-                    if model.isPending { ProgressView().controlSize(.small) }
-                }
+                             actions: stackActions, isMenuOpen: isMenuOpen, onEditSearch: { isEditing = true }) {}
             }
         }
         .overlay {
