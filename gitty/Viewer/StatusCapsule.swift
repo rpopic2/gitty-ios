@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What's going on behind the open project's pages, at the top of each: the Git operation, or else the
 /// pull request being merged or closed, a project being deleted, what's being refreshed, or why that
-/// failed. What a page waits for itself shows in the page.
+/// failed, or the symbols being read. What a page waits for itself shows in the page.
 struct StatusCapsule: View {
     let projectID: String
 
@@ -10,10 +10,19 @@ struct StatusCapsule: View {
         let download = GitDownloads.shared.download(for: projectID)
         let title = download?.title ?? GitDownloads.shared.activity(in: projectID)
         let failure = title == nil ? GitDownloads.shared.failures[projectID] : nil
+        let isReading = title == nil && failure == nil && GitDownloads.shared.readingSymbols == projectID
         ZStack {
             // It gets what it shows from here, so it still has it as it goes.
             if let title {
-                Status(projectID: projectID, title: title, download: download)
+                let isCanceling = download?.isCanceling ?? true
+                Status(title: title, progress: isCanceling ? nil : download?.progress.text,
+                       onCancel: isCanceling ? nil : { GitDownloads.shared.cancel(projectID: projectID) })
+                    .transition(.opacity)
+            }
+            if isReading {
+                Status(title: String(localized: "Reading Symbols…"),
+                       progress: GitDownloads.shared.symbolsRead.formatted(.percent.precision(.fractionLength(0))),
+                       onCancel: nil)
                     .transition(.opacity)
             }
             if let failure {
@@ -21,7 +30,7 @@ struct StatusCapsule: View {
                     .transition(.opacity)
             }
         }
-        .animation(.floating, value: [title != nil, failure != nil])
+        .animation(.floating, value: [title != nil, failure != nil, isReading])
     }
 
     /// Tap it for the whole message.
@@ -50,9 +59,9 @@ struct StatusCapsule: View {
     }
 
     private struct Status: View {
-        let projectID: String
         let title: String
-        let download: GitDownloads.Download?
+        let progress: String?
+        let onCancel: (() -> Void)?
         /// Only a spinner at first: what's quick doesn't flash its name.
         @State private var isGrown = false
 
@@ -65,13 +74,15 @@ struct StatusCapsule: View {
                         .truncationMode(.middle)
                         .modifier(BlurIn())
                         .id(title)
-                    if let download, !download.isCanceling {
-                        Text(download.progress.text)
+                    if let progress {
+                        Text(progress)
                             .font(.footnote)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .fixedSize()
-                        Button("Cancel", systemImage: "xmark.circle.fill") { GitDownloads.shared.cancel(projectID: projectID) }
+                    }
+                    if let onCancel {
+                        Button("Cancel", systemImage: "xmark.circle.fill", action: onCancel)
                             .labelStyle(.iconOnly)
                             .font(.title3)
                             .foregroundStyle(.secondary)

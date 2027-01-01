@@ -65,15 +65,8 @@ final class CodeDocumentModel {
     /// Past it, only the files that show are read: a project as big as Linux has millions.
     static let backgroundSymbolLimit = 400_000
 
-    /// How far reading every file has got, or stopped at `backgroundSymbolLimit`: search finds only
-    /// what's been read.
-    struct IndexingProgress: Equatable {
-        let done: Int
-        let total: Int
-        /// Stopped at the limit.
-        let isPaused: Bool
-    }
-    private(set) var indexingProgress: IndexingProgress?
+    /// Not read, once stopped at the limit: search doesn't find what's in them.
+    private(set) var skippedFiles = 0
     /// The latest list, shown or held, and its names prepared for searching.
     @ObservationIgnored private var latest: (version: Int, symbols: [CodeSymbol])?
     @ObservationIgnored private var searchIndex: (version: Int, task: Task<SymbolSearch.Index, Never>)?
@@ -182,6 +175,7 @@ final class CodeDocumentModel {
         listingTask?.cancel()
         indexingTask?.cancel()
         indexingTask = nil
+        GitDownloads.shared.symbols(of: projectID, read: nil)
     }
 
     /// Reads the files whose symbols aren't known, those on screen first, so that a search is ready.
@@ -201,7 +195,6 @@ final class CodeDocumentModel {
                     guard !Task.isCancelled else { return }
                     take(results, of: batch)
                     for case .indexed(let file) in results { symbolCount += file.symbols.count }
-                    updateIndexingProgress(paused: false)
                     hasNew = true
                 } else if !hasNew {
                     break
@@ -210,6 +203,11 @@ final class CodeDocumentModel {
                 let interval: Duration = isPriority || batch.isEmpty ? .milliseconds(300) : .seconds(3)
                 let wait = interval - (ContinuousClock.now - lastPublish)
                 if wait <= .zero {
+                    // With the list, so what's quickly read from the saved index doesn't show.
+                    if symbolCount < Self.backgroundSymbolLimit {
+                        let read = 1 - Double(pendingSet.count) / Double(max(1, files.count))
+                        GitDownloads.shared.symbols(of: projectID, read: pendingSet.isEmpty ? nil : read)
+                    }
                     await publishSymbols().value
                     hasNew = false
                     lastPublish = .now
@@ -219,7 +217,8 @@ final class CodeDocumentModel {
             }
             guard !Task.isCancelled else { return }
             indexingTask = nil
-            updateIndexingProgress(paused: true)
+            GitDownloads.shared.symbols(of: projectID, read: nil)
+            skippedFiles = pendingSet.count
             prepareSearch()
             if hadPending {
                 await ProjectSymbolIndex.shared.saveIndex()
@@ -242,13 +241,6 @@ final class CodeDocumentModel {
             if pendingSet.contains(file) { batch.append(file) }
         }
         return batch
-    }
-
-    private func updateIndexingProgress(paused: Bool) {
-        let total = files.count - notTextFiles.count
-        let progress = pendingSet.isEmpty ? nil
-            : IndexingProgress(done: max(0, total - pendingSet.count), total: total, isPaused: paused)
-        if progress != indexingProgress { indexingProgress = progress }
     }
 
     /// The project's other files, from `tree`, added as titles only, all in path order.

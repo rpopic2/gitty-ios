@@ -21,6 +21,10 @@ final class GitDownloads {
     private(set) var active: Set<String> = []
     /// What else is going on.
     private var activities: [Activity] = []
+    /// The open project, while its files' symbols are read. Changes only as that starts or ends.
+    private(set) var readingSymbols: String?
+    /// How many of them are read, from 0 to 1. Read it only where it shows.
+    private(set) var symbolsRead = 0.0
     /// An alert shows it (`GitProblemAlert`).
     var problem: Problem?
     /// Why the last refresh failed, by project, until `StatusCapsule` has shown it.
@@ -61,6 +65,14 @@ final class GitDownloads {
 
     func isShowing(_ projectID: String) -> Bool {
         active.contains(projectID) || activity(in: projectID) != nil || failures[projectID] != nil
+            || readingSymbols == projectID
+    }
+
+    /// `nil`: no longer reading.
+    func symbols(of projectID: String, read: Double?) {
+        let reading = read == nil ? nil : projectID
+        if reading != readingSymbols { readingSymbols = reading }
+        symbolsRead = read ?? 0
     }
 
     func failed(_ title: String, _ error: any Error) async {

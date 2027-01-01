@@ -129,14 +129,10 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
     /// An address opens with its row on top of the results.
     var placeholder: String { String(localized: "Symbol · File · URL") }
 
-    /// The search finds only the symbols read so far.
+    /// The search finds only the symbols read.
     var note: String? {
-        guard let progress = model.indexingProgress else { return nil }
-        let left = (progress.total - progress.done).formatted()
-        if progress.isPaused {
-            return String(localized: "Symbols of \(left) files aren’t read yet (the project is very big): they’re read as their files show.")
-        }
-        return String(localized: "Still reading symbols: \(progress.done.formatted()) of \(progress.total.formatted()) files.")
+        guard model.skippedFiles > 0 else { return nil }
+        return String(localized: "Symbols of \(model.skippedFiles.formatted()) files aren’t read yet (the project is very big): they’re read as their files show.")
     }
 
     /// No stack has its page anymore.
