@@ -32,11 +32,17 @@ struct UsageView: View {
         let units = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: .abbreviated,
                                               maximumUnitCount: 2)
         let times = [("open", counts.openTime), ("processor", counts.processorTime)]
-            .map { "\($0): \(Duration.seconds($1).formatted(units))" }
-            + ["reading symbols: \(Int(counts.symbolsTime * 1_000).formatted()) ms"]
+            .map { line($0, "", Duration.seconds($1).formatted(units)) }
+            + [line("symbols", "", "\(Int(counts.symbolsTime * 1_000).formatted()) ms")]
         let requests = (kinds + [("total", total)])
-            .map { "\($0): \($1.requests) requests, \($1.bytes.formatted(.byteCount(style: .file)))" }
-        return (["gitty usage since \(counts.since.formatted(date: .abbreviated, time: .shortened))"] + times + requests)
-            .joined(separator: "\n")
+            .map { line($0, $1.requests.formatted(), $1.bytes.formatted(.byteCount(style: .file))) }
+        let since = "gitty usage since \(counts.since.formatted(date: .abbreviated, time: .shortened))"
+        return ([since, ""] + times + ["", line("", "requests", "data")] + requests).joined(separator: "\n")
+    }
+
+    /// Lined up with spaces, as tabs stop elsewhere in other apps. It fits a phone's width.
+    private static func line(_ name: String, _ requests: String, _ value: String) -> String {
+        func right(_ text: String, _ width: Int) -> String { String(repeating: " ", count: max(1, width - text.count)) + text }
+        return name.padding(toLength: 9, withPad: " ", startingAt: 0) + right(requests, 9) + right(value, 14)
     }
 }
