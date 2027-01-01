@@ -7,30 +7,30 @@ struct StatusCapsule: View {
     let projectID: String
 
     var body: some View {
-        let download = GitDownloads.shared.download(for: projectID)
-        let title = download?.title ?? GitDownloads.shared.activity(in: projectID)
-        let failure = title == nil ? GitDownloads.shared.failures[projectID] : nil
-        let isReading = title == nil && failure == nil && GitDownloads.shared.readingSymbols == projectID
+        let downloads = GitDownloads.shared, status = downloads.status(of: projectID)
         ZStack {
             // It gets what it shows from here, so it still has it as it goes.
-            if let title {
-                let isCanceling = download?.isCanceling ?? true
-                Status(title: title, progress: isCanceling ? nil : download?.progress.text,
-                       onCancel: isCanceling ? nil : { GitDownloads.shared.cancel(projectID: projectID) })
+            switch status {
+            case .work:
+                let download = downloads.download(for: projectID), canCancel = download?.isCanceling == false
+                Status(title: download?.title ?? downloads.activity(in: projectID) ?? "",
+                       progress: canCancel ? download?.progress.text : nil,
+                       onCancel: canCancel ? { downloads.cancel(projectID: projectID) } : nil)
                     .transition(.opacity)
-            }
-            if isReading {
+            case .failure:
+                if let problem = downloads.failures[projectID] {
+                    Failure(projectID: projectID, problem: problem)
+                        .transition(.opacity)
+                }
+            case .symbols:
                 Status(title: String(localized: "Reading Symbols…"),
-                       progress: GitDownloads.shared.symbolsRead.formatted(.percent.precision(.fractionLength(0))),
-                       onCancel: nil)
+                       progress: downloads.symbolsRead.formatted(.percent.precision(.fractionLength(0))), onCancel: nil)
                     .transition(.opacity)
-            }
-            if let failure {
-                Failure(projectID: projectID, problem: failure)
-                    .transition(.opacity)
+            case nil:
+                EmptyView()
             }
         }
-        .animation(.floating, value: [title != nil, failure != nil, isReading])
+        .animation(.floating, value: status)
     }
 
     /// Tap it for the whole message.

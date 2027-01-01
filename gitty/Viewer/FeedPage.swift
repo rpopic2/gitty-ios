@@ -270,7 +270,7 @@ struct FeedPage: View {
 
     private func feed(_ list: ScrollViewProxy) -> some View {
         let items = self.items, notPulled = self.notPulled
-        let isBusy = GitDownloads.shared.isShowing(branches.projectID)
+        let isBusy = GitDownloads.shared.status(of: branches.projectID) != nil
         return List {
             ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, item in
                 // Always one view: the list makes only the rows near the screen.

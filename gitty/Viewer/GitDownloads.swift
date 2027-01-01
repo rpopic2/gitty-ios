@@ -63,9 +63,14 @@ final class GitDownloads {
         return refreshed.isEmpty ? nil : String(localized: "Refreshing \(refreshed.formatted(.list(type: .and)))…")
     }
 
-    func isShowing(_ projectID: String) -> Bool {
-        active.contains(projectID) || activity(in: projectID) != nil || failures[projectID] != nil
-            || readingSymbols == projectID
+    /// What `StatusCapsule` shows.
+    nonisolated enum Status { case work, failure, symbols }
+
+    /// The first of these that's going on. `nil`: nothing.
+    func status(of projectID: String) -> Status? {
+        if active.contains(projectID) || activity(in: projectID) != nil { return .work }
+        if failures[projectID] != nil { return .failure }
+        return readingSymbols == projectID ? .symbols : nil
     }
 
     /// `nil`: no longer reading.
