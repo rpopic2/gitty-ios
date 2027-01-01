@@ -6,6 +6,58 @@ nonisolated struct OccurrenceFile: Sendable {
     let url: URL
     let entry: CodeSymbol
     let symbols: [CodeSymbol]
+
+    /// Of a list that has each file's entry before its symbols.
+    static func files(in symbols: [CodeSymbol]) -> [OccurrenceFile] {
+        var files: [OccurrenceFile] = []
+        var start = 0
+        while start < symbols.count {
+            var end = start + 1
+            while end < symbols.count, symbols[end].kind != .file { end += 1 }
+            let entry = symbols[start]
+            if entry.kind == .file {
+                files.append(OccurrenceFile(url: entry.fileURL, entry: entry, symbols: Array(symbols[start..<end])))
+            }
+            start = end
+        }
+        return files
+    }
+}
+
+/// Lines found in files, as a results page lists them, and what each opens.
+nonisolated struct OccurrenceList {
+    /// A line's page among `pages`, and its line there (0-based).
+    nonisolated struct Place {
+        let page: Int
+        let line: Int
+    }
+
+    /// Each file's title, then its lines.
+    private(set) var entries: [CodeSymbol] = []
+    private(set) var places: [Int: Place] = [:]
+    /// One per line, in order, with the line's place in each.
+    private(set) var pages: [CodeSymbol] = []
+    private(set) var pageLines: [Int: Int] = [:]
+    /// For entries and pages: not a place in the full list.
+    private var lastID = 10_000_000
+
+    mutating func add(_ found: [OccurrenceSearch.Found], in file: OccurrenceFile) {
+        var title = file.entry.moved(to: nextID())
+        title.isIndexed = true  // `find` read it
+        entries.append(title)
+        for occurrence in found {
+            let page = occurrence.page.moved(to: nextID()), line = occurrence.line.moved(to: nextID())
+            pages.append(page)
+            pageLines[page.id] = occurrence.lineInPage
+            entries.append(line)
+            places[line.id] = Place(page: page.id, line: occurrence.lineInPage)
+        }
+    }
+
+    private mutating func nextID() -> Int {
+        lastID += 1
+        return lastID
+    }
 }
 
 /// Where a word is used in the project's downloaded files that pass its filter. Each occurrence is its
@@ -26,8 +78,8 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         }
     }
     private(set) var resultsQuery = ""
-    /// Each file's entry, then its occurrences' lines.
-    private(set) var results: [CodeSymbol] = []
+    private(set) var list = OccurrenceList()
+    var results: [CodeSymbol] { list.entries }
     private(set) var version = 0
     private(set) var isSearching = true
     let skippedFiles: Int
@@ -43,20 +95,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         skippedFiles == 0 ? nil : String(localized: "\(skippedFiles) files that aren’t downloaded weren’t searched.")
     }
 
-    /// What an occurrence's line opens: its page among `pages`, and its line there (0-based).
-    struct Place {
-        let page: Int
-        let line: Int
-    }
-    @ObservationIgnored private(set) var places: [Int: Place] = [:]
-    /// One per occurrence, in order, with each one's line.
-    @ObservationIgnored private(set) var pages: [CodeSymbol] = []
-    @ObservationIgnored private(set) var pageLines: [Int: Int] = [:]
-
     @ObservationIgnored private var task: Task<Void, Never>?
-    /// The list's ids; the pages' have their own. Neither is a place in the full list.
-    @ObservationIgnored private var nextEntryID = 10_000_000
-    @ObservationIgnored private var nextPageID = 20_000_000
 
     /// - Parameter diff: the files it changes are its own, in place of those in `files`.
     init(query: OccurrenceTerm, files: [OccurrenceFile], skippedFiles: Int, diff: DiffModel?) {
@@ -70,10 +109,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     /// For `lookup`.
     private func restart() {
         task?.cancel()
-        results = []
-        places = [:]
-        pages = []
-        pageLines = [:]
+        list = OccurrenceList()
         version += 1
         let text = lookup.text
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -92,7 +128,17 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
                 files = changed.map { OccurrenceFile(url: $0.fileURL, entry: $0, symbols: []) }
                     + own.filter { !addresses.contains($0.url) }
             }
-            await Self.search(files, for: query, projectID: diff?.projectID ?? "") { self?.publish($0) }
+            let projectID = diff?.projectID ?? ""
+            await Self.search(files) { file in
+                if let part = file.entry.diff {
+                    return await Self.findInDiff(query, part, file: file, projectID: projectID)
+                }
+                guard let text = await FileTextCache.shared.text(of: file.url) else { return [] }
+                return Self.find(Occurrences.ranges(of: query, in: text, fileExtension: file.url.pathExtension),
+                                 in: text, file: file)
+            } publish: {
+                self?.publish($0)
+            }
             guard !Task.isCancelled, let self else { return }
             resultsQuery = query.text
             isSearching = false
@@ -102,9 +148,9 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     /// No stack has its page anymore.
     deinit { task?.cancel() }
 
-    /// A few files side by side, their occurrences kept in file order.
-    private static func search(_ files: [OccurrenceFile], for query: OccurrenceTerm, projectID: String,
-                               publish: ([(OccurrenceFile, [Found])]) -> Void) async {
+    /// A few files side by side, what's found kept in file order.
+    static func search(_ files: [OccurrenceFile], find: @escaping @Sendable (OccurrenceFile) async -> [Found],
+                       publish: ([(OccurrenceFile, [Found])]) -> Void) async {
         var lastPublish = ContinuousClock.now
         var pending: [(OccurrenceFile, [Found])] = []
         let width = max(2, ProcessInfo.processInfo.activeProcessorCount)
@@ -115,20 +161,14 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
             start += chunk.count
             let found = await withTaskGroup(of: (Int, [Found]).self) { group in
                 for (index, file) in chunk.enumerated() {
-                    group.addTask(priority: .userInitiated) {
-                        if let part = file.entry.diff {
-                            return (index, await Self.findInDiff(query, part, file: file, projectID: projectID))
-                        }
-                        guard let text = await FileTextCache.shared.text(of: file.url) else { return (index, []) }
-                        return (index, Self.find(query, in: text, file: file))
-                    }
+                    group.addTask(priority: .userInitiated) { (index, await find(file)) }
                 }
                 var found = [[Found]](repeating: [], count: chunk.count)
                 for await (index, result) in group { found[index] = result }
                 return found
             }
             guard !Task.isCancelled else { return }  // a newer search has started
-            for (file, result) in zip(chunk, found) where !result.isEmpty { pending.append((file, result)) }
+            pending += zip(chunk, found)
             // So the list isn't rebuilt for every file.
             if ContinuousClock.now - lastPublish > .milliseconds(250) {
                 publish(pending)
@@ -141,34 +181,11 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     }
 
     private func publish(_ batch: [(OccurrenceFile, [Found])]) {
+        let batch = batch.filter { !$0.1.isEmpty }
         guard !batch.isEmpty else { return }
-        var entries = results
-        for (file, found) in batch {
-            var title = file.entry.moved(to: takeEntryID())
-            title.isIndexed = true  // `find` read it
-            entries.append(title)
-            for occurrence in found {
-                let pageID = takePageID()
-                pages.append(occurrence.page.moved(to: pageID))
-                pageLines[pageID] = occurrence.lineInPage
-                let entryID = takeEntryID()
-                entries.append(occurrence.line.moved(to: entryID))
-                places[entryID] = Place(page: pageID, line: occurrence.lineInPage)
-            }
-        }
-        results = entries
+        for (file, found) in batch { list.add(found, in: file) }
         resultsQuery = lookup.text
         version += 1
-    }
-
-    private func takeEntryID() -> Int {
-        defer { nextEntryID += 1 }
-        return nextEntryID
-    }
-
-    private func takePageID() -> Int {
-        defer { nextPageID += 1 }
-        return nextPageID
     }
 
     /// An occurrence's line, the page it opens (the innermost symbol it's in, or the lines around it),
@@ -202,8 +219,8 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
         }
     }
 
-    nonisolated static func find(_ query: OccurrenceTerm, in string: String, file: OccurrenceFile) -> [Found] {
-        let ranges = Occurrences.ranges(of: query, in: string, fileExtension: file.url.pathExtension)
+    /// What's at `ranges`, which are in order.
+    nonisolated static func find(_ ranges: [NSRange], in string: String, file: OccurrenceFile) -> [Found] {
         guard !ranges.isEmpty else { return [] }
         let text = string as NSString
         let starts = LineEntries.lineStarts(of: text)

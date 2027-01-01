@@ -791,44 +791,27 @@ struct CodeScreen: View {
 
     /// See `findOccurrences`. The top diff among `pages` has its own files.
     private func occurrenceSearch(for query: OccurrenceTerm, over pages: [CardRoute]) -> OccurrenceSearch {
-        var files: [OccurrenceFile] = []
-        var skipped = 0
-        let symbols = model.listSymbols
-        var start = 0
-        while start < symbols.count {
-            var end = start + 1
-            while end < symbols.count, symbols[end].kind != .file { end += 1 }
-            let entry = symbols[start]
-            if entry.kind == .file {
-                if entry.isDownloaded {
-                    files.append(OccurrenceFile(url: entry.fileURL, entry: entry,
-                                                symbols: Array(symbols[start..<end])))
-                } else {
-                    skipped += 1
-                }
-            }
-            start = end
-        }
+        let all = OccurrenceFile.files(in: model.listSymbols), files = all.filter(\.entry.isDownloaded)
         let diff = pages.compactMap { if case .diff(let diff) = $0 { diff } else { nil } }.last
-        return OccurrenceSearch(query: query, files: files, skippedFiles: skipped, diff: diff)
+        return OccurrenceSearch(query: query, files: files, skippedFiles: all.count - files.count, diff: diff)
     }
 
     private func occurrencesView(_ search: OccurrenceSearch) -> some View {
         // The same page as a search's.
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
                          stackActions: stackActions, onOpenURL: nil, onInfo: nil, recentQueries: { [] }, onSearched: nil,
-                         shownCount: { _ in search.places.count }) { entries, query, bar in
+                         shownCount: { _ in search.list.places.count }) { entries, query, bar in
             resultsList(entries, query: query, bar: bar, collapsed: search.collapsed,
                         onNeedsSymbols: { model.needsSymbols(of: $0) },
-                        onOpen: { openOccurrence($0, anchor: $1, in: search) })
+                        onOpen: { openOccurrence($0, anchor: $1, in: search.list) })
             .environment(\.codeMark, query)  // what it found, marked
         }
     }
 
     /// The symbol an occurrence is in (or the lines around it), at its line, paging through the others.
     /// A file's title opens the file.
-    private func openOccurrence(_ symbol: CodeSymbol, anchor: PageAnchor?, in search: OccurrenceSearch) {
-        guard let place = search.places[symbol.id] else {
+    private func openOccurrence(_ symbol: CodeSymbol, anchor: PageAnchor?, in list: OccurrenceList) {
+        guard let place = list.places[symbol.id] else {
             guard symbol.kind == .file else { return }
             cardPath.append(.card(StackedCard(symbols: [symbol], initialID: symbol.id, anchor: nil)))
             return
@@ -837,18 +820,15 @@ struct CodeScreen: View {
         let screenY: CGFloat = 220
         let first = anchor.map { PageAnchor(line: place.line + $0.line, screenY: $0.screenY) }
             ?? PageAnchor(line: place.line, screenY: screenY)
-        let others = search.pageLines.mapValues { PageAnchor(line: $0, screenY: screenY) }
-        cardPath.append(.card(StackedCard(symbols: search.pages, initialID: place.page, anchor: first,
+        let others = list.pageLines.mapValues { PageAnchor(line: $0, screenY: screenY) }
+        cardPath.append(.card(StackedCard(symbols: list.pages, initialID: place.page, anchor: first,
                                           pageAnchors: others)))
     }
 
     private func openStackedCard(at symbol: CodeSymbol, anchor: PageAnchor?, from search: StackSearch) {
         noteSearched(search)
         guard !search.results.isEmpty else { return }  // its text was cleared as it was tapped
-        // `SomeFile.c:980`: a file's title opens it at the line.
-        let anchor = symbol.kind == .file
-            ? search.lineQuery.map { PageAnchor(line: $0.line - 1, screenY: 160) } ?? anchor
-            : anchor
+        if let lines = search.lines { return openOccurrence(symbol, anchor: anchor, in: lines) }
         cardPath.append(.card(StackedCard(symbols: search.results, initialID: symbol.id, anchor: anchor)))
     }
 

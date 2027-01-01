@@ -102,6 +102,8 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         didSet { if query != oldValue { start() } }
     }
     private(set) var results: [CodeSymbol] = []
+    /// `SomeFile.c:980`'s, with what each opens.
+    @ObservationIgnored private(set) var lines: OccurrenceList?
     private(set) var resultsQuery = ""
     private(set) var version = 0
     private(set) var isSearching = false
@@ -126,14 +128,9 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
     var symbolName: String { "magnifyingglass" }
     /// An address opens with its row on top of the results.
     var placeholder: String { String(localized: "Symbol · File · URL") }
-    /// `SomeFile.c:980`.
-    var lineQuery: FileLineQuery? { FileLineQuery(query) }
 
     /// The search finds only the symbols read so far.
     var note: String? {
-        if let lineQuery {
-            return String(localized: "Tap a file’s name to open it at line \(lineQuery.line).")
-        }
         guard let progress = model.indexingProgress else { return nil }
         let left = (progress.total - progress.done).formatted()
         if progress.isPaused {
@@ -159,16 +156,24 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         isSearching = true
         let model = model
         if let target = FileLineQuery(query) {
-            // Just the files it names.
+            // That line of the files it names.
             task = Task { [weak self] in
-                @MainActor func named() async -> [CodeSymbol] {
-                    let all = model.listSymbols
-                    return await Task.detached(priority: .userInitiated) { target.files(in: all) }.value
+                let all = model.listSymbols
+                let files = await Task.detached(priority: .userInitiated) {
+                    OccurrenceFile.files(in: target.files(in: all))
+                }.value
+                var lines = OccurrenceList()
+                // One that isn't downloaded, or is shorter, is only its title.
+                await OccurrenceSearch.search(files) { file in
+                    guard let text = await FileTextCache.shared.text(of: file.url),
+                          let range = target.range(in: text as NSString) else { return [] }
+                    return OccurrenceSearch.find([range], in: text, file: file)
+                } publish: { batch in
+                    for (file, found) in batch { lines.add(found, in: file) }
                 }
-                await model.read(await named().filter { $0.kind == .file }.map(\.fileURL))
-                let files = await named()
                 guard !Task.isCancelled, let self else { return }
-                self.results = files
+                self.lines = lines
+                self.results = lines.entries
                 self.resultsQuery = query
                 self.version += 1
                 self.isSearching = false
@@ -188,6 +193,7 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
                     for symbol in files + matches where listedIDs.insert(symbol.id).inserted {
                         listed.append(symbol)
                     }
+                    self.lines = nil
                     self.results = listed
                     self.resultsQuery = query
                     self.version += 1

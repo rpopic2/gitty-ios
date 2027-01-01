@@ -22,6 +22,16 @@ nonisolated struct FileLineQuery: Equatable, Sendable {
         self.line = line
     }
 
+    /// From the line's first character that isn't a space: a symbol starts there. `nil`: the file is shorter.
+    func range(in text: NSString) -> NSRange? {
+        let starts = LineEntries.lineStarts(of: text)
+        guard line <= starts.count else { return nil }
+        let start = starts[line - 1], end = line < starts.count ? starts[line] : text.length
+        let found = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: [],
+                                          range: NSRange(location: start, length: end - start))
+        return found.location == NSNotFound ? NSRange(location: start, length: 0) : found
+    }
+
     /// Each with its entry and symbols. A path's end must match; a name alone matches as file search
     /// does.
     func files(in symbols: [CodeSymbol]) -> [CodeSymbol] {
