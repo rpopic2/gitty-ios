@@ -58,41 +58,45 @@ struct StatusCapsule: View {
         let title: String
         let progress: String?
         let onCancel: (() -> Void)?
-        /// Only a spinner at first: what's quick doesn't flash its name.
-        @State private var isGrown = false
+        /// Not at first: what's quick doesn't flash.
+        @State private var isShown = false
 
         var body: some View {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                    .animation(.floating, value: isGrown ? title : "")  // slides to its place
-                if isGrown {
-                    Text(verbatim: title)
-                        .truncationMode(.middle)
-                        .modifier(BlurIn())
-                        .id(title)
-                    if let progress {
-                        Text(progress)
-                            .font(.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .fixedSize()
+            ZStack {
+                if isShown {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                            .animation(.floating, value: title)  // slides to its place
+                        Text(verbatim: title)
+                            .truncationMode(.middle)
+                            .modifier(BlurIn())
+                            .id(title)
+                        if let progress {
+                            Text(progress)
+                                .font(.footnote)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                        }
+                        if let onCancel {
+                            Button("Cancel", systemImage: "xmark.circle.fill", action: onCancel)
+                                .labelStyle(.iconOnly)
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                                .buttonStyle(.plain)
+                        }
                     }
-                    if let onCancel {
-                        Button("Cancel", systemImage: "xmark.circle.fill", action: onCancel)
-                            .labelStyle(.iconOnly)
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                            .buttonStyle(.plain)
-                    }
+                    .lineLimit(1)
+                    .padding(.horizontal, 16)
+                    .modifier(Floating())
+                    .padding(.horizontal, 16)
+                    .transition(.opacity)
                 }
             }
-            .lineLimit(1)
-            .padding(.horizontal, isGrown ? 16 : 8)
-            .modifier(Floating())
-            .padding(.horizontal, 16)
+            .animation(.floating, value: isShown)
             .task {
-                try? await Task.sleep(for: .milliseconds(300))
-                isGrown = true
+                guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+                isShown = true
             }
         }
     }
