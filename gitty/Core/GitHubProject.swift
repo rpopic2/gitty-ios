@@ -637,12 +637,18 @@ actor ProjectStore {
         directory.appending(path: id.hash(bytes: 32) + ".tree.json")
     }
 
+    private var saved: [ProjectInfo]?
+
+    /// Read from disk the first time.
     private func loadIndex() -> [ProjectInfo] {
-        guard let data = try? Data(contentsOf: indexURL) else { return [] }
-        return (try? JSONDecoder().decode([ProjectInfo].self, from: data)) ?? []
+        if let saved { return saved }
+        let index = (try? Data(contentsOf: indexURL)).flatMap { try? JSONDecoder().decode([ProjectInfo].self, from: $0) } ?? []
+        saved = index
+        return index
     }
 
     private func saveIndex(_ index: [ProjectInfo]) {
+        saved = index
         try? directory.createFolder()
         guard let data = try? JSONEncoder().encode(index),
               (try? data.write(to: indexURL, options: .atomic)) != nil
