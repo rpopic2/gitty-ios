@@ -23,9 +23,7 @@ struct IssuePage: View {
                 .ignoresSafeArea(edges: .vertical)  // the keyboard's too: the table makes room for it
         } bar: { isMenuOpen in
             StackCaption(symbolImage: model.symbolImage,
-                         title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {
-                if model.isChanging { ProgressView().controlSize(.small) }
-            }
+                         title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {}
             .confirmationDialog("Merge #\(String(model.id)) into \(branch?.base ?? "")?", isPresented: $asksToMerge,
                                 titleVisibility: .visible) {
                 ForEach(MergeMethod.allCases, id: \.self) { method in
@@ -128,7 +126,8 @@ struct IssuePage: View {
 
     /// Whether it can be merged or closed, GitHub says.
     private var viewItems: [[FanItem]] {
-        guard let issue = model.issue, branch != nil, model.writer != nil, !model.isChanging else { return [] }
+        guard let issue = model.issue, branch != nil, model.writer != nil,
+              GitDownloads.shared.changes[branches.projectID] == nil else { return [] }
         let close = FanItem(id: "close", title: String(localized: "Close…"), symbolImage: "xmark.circle",
                             isDestructive: true, action: { asksToClose = true })
         switch issue.state {
@@ -160,8 +159,6 @@ final class IssueModel: StackPageContent {
     private(set) var issue: Issue?
     let link: RepoLink?
     private(set) var errorMessage: String?
-    /// Being merged or closed.
-    private(set) var isChanging = false
     /// For its comments, not its text: shown once they're all in, or its end would keep moving.
     private(set) var isGoingToEnd: Bool
     @ObservationIgnored private var hasLoaded = false
@@ -242,7 +239,7 @@ final class IssueModel: StackPageContent {
     var writer: (any IssueWriter)? { link?.issues as? any IssueWriter }
 
     func merge(by method: MergeMethod) {
-        change(failure: String(localized: "Couldn’t Merge")) { [id] writer in
+        change(title: String(localized: "Merging #\(String(id))…"), failure: String(localized: "Couldn’t Merge")) { [id] writer in
             try await writer.merge(id, by: method)
         } then: { [projectID] in
             try? await ProjectBranches.of(projectID).refresh()  // GitHub may have deleted it too
@@ -251,19 +248,20 @@ final class IssueModel: StackPageContent {
 
     /// - Parameter onClosed: only once it worked.
     func close(onClosed: @escaping () -> Void) {
-        change(failure: String(localized: "Couldn’t Close")) { [id] writer in
+        change(title: String(localized: "Closing #\(String(id))…"), failure: String(localized: "Couldn’t Close")) { [id] writer in
             try await writer.close(id)
         } then: {
             onClosed()
         }
     }
 
-    private func change(failure: String, _ work: @escaping (any IssueWriter) async throws -> Void,
+    /// - Parameter title: the top capsule's, also once the page is left.
+    private func change(title: String, failure: String, _ work: @escaping (any IssueWriter) async throws -> Void,
                         then: @escaping () async -> Void) {
-        guard let writer, !isChanging else { return }
-        isChanging = true
+        guard let writer, GitDownloads.shared.changes[projectID] == nil else { return }
+        GitDownloads.shared.changes[projectID] = title
         Task {
-            defer { isChanging = false }
+            defer { GitDownloads.shared.changes[projectID] = nil }
             do {
                 try await work(writer)
                 await refresh()

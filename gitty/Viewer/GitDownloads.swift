@@ -21,6 +21,8 @@ final class GitDownloads {
     private(set) var active: Set<String> = []
     /// What the remote is being asked about, by project.
     private(set) var refreshes: [String: [String]] = [:]
+    /// The pull request being merged or closed, by project: "Merging #12…".
+    var changes: [String: String] = [:]
     /// An alert shows it (`GitProblemAlert`).
     var problem: Problem?
     /// Why the last refresh failed, by project, until `StatusCapsule` has shown it.
@@ -38,7 +40,8 @@ final class GitDownloads {
     }
 
     func isShowing(_ projectID: String) -> Bool {
-        active.contains(projectID) || refreshes[projectID]?.isEmpty == false || failures[projectID] != nil
+        active.contains(projectID) || changes[projectID] != nil || refreshes[projectID]?.isEmpty == false
+            || failures[projectID] != nil
     }
 
     func failed(_ title: String, _ error: any Error) async {
