@@ -246,7 +246,7 @@ actor CloneStore {
                     throw CloneError.notABranchOrTag(refName)
                 }
                 try repository.fetch(ref, depth: Self.initialDepth, token: token, progress: progress)
-                let commit = try repository.switchWorkingTree(to: ref, progress: Self.checkingOut(progress)).commit
+                let commit = try repository.checkOutDetached(ref, progress: Self.checkingOut(progress))
                 return (ref, refs, commit)
             } catch {
                 try? FileManager.default.removeItem(at: folder)
@@ -332,7 +332,7 @@ actor CloneStore {
         let folder = index.folder(of: record)
         let token = pulling ? await GitHubAuth.shared.token() : nil
         let current = record.ref
-        let isClone = !record.isLocal && ref != record.ref
+        let isLocal = record.isLocal
         // Refused when an uncommitted change would be overwritten.
         let (branch, commit, fetched) = try await serially(projectID) { () throws -> (String?, String, Bool) in
             let repository = try GitRepository(at: folder)
@@ -343,12 +343,10 @@ actor CloneStore {
                 try repository.fetch(ref, depth: repository.depth(of: current), token: token, progress: progress)
                 fetched = true
             }
-            // A clone's own branch may be old: made again from the fetched one (it never has commits of
-            // its own).
-            if isClone { repository.forgetBranch(ref) }
             // Not `? :`, which the compiler fails on with a closure.
             let report: @Sendable (Double) -> Void
             if fetched { report = Self.checkingOut(progress) } else { report = { _ in } }
+            guard isLocal else { return try (nil, repository.checkOutDetached(ref, progress: report), fetched) }
             let (branch, commit) = try repository.switchWorkingTree(to: ref, progress: report)
             return (branch, commit, fetched)
         }
@@ -387,8 +385,7 @@ actor CloneStore {
         (try? await inClone(projectID) { repository, record -> [String: GitCommit] in
             var commits: [String: GitCommit] = [:]
             for name in record.remoteRefs?.branches ?? [] {
-                let commit = record.isLocal ? repository.fetchedCommit(of: .branch(name)) : repository.originCommit(of: .branch(name))
-                commits[name] = commit.flatMap { try? repository.commit($0) }
+                commits[name] = repository.fetchedCommit(of: .branch(name)).flatMap { try? repository.commit($0) }
             }
             return commits
         }) ?? [:]
@@ -398,12 +395,9 @@ actor CloneStore {
     /// (squashed). One with nothing of its own yet isn't.
     func merged(_ names: [String], into base: String, projectID: String) async -> Set<String> {
         (try? await inClone(projectID) { repository, record -> Set<String> in
-            func commit(of name: String) -> String? {
-                record.isLocal ? repository.fetchedCommit(of: .branch(name)) : repository.originCommit(of: .branch(name))
-            }
-            guard let baseCommit = commit(of: base) else { return [] }
+            guard let baseCommit = repository.fetchedCommit(of: .branch(base)) else { return [] }
             return Set(names.filter { name in
-                guard let head = commit(of: name), head != baseCommit else { return false }
+                guard let head = repository.fetchedCommit(of: .branch(name)), head != baseCommit else { return false }
                 return repository.mergeBase(baseCommit, head) == head
                     || !record.isLocal && repository.hasChanges(of: head, in: baseCommit)
             })
@@ -458,9 +452,9 @@ actor CloneStore {
         }
     }
 
-    /// `git pull --prune --ff-only`, in a clone or a local folder. Refused over an uncommitted
-    /// change it would overwrite, or commits of the branch's own. The other downloaded branches' new commits
-    /// are fetched too, nothing more.
+    /// `git pull --prune --ff-only`. In a local folder, refused over an uncommitted change it would overwrite, or
+    /// commits of the branch's own; a clone has neither, and goes wherever the remote is. The other downloaded
+    /// branches' new commits are fetched too, nothing more.
     func pull(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         guard let before = index.record(forProject: projectID) else { throw CloneError.notCloned }
         // A folder without Git: there's only reading it again.
@@ -494,9 +488,8 @@ actor CloneStore {
                     depth = current + step
                     try fetch()
                 }
-                // A clone from before checked out no branch of its own.
-                try repository.switchWorkingTree(to: ref, progress: { _ in })
-                let commit = try repository.fastForward(progress: Self.checkingOut(progress))
+                let commit = try record.isLocal ? repository.fastForward(progress: Self.checkingOut(progress))
+                                                : repository.checkOutDetached(ref, progress: Self.checkingOut(progress))
                 // Last: one rebased onto this branch needs its new commits.
                 let moved = (refs?.commits ?? [:]).filter { name, latest in
                     repository.originCommit(of: .branch(name)).map { $0 != latest } ?? false
@@ -574,15 +567,10 @@ actor CloneStore {
         }
         return try await inClone(projectID) { repository, record -> ResolvedComparison in
             let listed = record.remoteRefs?.commits ?? [:]
-            // A clone's branch is the one fetched, at the remote's latest commit (as last listed).
+            // A branch has to be at the remote's latest commit (as last listed).
             func commit(of side: GitSide) throws -> String {
-                let commit: String?
-                if !record.isLocal, case .branch(let name) = side {
-                    commit = repository.isBehind(name, listed) ? nil : repository.originCommit(of: .branch(name))
-                } else {
-                    commit = repository.resolve(side)
-                }
-                guard let commit else { throw CloneError.notFetched(side.label) }
+                if case .branch(let name) = side, repository.isBehind(name, listed) { throw CloneError.notFetched(side.label) }
+                guard let commit = repository.resolve(side) else { throw CloneError.notFetched(side.label) }
                 return commit
             }
             let base = try commit(of: comparison.base)

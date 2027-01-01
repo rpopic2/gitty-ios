@@ -402,8 +402,8 @@ nonisolated final class GitRepository {
         return git_ignore_path_is_ignored(&ignored, pointer, path) == 0 && ignored == 1
     }
 
-    /// `git checkout`: a branch of yours, or a remote's (`feature` or `origin/feature`: yours of that
-    /// name is made to follow it, if there's none); a tag detaches HEAD. Refused only when an
+    /// `git checkout` in a local folder: a branch of yours, or a remote's (`origin/feature`: a `feature` of yours
+    /// is made to follow it, if there's none); a tag detaches HEAD. Refused only when an
     /// uncommitted change would be overwritten (`LocalFolderError.uncommittedChanges`). Returns the
     /// branch (`nil` for a tag) and its commit.
     @discardableResult
@@ -418,11 +418,6 @@ nonisolated final class GitRepository {
         case .branch(let name):
             if hasReference("refs/heads/\(name)") {
                 target = "refs/heads/\(name)"
-                branch = name
-            } else if hasReference("refs/remotes/origin/\(name)") {
-                // From `origin`, not yet a branch of yours.
-                target = "refs/remotes/origin/\(name)"
-                tracking = "origin/" + name
                 branch = name
             } else if hasReference("refs/remotes/\(name)") {
                 // `origin/feature` → `feature`.
@@ -455,6 +450,18 @@ nonisolated final class GitRepository {
             try Git.check(git_repository_set_head_detached(pointer, id))
         }
         return (branch, Git.string(id))
+    }
+
+    /// A clone's files, at what was last fetched of `ref`: it has no branches of its own, as nothing is committed
+    /// there. Returns the commit.
+    func checkOutDetached(_ ref: GitRef, progress: @escaping @Sendable (Double) -> Void) throws -> String {
+        var commit: OpaquePointer?
+        try Git.check(git_revparse_single(&commit, pointer, ref.localReference + "^{commit}"))
+        defer { git_object_free(commit) }
+        try safeCheckout(commit, progress: progress)
+        let id = git_object_id(commit)
+        try Git.check(git_repository_set_head_detached(pointer, id))
+        return Git.string(id)
     }
 
     /// Never over an uncommitted change (`LocalFolderError.uncommittedChanges`).
@@ -529,12 +536,6 @@ nonisolated final class GitRepository {
     /// Not at the commit `listed` has for it.
     func isBehind(_ branch: String, _ listed: [String: String]) -> Bool {
         listed[branch].map { $0 != originCommit(of: .branch(branch)) } ?? false
-    }
-
-    /// The clone's own branch, not the one fetched from `origin`; only if both are there.
-    func forgetBranch(_ ref: GitRef) {
-        guard case .branch(let name) = ref, originCommit(of: ref) != nil else { return }
-        _ = git_reference_remove(pointer, "refs/heads/" + name)
     }
 
     /// `git branch -D`. Refused for the one checked out.
