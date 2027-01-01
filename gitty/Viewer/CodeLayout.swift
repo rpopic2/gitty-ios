@@ -452,24 +452,15 @@ final class CodeBlameView: CodeOverlayView {
     }
 }
 
-/// Green for added lines, red for removed ones, across the block's whole width.
+/// Behind added and removed lines, across the block's whole width.
 final class CodeDiffBackgroundView: CodeOverlayView {
     override func draw(_ rect: CGRect) {
         guard let layout, let marks = layout.diffLines else { return }
         for row in layout.lineRows() {
             let index = row.line - layout.firstLine
-            guard index >= 0, index < marks.count, let color = Self.color(for: marks[index].kind) else { continue }
+            guard index >= 0, index < marks.count, let color = marks[index].kind.background else { continue }
             color.setFill()
             UIRectFill(CGRect(x: 0, y: row.top, width: bounds.width, height: row.bottom - row.top))
-        }
-    }
-
-    /// The same as the diff pages' (`DiffText`).
-    static func color(for kind: UnifiedDiff.Line.Kind) -> UIColor? {
-        switch kind {
-        case .added: UIColor.systemGreen.withAlphaComponent(0.16)
-        case .removed: UIColor.systemRed.withAlphaComponent(0.16)
-        case .hunk, .context, .note: nil
         }
     }
 }

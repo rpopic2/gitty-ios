@@ -241,8 +241,7 @@ struct FeedHunks: View {
                     .modifier(CodeLines())
                     .padding(.horizontal, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(line.kind == .added ? Color.green.opacity(0.16)
-                                : line.kind == .removed ? Color.red.opacity(0.16) : .clear)
+                    .background(Color(uiColor: line.kind.background ?? .clear))
             }
         }
         .contentShape(Rectangle())

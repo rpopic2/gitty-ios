@@ -35,6 +35,18 @@ extension GitChange.Kind {
     }
 }
 
+nonisolated extension UnifiedDiff.Line.Kind {
+    /// Across its whole line, wherever a diff shows.
+    var background: UIColor? {
+        switch self {
+        case .added: UIColor.systemGreen.withAlphaComponent(0.16)
+        case .removed: UIColor.systemRed.withAlphaComponent(0.16)
+        case .hunk: UIColor.systemBlue.withAlphaComponent(0.08)
+        case .context, .note: nil
+        }
+    }
+}
+
 /// Styles a diff like a raw-text page. Safe off the main thread.
 nonisolated enum DiffText {
     /// `nil` when there are no lines to show.
@@ -62,7 +74,7 @@ nonisolated enum DiffText {
                 code += line.text
             }
             let decorated = NSRange(location: location, length: length + (index < diff.lines.count - 1 ? 1 : 0))
-            if let background = background(for: line.kind) {
+            if let background = line.kind.background {
                 text.addAttribute(.lineBackground, value: background, range: decorated)
             }
             if index < diff.lines.count - 1 { code += "\n" }
@@ -73,14 +85,5 @@ nonisolated enum DiffText {
             text.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: header)
         }
         return RenderedText(attributedString: text)
-    }
-
-    private static func background(for kind: UnifiedDiff.Line.Kind) -> UIColor? {
-        switch kind {
-        case .added: UIColor.systemGreen.withAlphaComponent(0.16)
-        case .removed: UIColor.systemRed.withAlphaComponent(0.16)
-        case .hunk: UIColor.systemBlue.withAlphaComponent(0.08)
-        case .context, .note: nil
-        }
     }
 }
