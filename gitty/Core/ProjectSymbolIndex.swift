@@ -112,13 +112,15 @@ actor ProjectSymbolIndex {
 
     /// Takes what's saved of whole folders, each with all its files left to read.
     func load(_ folders: [[URL]], in project: ProjectInfo) {
-        for files in folders {
-            let unknown = files.filter { known($0) == nil }
-            guard let place = Self.place(of: unknown, in: project) else { continue }
-            let saved = Self.loadFolder(place.file)
-            for url in unknown {
-                guard let meta = listed[url], let file = saved[place.path(url)], file.key == Self.freshnessKey(meta) else { continue }
-                cache[url] = Entry(fetchedAt: meta.fetchedAt, key: file.key, result: file.result(for: url), isSaved: true)
+        Usage.shared.readingSymbols {
+            for files in folders {
+                let unknown = files.filter { known($0) == nil }
+                guard let place = Self.place(of: unknown, in: project) else { continue }
+                let saved = Self.loadFolder(place.file)
+                for url in unknown {
+                    guard let meta = listed[url], let file = saved[place.path(url)], file.key == Self.freshnessKey(meta) else { continue }
+                    cache[url] = Entry(fetchedAt: meta.fetchedAt, key: file.key, result: file.result(for: url), isSaved: true)
+                }
             }
         }
     }

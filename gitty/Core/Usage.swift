@@ -65,7 +65,7 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         }
     }
 
-    /// `work` reads symbols, all on this thread.
+    /// `work` reads symbols, or loads those saved, all on this thread.
     func readingSymbols<Value>(_ work: () -> Value) -> Value {
         let start = Self.seconds(CLOCK_THREAD_CPUTIME_ID)
         let value = work()
