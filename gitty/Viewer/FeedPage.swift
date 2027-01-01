@@ -281,8 +281,8 @@ struct FeedPage: View {
                     row(item)
                 }
                     .modifier(TurnsIntoCheck(isOn: { getsCheck(item) }) {
-                        passed(items[...index])
                         if getsCheck(item) { place.checks += 1 }
+                        passed(items[...index])
                     })
                     .onAppear { appeared(index, in: items) }
                     .onScrollVisibilityChange(threshold: 0.01) { isShown in
@@ -568,9 +568,9 @@ struct FeedPage: View {
         for item in new.reversed() { saw(item) }
     }
 
-    /// It won't be listed again: a new one, which the full timeline still has.
+    /// It won't be listed again: an unread one, which the full timeline still has.
     private func getsCheck(_ item: Item) -> Bool {
-        !showsAll && item.kind != nil && place.isNew(item.post)
+        !showsAll && hasDot(item)
     }
 
     private func saw(_ item: Item) {
