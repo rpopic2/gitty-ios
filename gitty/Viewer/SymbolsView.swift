@@ -52,8 +52,6 @@ struct SymbolsView: View, Equatable {
     var onShowInCodeLevel: ((CodeSymbol) -> Void)? = nil
 
     @State private var codeBlocks = CodeBlockStore()
-    /// For the files' titles.
-    @State private var fileCounts = FileSymbolCounts()
     /// For grouping a project with many.
     @State private var folderTrees = FolderTreeCache()
     /// Not observed: updated every scroll frame.
@@ -70,8 +68,6 @@ struct SymbolsView: View, Equatable {
     @Environment(\.codeMark) private var codeMark
     @Environment(HighlightState.self) private var highlights: HighlightState?
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
-    /// The pager closed on another symbol.
-    @State private var tableScroll: CodeTableScrollRequest?
 
     /// The closures aren't compared: they reach the screen's state and model, which stay current.
     nonisolated static func == (lhs: SymbolsView, rhs: SymbolsView) -> Bool {
@@ -88,10 +84,6 @@ struct SymbolsView: View, Equatable {
             .overlay(alignment: .leading) {
                 BlameStrip(peek: peek, blames: blames, onTap: openBlameCommit(at:),
                            onClone: cloneForBlame)
-            }
-            .onChange(of: scrollRequest) { _, request in
-                guard let request else { return }
-                tableScroll = CodeTableScrollRequest(request.id)
             }
             // No blame for a plain folder: the peek stops at the line numbers.
             .task(id: projectID) {
@@ -226,7 +218,7 @@ struct SymbolsView: View, Equatable {
         return CodeTable(
             sections: sections, header: header, row: row, rowBackground: rowBackground, isRowEmpty: isRowEmpty, menu: menu,
             estimatedRowHeight: estimatedRow, estimatedHeaderHeight: estimatedHeader,
-            initialID: start, scrollRequest: tableScroll,
+            initialID: start, scrollRequest: scrollRequest,
             bottomInset: StackCaption<EmptyView>.height + 24,
             onTopSectionChange: { id in
                 guard id != scroll.centeredID else { return }
@@ -265,9 +257,10 @@ struct SymbolsView: View, Equatable {
         symbol.kind != .file || isWholeFile(symbol)
     }
 
+    /// A file with no symbols (a README, say): otherwise unfolding it would show nothing.
     private func isWholeFile(_ symbol: CodeSymbol) -> Bool {
         showsWholeFiles && symbol.kind == .file && symbol.diff == nil && symbol.isDownloaded && symbol.isIndexed
-            && fileCounts.count(of: symbol, in: symbols) == 0
+            && codeBlocks.symbolCount(of: symbol) == 0
     }
 
     /// Not collapsed or folded.
@@ -397,13 +390,8 @@ struct SymbolsView: View, Equatable {
         return file.isFileURL ? file.path : (address.removingPercentEncoding ?? address)
     }
 
-    /// A file with no symbols (a README, say) shows its whole text: otherwise unfolding it would show
-    /// nothing.
     private func code(for symbol: CodeSymbol) -> some View {
-        let isWholeFile = showsWholeFiles && symbol.kind == .file && symbol.diff == nil && symbol.isDownloaded
-            && symbol.isIndexed
-            && fileCounts.count(of: symbol, in: symbols) == 0
-        return SymbolCode(symbol: symbol, isWholeFile: isWholeFile, store: codeBlocks, peek: peek, blames: blames,
+        SymbolCode(symbol: symbol, isWholeFile: isWholeFile(symbol), store: codeBlocks, peek: peek, blames: blames,
                    collapsed: collapsed, scope: collapseScope, onTap: { onOpen(symbol) },
                    onTapAt: { onOpenAt(symbol, $0) })
     }
@@ -412,7 +400,7 @@ struct SymbolsView: View, Equatable {
     private func header(for symbol: CodeSymbol, indent: Int = 0) -> some View {
         CodeHeader(symbol: symbol, collapsed: collapsed, blocks: codeBlocks, peek: peek,
                    scope: collapseScope, indent: indent,
-                   symbolCount: symbol.kind == .file ? fileCounts.count(of: symbol, in: symbols) : 0,
+                   symbolCount: codeBlocks.symbolCount(of: symbol),
                    isDownloading: downloadingFiles.contains(symbol.fileURL),
                    onDownload: onDownloadFile,
                    onNeedsSymbols: onNeedsSymbols)
@@ -778,35 +766,6 @@ private final class FolderTreeCache {
     }
 }
 
-/// Worked out again only when the list changes, not on every redraw: a big project has tens of
-/// thousands of symbols. Not observed.
-private final class FileSymbolCounts {
-    private var key: [Int?] = []
-    private var counts: [Int: Int] = [:]
-
-    /// The symbols after it, up to the next file.
-    func count(of entry: CodeSymbol, in symbols: [CodeSymbol]) -> Int {
-        // A new list is a new array (ids stay the same from one list to the next).
-        let buffer = symbols.withUnsafeBufferPointer { Int(bitPattern: $0.baseAddress) }
-        let key: [Int?] = [buffer, symbols.count, symbols.first?.id, symbols.last?.id]
-        if key != self.key {
-            self.key = key
-            counts = [:]
-            // One pass: a file's entry, then its symbols (the same `fileURL`).
-            var current: (id: Int, file: URL)?
-            for symbol in symbols {
-                if symbol.kind == .file {
-                    current = (symbol.id, symbol.fileURL)
-                    counts[symbol.id] = 0
-                } else if let current, symbol.fileURL == current.file {
-                    counts[current.id, default: 0] += 1
-                }
-            }
-        }
-        return counts[entry.id] ?? 0
-    }
-}
-
 /// In the strip the slide uncovers, its right edge where the code's numbers end. Observes the peek
 /// itself, so only it redraws.
 private struct PeekLineNumber: View {
@@ -850,7 +809,6 @@ private struct SymbolTitle: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 8)
-            // EXPERIMENT: no kind icon, to see whether titles are made faster.
             if canCollapse {
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
@@ -858,8 +816,6 @@ private struct SymbolTitle: View {
                     .rotationEffect(.degrees(isCollapsed ? 0 : 90))
                     .frame(width: 10)
                     .accessibilityHidden(true)
-            } else {
-                Color.clear.frame(width: 10, height: 1)  // the icons stay lined up
             }
         }
         // At the edge, as its code is: not in line with its folders.
@@ -1074,8 +1030,10 @@ private final class CodeBlockStore {
     let emptied = EmptiedBlocks()
     private var blocks: [Key: CodeBlock] = [:]
     private var theme = SyntaxTheme.none
-    /// In `symbols`, for loading ahead.
+    /// In `symbols`.
     private var positions: [Int: Int] = [:]
+    /// By the file's entry.
+    private var symbolCounts: [Int: Int] = [:]
     private var positionsKey: [Int?] = []
 
     /// How many of the next symbols to prepare when one comes into view.
@@ -1140,6 +1098,13 @@ private final class CodeBlockStore {
         return positions[id].map { symbols[$0] }
     }
 
+    /// How many a file has; 0 for a symbol.
+    func symbolCount(of entry: CodeSymbol) -> Int {
+        updatePositions()
+        return symbolCounts[entry.id] ?? 0
+    }
+
+    /// Only when the list changes, not on every redraw: a big project has tens of thousands of symbols.
     private func updatePositions() {
         // A new list is a new array (ids stay the same from one to the next).
         let buffer = symbols.withUnsafeBufferPointer { Int(bitPattern: $0.baseAddress) }
@@ -1147,6 +1112,15 @@ private final class CodeBlockStore {
         guard key != positionsKey else { return }
         positionsKey = key
         positions = Dictionary(symbols.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        symbolCounts = [:]
+        var entry: CodeSymbol?
+        for symbol in symbols {
+            if symbol.kind == .file {
+                entry = symbol
+            } else if let entry, symbol.fileURL == entry.fileURL {
+                symbolCounts[entry.id, default: 0] += 1
+            }
+        }
     }
 
     /// `nil` until the list's width is known.

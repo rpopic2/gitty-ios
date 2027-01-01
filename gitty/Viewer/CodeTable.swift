@@ -11,15 +11,6 @@ struct CodeTableSection: Equatable {
     let hasRow: Bool
 }
 
-struct CodeTableScrollRequest: Equatable {
-    let id: Int
-    let token = UUID()
-
-    init(_ id: Int) {
-        self.id = id
-    }
-}
-
 /// A section's title, or its row.
 enum CodeTableMenuPart {
     case title, row
@@ -62,7 +53,7 @@ struct CodeTable: UIViewRepresentable {
     let estimatedHeaderHeight: (Int) -> CGFloat
     /// Where the list starts, asked once (`nil`: the top).
     let initialID: () -> Int?
-    let scrollRequest: CodeTableScrollRequest?
+    let scrollRequest: SymbolScrollRequest?
     /// For the bar.
     let bottomInset: CGFloat
     /// Reported once the list is where it starts.
@@ -152,12 +143,13 @@ struct CodeTable: UIViewRepresentable {
         /// See `pageSize`.
         private var shownLimit = 0
         private var shown: Int { min(shownLimit, sections.count) }
-        var lastScrollRequest: CodeTableScrollRequest?
+        var lastScrollRequest: SymbolScrollRequest?
         private var isPositioned = false
         private var topID: Int?
 
         init(_ parent: CodeTable) {
             self.parent = parent
+            lastScrollRequest = parent.scrollRequest  // an earlier list's
         }
 
         // MARK: Contents
