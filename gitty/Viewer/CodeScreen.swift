@@ -56,6 +56,9 @@ struct CodeScreen: View {
     /// As ticked in its menu. The feed follows once that's closed.
     @State private var feedFilter = FeedFilter()
     @State private var shownFilter = FeedFilter()
+    @State private var isFilteringFiles = false
+    @State private var fileFilter = ""
+    @State private var downloads = DownloadGuard()
     let onOpen: (URL) -> Void
     private var projectID: String { model.projectID }
 
@@ -1021,15 +1024,33 @@ struct CodeScreen: View {
             (.project, FanItem(id: "project", title: String(localized: "Project"), symbolImage: symbolImage, isNew: isNew,
                                action: { go(to: .project) })),
         ]
+        var viewItems = filter.map { FeedFilter.menu($0, projectID: projectID) } ?? [[]]
+        if level == .feed || level == .code { viewItems[0] += projectItems }
         return StackCaption(symbolImage: symbolImage, title: model.title,
                             actions: StackActions(searchKinds: searchKinds, stacks: setAsideItems),
-                            viewItems: filter.map { FeedFilter.menu($0, projectID: projectID) } ?? [],
-                            viewImage: filter?.wrappedValue.symbolImage ?? "",
+                            viewItems: viewItems.filter { !$0.isEmpty },
+                            viewImage: filter?.wrappedValue.symbolImage ?? "ellipsis",
                             isFiltered: filter?.wrappedValue.isOn == true,
                             levels: levels.filter { $0.level != level }.map(\.item), isMenuOpen: isMenuOpen) {
             // They're posts in the feed.
             if isNew, level != .project, level != .feed { NewDot() }
         }
+        .modifier(FilterAlert(isPresented: $isFilteringFiles, text: $fileFilter, projectID: projectID))
+        .downloadConfirmation(downloads)
+    }
+
+    /// For the whole project, whichever page shows.
+    private var projectItems: [FanItem] {
+        var items = [FanItem(id: "files", title: String(localized: "Filter Files…"), symbolImage: "line.3.horizontal.decrease.circle",
+                             action: {
+                                 fileFilter = ProjectFilterStore.standard.text(for: projectID)
+                                 isFilteringFiles = true
+                             })]
+        if ProjectBranches.of(projectID).clone == nil, !GitDownloads.shared.active.contains(projectID) {
+            items.append(FanItem(id: "clone", title: String(localized: "Clone…"), symbolImage: "arrow.down.circle",
+                                 action: { downloads.clone(projectID) }))
+        }
+        return items
     }
 
     /// The latest on top (a flick opens it).

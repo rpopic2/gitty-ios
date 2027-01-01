@@ -55,7 +55,7 @@ struct FindPage: View {
     let onLookUpBranch: (String) -> Void
     @State private var isEditing: Bool
     @State private var isBarHidden = false
-    @State private var toDelete: BranchDeletion?
+    @State private var actions: BranchActions
     @Environment(\.dismiss) private var dismiss
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
@@ -63,6 +63,7 @@ struct FindPage: View {
          onOpenIssue: @escaping (Int, Issue?) -> Void, onLookUpBranch: @escaping (String) -> Void) {
         self.model = model
         self.branches = branches
+        _actions = State(initialValue: BranchActions(branches: branches))
         self.stackActions = stackActions
         self.onOpenIssue = onOpenIssue
         self.onLookUpBranch = onLookUpBranch
@@ -93,7 +94,7 @@ struct FindPage: View {
                 .ignoresSafeArea(.keyboard)
             }
         }
-        .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))
+        .modifier(BranchDialogs(actions: actions))
         .onChange(of: branches.refs?.branches) { model.branchesChanged() }
     }
 
@@ -145,14 +146,11 @@ struct FindPage: View {
     private var results: some View {
         Section {
             ForEach(model.results) { item in
-                PostRow(item, in: branches) { open(item) }
-                    .swipeActions {
-                        if case .branch(let name) = item, branches.canDelete(name) {
-                            // Not `.destructive`: the row would go before it's confirmed.
-                            Button("Delete", systemImage: "trash") { Task { toDelete = await branches.deletion(of: name) } }
-                                .tint(.red)
-                        }
-                    }
+                if case .branch(let name) = item {
+                    BranchRow(name: name, actions: actions) { open(item) }
+                } else {
+                    PostRow(item, in: branches) { open(item) }
+                }
             }
             if let message = model.errorMessage {
                 Text(message).foregroundStyle(.red)
@@ -212,7 +210,7 @@ struct FindPage: View {
         isEditing = false
         switch item {
         case .commit(let commit): diffRequests?.showCommit(commit)
-        case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name))
+        case .branch(let name): actions.showDiff(of: name, in: diffRequests)
         case .issue(let issue): onOpenIssue(issue.id, issue)
         }
     }

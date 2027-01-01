@@ -2,9 +2,8 @@ import SwiftUI
 import UIKit
 
 /// The Project page: Pull (or Clone), the checked-out branch's latest commits, the branches, then
-/// the filter and the review. The branches are like an inbox: tap one for its diff with the default branch,
-/// swipe left to bookmark it, right to mark it read or unread, hold it to check it out. With the filter on,
-/// one just read stays until the page is pulled down or filtered again.
+/// the filter and the review. The branches are like an inbox: tap one for its diff with the default branch.
+/// With the filter on, one just read stays until the page is pulled down or filtered again.
 struct ProjectPage: View {
     /// Commits listed before All Commits.
     private static let latestCount = 3
@@ -13,31 +12,21 @@ struct ProjectPage: View {
     let title: String
     /// The checked-out branch's.
     @State private var history: HistoryModel
+    @State private var actions: BranchActions
     private var projectID: String { branches.projectID }
     private var clone: CloneRecord? { branches.clone }
 
     @State private var project: ProjectInfo?
-    /// The repository's files' size, roughly what Clone downloads (compressed, less). `nil` until the
-    /// files are listed.
-    @State private var repositoryBytes: Int64?
     @State private var downloads = DownloadGuard()
 
     /// In every project.
     @AppStorage("showsUnreadDiffsOnly") private var showsUnreadOnly = true
-    /// Asks first, when Settings says so.
-    @State private var toDownload: Request?
-    /// Being downloaded to open, unless the page is left.
-    @State private var opening: String?
-    /// Its diff, or to check it out.
-    private struct Request {
-        let name: String
-        var checksOut = false
-    }
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     init(branches: ProjectBranches, title: String) {
         self.branches = branches
         self.title = title
+        _actions = State(initialValue: BranchActions(branches: branches))
         _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID), source: "project"))
     }
 
@@ -58,18 +47,10 @@ struct ProjectPage: View {
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
         .refreshable { await Task { await refresh() }.value }  // not cancelled as the list changes
         // Not cancelled when a screen covers it right away.
-        .task { await Task { await load(refresh: false) }.value }
-        .onChange(of: CloneChanges.shared.changes[projectID]) { Task { await load(refresh: false) } }
-        .onDisappear { opening = nil }
+        .task { await Task { await load() }.value }
+        .onChange(of: CloneChanges.shared.changes[projectID]) { Task { await load() } }
+        .modifier(BranchDialogs(actions: actions))
         .downloadConfirmation(downloads)
-        .confirmationDialog(toDownload.map { String(localized: "“\($0.checksOut ? $0.name : branches.missing(for: $0.name) ?? $0.name)”’s latest commit isn’t downloaded") } ?? "",
-                            isPresented: Binding(get: { toDownload != nil }, set: { if !$0 { toDownload = nil } }),
-                            titleVisibility: .visible, presenting: toDownload) { request in
-            Button("Download") { open(request, isAsked: true) }
-        } message: { request in
-            Text(request.checksOut ? "Downloads it into the clone and checks it out."
-                                   : "Downloads it into the clone and shows its diff. The project stays on the branch checked out.")
-        }
         .modifier(HistoryEvents(model: history))
     }
 
@@ -113,29 +94,17 @@ struct ProjectPage: View {
                 Button("Pull") { GitDownloads.shared.pull(projectID: projectID) }
                     .accessibilityHint("Downloads the branch’s latest commits and moves it forward to them")
             }
-        } else if let project {
-            Button("Clone") { cloneTapped(project) }
+        } else if project != nil {
+            Button("Clone") { downloads.clone(projectID) }
                 .accessibilityHint("Downloads the whole project with Git, its latest commit only, for offline reading and history.")
-        }
-    }
-
-    private func cloneTapped(_ project: ProjectInfo) {
-        downloads.run(estimate: repositoryBytes.flatMap { $0 > 0 ? $0 : nil }) { estimate in
-            GitDownloads.shared.start(projectID: projectID, title: String(localized: "Cloning…"), estimate: estimate,
-                                      failure: String(localized: "Couldn’t Clone")) { progress in
-                try await CloneStore.shared.clone(project, progress: progress)
-            }
         }
     }
 
     // MARK: Loading
 
-    private func load(refresh: Bool) async {
+    private func load() async {
         project = await ProjectStore.shared.project(id: projectID)
         if let project { branches.current = project.ref }
-        if let tree = try? await ProjectStore.shared.tree(for: projectID, refresh: refresh).1 {
-            repositoryBytes = tree.entries.reduce(0) { $0 + Int64($1.size ?? 0) }
-        }
     }
 
     /// Lists the branches and commits again; Pull downloads them. A Web project's files come from GitHub
@@ -151,19 +120,12 @@ struct ProjectPage: View {
             }
             return
         }
-        if clone == nil { await load(refresh: true) }
+        if clone == nil { _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true) }
         if hasBranches { await history.refresh() }
         branches.forgetJustRead()
     }
 
     // MARK: Branches
-
-    private var checkmark: some View {
-        Image(systemName: "checkmark")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.tint)
-            .accessibilityLabel("Checked Out")
-    }
 
     /// The latest of the branch checked out.
     private var commitsSection: some View {
@@ -200,7 +162,9 @@ struct ProjectPage: View {
                 Text(showsUnreadOnly ? "No Unread Branches" : "No Branches")
                     .foregroundStyle(.secondary)
             }
-            ForEach(names, id: \.self) { row($0) }
+            ForEach(names, id: \.self) { name in
+                BranchRow(name: name, actions: actions) { actions.showDiff(of: name, in: diffRequests) }
+            }
         } header: {
             HStack {
                 Text("Branches")
@@ -223,102 +187,6 @@ struct ProjectPage: View {
                 .accessibilityAddTraits(showsUnreadOnly ? .isSelected : [])
             }
             .textCase(nil)
-        }
-    }
-
-    private func row(_ name: String) -> some View {
-        let isUnread = branches.unread.contains(name)
-        let isBookmarked = branches.bookmarked.contains(name)
-        let label = HStack(spacing: 3) {
-            Text(verbatim: name)
-                .font(.body.monospaced())
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if branches.current == name { checkmark }
-            Spacer(minLength: 4)
-            if isBookmarked {
-                Image(systemName: "bookmark.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                    .accessibilityLabel("Bookmarked")
-            }
-            if branches.clone != nil, !branches.fetched.contains(name) {
-                Image(systemName: "icloud.and.arrow.down")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Not downloaded")
-            }
-            if branches.merged.contains(name) {
-                Image(systemName: "arrow.triangle.merge")
-                    .font(.footnote)
-                    .foregroundStyle(.purple)
-                    .accessibilityLabel("Merged")
-            }
-            if let date = branches.dates[name] {
-                Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .newDot(isUnread, distance: 18)
-        .contentShape(Rectangle())
-        return Button { open(Request(name: name)) } label: { label }
-        .accessibilityHint("Shows its diff with the default branch")
-        // It has to be downloaded, but a pull is going on.
-        .disabled(branches.missing(for: name) != nil && !GitDownloads.shared.canStartBranch(in: branches.projectID)
-            || GitDownloads.shared.branches[branches.projectID] == name)  // or it'd start over
-        .foregroundStyle(.primary)
-        // The dot, 8 wide, has 10 on both sides.
-        .listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
-        .swipeActions(edge: .trailing) {
-            Button(isBookmarked ? "Remove Bookmark" : "Bookmark", systemImage: isBookmarked ? "bookmark.slash" : "bookmark") {
-                branches.toggleBookmark(name)
-            }
-            .tint(.orange)
-        }
-        .swipeActions(edge: .leading) {
-            Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") {
-                if isUnread { branches.markRead([name]) } else { branches.markUnread(name) }
-            }
-            .tint(.blue)
-        }
-        .contextMenu {
-            if branches.current == name {
-                Button("Checked Out", systemImage: "checkmark") {}.disabled(true)
-            } else {
-                Button("Check Out", systemImage: "arrow.triangle.branch") { open(Request(name: name, checksOut: true)) }
-                    .disabled(isBusy)
-            }
-            Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = name }
-            if !branches.unread.isEmpty {
-                Button("Mark All as Read", systemImage: "envelope.open") {
-                    branches.markRead(Array(branches.unread))
-                }
-            }
-        }
-    }
-
-    /// Shows its diff, or checks it out, downloading it first if needed.
-    private func open(_ request: Request, isAsked: Bool = false) {
-        let name = request.name
-        let isHere = request.checksOut ? branches.clone == nil || branches.fetched.contains(name)
-                                       : branches.missing(for: name) == nil
-        if !isHere, !isAsked, AutoUpdate.asksToDownload { return toDownload = request }
-        if !request.checksOut { opening = name }
-        Task {
-            do {
-                if request.checksOut {
-                    try await branches.checkOut(name)
-                } else {
-                    if !isHere { try await branches.download(name) }
-                    // That page marks it read (`CodeScreen.showDiff`).
-                    if opening == name { diffRequests?.showComparison(branches.comparison(for: name)) }
-                }
-            } catch is CancellationError {
-            } catch {
-                await GitDownloads.shared.failed(request.checksOut ? String(localized: "Couldn’t Check Out")
-                                                                   : String(localized: "Couldn’t Download"), error)
-            }
         }
     }
 }

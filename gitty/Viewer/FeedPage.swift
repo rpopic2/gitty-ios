@@ -374,6 +374,8 @@ struct FeedPage: View {
         .onChange(of: history.newCommits.count, initial: true) { _, count in
             if count > 0, !AutoUpdate.asksToDownload, history.clone?.isLocal == false { history.pull() }
         }
+        // Read again, with other files.
+        .onChange(of: CloneChanges.shared.filters[branches.projectID]) { diffs = FeedDiffs() }
         // The pages skipped are needed now.
         .onChange(of: showsAll) { if issues?.hasGap == true { Task { await load(isPulled: true) } } }
     }

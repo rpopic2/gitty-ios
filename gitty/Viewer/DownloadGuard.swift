@@ -22,6 +22,21 @@ final class DownloadGuard {
         }
     }
 
+    /// The whole project, with Git. The estimate is its files' size: compressed, it's less.
+    func clone(_ projectID: String) {
+        Task {
+            guard let project = await ProjectStore.shared.project(id: projectID) else { return }
+            let files = (try? await ProjectStore.shared.tree(for: projectID))?.1.entries ?? []
+            let bytes = files.reduce(0) { $0 + Int64($1.size ?? 0) }
+            run(estimate: bytes > 0 ? bytes : nil) { estimate in
+                GitDownloads.shared.start(projectID: projectID, title: String(localized: "Cloning…"), estimate: estimate,
+                                          failure: String(localized: "Couldn’t Clone")) { progress in
+                    try await CloneStore.shared.clone(project, progress: progress)
+                }
+            }
+        }
+    }
+
     /// "Connecting…", "3.2 MB" (or "3.2 MB / ~48 MB" with an estimate), then "Unpacking 40%", "Writing
     /// files 80%".
     static func progressText(_ progress: FetchProgress, estimate: Int64?) -> String {
