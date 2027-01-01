@@ -212,23 +212,6 @@ nonisolated struct GitHubIssues: IssueWriter {
         }
     }
 
-    /// Signed in, one request for all of them. If not (or that failed), all the issues' latest events and
-    /// comments: a request for each, but without mentions, commits, reviews and edits.
-    @concurrent
-    func lastChanges(of issues: [Issue], page: Int) async throws -> [Int: IssueChange] {
-        if issues.isEmpty { return [:] }
-        if await GitHubAuth.shared.login != nil, let changes = try? await timelineEnds(of: issues) { return changes }
-        guard page == 1 else { return [:] }  // the latest have none of theirs
-        async let events = get([Event].self, "issues/events", query: "per_page=100")
-        async let comments = get([Event].self, "issues/comments", query: "sort=updated&direction=desc&per_page=100")
-        var found: [Int: [IssueEvent]] = [:]
-        for event in try await events.reversed() + comments {
-            guard let id = event.issue?.number ?? event.issueUrl.flatMap({ Int($0.lastPathComponent) }) else { continue }
-            found[id, default: []].append(IssueEvent(id: event.key, content: event.content(in: link, of: id)))
-        }
-        return found.compactMapValues { Self.change(from: $0, pullReopened: nil) }
-    }
-
     /// - Parameter events: the oldest first.
     private static func change(from events: [IssueEvent], pullReopened: Date?) -> IssueChange? {
         var seen: Set<String> = []
@@ -246,7 +229,10 @@ nonisolated struct GitHubIssues: IssueWriter {
         return last.last.map { IssueChange(events: last.map(\.event), date: $0.date, pullReopened: pullReopened) }
     }
 
-    private func timelineEnds(of issues: [Issue]) async throws -> [Int: IssueChange] {
+    /// One request for all of them. Signed out, GitHub doesn't answer it.
+    @concurrent
+    func lastChanges(of issues: [Issue], page: Int) async throws -> [Int: IssueChange] {
+        if issues.isEmpty { return [:] }
         struct Timeline: Decodable {
             /// `nil`: one you can't see.
             struct Nodes: Decodable { let nodes: [Event?] }
@@ -412,15 +398,11 @@ nonisolated struct GitHubIssues: IssueWriter {
         let state: String?
         let createdAt: Date?
         let submittedAt: Date?
-        /// A comment's, like `issueUrl`.
+        /// A comment's.
         let updatedAt: Date?
-        let issueUrl: URL?
         let reactions: Reactions?
         /// Where it's mentioned.
         let source: Source?
-        /// Whose it is, among all the issues' events.
-        let issue: Numbered?
-        struct Numbered: Decodable { let number: Int }
         /// What mentions, closed or merged it: maybe a fork's.
         let commitId: String?
         let commitUrl: String?
@@ -571,7 +553,6 @@ nonisolated struct GitHubIssues: IssueWriter {
             /// `nil`: a fork that's gone.
             let repo: Repository?
         }
-        let number: Int
         let head: Side
         let base: Side
         let mergedAt: Date?
@@ -584,14 +565,9 @@ nonisolated struct GitHubIssues: IssueWriter {
         }
     }
 
-    /// Signed in, only what's needed of them: the list's 100 are over 2 MB, as GitHub doesn't compress it.
+    /// Only what's needed of them: the list's 100 are over 2 MB, as GitHub doesn't compress it. Signed out, it
+    /// doesn't answer this.
     func pullBranches() async throws -> [Int: PullBranch] {
-        if await GitHubAuth.shared.login != nil, let branches = try? await latestPullBranches() { return branches }
-        let pulls = try await get([Pull].self, "pulls", query: "state=all&sort=updated&direction=desc&" + paging(1))
-        return Dictionary(pulls.map { ($0.number, $0.branch) }, uniquingKeysWith: { first, _ in first })
-    }
-
-    private func latestPullBranches() async throws -> [Int: PullBranch] {
         struct Repository: Decodable {
             struct Pulls: Decodable { let nodes: [Pull] }
             struct Pull: Decodable {
