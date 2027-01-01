@@ -144,6 +144,8 @@ struct FeedHunks: View {
     let size: CGSize
     let onTap: (FeedDiff.Hunk) -> Void
     @State private var page: Int?
+    /// Asked for with the counter: shown once it's read.
+    @State private var nextFile: Int?
     @Environment(\.codeTextStyle) private var codeTextStyle
 
     var body: some View {
@@ -179,20 +181,36 @@ struct FeedHunks: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(alignment: .topTrailing) {
                         if isPaged, let last = pages[page].last {
-                            Text("\(Image(systemName: "doc")) \(last.file)/\(diff.files.count)")
+                            let hasNext = last.file < diff.files.count
+                            Button { nextFile = last.file + 1 } label: {
+                                HStack(spacing: 4) {
+                                    Text("\(Image(systemName: "doc")) \(last.file)/\(diff.files.count)")
+                                    if hasNext { Image(systemName: "chevron.right").imageScale(.small) }
+                                }
                                 .font(.caption2.monospacedDigit())
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
                                 .background(.regularMaterial, in: Capsule())
                                 .padding(5)
-                                .accessibilityLabel("File \(last.file) of \(diff.files.count)")
+                                .padding([.leading, .bottom], 14)  // easier to hit than the code under it
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .allowsHitTesting(hasNext)
+                            .accessibilityLabel("File \(last.file) of \(diff.files.count)")
+                            .accessibilityHint(hasNext ? "Shows the next file" : "")
                         }
                     }
                     if isPaged { PageDots(page: page, count: pages.count, hasMore: diff.hasMore) { self.page = $0 } }
                 }
-                // Two pages ahead.
-                .task(id: [page, diff.hunks.count]) {
-                    guard page + 2 >= pages.count else { return }
+                // Two pages ahead, or up to the file asked for.
+                .task(id: [page, diff.hunks.count, nextFile ?? 0]) {
+                    if let file = nextFile, let index = pages.firstIndex(where: { $0.contains { $0.file == file } }) {
+                        nextFile = nil
+                        withAnimation { self.page = index }
+                        return  // runs again for that page
+                    }
+                    guard nextFile != nil || page + 2 >= pages.count else { return }
                     await diffs.readMore(commit, project: project, theme: codeTextStyle.theme)
                 }
             }
@@ -215,7 +233,7 @@ struct FeedHunks: View {
             }
             .font(.caption2)
             .padding(.leading, 6)
-            .padding(.trailing, 70)  // under the file's number
+            .padding(.trailing, 80)  // under the file's number
             .padding(.vertical, 5)
             ForEach(hunk.lines) { line in
                 Text(line.text)
