@@ -13,8 +13,9 @@ struct UsageView: View {
                 LabeledContent("Since", value: counts.since.formatted(date: .abbreviated, time: .shortened))
                 LabeledContent("Open", value: Self.text(counts.openTime))
                 LabeledContent("Processor", value: Self.text(counts.processorTime))
+                LabeledContent("Reading Symbols", value: Self.text(counts.symbolsTime ?? 0))
             } footer: {
-                Text("iOS doesn’t tell apps how much battery they use. The processor’s time shows how hard gitty worked.")
+                Text("iOS doesn’t tell apps how much battery they use. The processor’s time shows how hard gitty worked. Reading symbols is part of it.")
             }
             if !kinds.isEmpty {
                 Section {
@@ -45,7 +46,8 @@ struct UsageView: View {
             "\(kind.rawValue): \(count.requests) requests, \(count.bytes.formatted(.byteCount(style: .file)))"
         }
         return (["gitty usage since \(counts.since.formatted(date: .abbreviated, time: .shortened))",
-                 "open: \(Self.text(counts.openTime))", "processor: \(Self.text(counts.processorTime))"] + kinds)
+                 "open: \(Self.text(counts.openTime))", "processor: \(Self.text(counts.processorTime))",
+                 "reading symbols: \(Self.text(counts.symbolsTime ?? 0))"] + kinds)
             .joined(separator: "\n")
     }
 

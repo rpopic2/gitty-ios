@@ -17,6 +17,8 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         var since = Date.now
         var openTime: TimeInterval = 0
         var processorTime: TimeInterval = 0
+        /// Part of the processor's. `nil`: none yet, or saved by an older version.
+        var symbolsTime: TimeInterval?
         var kinds: [Kind: Count] = [:]
     }
 
@@ -71,6 +73,15 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
             counts.kinds[kind, default: Count()].requests += 1
             counts.kinds[kind, default: Count()].bytes += bytes
         }
+    }
+
+    /// `work` reads symbols, all on this thread.
+    func readingSymbols<Value>(_ work: () -> Value) -> Value {
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let value = work()
+        let time = TimeInterval(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1_000_000_000
+        if isOn { lock.withLock { counts.symbolsTime = (counts.symbolsTime ?? 0) + time } }
+        return value
     }
 
     // MARK: Requests

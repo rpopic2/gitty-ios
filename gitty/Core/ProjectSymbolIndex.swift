@@ -202,7 +202,7 @@ actor ProjectSymbolIndex {
             for (url, key) in files {
                 group.addTask(priority: .utility) {
                     guard !Task.isCancelled, let document = await store.cached(url) else { return nil }
-                    return (url, Self.result(of: document, key: key))
+                    return (url, Usage.shared.readingSymbols { Self.result(of: document, key: key) })
                 }
             }
             return await group.reduce(into: [:]) { found, parsed in
