@@ -51,26 +51,22 @@ actor DocumentStore {
         return StoredDocument(url: url, data: data, metadata: metadata)
     }
 
-    /// Newest download first. Answered from memory after the first time.
-    func savedDocuments() -> [DocumentMetadata] {
-        if let savedList { return savedList }
-        let list = (downloads() + clones.allFiles()).sorted { $0.fetchedAt > $1.fetchedAt }
-        savedList = list
-        return list
-    }
-
     /// A clone's or folder's files changed.
     func clonesChanged() async {
-        savedList = nil
         await FileTextCache.shared.forgetAll()
     }
 
-    /// The files downloaded one by one.
-    private func downloads() -> [DocumentMetadata] {
-        ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
+    /// The files downloaded one by one, read from disk the first time.
+    func downloads() -> [DocumentMetadata] {
+        if let known { return known }
+        let list = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "json" }
             .compactMap { try? JSONDecoder().decode(DocumentMetadata.self, from: Data(contentsOf: $0)) }
+        known = list
+        return list
     }
+
+    private var known: [DocumentMetadata]?
 
     func deleteDownloads(under prefix: String) {
         for file in downloads() where file.url.absoluteString.hasPrefix(prefix) {
@@ -78,10 +74,8 @@ actor DocumentStore {
             try? FileManager.default.removeItem(at: paths.metadata)
             try? FileManager.default.removeItem(at: paths.data)
         }
-        savedList = nil
+        known = nil
     }
-
-    private var savedList: [DocumentMetadata]?
 
     /// Not a clone's files.
     func downloadedBytes(under prefix: String) -> Int64 {
@@ -131,7 +125,7 @@ actor DocumentStore {
     // MARK: - Disk
 
     private func save(_ data: Data, metadata: DocumentMetadata, for url: URL) throws {
-        savedList = nil
+        known = nil
         try directory.createFolder()
         let paths = paths(for: url)
         try data.write(to: paths.data, options: .atomic)

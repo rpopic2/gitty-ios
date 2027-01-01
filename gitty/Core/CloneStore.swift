@@ -55,10 +55,6 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         lock.withLock { loaded()[projectID] }
     }
 
-    func allRecords() -> [CloneRecord] {
-        lock.withLock { Array(loaded().values) }
-    }
-
     func save(_ record: CloneRecord) {
         lock.withLock {
             var all = loaded()
@@ -122,11 +118,6 @@ nonisolated final class CloneIndex: @unchecked Sendable {
             bytes += Int64(values.totalFileAllocatedSize ?? 0)
         }
         return bytes
-    }
-
-    /// Every file in the clones, as saved documents.
-    func allFiles() -> [DocumentMetadata] {
-        allRecords().flatMap { files(of: $0) }
     }
 
     /// In Git's order, listed once per checkout.

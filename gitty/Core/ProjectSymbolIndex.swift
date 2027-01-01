@@ -82,7 +82,7 @@ actor ProjectSymbolIndex {
         if let clone = CloneIndex.shared.record(forProject: project.id) {
             files = CloneIndex.shared.files(of: clone).filter(passes)
         } else {
-            files = await store.savedDocuments().filter(passes)
+            files = await store.downloads().filter(passes)
                 .sorted { $0.url.absoluteString.localizedStandardCompare($1.url.absoluteString) == .orderedAscending }
         }
         listed = Dictionary(files.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
@@ -113,7 +113,7 @@ actor ProjectSymbolIndex {
         for url in urls { metadata[url] = listed[url] }
         if metadata.count < urls.count {  // listed since (downloaded from its title, say)
             let wanted = Set(urls)
-            for document in await store.savedDocuments() where wanted.contains(document.url) {
+            for document in await store.downloads() where wanted.contains(document.url) {
                 metadata[document.url] = document
             }
         }
