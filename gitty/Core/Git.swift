@@ -283,13 +283,10 @@ nonisolated final class GitRepository {
         }
     }
 
-    /// The file list at `ref`, from the clone.
-    func tree(of ref: GitRef) throws -> ProjectTree {
-        var commit: OpaquePointer?
-        try Git.check(git_revparse_single(&commit, pointer, referenceName(of: ref) + "^{commit}"))
-        defer { git_object_free(commit) }
+    /// The files of the commit checked out, in Git's order.
+    func checkedOutTree() throws -> ProjectTree {
         var tree: OpaquePointer?
-        try Git.check(git_object_peel(&tree, commit, GIT_OBJECT_TREE))
+        try Git.check(git_revparse_single(&tree, pointer, "HEAD^{tree}"))
         defer { git_object_free(tree) }
         let collector = TreeCollector()
         try withExtendedLifetime(collector) {
@@ -548,25 +545,6 @@ nonisolated final class GitRepository {
         try Git.check(git_branch_delete(branch))
     }
 
-    /// In Git's order, so a big clone's list needs no sorting, nor a walk through its folder.
-    func checkedOutFilePaths() throws -> [String] {
-        var tree: OpaquePointer?
-        try Git.check(git_revparse_single(&tree, pointer, "HEAD^{tree}"))
-        defer { git_object_free(tree) }
-        let collector = PathCollector()
-        try withExtendedLifetime(collector) {
-            try Git.check(git_tree_walk(tree, GIT_TREEWALK_PRE, { root, entry, payload in
-                guard let entry, let payload, git_tree_entry_type(entry) == GIT_OBJECT_BLOB,
-                      let name = git_tree_entry_name(entry)
-                else { return 0 }
-                let collector = Unmanaged<PathCollector>.fromOpaque(payload).takeUnretainedValue()
-                collector.paths.append((root.map { String(cString: $0) } ?? "") + String(cString: name))
-                return 0
-            }, Unmanaged.passUnretained(collector).toOpaque()))
-        }
-        return collector.paths
-    }
-
     // MARK: History
 
     /// Must be freed.
@@ -816,10 +794,6 @@ nonisolated final class GitRepository {
             return try body(diff)
         }
     }
-}
-
-nonisolated private final class PathCollector {
-    var paths: [String] = []
 }
 
 nonisolated private final class TreeCollector {

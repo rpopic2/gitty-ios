@@ -136,7 +136,7 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         // What's there now, not just what's committed.
         let paths = record.isLocal
             ? LocalFiles.list(at: root, repository: try? GitRepository(at: root)).map(\.path)
-            : (try? GitRepository(at: root).checkedOutFilePaths()) ?? walk(root)
+            : (try? GitRepository(at: root).checkedOutTree())?.entries.filter { $0.kind == .file }.map(\.path) ?? []
         var list: [DocumentMetadata] = []
         list.reserveCapacity(paths.count)
         for path in paths {
@@ -148,23 +148,6 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         }
         lock.withLock { fileLists[record.projectID] = list }
         return list
-    }
-
-    /// If Git couldn't say.
-    private func walk(_ root: URL) -> [String] {
-        let rootPath = root.standardizedFileURL.path + "/"
-        var paths: [String] = []
-        let enumerator = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsPackageDescendants])
-        while let file = enumerator?.nextObject() as? URL {
-            if file.lastPathComponent == ".git" {
-                enumerator?.skipDescendants()
-                continue
-            }
-            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
-            paths.append(String(file.standardizedFileURL.path.dropFirst(rootPath.count)))
-        }
-        return paths.sorted()
     }
 
     private func metadata(_ url: URL, _ record: CloneRecord) -> DocumentMetadata {
@@ -383,7 +366,7 @@ actor CloneStore {
     func tree(projectID: String) async throws -> ProjectTree {
         guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         if record.isLocal { return try await localTree(record) }
-        return try await inClone(projectID) { repository, record in try repository.tree(of: record.ref) }
+        return try await inClone(projectID) { repository, _ in try repository.checkedOutTree() }
     }
 
     /// The branches and tags the clone has, less the branches the remote has newer commits on (as last
