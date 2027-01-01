@@ -146,12 +146,11 @@ nonisolated final class GitRepository {
         return remote
     }
 
-    /// Downloads `ref` from `origin`, `depth` commits deep (`nil`: all). Stops when its task is cancelled.
+    /// Downloads `ref` from `origin`, `depth` commits deep (`nil`: what's new since those here). Stops when its
+    /// task is cancelled.
     func fetch(_ ref: GitRef, depth: Int?, token: String?,
                progress: @escaping @Sendable (FetchProgress) -> Void) throws {
-        try download([ref.refspec], depth: depth.map { Int32(clamping: $0) }
-                         ?? Int32(truncatingIfNeeded: GIT_FETCH_DEPTH_UNSHALLOW.rawValue),
-                     token: token, progress: progress)
+        try download([ref.refspec], depth: Int32(clamping: depth ?? 0), token: token, progress: progress)
     }
 
     /// These branches' new commits ("*": every one's). How far back the branches here go doesn't change.
@@ -981,6 +980,31 @@ nonisolated extension GitRepository {
     private func shallowCommits() -> [String] {
         guard let text = try? String(contentsOf: shallowFile, encoding: .utf8) else { return [] }
         return text.split(whereSeparator: \.isNewline).map(String.init).filter { $0.count >= 40 }
+    }
+
+    /// How many commits of `ref` are here, to the nearest one with a parent that isn't. `nil`: all of them.
+    func depth(of ref: GitRef) -> Int? {
+        let boundaries = Set(shallowCommits())
+        var odb: OpaquePointer?
+        guard !boundaries.isEmpty, let tip = originCommit(of: ref), git_repository_odb(&odb, pointer) == 0 else { return nil }
+        defer { git_odb_free(odb) }
+        var seen: Set<String> = [tip]
+        var level = [tip], depth = 1
+        while !level.isEmpty {
+            if level.contains(where: boundaries.contains) { return depth }
+            var next: [String] = []
+            for hash in level {
+                var id = git_oid()
+                guard git_oid_fromstr(&id, hash) == 0 else { continue }
+                for var parent in rawParents(of: id, in: odb) {
+                    let parentHash = Git.string(&parent)
+                    if seen.insert(parentHash).inserted { next.append(parentHash) }
+                }
+            }
+            level = next
+            depth += 1
+        }
+        return nil
     }
 
     /// Those of `candidates` that are here and miss a parent.

@@ -6,8 +6,6 @@ nonisolated struct CloneRecord: Codable, Equatable, Sendable {
     let projectID: String
     var ref: GitRef
     var commit: String
-    /// How many commits were fetched (`nil`: all of them).
-    var depth: Int?
     /// The project's raw file address at `ref`, to the repository's root. Files under it are read from
     /// the clone.
     var rawPrefix: String
@@ -248,7 +246,6 @@ actor CloneStore {
         let token = await GitHubAuth.shared.token()  // sent to GitHub only (`GitRepository.fetch`)
         let folderName = project.id.hash(bytes: 16)
         let folder = index.directory.appending(path: folderName, directoryHint: .isDirectory)
-        let depth = Self.initialDepth
 
         // From Git, not GitHub's API.
         let (ref, refs, commit) = try await serially(project.id) { () throws -> (GitRef, ProjectRefs, String) in
@@ -265,7 +262,7 @@ actor CloneStore {
                 } else {
                     throw CloneError.notABranchOrTag(refName)
                 }
-                try repository.fetch(ref, depth: depth, token: token, progress: progress)
+                try repository.fetch(ref, depth: Self.initialDepth, token: token, progress: progress)
                 let commit = try repository.switchWorkingTree(to: ref, progress: Self.checkingOut(progress)).commit
                 return (ref, refs, commit)
             } catch {
@@ -277,7 +274,7 @@ actor CloneStore {
         cloned.ref = ref.name
         guard let rawPrefix = cloned.rawURL(for: "")?.absoluteString else { throw CloneError.notABranchOrTag(ref.name) }
         await documents.deleteDownloads(under: rawPrefix)
-        index.save(CloneRecord(projectID: project.id, ref: ref, commit: commit, depth: Self.initialDepth,
+        index.save(CloneRecord(projectID: project.id, ref: ref, commit: commit,
                                rawPrefix: rawPrefix, checkedOutAt: .now, folderName: folderName,
                                remoteRefs: refs))
         await documents.clonesChanged()
@@ -299,7 +296,7 @@ actor CloneStore {
     func addLocal(_ project: ProjectInfo) async throws {
         guard let local = project.localFolder, let rawPrefix = project.rawURL(for: "")?.absoluteString else { return }
         guard let root = LocalFolderAccess.shared.url(of: local) else { throw LocalFolderError.unreachable(local.name) }
-        let empty = CloneRecord(projectID: project.id, ref: .branch(""), commit: "", depth: nil, rawPrefix: rawPrefix,
+        let empty = CloneRecord(projectID: project.id, ref: .branch(""), commit: "", rawPrefix: rawPrefix,
                                 checkedOutAt: .now, folderName: "", localFolder: local)
         index.save(try await reading(root, empty))
         await documents.clonesChanged()
@@ -351,7 +348,7 @@ actor CloneStore {
         guard var record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
         let token = pulling ? await GitHubAuth.shared.token() : nil
-        let depth = record.depth
+        let current = record.ref
         let isClone = !record.isLocal && ref != record.ref
         // Refused when an uncommitted change would be overwritten.
         let (branch, commit, fetched) = try await serially(projectID) { () throws -> (String?, String, Bool) in
@@ -359,7 +356,8 @@ actor CloneStore {
             var fetched = false
             if pulling || repository.fetchedCommit(of: ref) == nil {
                 guard pulling else { throw CloneError.notFetched(ref.name) }
-                try repository.fetch(ref, depth: depth, token: token, progress: progress)
+                // As far back as the branch left.
+                try repository.fetch(ref, depth: repository.depth(of: current), token: token, progress: progress)
                 fetched = true
             }
             // A clone's own branch may be old: made again from the fetched one (it never has commits of
@@ -489,8 +487,7 @@ actor CloneStore {
         }
         let token = await GitHubAuth.shared.token()
         let ref = before.ref
-        let startDepth = before.depth
-        let commit: String, depth: Int?
+        let commit: String
         do {
             // Listed first: offline or refused, the fetch below fails, and nothing is pruned.
             let refs = try? await listRemote(projectID: projectID)
@@ -499,9 +496,9 @@ actor CloneStore {
                 let names = if case .tag = ref { refs.tags } else { refs.branches }
                 if !names.contains(ref.name) { throw CloneError.deletedOnRemote(ref.name) }
             }
-            (commit, depth) = try await inClone(projectID) { repository, _ -> (String, Int?) in
+            commit = try await inClone(projectID) { repository, record -> String in
                 let old = repository.resolve(.checkedOut)
-                var depth = startDepth
+                var depth = record.isLocal ? nil : repository.depth(of: ref)
                 func fetch() throws {
                     try repository.fetch(ref, depth: depth, token: token, progress: progress)
                 }
@@ -525,7 +522,7 @@ actor CloneStore {
                 if !moved.isEmpty {
                     try? repository.fetchNew(Array(moved.keys), token: token, progress: progress)
                 }
-                return (commit, depth)
+                return commit
             }
         } catch {
             // Read again all the same (its edits).
@@ -538,7 +535,6 @@ actor CloneStore {
             return
         }
         guard var record = index.record(forProject: projectID) else { return }
-        record.depth = depth
         if case .branch(let name) = ref { record.remoteRefs?.commits?[name] = commit }
         let isMoved = commit != record.commit
         if isMoved {
@@ -565,25 +561,24 @@ actor CloneStore {
         return try await inClone(projectID) { repository, _ in try repository.log(of: path, limit: limit) }
     }
 
-    /// `step` older commits of the checked-out branch or tag, and of `refs`.
+    /// `step` older commits of the checked-out branch or tag, and of `refs`. Nothing is checked out.
+    /// - Returns: whether there were any to ask for. A local folder's are left as they are.
+    @discardableResult
     func loadMoreHistory(of refs: [GitRef], step: Int, projectID: String,
-                         progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
-        guard let record = index.record(forProject: projectID), let depth = record.depth else { return }
-        try await fetch(Array(Set(refs + [record.ref])), depth: depth + step, projectID: projectID, progress: progress)
-    }
-
-    /// Nothing is checked out. `depth` becomes the clone's.
-    private func fetch(_ refs: [GitRef], depth: Int?, projectID: String,
-                       progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
+                         progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Bool {
         let token = await GitHubAuth.shared.token()
-        try await inClone(projectID) { repository, _ in
-            for ref in refs { try repository.fetch(ref, depth: depth, token: token, progress: progress) }
+        let fetched = try await inClone(projectID) { repository, record -> [GitRef] in
+            guard !record.isLocal else { return [] }
+            var fetched: [GitRef] = []
+            for ref in Set(refs + [record.ref]) {
+                guard let depth = repository.depth(of: ref) else { continue }
+                try repository.fetch(ref, depth: depth + step, token: token, progress: progress)
+                fetched.append(ref)
+            }
+            return fetched
         }
-        if var latest = index.record(forProject: projectID), latest.depth != depth {
-            latest.depth = depth
-            index.save(latest)
-        }
-        await noteFetched(refs, projectID: projectID)
+        await noteFetched(fetched, projectID: projectID)
+        return !fetched.isEmpty
     }
 
     // MARK: Comparing
@@ -648,9 +643,14 @@ actor CloneStore {
                   progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         let refs = [comparison.base, comparison.head].compactMap(\.ref)
         let fetched = await fetchedRefs(projectID: projectID)
-        var depth = index.record(forProject: projectID)?.depth
-        for ref in refs where !fetched.contains(ref.name) {
-            try await fetch([ref], depth: depth, projectID: projectID, progress: progress)
+        let missing = refs.filter { !fetched.contains($0.name) }
+        if !missing.isEmpty {
+            let token = await GitHubAuth.shared.token()
+            try await inClone(projectID) { repository, record in
+                let depth = repository.depth(of: record.ref)
+                for ref in missing { try repository.fetch(ref, depth: depth, token: token, progress: progress) }
+            }
+            await noteFetched(missing, projectID: projectID)
         }
         while true {
             do {
@@ -659,11 +659,8 @@ actor CloneStore {
             } catch CloneError.historyTooShort, CloneError.notFetched {
                 // Older history: where they split, or a commit side, is further back.
             }
-            guard depth != nil else { return }  // the whole history is in: nothing more to fetch
-            try await loadMoreHistory(of: refs, step: Self.deepenStep, projectID: projectID, progress: progress)
-            let deeper = index.record(forProject: projectID)?.depth
-            guard deeper != depth else { return }
-            depth = deeper
+            guard try await loadMoreHistory(of: refs, step: Self.deepenStep, projectID: projectID, progress: progress)
+            else { return }  // the whole history is in: nothing more to fetch
             try Task.checkCancellation()
         }
     }
