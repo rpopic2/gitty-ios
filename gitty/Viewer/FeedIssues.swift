@@ -70,7 +70,7 @@ final class FeedIssues {
     }
 
     private func makeList(_ saved: [Issue]) -> PagedList<Issue> {
-        PagedList(saved: saved) { [weak self] page in try await self?.load(page) ?? [] }
+        PagedList(saved: saved, pageSize: issuePageSize) { [weak self] page in try await self?.load(page) ?? [] }
     }
 
     private func load(_ page: Int) async throws -> [Issue] {

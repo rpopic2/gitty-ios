@@ -11,14 +11,11 @@ nonisolated struct DiffSpec: Codable, Hashable, Sendable {
 
     let source: Source
 
-    /// Its name: the commit's message, or the comparison's "main...feature".
-    static func name(for source: Source, commitSummary: String? = nil) -> String {
+    /// "Commit 1a2b3c4", or the comparison's "main...feature".
+    var name: String {
         switch source {
-        case .commit(let id):
-            let summary = (commitSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return summary.isEmpty ? String(localized: "Commit \(String(id.prefix(7)))") : String(summary.prefix(60))
-        case .comparison(let base, let head):
-            return GitComparison(base: base, head: head).title
+        case .commit(let id): String(localized: "Commit \(String(id.prefix(7)))")
+        case .comparison(let base, let head): GitComparison(base: base, head: head).title
         }
     }
 }

@@ -79,7 +79,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         Task { [comparison] in
             let failure = String(localized: "Couldn’t Download")
             do {
-                try await GitDownloads.shared.run(projectID: projectID, title: title) { progress in
+                try await GitDownloads.shared.run(projectID: projectID, title: title, estimate: nil, branch: nil) { progress in
                     if let comparison {
                         try await CloneStore.shared.download(for: comparison, projectID: projectID, progress: progress)
                     } else if case .commit(let id) = source {
@@ -105,7 +105,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
     /// Another comparison on the same page.
     func compare(_ comparison: GitComparison) {
         spec = DiffSpec(source: .comparison(base: comparison.base, head: comparison.head))
-        query = DiffSpec.name(for: spec.source)
+        query = spec.name
         load()
     }
 

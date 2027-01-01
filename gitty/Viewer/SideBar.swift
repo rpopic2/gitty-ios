@@ -157,7 +157,7 @@ struct SideBarView: View {
         Task {
             do {
                 let folder = try LocalFolderAccess.folder(picked: url)
-                let project = await ProjectStore.shared.add(local: folder)
+                let project = await ProjectStore.shared.addLocal(folder)
                 do {
                     try await CloneStore.shared.addLocal(project)
                 } catch {

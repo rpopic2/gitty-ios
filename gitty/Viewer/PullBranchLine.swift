@@ -104,8 +104,9 @@ struct PullBranchLine: View {
 
     private func action(for branch: PullBranch) -> (() -> Void)? {
         guard let source = source(of: branch) else { return nil }
-        let name = if case .commit = source { issue.title } else { DiffSpec.name(for: source) }
-        return { diffRequests?.showDiff(named: name, diff: DiffSpec(source: source)) }
+        let diff = DiffSpec(source: source)
+        let name = if case .commit = source { issue.title } else { diff.name }
+        return { diffRequests?.showDiff(diff, name: name, showsInfo: false) }
     }
 
     /// `nil`: nothing here to compare.

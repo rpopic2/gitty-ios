@@ -93,7 +93,7 @@ struct ToDoPage: View {
             hasLoaded = true
             await Task { await toDo.load() }.value
         }
-        .task(id: branches.bookmarked) { await loadBookmarks() }
+        .task(id: branches.bookmarked) { await loadBookmarks(again: false) }
     }
 
     /// The latest first.
@@ -105,7 +105,7 @@ struct ToDoPage: View {
     }
 
     /// Those not read yet, or all of them.
-    private func loadBookmarks(again: Bool = false) async {
+    private func loadBookmarks(again: Bool) async {
         var failure: String?
         for id in branches.bookmarked where again || bookmarks[id] == nil {
             do {
@@ -142,8 +142,8 @@ struct ToDoPage: View {
     private func row(_ item: PostItem) -> some View {
         PostRow(item, in: branches) {
             switch item {
-            case .commit(let commit): diffRequests?.showCommit(commit)
-            case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name))
+            case .commit(let commit): diffRequests?.showCommit(commit, showsInfo: false)
+            case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name), showsInfo: false)
             case .issue(let issue): onOpenIssue(issue)
             }
         }

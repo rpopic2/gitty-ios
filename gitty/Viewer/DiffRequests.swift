@@ -23,22 +23,30 @@ final class DiffRequests {
         let showsInfo: Bool
     }
 
-    func showDiff(named name: String, diff: DiffSpec, path: String? = nil, line: Int? = nil,
-                  showsInfo: Bool = false) {
-        diffToShow = DiffToShow(name: name, diff: diff, path: path, line: line, showsInfo: showsInfo)
+    func showDiff(_ diff: DiffSpec, name: String, showsInfo: Bool) {
+        diffToShow = DiffToShow(name: name, diff: diff, path: nil, line: nil, showsInfo: showsInfo)
     }
 
     /// Its info comes up anyway when there's something to download.
-    func showComparison(_ comparison: GitComparison, showsInfo: Bool = false) {
-        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head)
-        showDiff(named: DiffSpec.name(for: source), diff: DiffSpec(source: source), showsInfo: showsInfo)
+    func showComparison(_ comparison: GitComparison, showsInfo: Bool) {
+        let diff = DiffSpec(source: .comparison(base: comparison.base, head: comparison.head))
+        showDiff(diff, name: diff.name, showsInfo: showsInfo)
     }
 
-    /// With `path`, only that file's card, at `line`.
-    func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil, showsInfo: Bool = false) {
-        let source = DiffSpec.Source.commit(commit.id)
-        showDiff(named: DiffSpec.name(for: source, commitSummary: commit.summary),
-                 diff: DiffSpec(source: source), path: path, line: line, showsInfo: showsInfo)
+    func showCommit(_ commit: GitCommit, showsInfo: Bool) {
+        showDiff(DiffSpec(source: .commit(commit.id)), name: name(of: commit), showsInfo: showsInfo)
+    }
+
+    /// Only that file's card, at `line`.
+    func showFile(_ path: String, line: Int?, of commit: GitCommit) {
+        diffToShow = DiffToShow(name: name(of: commit), diff: DiffSpec(source: .commit(commit.id)), path: path, line: line,
+                                showsInfo: false)
+    }
+
+    /// Its message.
+    private func name(of commit: GitCommit) -> String {
+        let summary = commit.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        return summary.isEmpty ? DiffSpec(source: .commit(commit.id)).name : String(summary.prefix(60))
     }
 
     func showHistory(of file: URL) {

@@ -28,7 +28,7 @@ final class PagedList<Item: Identifiable & Sendable> {
     private let load: (Int) async throws -> [Item]
 
     /// - Parameter saved: listed until the first page is loaded. Nothing follows them.
-    init(saved: [Item] = [], pageSize: Int = issuePageSize, load: @escaping (Int) async throws -> [Item]) {
+    init(saved: [Item], pageSize: Int, load: @escaping (Int) async throws -> [Item]) {
         loaded = saved
         hasMore = saved.isEmpty
         self.pageSize = pageSize
@@ -48,7 +48,7 @@ final class PagedList<Item: Identifiable & Sendable> {
     }
 
     /// The next page, or the first one again.
-    func more(fromStart: Bool = false) async {
+    func more(fromStart: Bool) async {
         guard !isLoading, hasMore || fromStart else { return }
         isLoading = true
         defer { isLoading = false }
@@ -155,13 +155,13 @@ struct PostHeader: View {
     let title: AttributedString
     /// Unread.
     let isNew: Bool
+    /// What's before the date.
     let detail: String
     let date: Date
-    var dateSeparator = " · "
     let symbolImage: String
-    var color = Color.accentColor
+    let color: Color
     /// In the symbol's place, which goes in its corner.
-    var avatar: URL? = nil
+    let avatar: URL?
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -201,7 +201,7 @@ struct PostHeader: View {
 
     /// One text, so that it wraps as one.
     private var times: Text {
-        Text("\(detail)\(dateSeparator)\(Text(date, format: .relative(presentation: .named)))")
+        Text("\(detail) \(Text(date, format: .relative(presentation: .named)))")
     }
 }
 
@@ -228,7 +228,7 @@ struct CutText: View {
     let text: AttributedString
     /// `nil`: all of it.
     let lineLimit: Int?
-    var background = Color(uiColor: .systemBackground)
+    let background: Color
     /// "read more" was tapped.
     let onExpand: () -> Void
     /// Not cut.
@@ -276,9 +276,9 @@ struct IssueContent: View {
     let issue: Issue
     let branches: ProjectBranches
     /// 0: only "read more".
-    var lineLimit: Int? = nil
+    let lineLimit: Int?
     /// In the feed. `nil`: all of it, to select from.
-    var onExpand: (() -> Void)? = nil
+    let onExpand: (() -> Void)?
 
     var body: some View {
         PullBranchLine(issue: issue, branches: branches)
@@ -292,7 +292,7 @@ struct IssueContent: View {
                 }
                 .buttonStyle(.borderless)  // only the button, not the whole post
             } else if let onExpand {
-                CutText(text: issue.text, lineLimit: lineLimit, onExpand: onExpand)
+                CutText(text: issue.text, lineLimit: lineLimit, background: Color(uiColor: .systemBackground), onExpand: onExpand)
                     .font(.subheadline)
             } else {
                 SelectableText(text: issue.text)
@@ -330,7 +330,7 @@ struct IssueHeader: View {
 
     var body: some View {
         PostHeader(title: AttributedString(issue.title), isNew: isNew,
-                   detail: "\(issue.author) · \(kind) #\(issue.id) · \(state)", date: issue.stateDate, dateSeparator: " ",
+                   detail: "\(issue.author) · \(kind) #\(issue.id) · \(state)", date: issue.stateDate,
                    symbolImage: issue.symbolImage, color: issue.color, avatar: issue.avatar)
     }
 
@@ -422,8 +422,8 @@ struct PostActions: View {
     let id: String
     let branches: ProjectBranches
     /// `nil` for a commit: it has no likes or comments.
-    var issue: Issue? = nil
-    var onComments: (() -> Void)? = nil
+    let issue: Issue?
+    let onComments: () -> Void
 
     var body: some View {
         let isBookmarked = branches.bookmarked.contains(id)
@@ -439,7 +439,7 @@ struct PostActions: View {
                     .accessibilityLabel(isLiked ? "Unlike" : "Like")
                     .accessibilityValue("\(likes.count(of: issue)) reactions")
                 }
-                Button { onComments?() } label: { count(issue.commentCount, symbolImage: "bubble.right") }
+                Button { onComments() } label: { count(issue.commentCount, symbolImage: "bubble.right") }
                     .accessibilityLabel("\(issue.commentCount) comments")
             }
             Spacer()
@@ -610,9 +610,9 @@ struct EventRow: View {
     let event: IssueEvent
     /// The last thing: highlighted.
     let isNew: Bool
-    var lineLimit: Int? = nil
+    let lineLimit: Int?
     /// In the feed. `nil`: all of it, to select from.
-    var onExpand: (() -> Void)? = nil
+    let onExpand: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {

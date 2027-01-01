@@ -84,21 +84,6 @@ final class CodeDocumentModel {
 
     // MARK: - Loading
 
-    /// Pulls the file's clone. `nil` for a file not in one.
-    private func pullIfCloned(_ file: URL) async -> Bool? {
-        guard let location = CloneIndex.shared.location(of: file) else { return nil }
-        let projectID = location.record.projectID
-        do {
-            let isMoved = try await CloneStore.shared.pull(projectID: projectID)
-            if isMoved { _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true) }
-            CloneChanges.shared.didChange(projectID)  // the files are listed again (`projectChanged`)
-            return isMoved
-        } catch {
-            refreshError = error.localizedDescription
-            return false
-        }
-    }
-
     /// Listed again if other files are checked out.
     func projectChanged() async {
         guard let project = await findProject(), Checkout(project) != checkout else { return }
@@ -108,8 +93,13 @@ final class CodeDocumentModel {
 
     /// Pull to refresh on a file's page: downloads it again (a clone's pulls instead).
     func refresh(file: URL) async {
-        guard await pullIfCloned(file) == nil else { return }
         do {
+            if let id = CloneIndex.shared.location(of: file)?.record.projectID {
+                if try await CloneStore.shared.pull(projectID: id, progress: { _ in }) {
+                    _ = try? await ProjectStore.shared.tree(for: id, refresh: true)
+                }
+                return CloneChanges.shared.didChange(id)  // the files are listed again (`projectChanged`)
+            }
             try await DocumentStore.shared.fetch(file)
             ProjectSizes.shared.invalidate(projectID)
             forgetPageTexts()
@@ -361,10 +351,13 @@ final class CodeDocumentModel {
         combined.reserveCapacity(files.count)
         for file in files where !notText.contains(file.url) {
             let fileHash = CodeSymbol.fileHash(file.url.absoluteString)
-            combined.append(file.file.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: 0), fileVersion: file.version))
-            for (place, symbol) in file.symbols.enumerated() {
-                combined.append(symbol.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: place + 1), fileVersion: file.version))
+            func add(_ symbol: CodeSymbol, at index: Int) {
+                var listed = symbol.moved(to: CodeSymbol.stableID(fileHash: fileHash, index: index))
+                listed.fileVersion = file.version
+                combined.append(listed)
             }
+            add(file.file, at: 0)
+            for (place, symbol) in file.symbols.enumerated() { add(symbol, at: place + 1) }
         }
         return combined
     }
@@ -401,7 +394,7 @@ final class CodeDocumentModel {
     }
 
     /// On a whole hunk.
-    func diffSelection(forHunk symbol: CodeSymbol) -> ReviewDiffSelection? {
+    func hunkSelection(of symbol: CodeSymbol) -> ReviewDiffSelection? {
         guard let part = symbol.diff, !part.lines.isEmpty else { return nil }
         return part.reviewSelection
     }

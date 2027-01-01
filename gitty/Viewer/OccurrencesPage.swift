@@ -14,7 +14,6 @@ nonisolated struct OccurrenceFile: Sendable {
 @MainActor @Observable
 final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     private(set) var lookup: OccurrenceTerm
-    var term: String { lookup.text }
     /// Edited in its page's capsule: it looks again, by the text alone unless it's back to the
     /// identifier it started with.
     var query: String {
@@ -28,9 +27,8 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     }
     private(set) var resultsQuery = ""
     /// Each file's entry, then its occurrences' lines.
-    private(set) var entries: [CodeSymbol] = []
+    private(set) var results: [CodeSymbol] = []
     private(set) var version = 0
-    private(set) var count = 0
     private(set) var isSearching = true
     let skippedFiles: Int
     @ObservationIgnored let collapsed = CollapsedCodeStore.temporary()
@@ -38,9 +36,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     @ObservationIgnored private let diff: DiffModel?
 
     // As a results page (`ResultsPageSearch`).
-    var results: [CodeSymbol] { entries }
     var isPending: Bool { isSearching || resultsQuery != lookup.text }
-    var startsEditing: Bool { false }
     var symbolName: String { "text.magnifyingglass" }
     var placeholder: String { String(localized: "Find Occurrences") }
     var note: String? {
@@ -74,11 +70,10 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     /// For `lookup`.
     private func restart() {
         task?.cancel()
-        entries = []
+        results = []
         places = [:]
         pages = []
         pageLines = [:]
-        count = 0
         version += 1
         let text = lookup.text
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -122,7 +117,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
                 for (index, file) in chunk.enumerated() {
                     group.addTask(priority: .userInitiated) {
                         if let part = file.entry.diff {
-                            return (index, await Self.find(query, in: part, file: file, projectID: projectID))
+                            return (index, await Self.findInDiff(query, part, file: file, projectID: projectID))
                         }
                         guard let text = await FileTextCache.shared.text(of: file.url) else { return (index, []) }
                         return (index, Self.find(query, in: text, file: file))
@@ -147,7 +142,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
 
     private func publish(_ batch: [(OccurrenceFile, [Found])]) {
         guard !batch.isEmpty else { return }
-        var entries = entries
+        var entries = results
         for (file, found) in batch {
             var title = file.entry.moved(to: takeEntryID())
             title.isIndexed = true  // `find` read it
@@ -159,10 +154,9 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
                 let entryID = takeEntryID()
                 entries.append(occurrence.line.moved(to: entryID))
                 places[entryID] = Place(page: pageID, line: occurrence.lineInPage)
-                count += 1
             }
         }
-        self.entries = entries
+        results = entries
         resultsQuery = lookup.text
         version += 1
     }
@@ -186,8 +180,8 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     }
 
     /// In its text as the card has it, so a line's number is its place there.
-    nonisolated private static func find(_ query: OccurrenceTerm, in part: DiffPart, file: OccurrenceFile,
-                                         projectID: String) async -> [Found] {
+    nonisolated private static func findInDiff(_ query: OccurrenceTerm, _ part: DiffPart, file: OccurrenceFile,
+                                               projectID: String) async -> [Found] {
         guard let sides = part.sides,
               let patch = try? await CloneStore.shared.patch(of: part.path, sides, projectID: projectID, wholeFile: true)
         else { return [] }

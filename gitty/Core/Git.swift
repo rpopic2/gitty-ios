@@ -149,19 +149,19 @@ nonisolated final class GitRepository {
     /// Downloads `ref` from `origin`, `depth` commits deep (`nil`: all). Stops when its task is cancelled.
     func fetch(_ ref: GitRef, depth: Int?, token: String?,
                progress: @escaping @Sendable (FetchProgress) -> Void) throws {
-        try fetch(refspecs: [ref.refspec], depth: depth.map { Int32(clamping: $0) }
-                      ?? Int32(truncatingIfNeeded: GIT_FETCH_DEPTH_UNSHALLOW.rawValue),
-                  token: token, progress: progress)
+        try download([ref.refspec], depth: depth.map { Int32(clamping: $0) }
+                         ?? Int32(truncatingIfNeeded: GIT_FETCH_DEPTH_UNSHALLOW.rawValue),
+                     token: token, progress: progress)
     }
 
     /// These branches' new commits ("*": every one's). How far back the branches here go doesn't change.
     func fetchNew(_ branches: [String], token: String?,
                   progress: @escaping @Sendable (FetchProgress) -> Void) throws {
-        try fetch(refspecs: branches.map { GitRef.branch($0).refspec }, depth: 0, token: token, progress: progress)
+        try download(branches.map { GitRef.branch($0).refspec }, depth: 0, token: token, progress: progress)
     }
 
-    private func fetch(refspecs: [String], depth: Int32, token: String?,
-                       progress: @escaping @Sendable (FetchProgress) -> Void) throws {
+    private func download(_ refspecs: [String], depth: Int32, token: String?,
+                          progress: @escaping @Sendable (FetchProgress) -> Void) throws {
         let remote = try origin()
         defer { git_remote_free(remote) }
 
@@ -597,7 +597,7 @@ nonisolated final class GitRepository {
             if git_commit_parentcount(commit) == 0 {
                 guard entry != nil else { continue }
                 // The first commit, or the oldest downloaded.
-                var info = Self.commit(commit)
+                var info = Self.info(of: commit)
                 if isShallow {
                     info.isBoundary = true
                     reachedBoundary = true
@@ -608,7 +608,7 @@ nonisolated final class GitRepository {
             var parent: OpaquePointer?
             let parentEntry: git_oid? = git_commit_parent(&parent, commit, 0) == 0 ? entryID(of: path, in: parent) : nil
             git_commit_free(parent)
-            if !Git.same(entry, parentEntry) { commits.append(Self.commit(commit)) }
+            if !Git.same(entry, parentEntry) { commits.append(Self.info(of: commit)) }
         }
         return GitFileHistory(commits: commits, hasMoreHere: looked >= limit, reachedDownloadedStart: reachedBoundary)
     }
@@ -644,7 +644,7 @@ nonisolated final class GitRepository {
         var commit: OpaquePointer?
         try Git.check(git_commit_lookup_prefix(&commit, pointer, &oid, length))
         defer { git_commit_free(commit) }
-        var info = Self.commit(commit)
+        var info = Self.info(of: commit)
         info.isBoundary = git_commit_parentcount(commit) == 0 && isShallow
         return info
     }
@@ -662,7 +662,7 @@ nonisolated final class GitRepository {
             var commit: OpaquePointer?
             guard git_commit_lookup(&commit, pointer, &id) == 0 else { continue }
             defer { git_commit_free(commit) }
-            var info = Self.commit(commit)
+            var info = Self.info(of: commit)
             if git_commit_parentcount(commit) == 0, isShallow {
                 info.isBoundary = true
                 reachedBoundary = true
@@ -773,7 +773,7 @@ nonisolated final class GitRepository {
             var commit: OpaquePointer?
             guard git_commit_lookup(&commit, pointer, &id) == 0 else { continue }
             defer { git_commit_free(commit) }
-            commits.append(Self.commit(commit))
+            commits.append(Self.info(of: commit))
         }
         return (commits, false)
     }
@@ -790,7 +790,7 @@ nonisolated final class GitRepository {
         return git_tree_entry_id(entry)?.pointee
     }
 
-    private static func commit(_ commit: OpaquePointer?) -> GitCommit {
+    private static func info(of commit: OpaquePointer?) -> GitCommit {
         let author = git_commit_author(commit)?.pointee
         return GitCommit(
             id: Git.string(git_commit_id(commit)),

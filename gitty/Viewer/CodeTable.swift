@@ -184,12 +184,12 @@ struct CodeTable: UIViewRepresentable {
             for indexPath in table.indexPathsForVisibleRows ?? [] {
                 guard indexPath.section < shown, let cell = table.cellForRow(at: indexPath)
                 else { continue }
-                configure(cell, id: sections[indexPath.section].id)
+                configureRow(cell, id: sections[indexPath.section].id)
             }
             // Only those on screen: a big project has tens of thousands.
             for index in visibleSections() where sections[index].hasHeader {
                 guard let header = table.headerView(forSection: index) else { continue }
-                configure(header, id: sections[index].id)
+                configureHeader(header, id: sections[index].id)
             }
         }
 
@@ -202,25 +202,22 @@ struct CodeTable: UIViewRepresentable {
             return Array(first...last)
         }
 
-        private func configure(_ cell: UITableViewCell, id: Int) {
+        /// Out to the screen's edges, in landscape under the notch too.
+        private func hosted(_ content: AnyView) -> UIHostingConfiguration<AnyView, EmptyView> {
             let sides = table?.sideInsets ?? .zero
-            cell.contentConfiguration = UIHostingConfiguration { parent.row(id) }
+            return UIHostingConfiguration { content }
                 .margins(.vertical, 0)
                 .margins(.leading, sides.left)
                 .margins(.trailing, sides.right)
                 .minSize(width: 0, height: 0)
-                .background(parent.rowBackground(id))
         }
 
-        private func configure(_ header: UITableViewHeaderFooterView, id: Int) {
-            // Out to the screen's edges, in landscape under the notch too.
-            let sides = table?.sideInsets ?? .zero
-            header.contentConfiguration = UIHostingConfiguration { parent.header(id) }
-                .margins(.vertical, 0)
-                .margins(.leading, sides.left)
-                .margins(.trailing, sides.right)
-                .minSize(width: 0, height: 0)
-                .background(.bar)
+        private func configureRow(_ cell: UITableViewCell, id: Int) {
+            cell.contentConfiguration = hosted(parent.row(id)).background(parent.rowBackground(id))
+        }
+
+        private func configureHeader(_ header: UITableViewHeaderFooterView, id: Int) {
+            header.contentConfiguration = hosted(parent.header(id)).background(.bar)
         }
 
         func numberOfSections(in tableView: UITableView) -> Int {
@@ -247,7 +244,7 @@ struct CodeTable: UIViewRepresentable {
             let cell = tableView.dequeueReusableCell(withIdentifier: Self.cellID, for: indexPath)
             cell.backgroundConfiguration = .clear()
             cell.selectionStyle = .none
-            configure(cell, id: sections[indexPath.section].id)
+            configureRow(cell, id: sections[indexPath.section].id)
             return cell
         }
 
@@ -261,7 +258,7 @@ struct CodeTable: UIViewRepresentable {
                 header.addInteraction(UIContextMenuInteraction(delegate: self))
                 header.hasMenu = true
             }
-            configure(header, id: sections[section].id)
+            configureHeader(header, id: sections[section].id)
             return header
         }
 

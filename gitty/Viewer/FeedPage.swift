@@ -320,9 +320,9 @@ struct FeedPage: View {
         .refreshable { await Task { await load(isPulled: true) }.value }  // not cancelled as the list changes
         .modifier(HistoryEvents(model: history))
         // Not each time it's come back to from another screen.
-        .task { if !isComplete { await Task { await load() }.value } }
+        .task { if !isComplete { await Task { await load(isPulled: false) }.value } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            Task { await load() }
+            Task { await load(isPulled: false) }
         }
         // Not the first time: where the new posts start isn't known.
         .onChange(of: isHere, initial: true) { _, isHere in
@@ -431,7 +431,7 @@ struct FeedPage: View {
         }
         // You may not be caught up. Once a minute at most, and only if Settings says so.
         if items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id.hasPrefix("caughtUp:") }) {
-            Task { await load() }
+            Task { await load(isPulled: false) }
         }
         if suggestions == nil, !isLoadingSuggestions,
            items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id == "caughtUp:" }) {
@@ -448,7 +448,7 @@ struct FeedPage: View {
 
     /// On opening, on coming back to the app, near You're All Caught Up, and on a pull: that one asks
     /// whatever Settings says, and puts the posts in order again. What's here shows meanwhile.
-    private func load(isPulled: Bool = false) async {
+    private func load(isPulled: Bool) async {
         let isAllowed = await isPulled ? true : AutoUpdate.refresh.isAllowed()
         let isAsked = isPulled || isAllowed && kept.isDue
         guard isPulled || !isUpdating && !isRefreshing && (!isComplete || isAsked) else { return }
@@ -552,7 +552,7 @@ struct FeedPage: View {
         Task {
             if hasMoreIssues, issuesEnd >= commitsEnd {
                 if !showsAll { issues?.skip(to: place.page) }
-                await issues?.more()
+                await issues?.more(fromStart: false)
             } else {
                 await history.showMore()
             }
@@ -625,23 +625,24 @@ struct FeedPage: View {
     private func row(_ item: Item) -> some View {
         switch item.subject {
         case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
-            post(item, .commit(commit), onTap: { diffRequests?.showCommit(commit) }) {
+            post(item, .commit(commit), onTap: { diffRequests?.showCommit(commit, showsInfo: false) }) {
                 PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: hasDot(item),
-                           detail: "\(commit.author) · \(commit.shortID)", date: commit.date, symbolImage: "plusminus",
-                           avatar: link?.avatar(ofEmail: commit.email))
+                           detail: "\(commit.author) · \(commit.shortID) ·", date: commit.date, symbolImage: "plusminus",
+                           color: .accentColor, avatar: link?.avatar(ofEmail: commit.email))
             } content: {
                 if let name = branch(of: commit) {
                     // The default one is what the others are compared with.
                     BranchLine(name: name, action: name == branches.defaultBranch ? nil : {
                         saw(item)
-                        diffRequests?.showComparison(branches.comparison(for: name))
+                        diffRequests?.showComparison(branches.comparison(for: name), showsInfo: false)
                     })
                 }
                 let details = commit.message.dropFirst(commit.summary.count)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !details.isEmpty {
                     CutText(text: Reference.linked(AttributedString(details), in: link),
-                            lineLimit: expanded.contains(item.id) ? nil : 4) { expanded.insert(item.id) }
+                            lineLimit: expanded.contains(item.id) ? nil : 4,
+                            background: Color(uiColor: .systemBackground)) { expanded.insert(item.id) }
                         .font(.subheadline)
                 }
             } media: {
@@ -649,7 +650,7 @@ struct FeedPage: View {
                     FeedHunks(commit: commit.id, project: project, diffs: diffs,
                               size: CGSize(width: size.width - 2 * Self.margin, height: size.height - 196 - textHeight)) { hunk in
                         saw(item)
-                        diffRequests?.showCommit(commit, path: hunk.path, line: hunk.line)
+                        diffRequests?.showFile(hunk.path, line: hunk.line, of: commit)
                     }
                 }
             }

@@ -50,7 +50,7 @@ final class BranchActions {
                 } else {
                     if needsDownload { try await branches.download(name) }
                     // That page marks it read (`CodeScreen.showDiff`).
-                    if opening == name { diffRequests?.showComparison(branches.comparison(for: name)) }
+                    if opening == name { diffRequests?.showComparison(branches.comparison(for: name), showsInfo: false) }
                 }
             } catch is CancellationError {
             } catch {

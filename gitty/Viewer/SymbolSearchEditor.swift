@@ -76,7 +76,7 @@ struct SymbolSearchEditor: View {
     /// A small spinner at the end of the field.
     let isSearching: Bool
     let placeholder: String
-    var isCode = true
+    let isCode: Bool
     let onClose: () -> Void
     let onSubmit: () -> Void
     /// See `BarTextField.selectsAll`.

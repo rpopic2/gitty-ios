@@ -186,7 +186,7 @@ struct FindPage: View {
             } else if list.hasMore {
                 ProgressView()
                     .frame(maxWidth: .infinity)
-                    .onAppear { Task { await list.more() } }
+                    .onAppear { Task { await list.more(fromStart: false) } }
                     .id(list.items.count)  // a new one for each page: the same one wouldn't appear again
             } else if list.items.isEmpty {
                 Text("None").foregroundStyle(.secondary)
@@ -212,7 +212,7 @@ struct FindPage: View {
         noteSearched()
         isEditing = false
         switch item {
-        case .commit(let commit): diffRequests?.showCommit(commit)
+        case .commit(let commit): diffRequests?.showCommit(commit, showsInfo: false)
         case .branch(let name): actions.showDiff(of: name, in: diffRequests)
         case .issue(let issue): onOpenIssue(issue.id, issue)
         }
@@ -253,11 +253,11 @@ final class FindModel: StackPageContent {
     @ObservationIgnored private var allowedCommits = FindModel.step
     @ObservationIgnored private var reading: Task<Void, any Error>?
 
-    init(kind: FindKind, query: String = "", projectID: String) {
+    init(kind: FindKind, query: String, projectID: String) {
         self.kind = kind
         self.query = query
         self.projectID = projectID
-        openIssues = kind != .issue ? nil : PagedList {
+        openIssues = kind != .issue ? nil : PagedList(saved: [], pageSize: issuePageSize) {
             try await RepoLink.ofProject(projectID)?.issues.issues(page: $0, onlyOpen: true) ?? []
         }
         if kind != .issue || !text.isEmpty { search() }

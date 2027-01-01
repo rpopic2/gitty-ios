@@ -69,7 +69,7 @@ struct IssuePage: View {
                 VStack(alignment: .leading, spacing: 10) {
                     IssueHeader(issue: issue, isNew: false)
                         .modifier(PostMenu(post: .issue(issue), link: model.link))
-                    IssueContent(issue: issue, branches: branches)
+                    IssueContent(issue: issue, branches: branches, lineLimit: nil, onExpand: nil)
                 }
                 PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue, onComments: {
                     jumps += 1
@@ -80,7 +80,8 @@ struct IssuePage: View {
         }]
         rows += listed.map { event in
             row(.event(event.id), vertical: 2) {
-                EventRow(event: event, isNew: !events.hasMore && event.id == listed.last?.id)
+                EventRow(event: event, isNew: !events.hasMore && event.id == listed.last?.id,
+                         lineLimit: nil, onExpand: nil)
             }
         }
         if let message = events.errorMessage {
@@ -89,7 +90,7 @@ struct IssuePage: View {
             rows.append(row(.more(events.items.count), vertical: 12) {
                 ProgressView()
                     .frame(maxWidth: .infinity)
-                    .onAppear { Task { await events.more() } }
+                    .onAppear { Task { await events.more(fromStart: false) } }
             })
         } else if listed.isEmpty {
             rows.append(row(.note, vertical: 12) { ContentUnavailableView("No Comments", systemImage: "bubble.right") })
@@ -168,14 +169,15 @@ final class IssueModel: StackPageContent {
 
     /// - Parameters:
     ///   - issue: as the feed has it.
-    ///   - latest: what last happened to it, shown until all of it is loaded.
-    init(id: Int, issue: Issue? = nil, latest: [IssueEvent] = [], projectID: String, startsAtEnd: Bool = false) {
+    ///   - startsAtEnd: what last happened to it, as the feed has it, shows until all of it is loaded.
+    init(id: Int, issue: Issue?, projectID: String, startsAtEnd: Bool) {
         self.id = id
         self.issue = issue
         self.projectID = projectID
         isGoingToEnd = startsAtEnd
         let link = RepoLink.ofProject(projectID)
         self.link = link
+        let latest = startsAtEnd ? FeedIssues.of(projectID).changes[id]?.events ?? [] : []
         events = PagedList(saved: latest, pageSize: eventPageSize) { page in
             try await link?.issues.events(of: id, page: page) ?? []
         }
@@ -206,7 +208,7 @@ final class IssueModel: StackPageContent {
 
     private func loadRest() async {
         while events.hasMore {
-            await events.more()
+            await events.more(fromStart: false)
             try? await Task.sleep(for: .milliseconds(20))  // `more` returns at once while the list loads them
         }
     }

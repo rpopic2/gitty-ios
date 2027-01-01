@@ -68,7 +68,11 @@ struct HistoryPage: View {
             }
             ForEach(model.commits) { commit in
                 CommitButton(commit: commit, projectID: model.projectID ?? "") {
-                    diffRequests?.showCommit(commit, path: model.filePath)
+                    if let path = model.filePath {
+                        diffRequests?.showFile(path, line: nil, of: commit)
+                    } else {
+                        diffRequests?.showCommit(commit, showsInfo: false)
+                    }
                 }
             }
             if model.hasMoreHere {
@@ -202,7 +206,7 @@ final class HistoryModel: StackPageContent {
     /// Fetches older commits, then lists them.
     func fetchOlder() {
         guard let projectID else { return }
-        GitDownloads.shared.start(projectID: projectID, title: String(localized: "Fetching Older…"),
+        GitDownloads.shared.start(projectID: projectID, title: String(localized: "Fetching Older…"), estimate: nil,
                                   failure: String(localized: "Couldn’t Download")) { progress in
             try await CloneStore.shared.loadMoreHistory(of: [], step: CloneStore.historyStep, projectID: projectID,
                                                          progress: progress)

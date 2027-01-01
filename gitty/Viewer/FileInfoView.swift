@@ -25,7 +25,7 @@ struct FileInfoView: View {
             if let sizeSummary { Text(sizeSummary) }
         } rows: {
             if let onOpenWholeFile {
-                InfoRow(title: "Whole File", systemImage: "doc.text") {
+                InfoRow(title: "Whole File", systemImage: "doc.text", detail: nil) {
                     dismiss()
                     onOpenWholeFile()
                 }

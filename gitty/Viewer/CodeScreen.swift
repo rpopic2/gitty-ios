@@ -129,7 +129,7 @@ struct CodeScreen: View {
 
     private var toDoLevel: some View {
         BarPage(isHidden: $isBarHidden) {
-            ToDoPage(branches: ProjectBranches.of(projectID), onOpenIssue: { showIssue($0.id, known: $0) })
+            ToDoPage(branches: ProjectBranches.of(projectID), onOpenIssue: { showIssue($0.id, known: $0, atEnd: false) })
         } bar: { isMenuOpen in
             levelBar(from: .toDo, isMenuOpen: isMenuOpen)
         }
@@ -311,7 +311,7 @@ struct CodeScreen: View {
             text: model.text(of:),
             onRefresh: { await model.refresh(file: $0) },
             symbolSearchTerm: { symbolSearchTerm(forSelection: $0) },
-            onSearchSymbols: { searchInStack(for: $0) },
+            onSearchSymbols: { searchInStack(for: $0, startsEditing: false) },
             onFindOccurrences: { findOccurrences(of: $0) },
             onOpenWholeFile: { openWholeFile(from: $0) },
             pageAnchors: card.pageAnchors,
@@ -340,6 +340,7 @@ struct CodeScreen: View {
                                                              for: nil)
                              onOpen(url)
                          },
+                         onInfo: nil,
                          recentQueries: { RecentNamesStore.searches.names(for: projectID) },
                          onSearched: { noteSearched(search) },
                          shownCount: shownCount(in: search.collapsed)) { symbols, query, bar in
@@ -350,8 +351,9 @@ struct CodeScreen: View {
     }
 
     private func diffView(_ diff: DiffModel) -> some View {
-        StackResultsView(search: diff, stackActions: stackActions,
+        StackResultsView(search: diff, text: nil, stackActions: stackActions, onOpenURL: nil,
                          onInfo: { state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff) },
+                         recentQueries: { [] }, onSearched: nil,
                          shownCount: shownCount(in: diff.collapsed)) { symbols, query, bar in
             resultsList(symbols, query: query, bar: bar, collapsed: diff.collapsed,
                         onNeedsSymbols: { diff.loadHunks(of: $0) },
@@ -444,7 +446,7 @@ struct CodeScreen: View {
             pages: stackPages.enumerated().map { index, page in
                 let named = label(of: page)
                 return FanItem(id: "page\(index)", title: named.title, symbolImage: named.image,
-                               isCurrent: index == cardPath.count - 1, isFaded: index >= cardPath.count, action: { go(to: page) })
+                               isCurrent: index == cardPath.count - 1, isFaded: index >= cardPath.count, action: { show(page) })
             },
             setAside: { setAsideStack() },
             close: { cardPath = [] },
@@ -456,22 +458,22 @@ struct CodeScreen: View {
 
     /// From a symbol's hold menu.
     private var codeTextActions: CodeTextActions {
-        CodeTextActions(onSearch: { searchInStack(for: $0) },
+        CodeTextActions(onSearch: { searchInStack(for: $0, startsEditing: false) },
                         onFindOccurrences: { findOccurrences(of: $0) },
                         onComment: { range, file, text in commentOnCode(range, in: file, text: text, isSelected: false) },
-                        onCommentOnDiff: { commentOnDiff(model.diffSelection(forHunk: $0)) })
+                        onCommentOnDiff: { commentOnDiff(model.hunkSelection(of: $0)) })
     }
 
     /// The blamed file's card, at the line.
     private func showBlameCommit(_ id: String, focus: BlameFocus) {
         Task {
             guard let commit = try? await CloneStore.shared.commit(projectID: projectID, id: id) else { return }
-            diffRequests?.showCommit(commit, path: focus.path, line: focus.line)
+            diffRequests?.showFile(focus.path, line: focus.line, of: commit)
         }
     }
 
     /// Back, or forward to one gone back from.
-    private func go(to page: CardRoute) {
+    private func show(_ page: CardRoute) {
         let pages = stackPages
         guard page != cardPath.last, let index = pages.firstIndex(of: page) else { return }
         for case .card(let card) in pages.prefix(through: index).dropFirst(cardPath.count) { card.startWhereLeft() }
@@ -517,10 +519,9 @@ struct CodeScreen: View {
         openDiffFile(place.entry, anchor: place.anchor, in: diff)
     }
 
-    private func showIssue(_ id: Int, known: Issue? = nil, atEnd: Bool = false) {
+    private func showIssue(_ id: Int, known: Issue?, atEnd: Bool) {
         state.diffInfo = nil  // a link in it
-        let latest = atEnd ? FeedIssues.of(projectID).changes[id]?.events ?? [] : []
-        cardPath.append(.issue(IssueModel(id: id, issue: known, latest: latest, projectID: projectID, startsAtEnd: atEnd)))
+        cardPath.append(.issue(IssueModel(id: id, issue: known, projectID: projectID, startsAtEnd: atEnd)))
     }
 
     private func issueView(_ issue: IssueModel) -> some View {
@@ -543,15 +544,15 @@ struct CodeScreen: View {
 
     private func follow(_ reference: Reference) {
         switch reference {
-        case .issue(let id): showIssue(id)
+        case .issue(let id): showIssue(id, known: nil, atEnd: false)
         case .commit(let hash):
             Task {
                 if let commit = try? await CloneStore.shared.commit(projectID: projectID, id: hash) {
-                    diffRequests?.showCommit(commit)
+                    diffRequests?.showCommit(commit, showsInfo: false)
                 } else {
                     // Its page says why, and offers Fetch.
-                    let source = DiffSpec.Source.commit(hash)
-                    diffRequests?.showDiff(named: DiffSpec.name(for: source), diff: DiffSpec(source: source))
+                    let diff = DiffSpec(source: .commit(hash))
+                    diffRequests?.showDiff(diff, name: diff.name, showsInfo: false)
                 }
             }
         case .image(let image, let post):
@@ -597,7 +598,7 @@ struct CodeScreen: View {
 
     /// A search's results, on top of the stack.
     /// - Parameter startsEditing: a new, empty search, its field focused.
-    private func searchInStack(for query: String, startsEditing: Bool = false) {
+    private func searchInStack(for query: String, startsEditing: Bool) {
         cardPath.append(.results(StackSearch(query: query, startsEditing: startsEditing, model: model)))
     }
 
@@ -607,13 +608,14 @@ struct CodeScreen: View {
                  action: { searchInStack(for: "", startsEditing: true) })]
             + FindKind.kinds(for: projectID).map { kind in
                 FanItem(id: kind.rawValue, title: kind.title, symbolImage: kind.symbolImage,
-                        action: { cardPath.append(.find(FindModel(kind: kind, projectID: projectID))) })
+                        action: { cardPath.append(.find(FindModel(kind: kind, query: "", projectID: projectID))) })
             }
     }
 
     private func findView(_ find: FindModel) -> some View {
         FindPage(model: find, branches: ProjectBranches.of(projectID),
-                 stackActions: stackActions, onOpenIssue: { showIssue($0, known: $1) }, onLookUpBranch: { lookUpBranch($0) })
+                 stackActions: stackActions, onOpenIssue: { showIssue($0, known: $1, atEnd: false) },
+                 onLookUpBranch: { lookUpBranch($0) })
     }
 
     // MARK: Stacks set aside
@@ -770,7 +772,7 @@ struct CodeScreen: View {
                 if let diff = page.diff {
                     route = .diff(DiffModel(diff, name: query, model: model))
                 } else {
-                    route = .results(StackSearch(query: query, model: model))
+                    route = .results(StackSearch(query: query, startsEditing: false, model: model))
                 }
             case .occurrences:
                 guard let query = page.query else { continue }
@@ -781,7 +783,7 @@ struct CodeScreen: View {
             case .project: continue
             case .issue:
                 guard let id = page.query.flatMap({ Int($0) }) else { continue }
-                route = .issue(IssueModel(id: id, projectID: projectID))
+                route = .issue(IssueModel(id: id, issue: nil, projectID: projectID, startsAtEnd: false))
             case .image:
                 guard case .image(let url, let post)? = page.query.flatMap({ URL(string: $0) }).flatMap({ Reference($0) })
                 else { continue }
@@ -855,8 +857,8 @@ struct CodeScreen: View {
     private func occurrencesView(_ search: OccurrenceSearch) -> some View {
         // The same page as a search's.
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
-                         stackActions: stackActions,
-                         shownCount: { _ in search.count }) { entries, query, bar in
+                         stackActions: stackActions, onOpenURL: nil, onInfo: nil, recentQueries: { [] }, onSearched: nil,
+                         shownCount: { _ in search.places.count }) { entries, query, bar in
             resultsList(entries, query: query, bar: bar, collapsed: search.collapsed,
                         onNeedsSymbols: { model.needsSymbols(of: $0) },
                         onOpen: { openOccurrence($0, anchor: $1, in: search) })

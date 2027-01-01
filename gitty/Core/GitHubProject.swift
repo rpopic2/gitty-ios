@@ -394,7 +394,7 @@ actor ProjectStore {
         return project
     }
 
-    func add(local folder: LocalFolder) -> ProjectInfo {
+    func addLocal(_ folder: LocalFolder) -> ProjectInfo {
         var index = loadIndex()
         let project = ProjectInfo(source: .local(folder), ref: nil, folder: "", addedAt: .now)
         index.append(project)

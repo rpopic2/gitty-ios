@@ -114,7 +114,7 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(query: String, startsEditing: Bool = false, model: CodeDocumentModel) {
+    init(query: String, startsEditing: Bool, model: CodeDocumentModel) {
         self.startsEditing = startsEditing
         self.query = query
         self.model = model
@@ -229,11 +229,11 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     @State private var isBarHidden = false
     @Environment(\.dismiss) private var dismiss
 
-    init(search: Search, text: Binding<String>? = nil, stackActions: StackActions,
-         onOpenURL: ((URL) -> Void)? = nil,
-         onInfo: (() -> Void)? = nil,
-         recentQueries: @escaping () -> [String] = { [] },
-         onSearched: (() -> Void)? = nil,
+    init(search: Search, text: Binding<String>?, stackActions: StackActions,
+         onOpenURL: ((URL) -> Void)?,
+         onInfo: (() -> Void)?,
+         recentQueries: @escaping () -> [String],
+         onSearched: (() -> Void)?,
          shownCount: @escaping ([CodeSymbol]) -> Int,
          @ViewBuilder list: @escaping (_ symbols: [CodeSymbol], _ query: String,
                                        _ bar: ResultsBar) -> Results) {
@@ -262,7 +262,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
             if isEditing, let text {
                 KeyboardDocked {
                     SymbolSearchEditor(query: text, isSearching: search.isPending,
-                                       placeholder: search.placeholder,
+                                       placeholder: search.placeholder, isCode: true,
                                        onClose: { isEditing = false },
                                        onSubmit: {
                                            if let url, let onOpenURL {

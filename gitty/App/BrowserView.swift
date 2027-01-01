@@ -43,7 +43,7 @@ struct BrowserView: View {
                 Text(addError ?? "")
             }
             .onOpenURL(perform: openShared)
-            .onAppear { if code == nil { open(projectID: openProjectID) } }  // the one left open last time
+            .onAppear { if code == nil { show(openProjectID) } }  // the one left open last time
             .alert("gitty Opens Repositories", isPresented: Binding(get: { refusedAddress != nil },
                                                                     set: { if !$0 { refusedAddress = nil } }),
                    presenting: refusedAddress) { address in
@@ -60,12 +60,12 @@ struct BrowserView: View {
         NavigationStack(path: screens) {
             SideBarView(
                 onSelect: {
-                    open(projectID: $0)
+                    show($0)
                     levels = [.feed]
                 },
                 isAdding: isAdding,
                 onAdd: { link in Task { await add(link) } },
-                onDelete: { if $0 == openProjectID { open(projectID: "") } },
+                onDelete: { if $0 == openProjectID { show("") } },
                 onSettings: { isShowingSettings = true }
             )
             .navigationDestination(for: Screen.self) { shown in
@@ -109,7 +109,7 @@ struct BrowserView: View {
         open(url)
     }
 
-    private func open(projectID: String) {
+    private func show(_ projectID: String) {
         guard projectID != openProjectID || code == nil else { return }
         openProjectID = projectID
         cardPath = []
@@ -134,13 +134,13 @@ struct BrowserView: View {
     /// adding the project if it's new. Anything else is refused.
     private func open(_ url: URL) {
         Task {
-            if let page = Reference.page(url) { return await open(page.reference, in: page.repository) }
+            if let page = Reference.page(url) { return await openPage(page.reference, in: page.repository) }
             if let project = ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) {
-                open(projectID: project.id)
+                show(project.id)
                 code?.fileToShow = url
             } else if let repository = RepoLink(url) ?? RepoLink(rawFile: url) {
                 guard let project = await add(repository) else { return }
-                open(projectID: project.id)
+                show(project.id)
                 if RepoLink(url) == nil { code?.fileToShow = url }
             } else {
                 return refusedAddress = url.absoluteString
@@ -153,13 +153,13 @@ struct BrowserView: View {
 
 extension BrowserView {
     /// On top of the stack, if its project is on screen. A local folder's `origin` counts too.
-    private func open(_ reference: Reference, in repository: RepoLink) async {
+    private func openPage(_ reference: Reference, in repository: RepoLink) async {
         let projects = await ProjectStore.shared.projects().filter { $0.forgeLink?.isSameRepository(as: repository) == true }
         var project = projects.first { $0.id == openProjectID } ?? projects.first
         if project == nil { project = await add(repository) }
         guard let project else { return }
         let isOnScreen = project.id == openProjectID && !levels.isEmpty
-        open(projectID: project.id)
+        show(project.id)
         if !isOnScreen { levels = [.feed] }
         code?.referenceToShow = reference
     }

@@ -52,7 +52,7 @@ struct InfoSubject: View {
 struct InfoRow: View {
     let title: LocalizedStringKey
     let systemImage: String
-    var detail: String? = nil
+    let detail: String?
     let action: () -> Void
 
     var body: some View {

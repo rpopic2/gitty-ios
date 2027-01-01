@@ -64,7 +64,7 @@ final class GitDownloads {
 
     /// Runs `work`, unless something else is going on (see `canStartBranch`): then, or cancelled, it
     /// throws `CancellationError`. However it ends, the views showing the project are told.
-    func run(projectID: String, title: String, estimate: Int64? = nil, branch: String? = nil,
+    func run(projectID: String, title: String, estimate: Int64?, branch: String?,
              _ work: @escaping Work) async throws {
         guard !active.contains(projectID) || (branch != nil && canStartBranch(in: projectID))
         else { throw CancellationError() }
@@ -96,10 +96,10 @@ final class GitDownloads {
     }
 
     /// `failure`: the alert's title if it fails.
-    func start(projectID: String, title: String, estimate: Int64? = nil, failure: String, work: @escaping Work) {
+    func start(projectID: String, title: String, estimate: Int64?, failure: String, work: @escaping Work) {
         Task {
             do {
-                try await run(projectID: projectID, title: title, estimate: estimate, work)
+                try await run(projectID: projectID, title: title, estimate: estimate, branch: nil, work)
             } catch is CancellationError {
             } catch {
                 await failed(failure, error)
@@ -108,7 +108,7 @@ final class GitDownloads {
     }
 
     func pull(projectID: String) {
-        start(projectID: projectID, title: String(localized: "Pulling…"),
+        start(projectID: projectID, title: String(localized: "Pulling…"), estimate: nil,
               failure: String(localized: "Couldn’t Pull")) { progress in
             try await CloneStore.shared.pull(projectID: projectID, progress: progress)
             _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true)  // its file list now

@@ -192,7 +192,7 @@ struct CodePieceView: UIViewRepresentable {
 
     func updateUIView(_ view: CodePieceUIView, context: Context) {
         view.update(layout: layout, firstFileLine: firstFileLine, isPeeking: isPeeking)
-        view.update(blame: blame)
+        view.showBlame(blame)
         view.mark = mark
     }
 
@@ -234,7 +234,7 @@ final class CodePieceUIView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func update(blame: BlameStore.FileBlame?) {
+    func showBlame(_ blame: BlameStore.FileBlame?) {
         guard blame != self.blame || (blame != nil && blameView.layout !== layout) else { return }
         self.blame = blame
         blameView.layout = layout

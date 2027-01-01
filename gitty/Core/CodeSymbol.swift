@@ -56,7 +56,7 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
     }
 
     /// In the Code level's list, `stableID`: the same as the list grows. Other lists number theirs.
-    let id: Int
+    private(set) var id: Int
     let name: String
     let kind: Kind
     /// UTF-16 range in the document, including the comment directly above the definition.
@@ -116,9 +116,9 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
     }
 
     /// The same symbol at another place in a combined list.
-    func moved(to id: Int, fileVersion: Int? = nil) -> CodeSymbol {
-        CodeSymbol(id: id, name: name, kind: kind, range: range, line: line, preview: preview, fileURL: fileURL,
-                   endLine: endLine, isDownloaded: isDownloaded, isIndexed: isIndexed, diff: diff,
-                   fileVersion: fileVersion ?? self.fileVersion)
+    func moved(to id: Int) -> CodeSymbol {
+        var moved = self
+        moved.id = id
+        return moved
     }
 }

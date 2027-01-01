@@ -85,7 +85,7 @@ struct DiffInfoView: View {
             UIPasteboard.general.string = commit?.id ?? id
             hasCopiedHash = true
         }
-        InfoRow(title: "Compare with Checked Out", systemImage: "arrow.left.arrow.right") {
+        InfoRow(title: "Compare with Checked Out", systemImage: "arrow.left.arrow.right", detail: nil) {
             diffRequests?.showComparison(GitComparison(base: .commit(id), head: .checkedOut), showsInfo: true)
         }
     }
@@ -143,7 +143,7 @@ struct DiffInfoView: View {
         if let resolved, !resolved.commits.isEmpty {
             DisclosureGroup {
                 ForEach(resolved.commits) { commit in
-                    Button { diffRequests?.showCommit(commit) } label: {
+                    Button { diffRequests?.showCommit(commit, showsInfo: false) } label: {
                         CommitRow(commit: commit)
                     }
                     .foregroundStyle(.primary)

@@ -499,7 +499,7 @@ actor CloneStore {
     /// branch's own. The other downloaded branches' new commits are fetched too, nothing more. Returns
     /// whether anything changed in what's checked out.
     @discardableResult
-    func pull(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws -> Bool {
+    func pull(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Bool {
         guard let before = index.record(forProject: projectID) else { throw CloneError.notCloned }
         // A folder without Git: there's only reading it again.
         guard index.isRepository(before) else { return try await refreshLocal(projectID: projectID) }
