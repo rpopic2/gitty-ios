@@ -190,9 +190,10 @@ actor ProjectSymbolIndex {
     /// that change), a downloaded one's download date.
     nonisolated private static func freshnessKey(_ metadata: DocumentMetadata) -> String {
         if let location = CloneIndex.shared.location(of: metadata.url) {
-            let file = CloneIndex.shared.folder(of: location.record).appending(path: location.path)
-            let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            return "c\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)-\(values?.fileSize ?? -1)"
+            // Asked of the system itself: many times faster than a URL's resource values.
+            var info = stat()
+            lstat(CloneIndex.shared.folder(of: location.record).path + "/" + location.path, &info)
+            return "c\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)-\(info.st_size)"
         }
         return "d\(metadata.fetchedAt.timeIntervalSince1970)"
     }
