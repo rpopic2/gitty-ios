@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// Where a repository is hosted. Only GitHub's are read without a clone (Web projects).
@@ -523,8 +522,9 @@ actor ProjectStore {
             let tree: [Item]
         }
         let encodedRef = ref.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ref
-        let (data, response) = try await fetch(try gitHubRequest(
-            "/repos/\(link.owner)/\(link.repo)/git/trees/\(encodedRef)", query: "recursive=1", etag: etag))
+        let request = try gitHubRequest("/repos/\(link.owner)/\(link.repo)/git/trees/\(encodedRef)", query: "recursive=1",
+                                        etag: etag)
+        let (data, response) = try await GitHubAuth.shared.data(for: request, with: session)
         if (response as? HTTPURLResponse)?.statusCode == 304 { return nil }
         try check(response, data)
         let decoded = try JSONDecoder().decode(Response.self, from: data)
@@ -540,7 +540,8 @@ actor ProjectStore {
     func api(_ path: String, query: String?) async throws -> Data {
         let key = "\(path)?\(query ?? "")" as NSString
         let last = answers.object(forKey: key)
-        let (data, response) = try await fetch(try gitHubRequest(path, query: query, etag: last?.etag))
+        let request = try gitHubRequest(path, query: query, etag: last?.etag)
+        let (data, response) = try await GitHubAuth.shared.data(for: request, with: session)
         let http = response as? HTTPURLResponse
         if let last, http?.statusCode == 304 { return last.data }
         try check(response, data)
@@ -554,7 +555,7 @@ actor ProjectStore {
     func fullPost(_ path: String) async throws -> Data {
         var request = try gitHubRequest(path, query: nil, etag: nil)
         request.setValue("application/vnd.github.full+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await fetch(request)
+        let (data, response) = try await GitHubAuth.shared.data(for: request, with: session)
         try check(response, data)
         return data
     }
@@ -574,7 +575,7 @@ actor ProjectStore {
 
     /// Any address. Signed in only for GitHub's own.
     func data(at url: URL) async throws -> Data {
-        let (data, response) = try await fetch(URLRequest(url: url))
+        let (data, response) = try await GitHubAuth.shared.data(for: URLRequest(url: url), with: session)
         try check(response, data)
         return data
     }
@@ -585,7 +586,7 @@ actor ProjectStore {
         var request = try gitHubRequest(path, query: nil, etag: nil)
         request.httpMethod = method
         request.httpBody = try body.map { try JSONEncoder().encode($0) }
-        let (data, response) = try await fetch(request)
+        let (data, response) = try await GitHubAuth.shared.data(for: request, with: session)
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 401 { throw ProjectError.signedOut }
         if let http = response as? HTTPURLResponse, [409, 422].contains(http.statusCode) { throw refusal(http, data) }
@@ -605,20 +606,6 @@ actor ProjectStore {
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         return request
-    }
-
-    /// With the token, for private repositories and a higher request limit.
-    private func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        guard let url = request.url, let authorization = await GitHubAuth.shared.authorization(for: url) else {
-            return try await session.data(for: request)
-        }
-        var signedIn = request
-        signedIn.setValue(authorization, forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: signedIn)
-        guard (response as? HTTPURLResponse)?.statusCode == 401 else { return (data, response) }
-        // Revoked or expired: ask again without it (public repositories still work).
-        await GitHubAuth.shared.signOut()
-        return try await session.data(for: request)
     }
 
     private func check(_ response: URLResponse, _ data: Data) throws {
@@ -647,8 +634,7 @@ actor ProjectStore {
     private var indexURL: URL { directory.appending(path: "project-list.json") }
 
     private func treeURL(for id: String) -> URL {
-        let digest = SHA256.hash(data: Data(id.utf8))
-        return directory.appending(path: digest.map { String(format: "%02x", $0) }.joined() + ".tree.json")
+        directory.appending(path: id.hash(bytes: 32) + ".tree.json")
     }
 
     private func loadIndex() -> [ProjectInfo] {
@@ -657,7 +643,7 @@ actor ProjectStore {
     }
 
     private func saveIndex(_ index: [ProjectInfo]) {
-        ensureDirectory()
+        try? directory.createFolder()
         guard let data = try? JSONEncoder().encode(index),
               (try? data.write(to: indexURL, options: .atomic)) != nil
         else { return }
@@ -682,17 +668,8 @@ actor ProjectStore {
 
     private func saveTree(_ tree: ProjectTree, for id: String) {
         trees[id] = tree
-        ensureDirectory()
+        try? directory.createFolder()
         if let data = try? JSONEncoder().encode(tree) { try? data.write(to: treeURL(for: id), options: .atomic) }
-    }
-
-    private func ensureDirectory() {
-        guard !FileManager.default.fileExists(atPath: directory.path) else { return }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var directory = directory
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true  // can be fetched again
-        try? directory.setResourceValues(values)
     }
 }
 

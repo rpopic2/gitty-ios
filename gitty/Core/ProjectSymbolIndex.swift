@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// The symbols of a project's files, for the Code level and search. `listing` gives every file at once,
@@ -10,11 +9,12 @@ actor ProjectSymbolIndex {
     /// A file's entry (its `isIndexed` is false until its symbols are known) and its symbols, in file
     /// order.
     nonisolated struct FileSymbols: Sendable {
-        let url: URL
         let file: CodeSymbol
         let symbols: [CodeSymbol]
         /// Another for each text the file has had. Not kept across launches.
         var version = 0
+
+        var url: URL { file.fileURL }
     }
 
     nonisolated enum Result: Sendable {
@@ -104,7 +104,7 @@ actor ProjectSymbolIndex {
         let entry = CodeSymbol(id: 0, name: url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent,
                                kind: .file, range: NSRange(location: 0, length: 0), line: 1, preview: "",
                                fileURL: url, isIndexed: false)
-        return FileSymbols(url: url, file: entry, symbols: [])
+        return FileSymbols(file: entry, symbols: [])
     }
 
     /// Reads and parses these files, or takes them from the saved index if they haven't changed. Stops
@@ -216,7 +216,7 @@ actor ProjectSymbolIndex {
             }
             await withTaskGroup(of: (Int, Result).self) { group in
                 for (index, document) in documents {
-                    group.addTask(priority: .utility) { (index, Self.parse(document)) }
+                    group.addTask(priority: .utility) { (index, Self.result(of: document)) }
                 }
                 for await (index, result) in group { results[index] = result }
             }
@@ -225,12 +225,12 @@ actor ProjectSymbolIndex {
         return results
     }
 
-    nonisolated private static func parse(_ document: StoredDocument) -> Result {
+    nonisolated private static func result(of document: StoredDocument) -> Result {
         let url = document.metadata.url
         guard isText(document.data) else { return .notText(url) }
         let text = RawTextDecoder.decode(document.data, contentType: document.metadata.contentType)
         // Listed even without symbols.
-        return .indexed(FileSymbols(url: url, file: SymbolIndexer.fileEntry(of: url, text: text),
+        return .indexed(FileSymbols(file: SymbolIndexer.fileEntry(of: url, text: text),
                                     symbols: SymbolIndexer.index(text, of: url)))
     }
 
@@ -253,17 +253,13 @@ actor ProjectSymbolIndex {
     nonisolated static let directory = URL.applicationSupportDirectory
         .appending(path: "SymbolIndex/v\(version)", directoryHint: .isDirectory)
 
-    nonisolated private static func hash(_ string: String) -> String {
-        SHA256.hash(data: Data(string.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
-    }
-
     /// One file per folder, whichever branch it's on.
     nonisolated static func folder(projectID: String) -> URL {
-        directory.appending(path: hash(projectID), directoryHint: .isDirectory)
+        directory.appending(path: projectID.hash(bytes: 16), directoryHint: .isDirectory)
     }
 
     nonisolated private static func shardURL(projectID: String, folder: String) -> URL {
-        Self.folder(projectID: projectID).appending(path: hash(folder) + ".plist")
+        Self.folder(projectID: projectID).appending(path: folder.hash(bytes: 16) + ".plist")
     }
 
     nonisolated static func savedBytes(projectID: String) -> Int64 {
@@ -322,7 +318,7 @@ nonisolated private struct SavedFile: Codable {
 
     func result(for url: URL) -> ProjectSymbolIndex.Result {
         guard let file else { return .notText(url) }
-        return .indexed(ProjectSymbolIndex.FileSymbols(url: url, file: file.symbol(id: 0, in: url),
+        return .indexed(ProjectSymbolIndex.FileSymbols(file: file.symbol(id: 0, in: url),
                                                        symbols: symbols.enumerated().map { $1.symbol(id: $0, in: url) },
                                                        version: key.hashValue))
     }

@@ -128,7 +128,7 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
     func rects(of word: String) -> [CGRect] {
         if let markCache, markCache.word == word { return markCache.rects }
         var rects: [CGRect] = []
-        let ranges = Occurrences.ranges(of: word, in: string)
+        let ranges = Occurrences.wholeWords(word, in: string)
         if !ranges.isEmpty {
             for (row, line) in lines.enumerated() {
                 let lineRange = CTLineGetStringRange(line)

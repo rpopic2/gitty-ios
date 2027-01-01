@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Observation
 
@@ -96,10 +95,6 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         return FileManager.default.fileExists(atPath: folder(of: record).appending(path: ".git").path)
     }
 
-    static func folderName(for projectID: String) -> String {
-        SHA256.hash(data: Data(projectID.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
-    }
-
     func location(of url: URL) -> (record: CloneRecord, path: String)? {
         let address = url.absoluteString
         let all = lock.withLock { loaded() }
@@ -193,11 +188,7 @@ nonisolated final class CloneIndex: @unchecked Sendable {
     }
 
     private func write(_ records: [String: CloneRecord]) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var folder = directory
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true  // can be cloned again
-        try? folder.setResourceValues(values)
+        try? directory.createFolder()
         if let data = try? JSONEncoder().encode(Array(records.values)) {
             try? data.write(to: indexURL, options: .atomic)
         }
@@ -258,7 +249,7 @@ actor CloneStore {
             throw CloneError.notABranchOrTag(project.ref ?? "")
         }
         let token = await GitHubAuth.shared.token()  // sent to GitHub only (`GitRepository.fetch`)
-        let folderName = CloneIndex.folderName(for: project.id)
+        let folderName = project.id.hash(bytes: 16)
         let folder = index.directory.appending(path: folderName, directoryHint: .isDirectory)
         let depth = Self.initialDepth
 

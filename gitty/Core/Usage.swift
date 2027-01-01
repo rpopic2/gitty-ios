@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// What gitty costs on this device: its requests, their data, and the processor's time (iOS doesn't tell
@@ -126,5 +127,23 @@ nonisolated extension URLSession {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 30
         return URLSession(configuration: configuration, delegate: Usage.shared, delegateQueue: nil)
+    }
+}
+
+nonisolated extension URL {
+    /// Not in iCloud's backups (Apple's guideline): what's in it can be downloaded again.
+    func createFolder() throws {
+        try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true)
+        var folder = self
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+    }
+}
+
+nonisolated extension String {
+    /// The start of its SHA-256 in hexadecimal, for a file's name.
+    func hash(bytes: Int) -> String {
+        SHA256.hash(data: Data(utf8)).prefix(bytes).map { String(format: "%02x", $0) }.joined()
     }
 }

@@ -58,7 +58,7 @@ nonisolated enum FileNameSearch {
             let entry = symbols[start]
             let name = entry.kind == .file ? entry.name : entry.fileURL.lastPathComponent
             // 5 and under: the name contains the query.
-            if let rank = SymbolSearch.rank(search, SymbolSearch.Index.Entry(name)), rank <= 5 {
+            if let rank = SymbolSearch.rank(search, SymbolSearch.Index.Entry(name, separator: ".")), rank <= 5 {
                 matches.append((start..<end, rank))
             }
             start = end

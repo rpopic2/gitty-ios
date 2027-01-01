@@ -110,7 +110,7 @@ final class CodeDocumentModel {
     func refresh(file: URL) async {
         guard await pullIfCloned(file) == nil else { return }
         do {
-            _ = try await DocumentStore.shared.fetch(file)
+            try await DocumentStore.shared.fetch(file)
             ProjectSizes.shared.invalidate(projectID)
             forgetPageTexts()
             listFiles()  // only the changed one is read again
@@ -281,7 +281,7 @@ final class CodeDocumentModel {
             let name = (entry.path as NSString).lastPathComponent
             let title = CodeSymbol(id: 0, name: name, kind: .file, range: NSRange(location: 0, length: 0), line: 1,
                                    preview: "", fileURL: url, isDownloaded: false)
-            return ProjectSymbolIndex.FileSymbols(url: url, file: title, symbols: [])
+            return ProjectSymbolIndex.FileSymbols(file: title, symbols: [])
         }
         guard !missing.isEmpty else { return saved }
         return (saved + missing).sorted {
@@ -297,7 +297,7 @@ final class CodeDocumentModel {
         downloadingFiles.insert(file)
         Task {
             do {
-                _ = try await DocumentStore.shared.fetch(file)
+                try await DocumentStore.shared.fetch(file)
                 ProjectSizes.shared.invalidate(projectID)
             } catch {
                 refreshError = error.localizedDescription

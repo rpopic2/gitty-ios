@@ -23,7 +23,7 @@ actor FileTextCache {
     }
 
     /// A clone's or folder's files changed.
-    func forget() {
+    func forgetAll() {
         texts = [:]
         reading = [:]
         order = []

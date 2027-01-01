@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 nonisolated struct StoredDocument: Sendable {
@@ -13,12 +12,6 @@ nonisolated struct DocumentMetadata: Codable, Sendable, Equatable {
     var lastModified: String?
     var contentType: String?
     var fetchedAt: Date
-}
-
-nonisolated enum FetchResult: Sendable {
-    case updated(StoredDocument)
-    /// HTTP 304.
-    case notModified(StoredDocument)
 }
 
 nonisolated enum DocumentStoreError: LocalizedError, Equatable {
@@ -47,7 +40,6 @@ actor DocumentStore {
     private let directory = URL.applicationSupportDirectory.appending(path: "Documents", directoryHint: .isDirectory)
     private let session = URLSession.uncached()
     private let clones = CloneIndex.shared
-    private var directoryReady = false
 
     /// Never touches the network.
     func cached(_ url: URL) -> StoredDocument? {
@@ -63,11 +55,7 @@ actor DocumentStore {
     /// Newest download first. Answered from memory after the first time.
     func savedDocuments() -> [DocumentMetadata] {
         if let savedList { return savedList }
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        let downloaded = files
-            .filter { $0.pathExtension == "json" }
-            .compactMap { try? JSONDecoder().decode(DocumentMetadata.self, from: Data(contentsOf: $0)) }
-        let list = (downloaded + clones.allFiles()).sorted { $0.fetchedAt > $1.fetchedAt }
+        let list = (downloads() + clones.allFiles()).sorted { $0.fetchedAt > $1.fetchedAt }
         savedList = list
         return list
     }
@@ -75,17 +63,19 @@ actor DocumentStore {
     /// A clone's or folder's files changed.
     func clonesChanged() async {
         savedList = nil
-        await FileTextCache.shared.forget()
+        await FileTextCache.shared.forgetAll()
     }
 
-    /// The files downloaded one by one under `prefix`.
+    /// The files downloaded one by one.
+    private func downloads() -> [DocumentMetadata] {
+        ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "json" }
+            .compactMap { try? JSONDecoder().decode(DocumentMetadata.self, from: Data(contentsOf: $0)) }
+    }
+
     func deleteDownloads(under prefix: String) {
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.pathExtension == "json" {
-            guard let metadata = try? JSONDecoder().decode(DocumentMetadata.self, from: Data(contentsOf: file)),
-                  metadata.url.absoluteString.hasPrefix(prefix)
-            else { continue }
-            let paths = paths(for: metadata.url)
+        for file in downloads() where file.url.absoluteString.hasPrefix(prefix) {
+            let paths = paths(for: file.url)
             try? FileManager.default.removeItem(at: paths.metadata)
             try? FileManager.default.removeItem(at: paths.data)
         }
@@ -96,23 +86,16 @@ actor DocumentStore {
 
     /// Not a clone's files.
     func downloadedBytes(under prefix: String) -> Int64 {
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        var bytes: Int64 = 0
-        for file in files where file.pathExtension == "json" {
-            guard let metadata = try? JSONDecoder().decode(DocumentMetadata.self, from: Data(contentsOf: file)),
-                  metadata.url.absoluteString.hasPrefix(prefix)
-            else { continue }
-            let data = paths(for: metadata.url).data
-            let size = (try? data.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize
-            bytes += Int64(size ?? 0)
+        downloads().filter { $0.url.absoluteString.hasPrefix(prefix) }.reduce(0) { bytes, file in
+            let size = try? paths(for: file.url).data.resourceValues(forKeys: [.totalFileAllocatedSizeKey])
+            return bytes + Int64(size?.totalFileAllocatedSize ?? 0)
         }
-        return bytes
     }
 
     /// Asks the server first whether a saved copy changed. On failure that copy is left as it is.
-    func fetch(_ url: URL) async throws -> FetchResult {
+    func fetch(_ url: URL) async throws {
         // A cloned file is as current as its checkout. One that isn't there is gone from the project.
-        if let cloned = clones.document(for: url) { return .notModified(cloned) }
+        if clones.document(for: url) != nil { return }
         if clones.location(of: url) != nil { throw DocumentStoreError.notInProject }
         let existing = cached(url)
 
@@ -126,19 +109,12 @@ actor DocumentStore {
             }
         }
 
-        let authorization = await GitHubAuth.shared.authorization(for: url)
-        var (data, response) = try await send(request, authorization: authorization)
-        if authorization != nil, (response as? HTTPURLResponse)?.statusCode == 401 {
-            // Revoked or expired: forget it and try once without it.
-            await GitHubAuth.shared.signOut()
-            (data, response) = try await send(request, authorization: nil)
-        }
+        let (data, response) = try await GitHubAuth.shared.data(for: request, with: session)
         guard let http = response as? HTTPURLResponse else { throw DocumentStoreError.notHTTP }
 
         switch http.statusCode {
         case 304:
-            guard let existing else { throw DocumentStoreError.badStatus(304) }
-            return .notModified(existing)
+            return
         case 200:
             let metadata = DocumentMetadata(
                 url: url,
@@ -149,42 +125,23 @@ actor DocumentStore {
             )
             try save(data, metadata: metadata, for: url)
             await FileTextCache.shared.forget(url)
-            return .updated(StoredDocument(url: url, data: data, metadata: metadata))
         default:
             throw DocumentStoreError.badStatus(http.statusCode)
         }
-    }
-
-    private func send(_ request: URLRequest, authorization: String?) async throws -> (Data, URLResponse) {
-        var request = request
-        if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
-        return try await session.data(for: request)
     }
 
     // MARK: - Disk
 
     private func save(_ data: Data, metadata: DocumentMetadata, for url: URL) throws {
         savedList = nil
-        try ensureDirectory()
+        try directory.createFolder()
         let paths = paths(for: url)
         try data.write(to: paths.data, options: .atomic)
         try JSONEncoder().encode(metadata).write(to: paths.metadata, options: .atomic)
     }
 
-    private func ensureDirectory() throws {
-        guard !directoryReady else { return }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // They can be downloaded again: not in iCloud backups (Apple's guideline).
-        var directory = directory
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try directory.setResourceValues(values)
-        directoryReady = true
-    }
-
     private func paths(for url: URL) -> (data: URL, metadata: URL) {
-        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
-        let name = digest.map { String(format: "%02x", $0) }.joined()
+        let name = url.absoluteString.hash(bytes: 32)
         return (directory.appending(path: name + ".data"),
                 directory.appending(path: name + ".json"))
     }

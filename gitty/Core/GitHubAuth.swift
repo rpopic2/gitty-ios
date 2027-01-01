@@ -132,11 +132,18 @@ actor GitHubAuth {
         return refreshed?.accessToken
     }
 
-    /// Adds the token to a request. `nil`: signed out, or not a GitHub host.
-    func authorization(for url: URL) async -> String? {
-        guard url.scheme == "https", let host = url.host()?.lowercased(), Self.tokenHosts.contains(host)
-        else { return nil }
-        return await token().map { "Bearer " + $0 }
+    /// With the token, if it's for a GitHub host. Revoked or expired, it's asked again without it (public
+    /// repositories still work).
+    func data(for request: URLRequest, with session: URLSession) async throws -> (Data, URLResponse) {
+        guard let url = request.url, url.scheme == "https", let host = url.host()?.lowercased(),
+              Self.tokenHosts.contains(host), let token = await token()
+        else { return try await session.data(for: request) }
+        var signedIn = request
+        signedIn.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: signedIn)
+        guard (response as? HTTPURLResponse)?.statusCode == 401 else { return (data, response) }
+        signOut()
+        return try await session.data(for: request)
     }
 
     /// Also when GitHub answers 401 to the token.

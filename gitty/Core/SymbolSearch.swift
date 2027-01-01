@@ -13,7 +13,7 @@ nonisolated enum SymbolSearch {
 
         init(_ symbols: [CodeSymbol]) {
             self.symbols = symbols
-            entries = symbols.map { Entry($0.name) }
+            entries = symbols.map { Entry($0.name, separator: ".") }
         }
 
         nonisolated struct Entry: Sendable {
@@ -24,7 +24,7 @@ nonisolated enum SymbolSearch {
 
             /// - Parameter separator: what the name's last part follows, which counts most (a branch's
             ///   `/`).
-            init(_ name: String, separator: Character = ".") {
+            init(_ name: String, separator: Character) {
                 full = name.lowercased()
                 member = SymbolSearch.memberName(full, separator: separator)
                 fullWords = SymbolSearch.words(of: name)
@@ -102,8 +102,8 @@ nonisolated enum SymbolSearch {
     }
 
     /// Ranks the names at `positions`, adding the matches to `found`.
-    private static func collect<Positions: Sequence<Int>>(_ query: Query, in index: Index, _ positions: Positions,
-                                                          into found: inout [Ranked]) {
+    private static func collect(_ query: Query, in index: Index, _ positions: Range<Int>,
+                                into found: inout [Ranked]) {
         for position in positions {
             if let rank = rank(query, index.entries[position]) {
                 found.append(Ranked(symbol: index.symbols[position], rank: rank, position: position))
@@ -215,30 +215,22 @@ nonisolated enum SymbolSearch {
     /// What Search looks for: a selected name without the punctuation around it, otherwise the text
     /// with its white space collapsed. `nil` when only spaces are selected.
     static func query(fromSelection selection: String) -> String? {
-        if let name = searchTerm(fromSelection: selection) { return name }
+        let name = selection.trimmingCharacters(in: CharacterSet.alphanumerics.union(["_"]).inverted)
+        if !name.contains(where: \.isWhitespace), name.contains(where: { $0.isLetter || $0 == "_" }) { return name }
         let words = selection.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return nil }
         return String(words.joined(separator: " ").prefix(100))
     }
 
-    /// A selected name, the punctuation around it trimmed. `nil` when it isn't a single name.
-    static func searchTerm(fromSelection selection: String) -> String? {
-        let name = selection.trimmingCharacters(in: CharacterSet.alphanumerics.union(["_"]).inverted)
-        guard !name.isEmpty, !name.contains(where: \.isWhitespace),
-              name.contains(where: { $0.isLetter || $0 == "_" })
-        else { return nil }
-        return name
-    }
-
     /// The last part, split at ", ", without leading keywords (`struct point` → `point`).
     static func definedNames(in name: String) -> [String] {
-        memberName(name)
+        memberName(name, separator: ".")
             .components(separatedBy: ", ")
             .compactMap { $0.split(separator: " ").last.map(String.init) }
     }
 
-    /// After the last dot: `IsReadOnly` in `List.ICollection<T>.IsReadOnly`.
-    static func memberName(_ name: String, separator: Character = ".") -> String {
+    /// After the last separator: `IsReadOnly` in `List.ICollection<T>.IsReadOnly`.
+    static func memberName(_ name: String, separator: Character) -> String {
         guard let dot = name.lastIndex(of: separator), name.index(after: dot) < name.endIndex else { return name }
         return String(name[name.index(after: dot)...])
     }

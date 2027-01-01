@@ -21,7 +21,7 @@ nonisolated enum Occurrences {
 
     /// As a whole word: no word character beside an end that is one (`a.b` still matches inside
     /// `x.a.b.c`).
-    static func ranges(of term: String, in text: NSString) -> [NSRange] {
+    static func wholeWords(_ term: String, in text: NSString) -> [NSRange] {
         let needle = term as NSString
         guard needle.length > 0, needle.length <= text.length else { return [] }
         let startsWithWord = isWordCharacter(needle.character(at: 0))
@@ -53,7 +53,7 @@ nonisolated enum Occurrences {
     /// With an identifier, only those of its kind (any identifier in another language). Files without a
     /// grammar, or without the word, are never parsed.
     static func ranges(of term: OccurrenceTerm, in text: String, fileExtension: String) -> [NSRange] {
-        let textRanges = ranges(of: term.text, in: text as NSString)
+        let textRanges = wholeWords(term.text, in: text as NSString)
         guard let identifier = term.identifier, !textRanges.isEmpty,
               SymbolLanguage.forExtension(fileExtension) != nil
         else { return textRanges }
