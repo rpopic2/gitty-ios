@@ -119,7 +119,9 @@ actor ProjectSymbolIndex {
                 let saved = Self.loadFolder(place.file)
                 for url in unknown {
                     guard let meta = listed[url], let file = saved[place.path(url)], file.key == Self.freshnessKey(meta) else { continue }
-                    cache[url] = Entry(fetchedAt: meta.fetchedAt, key: file.key, result: file.result(for: url), isSaved: true)
+                    var reader = SavedReader(file.result)
+                    cache[url] = Entry(fetchedAt: meta.fetchedAt, key: file.key,
+                                       result: reader.result(for: url, version: file.key.hashValue), isSaved: true)
                 }
             }
         }
@@ -133,7 +135,9 @@ actor ProjectSymbolIndex {
             var saved = Self.loadFolder(place.file)
             for url in parsed {
                 guard let entry = cache[url] else { continue }
-                saved[place.path(url)] = SavedFile(key: entry.key, result: entry.result)
+                var writer = SavedWriter()
+                writer.result(entry.result)
+                saved[place.path(url)] = SavedFile(key: entry.key, result: writer.bytes[...])
                 cache[url]?.isSaved = true
             }
             Self.saveFolder(saved, to: place.file)
@@ -201,7 +205,7 @@ actor ProjectSymbolIndex {
     // MARK: Saved index
 
     /// Up when the indexer or the format changes, so older saved indexes aren't used.
-    private static let version = 6
+    private static let version = 7
 
     nonisolated static let directory = URL.applicationSupportDirectory
         .appending(path: "SymbolIndex/v\(version)", directoryHint: .isDirectory)
@@ -215,7 +219,7 @@ actor ProjectSymbolIndex {
     /// another branch has the same one.
     nonisolated private static func place(of files: [URL], in project: ProjectInfo) -> (file: URL, path: (URL) -> String)? {
         guard let first = files.first, let prefix = prefix(of: project) else { return nil }
-        let name = FolderGroup.path(of: first, scope: prefix).hash(bytes: 16) + ".plist"
+        let name = FolderGroup.path(of: first, scope: prefix).hash(bytes: 16)
         return (folder(projectID: project.id).appending(path: name), { String($0.absoluteString.dropFirst(prefix.count)) })
     }
 
@@ -232,7 +236,12 @@ actor ProjectSymbolIndex {
 
     nonisolated private static func loadFolder(_ url: URL) -> [String: SavedFile] {
         guard let data = try? Data(contentsOf: url) else { return [:] }
-        return (try? PropertyListDecoder().decode([String: SavedFile].self, from: data)) ?? [:]
+        var reader = SavedReader(Array(data)[...]), files: [String: SavedFile] = [:]
+        for _ in 0..<reader.number() {
+            let path = reader.text()
+            files[path] = SavedFile(key: reader.text(), result: reader.data())
+        }
+        return files
     }
 
     /// Older versions' saved indexes, removed the first time one is saved.
@@ -248,61 +257,98 @@ actor ProjectSymbolIndex {
     nonisolated private static func saveFolder(_ files: [String: SavedFile], to url: URL) {
         _ = removeOlderVersions
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
-        guard let data = try? encoder.encode(files) else { return }
-        try? data.write(to: url, options: .atomic)
+        var writer = SavedWriter()
+        writer.number(files.count)
+        for (path, file) in files {
+            writer.data(path.utf8)
+            writer.data(file.key.utf8)
+            writer.data(file.result)
+        }
+        try? Data(writer.bytes).write(to: url, options: .atomic)
     }
 }
 
 /// `key`: its `freshnessKey` when indexed.
-nonisolated private struct SavedFile: Codable {
+nonisolated private struct SavedFile {
     let key: String
-    let file: SavedSymbol?
-    let symbols: [SavedSymbol]
+    /// Read only once it's needed.
+    let result: ArraySlice<UInt8>
+}
 
-    init(key: String, result: ProjectSymbolIndex.Result) {
-        self.key = key
-        switch result {
-        case .indexed(let found):
-            file = SavedSymbol(found.file)
-            symbols = found.symbols.map(SavedSymbol.init)
-        case .notText:
-            file = nil
-            symbols = []
+/// What's saved: numbers and texts, one after another, in the order `SavedReader` reads them. Property
+/// lists took most of the time to load a big project.
+nonisolated private struct SavedWriter {
+    private(set) var bytes: [UInt8] = []
+
+    /// 7 bits in a byte, the smallest first: most are small.
+    mutating func number(_ number: Int) {
+        var rest = UInt(number)
+        while rest > 127 {
+            bytes.append(UInt8(rest & 127) | 128)
+            rest >>= 7
         }
+        bytes.append(UInt8(rest))
     }
 
-    func result(for url: URL) -> ProjectSymbolIndex.Result {
-        guard let file else { return .notText(url) }
-        return .indexed(ProjectSymbolIndex.FileSymbols(file: file.symbol(id: 0, in: url),
-                                                       symbols: symbols.enumerated().map { $1.symbol(id: $0, in: url) },
-                                                       version: key.hashValue))
+    mutating func data(_ data: some Collection<UInt8>) {
+        number(data.count)
+        bytes.append(contentsOf: data)
+    }
+
+    private mutating func symbol(_ symbol: CodeSymbol) {
+        data(symbol.name.utf8)
+        data(symbol.kind.rawValue.utf8)
+        number(symbol.range.location)
+        number(symbol.range.length)
+        number(symbol.line)
+        data(symbol.preview.utf8)
+        number(symbol.isOneLine ? 1 : 0)
+    }
+
+    /// The file itself and its symbols. None: it isn't text.
+    mutating func result(_ result: ProjectSymbolIndex.Result) {
+        guard case .indexed(let found) = result else { return number(0) }
+        number(1 + found.symbols.count)
+        symbol(found.file)
+        for item in found.symbols { symbol(item) }
     }
 }
 
-nonisolated private struct SavedSymbol: Codable {
-    let name: String
-    let kind: String
-    let location: Int
-    let length: Int
-    let line: Int
-    let preview: String
-    let isOneLine: Bool
+nonisolated private struct SavedReader {
+    private var rest: ArraySlice<UInt8>
 
-    init(_ symbol: CodeSymbol) {
-        name = symbol.name
-        kind = symbol.kind.rawValue
-        location = symbol.range.location
-        length = symbol.range.length
-        line = symbol.line
-        preview = symbol.preview
-        isOneLine = symbol.isOneLine
+    init(_ bytes: ArraySlice<UInt8>) { rest = bytes }
+
+    mutating func number() -> Int {
+        var number: UInt = 0, shift: UInt = 0
+        while let byte = rest.popFirst() {
+            number |= UInt(byte & 127) << shift
+            if byte < 128 { break }
+            shift += 7
+        }
+        return Int(number)
     }
 
-    func symbol(id: Int, in file: URL) -> CodeSymbol {
-        CodeSymbol(id: id, name: name, kind: CodeSymbol.Kind(rawValue: kind) ?? .global,
-                   range: NSRange(location: location, length: length), line: line, preview: preview,
-                   fileURL: file, isOneLine: isOneLine)
+    mutating func data() -> ArraySlice<UInt8> {
+        let count = number()
+        defer { rest = rest.dropFirst(count) }
+        return rest.prefix(count)
+    }
+
+    mutating func text() -> String { String(decoding: data(), as: UTF8.self) }
+
+    private mutating func symbol(id: Int, in file: URL) -> CodeSymbol {
+        let name = text(), kind = CodeSymbol.Kind(rawValue: text()) ?? .global
+        let range = NSRange(location: number(), length: number())
+        return CodeSymbol(id: id, name: name, kind: kind, range: range, line: number(), preview: text(),
+                          fileURL: file, isOneLine: number() == 1)
+    }
+
+    mutating func result(for url: URL, version: Int) -> ProjectSymbolIndex.Result {
+        let count = number()
+        guard count > 0 else { return .notText(url) }
+        let file = symbol(id: 0, in: url)
+        return .indexed(ProjectSymbolIndex.FileSymbols(file: file, symbols: (1..<count).map { symbol(id: $0 - 1, in: url) },
+                                                       version: version))
     }
 }
