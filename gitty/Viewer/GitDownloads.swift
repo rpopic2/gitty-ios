@@ -144,7 +144,6 @@ final class GitDownloads {
         start(projectID: projectID, title: String(localized: "Pulling…"), estimate: nil,
               failure: String(localized: "Couldn’t Pull")) { progress in
             try await CloneStore.shared.pull(projectID: projectID, progress: progress)
-            _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true)  // its file list now
         }
     }
 

@@ -200,13 +200,10 @@ final class ProjectBranches {
         try await GitDownloads.shared.run(projectID: id, title: String(localized: "Checking Out \(name)…"), estimate: nil,
                                           branch: name) { progress in
             if isCloned {
-                let tree = try await CloneStore.shared.switchTo(.branch(name), projectID: id, rawPrefix: prefix,
-                                                                pulling: !isHere, progress: progress)
-                // A folder's `origin/x` checks out as `x`.
-                let ref = await CloneStore.shared.record(forProject: id)?.ref.name ?? ""
-                try await ProjectStore.shared.setRef(ref.isEmpty ? name : ref, for: id, tree: tree)
+                try await CloneStore.shared.switchTo(.branch(name), projectID: id, rawPrefix: prefix,
+                                                     pulling: !isHere, progress: progress)
             } else {
-                try await ProjectStore.shared.setRef(name, for: id, tree: nil)
+                try await ProjectStore.shared.setRef(name, for: id)
             }
             self.current = await ProjectStore.shared.project(id: id)?.ref ?? self.current
         }

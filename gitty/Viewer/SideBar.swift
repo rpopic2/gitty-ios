@@ -160,6 +160,7 @@ struct SideBarView: View {
                 let project = await ProjectStore.shared.addLocal(folder)
                 do {
                     try await CloneStore.shared.addLocal(project)
+                    CloneChanges.shared.didChange(project.id)  // its branch is known
                 } catch {
                     await ProjectStore.shared.remove(id: project.id)
                     throw error
@@ -174,7 +175,9 @@ struct SideBarView: View {
     private func deleteClone(of project: ProjectInfo) {
         GitDownloads.shared.cancel(projectID: project.id)  // a pull going on
         Task {
+            let ref = await CloneStore.shared.record(forProject: project.id)?.ref.name
             await GitDownloads.shared.deleting(project.title) { await CloneStore.shared.delete(projectID: project.id) }
+            if let ref { await ProjectStore.shared.cloneDeleted(on: ref, for: project.id) }
             CloneChanges.shared.didChange(project.id)
         }
     }

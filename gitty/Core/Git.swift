@@ -284,41 +284,21 @@ nonisolated final class GitRepository {
     }
 
     /// The files of the commit checked out, in Git's order.
-    func checkedOutTree() throws -> ProjectTree {
+    func checkedOutPaths() throws -> [String] {
         var tree: OpaquePointer?
         try Git.check(git_revparse_single(&tree, pointer, "HEAD^{tree}"))
         defer { git_object_free(tree) }
-        let collector = TreeCollector()
+        let collector = PathCollector()
         try withExtendedLifetime(collector) {
             try Git.check(git_tree_walk(tree, GIT_TREEWALK_PRE, { root, entry, payload in
-                guard let entry, let payload, let name = git_tree_entry_name(entry) else { return 0 }
-                let collector = Unmanaged<TreeCollector>.fromOpaque(payload).takeUnretainedValue()
-                let kind: ProjectTree.Entry.Kind
-                switch git_tree_entry_type(entry) {
-                case GIT_OBJECT_BLOB: kind = .file
-                case GIT_OBJECT_TREE: kind = .folder
-                case GIT_OBJECT_COMMIT: kind = .submodule
-                default: return 0
-                }
-                let path = (root.map { String(cString: $0) } ?? "") + String(cString: name)
-                collector.items.append((path, kind, git_tree_entry_id(entry).pointee))
+                guard let entry, let payload, git_tree_entry_type(entry) == GIT_OBJECT_BLOB,
+                      let name = git_tree_entry_name(entry) else { return 0 }
+                let collector = Unmanaged<PathCollector>.fromOpaque(payload).takeUnretainedValue()
+                collector.paths.append((root.map { String(cString: $0) } ?? "") + String(cString: name))
                 return 0
             }, Unmanaged.passUnretained(collector).toOpaque()))
         }
-        var odb: OpaquePointer?
-        try Git.check(git_repository_odb(&odb, pointer))
-        defer { git_odb_free(odb) }
-        let entries = collector.items.map { item -> ProjectTree.Entry in
-            var id = item.id
-            var size: Int?
-            if item.kind == .file {
-                var length = 0
-                var type = GIT_OBJECT_ANY
-                if git_odb_read_header(&length, &type, odb, &id) == 0 { size = length }
-            }
-            return ProjectTree.Entry(path: item.path, kind: item.kind, size: size)
-        }
-        return ProjectTree(entries: entries)
+        return collector.paths
     }
 
     /// Where `origin`'s `ref` was when last fetched.
@@ -797,8 +777,8 @@ nonisolated final class GitRepository {
     }
 }
 
-nonisolated private final class TreeCollector {
-    var items: [(path: String, kind: ProjectTree.Entry.Kind, id: git_oid)] = []
+nonisolated private final class PathCollector {
+    var paths: [String] = []
 }
 
 /// The share of objects received and the bytes so far; then resolving deltas, and checking out.

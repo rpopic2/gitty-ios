@@ -181,7 +181,7 @@ nonisolated enum ProjectSource: Hashable, Sendable {
 /// A project, at a ref.
 nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
     let source: ProjectSource
-    /// The branch, tag or commit, known once the tree has been fetched.
+    /// The branch, tag or commit. A project that can only be cloned has none until it is.
     var ref: String?
     /// The folder the project starts at ("" for the whole repository).
     var folder: String?
@@ -362,7 +362,7 @@ actor ProjectStore {
 
     /// In the sidebar's order.
     func projects() -> [ProjectInfo] {
-        loadIndex()
+        loadIndex().map(onItsBranch)
     }
 
     /// Any not in `ids` (added meanwhile) stay last.
@@ -374,7 +374,15 @@ actor ProjectStore {
     }
 
     func project(id: String) -> ProjectInfo? {
-        loadIndex().first { $0.id == id }
+        loadIndex().first { $0.id == id }.map(onItsBranch)
+    }
+
+    /// A clone's or folder's branch is what's checked out: `nil` for a plain folder, or HEAD detached.
+    private nonisolated func onItsBranch(_ project: ProjectInfo) -> ProjectInfo {
+        guard let checkedOut = CloneIndex.shared.record(forProject: project.id)?.ref.name else { return project }
+        var project = project
+        project.ref = checkedOut.isEmpty ? nil : checkedOut
+        return project
     }
 
     /// Only once it's found: a Web project with its file list, another as Git answers.
@@ -405,50 +413,23 @@ actor ProjectStore {
     }
 
     func remove(id: String) {
-        trees[id] = nil
         refsCache[id] = nil
         saveIndex(loadIndex().filter { $0.id != id })
-        try? FileManager.default.removeItem(at: treeURL(for: id))
+        forgetTree(of: id)
     }
 
     // MARK: Trees
 
-    /// Fetched only if there's none saved (or `refresh`).
-    func tree(for id: String, refresh: Bool) async throws -> (ProjectInfo, ProjectTree) {
-        guard var project = project(id: id) else { throw ProjectError.unknownProject }
-        // A local folder, or no Web API: listed as it is now, not saved.
-        guard let link = project.webLink else {
-            if !refresh, let tree = trees[id] { return (project, tree) }
-            // Not cloned yet: no files until it is.
-            if project.link != nil, await CloneStore.shared.record(forProject: id) == nil {
-                return (project, ProjectTree(entries: []))
-            }
-            let tree = try await CloneStore.shared.tree(projectID: id)
-            // `nil` for a plain folder, or HEAD detached.
-            let branch = await CloneStore.shared.record(forProject: id)?.ref.name
-            let shown = branch?.isEmpty == false ? branch : nil
-            if project.ref != shown {
-                project.ref = shown
-                update(project)
-            }
-            trees[id] = tree
-            return (project, tree)
-        }
-        let saved = savedTree(for: id)
-        if let saved, !refresh { return (project, saved) }
-
-        if let clone = await CloneStore.shared.record(forProject: id) {
-            let tree = try await CloneStore.shared.tree(projectID: id)
-            project.ref = clone.ref.name
-            update(project)
-            saveTree(tree, for: id)
-            return (project, tree)
-        }
-
+    /// A Web project's files; none of one that can only be read from a clone. Fetched only if there's
+    /// none saved (or `refresh`).
+    func tree(for id: String, refresh: Bool) async throws -> ProjectTree {
+        guard let project = project(id: id) else { throw ProjectError.unknownProject }
+        guard let link = project.webLink else { return ProjectTree(entries: []) }
+        if !refresh, let saved = savedTree(for: id) { return saved }
         guard let ref = project.ref else { throw ProjectError.notFound }
         let tree = try await fetchTree(link, ref: ref)
         saveTree(tree, for: id)
-        return (project, tree)
+        return tree
     }
 
     /// With the ref (they can contain slashes) and the folder its link means.
@@ -486,16 +467,19 @@ actor ProjectStore {
 
     private var refsCache: [String: ProjectRefs] = [:]
 
-    /// Moves the project to another branch or tag: its files' addresses change with it.
-    /// - Parameter tree: its file list from the clone. `nil`: asked for.
-    func setRef(_ ref: String, for id: String, tree: ProjectTree?) async throws {
-        guard var project = project(id: id) else { throw ProjectError.unknownProject }
-        var tree = tree
-        if tree == nil, let link = project.webLink { tree = try await fetchTree(link, ref: ref) }
-        guard let files = tree else { throw ProjectError.notFound }
-        project.ref = ref
-        update(project)
-        if project.webLink == nil { trees[id] = files } else { saveTree(files, for: id) }
+    /// Moves a Web project to another branch or tag: its files' addresses change with it.
+    func setRef(_ ref: String, for id: String) async throws {
+        guard let project = project(id: id) else { throw ProjectError.unknownProject }
+        guard let link = project.webLink else { throw ProjectError.notFound }
+        let tree = try await fetchTree(link, ref: ref)
+        save(ref: ref, for: id)
+        saveTree(tree, for: id)
+    }
+
+    /// Its clone was deleted: it stays on the branch that was on, whose files are listed when needed.
+    func cloneDeleted(on ref: String, for id: String) {
+        save(ref: ref, for: id)
+        forgetTree(of: id)
     }
 
     /// (ref, folder) pairs, most likely first.
@@ -651,8 +635,11 @@ actor ProjectStore {
         Task { @MainActor in ProjectListVersion.shared.bump() }
     }
 
-    private func update(_ project: ProjectInfo) {
-        saveIndex(loadIndex().map { $0.id == project.id ? project : $0 })
+    private func save(ref: String, for id: String) {
+        var index = loadIndex()
+        guard let place = index.firstIndex(where: { $0.id == id }) else { return }
+        index[place].ref = ref
+        saveIndex(index)
     }
 
     /// A big one takes a moment to decode.
@@ -665,6 +652,11 @@ actor ProjectStore {
         else { return nil }
         trees[id] = tree
         return tree
+    }
+
+    private func forgetTree(of id: String) {
+        trees[id] = nil
+        try? FileManager.default.removeItem(at: treeURL(for: id))
     }
 
     private func saveTree(_ tree: ProjectTree, for id: String) {

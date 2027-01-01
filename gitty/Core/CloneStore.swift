@@ -127,7 +127,7 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         // What's there now, not just what's committed.
         let paths = record.isLocal
             ? LocalFiles.list(at: root, repository: try? GitRepository(at: root)).map(\.path)
-            : (try? GitRepository(at: root).checkedOutTree())?.entries.filter { $0.kind == .file }.map(\.path) ?? []
+            : (try? GitRepository(at: root).checkedOutPaths()) ?? []
         var list: [DocumentMetadata] = []
         list.reserveCapacity(paths.count)
         for path in paths {
@@ -277,6 +277,9 @@ actor CloneStore {
 
     /// What's in a local folder now.
     private func reading(_ root: URL, _ record: CloneRecord) async throws -> CloneRecord {
+        guard FileManager.default.fileExists(atPath: root.path) else {
+            throw LocalFolderError.unreachable(record.localFolder?.name ?? "")
+        }
         try await serially(record.projectID) {
             var record = record
             let repository = try? GitRepository(at: root)
@@ -303,21 +306,10 @@ actor CloneStore {
         return true
     }
 
-    private func localTree(_ record: CloneRecord) async throws -> ProjectTree {
-        let root = index.folder(of: record)
-        guard FileManager.default.fileExists(atPath: root.path) else {
-            throw LocalFolderError.unreachable(record.localFolder?.name ?? "")
-        }
-        return try await serially(record.projectID) {
-            LocalFiles.tree(of: LocalFiles.list(at: root, repository: try? GitRepository(at: root)))
-        }
-    }
-
-    /// Checks out another branch or tag, and returns its file list. Downloads it only when `pulling`;
-    /// otherwise throws `CloneError.notFetched` if it isn't here.
-    @discardableResult
+    /// Checks out another branch or tag. Downloads it only when `pulling`; otherwise throws
+    /// `CloneError.notFetched` if it isn't here.
     func switchTo(_ ref: GitRef, projectID: String, rawPrefix: String, pulling: Bool,
-                  progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> ProjectTree {
+                  progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         guard var record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
         let token = pulling ? await GitHubAuth.shared.token() : nil
@@ -348,13 +340,6 @@ actor CloneStore {
         index.save(record)
         if fetched { await noteFetched([ref], projectID: projectID) }
         await documents.clonesChanged()
-        return try await tree(projectID: projectID)
-    }
-
-    func tree(projectID: String) async throws -> ProjectTree {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
-        if record.isLocal { return try await localTree(record) }
-        return try await inClone(projectID) { repository, _ in try repository.checkedOutTree() }
     }
 
     /// The branches and tags the clone has, less the branches the remote has newer commits on (as last
@@ -694,6 +679,7 @@ final class CloneChanges {
 
     func didChange(_ projectID: String) {
         ProjectSizes.shared.invalidate(projectID)
+        ProjectListVersion.shared.bump()  // the branch may be another
         changes[projectID, default: 0] += 1
     }
 

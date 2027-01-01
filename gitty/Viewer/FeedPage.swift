@@ -498,7 +498,6 @@ struct FeedPage: View {
         guard !CloneIndex.shared.isRepository(clone) else { return }
         do {
             try await CloneStore.shared.refreshLocal(projectID: projectID)
-            _ = try await ProjectStore.shared.tree(for: projectID, refresh: true)
             CloneChanges.shared.didChange(projectID)
         } catch {
             await GitDownloads.shared.failed(String(localized: "Couldn’t Read the Folder"), error)

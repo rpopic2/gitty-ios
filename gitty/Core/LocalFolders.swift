@@ -99,22 +99,6 @@ nonisolated enum LocalFiles {
         return items.sorted { $0.path < $1.path }
     }
 
-    static func tree(of items: [Item]) -> ProjectTree {
-        var folders: Set<String> = []
-        var entries: [ProjectTree.Entry] = []
-        for item in items {
-            var parts = item.path.split(separator: "/").dropLast()
-            while !parts.isEmpty {
-                let folder = parts.joined(separator: "/")
-                guard folders.insert(folder).inserted else { break }
-                entries.append(ProjectTree.Entry(path: folder, kind: .folder, size: nil))
-                parts = parts.dropLast()
-            }
-            entries.append(ProjectTree.Entry(path: item.path, kind: .file, size: item.size))
-        }
-        return ProjectTree(entries: entries)
-    }
-
     /// Changes whenever the file does.
     static func stamp(of item: Item) -> String {
         "\(item.modified?.timeIntervalSince1970 ?? 0)-\(item.size)"

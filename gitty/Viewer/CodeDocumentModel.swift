@@ -112,17 +112,13 @@ final class CodeDocumentModel {
     func listFiles() {
         listingTask?.cancel()
         listingTask = Task {
-            guard var project = await findProject() else { return }
+            guard let project = await findProject() else { return }
             title = project.title
-            // A clone has every file. A project just added learns its branch with its file list.
-            let isCloned = CloneIndex.shared.record(forProject: projectID) != nil
             var tree: ProjectTree?
             var failure: String?
-            if !isCloned || ProjectSymbolIndex.prefix(of: project) == nil {
+            if CloneIndex.shared.record(forProject: projectID) == nil {  // a clone has every file
                 do {
-                    let found = try await ProjectStore.shared.tree(for: projectID, refresh: false)
-                    project = found.0
-                    if !isCloned { tree = found.1 }
+                    tree = try await ProjectStore.shared.tree(for: projectID, refresh: false)
                 } catch {
                     failure = error.localizedDescription
                 }
@@ -130,7 +126,7 @@ final class CodeDocumentModel {
             let checkout = Checkout(project)
             let filter = ProjectFilterStore.filter(for: projectID)
             let (saved, stale) = await ProjectSymbolIndex.shared.listing(in: project, matching: filter)
-            let listed = await Task.detached(priority: .userInitiated) { [project, tree] in
+            let listed = await Task.detached(priority: .userInitiated) { [tree] in
                 Self.merging(saved, notDownloadedFrom: tree, of: project, matching: filter)
             }.value
             guard !Task.isCancelled else { return }

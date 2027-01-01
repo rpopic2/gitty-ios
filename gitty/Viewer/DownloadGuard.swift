@@ -16,7 +16,7 @@ final class DownloadGuard {
     func clone(_ projectID: String) {
         Task {
             guard let project = await ProjectStore.shared.project(id: projectID) else { return }
-            let files = (try? await ProjectStore.shared.tree(for: projectID, refresh: false))?.1.entries ?? []
+            let files = (try? await ProjectStore.shared.tree(for: projectID, refresh: false))?.entries ?? []
             let bytes = files.reduce(0) { $0 + Int64($1.size ?? 0) }
             let clone = Pending(project: project, bytes: bytes > 0 ? bytes : nil)
             if AutoUpdate.asksToDownload { pending = clone } else { start(clone) }
