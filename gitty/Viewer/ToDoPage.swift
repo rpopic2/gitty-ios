@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What waits for you in a project: reviews asked of you, your review in progress, what's assigned to you
-/// and your bookmarks. Nothing is ticked off: each goes once it's done, or its bookmark is taken off.
+/// What waits for you in a project: reviews asked of you, your review in progress, your pull requests,
+/// what's assigned to you and your bookmarks. Nothing is ticked off: each goes once it's done, or its bookmark is taken off.
 struct ToDoPage: View {
     static let symbolName = "checklist"
 
@@ -31,6 +31,7 @@ struct ToDoPage: View {
                             symbolImage: "text.bubble", color: .accentColor) { review?.open(projectID: projectID) }
                 }
             }
+            section("Your Pull Requests", issues?.pulls ?? [])
             section("Assigned to You", issues?.assigned ?? [])
             if !shownBookmarks.isEmpty {
                 Section("Bookmarks") {
@@ -137,12 +138,12 @@ final class ToDoList {
 
     /// Without those there for another reason.
     var bookmarkIDs: Set<String> {
-        let others = ((issues?.reviews ?? []) + (issues?.assigned ?? [])).map { "issue:\($0.id)" }
+        let others = (issues?.all ?? []).map { "issue:\($0.id)" }
         return ProjectBranches.of(projectID).bookmarked.subtracting(others)
     }
 
     func count(_ review: ReviewDraft?) -> Int {
-        (issues?.reviews.count ?? 0) + (issues?.assigned.count ?? 0) + bookmarkIDs.count
+        (issues?.all.count ?? 0) + bookmarkIDs.count
             + (review?.review(for: projectID).hasDraft == true ? 1 : 0)
     }
 

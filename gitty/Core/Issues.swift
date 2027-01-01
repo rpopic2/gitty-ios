@@ -108,8 +108,12 @@ nonisolated enum IssueSuggestion: CaseIterable, Sendable {
 nonisolated struct ToDoIssues: Sendable {
     /// Pull requests you're asked to review.
     var reviews: [Issue] = []
+    /// Pull requests you opened.
+    var pulls: [Issue] = []
     /// Issues and pull requests, without those above.
     var assigned: [Issue] = []
+
+    var all: [Issue] { reviews + pulls + assigned }
 }
 
 /// Where a repository's issues and pull requests come from: one for each forge that has them
@@ -193,11 +197,11 @@ nonisolated struct GitHubIssues: IssueWriter {
         let order = "&sort=updated&per_page=100"
         async let assigned = get([Item].self, "issues", query: "state=open&assignee=\(login)&direction=asc" + order)
         // Only the search knows whose review is asked for.
-        async let found = ProjectStore.shared.api("/search/issues", query: "q=is:open+is:pr+review-requested:@me"
-                                                      + "+repo:\(link.owner)/\(link.repo)&order=asc" + order)
-        let reviews = try decode(Found.self, from: try await found).items.map { $0.issue(in: link) }
-        let ids = Set(reviews.map(\.id))
-        return ToDoIssues(reviews: reviews,
+        let query = GitHubHistory.queryValue("is:open is:pr repo:\(link.owner)/\(link.repo) (author:@me OR review-requested:@me)")
+        async let found = ProjectStore.shared.api("/search/issues", query: "q=\(query)&advanced_search=true&order=asc" + order)
+        let pulls = try decode(Found.self, from: try await found).items.map { $0.issue(in: link) }
+        let ids = Set(pulls.map(\.id))
+        return ToDoIssues(reviews: pulls.filter { $0.author != login }, pulls: pulls.filter { $0.author == login },
                           assigned: try await assigned.map { $0.issue(in: link) }.filter { !ids.contains($0.id) })
     }
 
