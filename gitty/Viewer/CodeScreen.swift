@@ -682,8 +682,7 @@ struct CodeScreen: View {
                 pages.append(SetAsidePage(kind: .find, query: find.text, find: find.kind))
             }
         }
-        let stack = SetAsideStack(id: UUID(), pages: pages, title: top.title, symbolImage: top.image,
-                                  cardCount: cardPath.filter { if case .card = $0 { true } else { false } }.count)
+        let stack = SetAsideStack(id: UUID(), pages: pages, title: top.title, symbolImage: top.image)
         state.liveStacks[stack.id] = cardPath
         SetAsideStore.shared.add(stack, at: setAsidePlace)
         return stack
@@ -958,7 +957,7 @@ struct CodeScreen: View {
         let latest = stacks.last?.id
         return stacks.map { stack in
             FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
-                    count: stack.cardCount, isFlicked: stack.id == latest, action: { reopen(stack) },
+                    isFlicked: stack.id == latest, action: { reopen(stack) },
                     onClose: { drop(stack) })
         }
     }

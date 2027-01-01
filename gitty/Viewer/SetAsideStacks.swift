@@ -41,8 +41,6 @@ nonisolated struct SetAsideStack: Codable, Identifiable, Hashable, Sendable {
     var pages: [SetAsidePage]
     var title: String
     var symbolImage: String
-    /// Search and Occurrences pages don't count, as in the stack's icon.
-    var cardCount: Int
 }
 
 /// For each project, oldest first, kept on this device.

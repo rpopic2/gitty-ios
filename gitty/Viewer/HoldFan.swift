@@ -4,8 +4,6 @@ struct FanItem: Identifiable {
     let id: String
     let title: String
     let symbolImage: String
-    /// Cards, after the title (a stack's).
-    var count: Int? = nil
     var isDestructive = false
     /// A flick up on the capsule chooses it (one item of a fan).
     var isFlicked = false
@@ -153,7 +151,7 @@ struct HoldFan<Base: View>: View {
     private func chip(_ item: FanItem, place: Int) -> some View {
         let y: CGFloat = isOpen ? -(baseFrame.height + 8 + height(of: place)) : 0
         let isClosing = item.id == closing
-        return FanChip(title: item.title, symbolImage: item.symbolImage, count: item.count,
+        return FanChip(title: item.title, symbolImage: item.symbolImage,
                        isDestructive: item.isDestructive || isClosing, isTicked: item.isTicked,
                        isCurrent: item.isCurrent, isFaded: item.isFaded, isHighlighted: item.id == highlighted)
             // Its own width, before the frame (which spans the fan).
@@ -253,11 +251,10 @@ struct HoldFan<Base: View>: View {
     }
 }
 
-/// An icon, a title, and a count.
+/// An icon and a title.
 struct FanChip: View {
     let title: String
     let symbolImage: String
-    var count: Int? = nil
     var isDestructive = false
     var isTicked: Bool? = nil
     var isCurrent = false
@@ -275,14 +272,6 @@ struct FanChip: View {
                 .foregroundStyle(isDestructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if let count {
-                HStack(spacing: 2) {
-                    Image(systemName: "square.stack")
-                    Text(count, format: .number)
-                        .monospacedDigit()
-                }
-                .foregroundStyle(.secondary)
-            }
             if let isTicked {
                 Image(systemName: isTicked ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(isTicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
