@@ -73,7 +73,7 @@ nonisolated struct FeedDiff: Sendable {
 
     /// Colored together: a comment can span lines.
     private static func lines(of lines: ArraySlice<UnifiedDiff.Line>, path: String, theme: SyntaxTheme) -> [Line] {
-        let texts = lines.map { String($0.text.prefix(maxLength)).replacingOccurrences(of: "\t", with: "    ") }
+        let texts = lines.map { TabExpansion.expand(String($0.text.prefix(maxLength))) }
         let colored = theme.attributed(texts.joined(separator: "\n"), fileExtension: (path as NSString).pathExtension)
         let pieces = colored.characters.split(separator: "\n", omittingEmptySubsequences: false)
         return zip(lines, pieces).enumerated().map { index, pair in

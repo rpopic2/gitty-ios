@@ -11,10 +11,9 @@ nonisolated struct RenderedText: @unchecked Sendable {
 /// - `SettingsBaseCocoa.mm`: Courier, 13.
 /// - `TextDocumentParser.cpp`: `<pre style="word-wrap: break-word; white-space: pre-wrap">`,
 ///   `color-scheme: light dark`.
-/// - Default CSS: body margin 8, `<pre>` margin 1em, collapsing to 13 top/bottom and 8 left/right;
-///   `tab-size` 8.
+/// - Default CSS: body margin 8, `<pre>` margin 1em, collapsing to 13 top/bottom and 8 left/right.
+/// - Not its `tab-size` of 8: on a phone, that's much of the line.
 nonisolated enum RawTextStyle {
-    static let tabWidthInSpaces: CGFloat = 8
     static let insets = UIEdgeInsets(top: 13, left: 8, bottom: 13, right: 8)
 
     static var font: UIFont {
@@ -33,7 +32,7 @@ nonisolated enum RawTextStyle {
         style.hyphenationFactor = 0
         style.tabStops = []
         let spaceWidth = (" " as NSString).size(withAttributes: [.font: font]).width
-        style.defaultTabInterval = spaceWidth * tabWidthInSpaces
+        style.defaultTabInterval = spaceWidth * CGFloat(TabExpansion.tabWidth)
         return style
     }
 

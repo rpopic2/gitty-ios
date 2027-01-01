@@ -1,8 +1,8 @@
 import Foundation
 
-/// Tabs as spaces up to the next tab stop: SwiftUI's `Text` has none.
+/// Tabs as spaces up to the next tab stop, for what isn't drawn by a text view.
 nonisolated enum TabExpansion {
-    private static let tabWidth = 8
+    static let tabWidth = 4
 
     static func expand(_ text: String) -> String {
         guard text.utf8.contains(UInt8(ascii: "\t")) else { return text }

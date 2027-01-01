@@ -23,8 +23,7 @@ nonisolated enum LineEntries {
         let code = text.substring(with: range)
         let rows = code.split(separator: "\n", omittingEmptySubsequences: false)
         let title = rows.lazy.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
-        let preview = rows.prefix(SymbolIndexer.previewLineCount).joined(separator: "\n")
-            .replacingOccurrences(of: "\t", with: "    ")
+        let preview = TabExpansion.expand(rows.prefix(SymbolIndexer.previewLineCount).joined(separator: "\n"))
         return CodeSymbol(id: id, name: title ?? String(localized: "Blank Lines"), kind: .lines, range: range,
                           line: first, preview: preview, fileURL: lines.file, endLine: last)
     }

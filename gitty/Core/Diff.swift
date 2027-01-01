@@ -162,6 +162,6 @@ nonisolated enum DiffContents {
 
     /// What stands in until its code is laid out.
     static func preview(of lines: [UnifiedDiff.Line]) -> String {
-        lines.prefix(SymbolIndexer.previewLineCount).map(\.marked).joined(separator: "\n")
+        TabExpansion.expand(lines.prefix(SymbolIndexer.previewLineCount).map(\.marked).joined(separator: "\n"))
     }
 }

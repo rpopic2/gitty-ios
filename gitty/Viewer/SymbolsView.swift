@@ -860,7 +860,7 @@ private final class CodeBlock {
                     firstLine = loaded.firstLine
                     indent = loaded.indent
                 } else {
-                    plain = TabExpansion.expand(preview)
+                    plain = preview
                     fromPreview = true  // starts at the declaration
                 }
                 // Its line in the code: after any comment above the definition.
@@ -922,7 +922,7 @@ private final class CodeBlock {
 
     /// Stands in until the code is laid out: its first lines, without the declaration.
     var placeholder: String {
-        let preview = TabExpansion.expand(symbol.preview)
+        let preview = symbol.preview
         guard symbol.kind != .file, symbol.kind != .lines, symbol.kind != .hunk else { return preview }
         return preview.split(separator: "\n", omittingEmptySubsequences: false).dropFirst().joined(separator: "\n")
     }
@@ -1290,8 +1290,8 @@ private struct CodeMenuPreview: View {
             Label(symbol.name, systemImage: symbol.kind.systemImage)
                 .font(.headline)
                 .lineLimit(1)
-            Text(SyntaxColoring.shared.attributed(TabExpansion.expand(symbol.preview),
-                                                  fileExtension: symbol.fileURL.pathExtension, theme: codeTextStyle.theme))
+            Text(SyntaxColoring.shared.attributed(symbol.preview, fileExtension: symbol.fileURL.pathExtension,
+                                                  theme: codeTextStyle.theme))
                 .font(codeTextStyle.previewFont)
                 .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
                 .lineLimit(SymbolIndexer.previewLineCount)

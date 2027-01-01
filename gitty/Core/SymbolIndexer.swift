@@ -15,11 +15,11 @@ nonisolated enum SymbolIndexer {
                    line: 1, preview: preview(of: text), fileURL: file)
     }
 
-    /// Tabs as four spaces.
+    /// With its tabs expanded.
     static func preview<Lines: StringProtocol>(of text: Lines) -> String {
         text.split(separator: "\n", maxSplits: previewLineCount, omittingEmptySubsequences: false)
             .prefix(previewLineCount)
-            .map { $0.replacingOccurrences(of: "\t", with: "    ").replacingOccurrences(of: "\r", with: "") }
+            .map { TabExpansion.expand(String($0)).replacingOccurrences(of: "\r", with: "") }
             .joined(separator: "\n")
     }
 
