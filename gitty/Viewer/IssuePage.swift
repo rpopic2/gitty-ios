@@ -6,59 +6,20 @@ struct IssuePage: View {
     let model: IssueModel
     let branches: ProjectBranches
     let stackActions: StackActions?
+    @Environment(\.openURL) private var openURL
+    @Environment(\.codeTextStyle) private var codeTextStyle
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     @State private var isBarHidden = false
-    @State private var isAtEnd = false
-    @State private var hasScrolled = false
-    @State private var isWriting = false
+    /// To the end.
+    @State private var jumps = 0
     @State private var asksToMerge = false
     @State private var asksToDelete = false
 
     var body: some View {
-        ScrollViewReader { list in page(list) }
-    }
-
-    private func page(_ list: ScrollViewProxy) -> some View {
         BarPage(isHidden: $isBarHidden) {
-            List {
-                if let issue = model.issue {
-                    VStack(alignment: .leading, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            IssueHeader(issue: issue, isNew: false)
-                                .modifier(PostMenu(post: .issue(issue), link: model.link))
-                            IssueContent(issue: issue, branches: branches)
-                        }
-                        PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
-                                    onComments: { jumpToEnd(of: list) })
-                    }
-                    .postRow()
-                    EventRows(events: model.events)
-                    VStack {
-                        if model.writer != nil {
-                            CommentRow(issue: model.id, projectID: branches.projectID) { isWriting = true }
-                        }
-                    }
-                    .postRow()
-                    .listRowSeparator(.hidden)
-                    // The bar's room. A row, as scrolling to one may not count the list's margins.
-                    Color.clear
-                        .frame(height: StackCaption<EmptyView>.height + 12)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .id(Self.end)
-                } else if let message = model.errorMessage {
-                    Text(message).foregroundStyle(.red)
-                } else {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .listRowSeparator(.hidden)
-                }
-            }
-            .modifier(PostTextSize())
-            .listStyle(.plain)
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { await Task { await model.refresh() }.value }  // not cancelled as the list changes
-            .onScrollPhaseChange { _, phase in if phase == .interacting { hasScrolled = true } }
-            .opacity(isAtEnd || !model.startsAtEnd ? 1 : 0)
+            PostTable(rows: rows, isGoingToEnd: model.isGoingToEnd, jumps: jumps, isBarHidden: $isBarHidden,
+                      onRefresh: { await model.refresh() })
+                .ignoresSafeArea(edges: .vertical)  // the keyboard's too: the table makes room for it
         } bar: { isMenuOpen in
             StackCaption(symbolImage: model.symbolImage,
                          title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {
@@ -82,33 +43,75 @@ struct IssuePage: View {
                 }
             }
         }
-        .overlay {
-            if isWriting, let service = model.writer {
-                GeometryReader { place in
-                    KeyboardDocked {
-                        CommentField(issue: model.id, projectID: branches.projectID, service: service,
-                                     onClose: { isWriting = false }) { sent in
-                            isWriting = false
-                            model.add(sent)
-                            jumpToEnd(of: list)
-                        }
-                        .frame(width: place.size.width)  // or it's only as high as one line
-                    }
-                }
-                .ignoresSafeArea(.keyboard)
-            }
-        }
         .task {
-            let loading = Task { await model.loadOnce() }
-            if model.startsAtEnd {
-                await Task {
-                    await startAtEnd(of: list)
-                    await loading.value
-                    await stayAtEnd(of: list)  // its branch's line moved it down
-                }.value
-            }
-            await loading.value
+            await Task { await model.loadOnce() }.value
         }
+    }
+
+    // MARK: Its rows
+
+    private var rows: [PostTableRow] {
+        guard let issue = model.issue, !model.isGoingToEnd else {
+            return [row(.note, vertical: 12) {
+                if let message = model.errorMessage {
+                    Text(message).foregroundStyle(.red)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
+            }]
+        }
+        let events = model.events
+        let listed = events.items.filter { if case .other = $0.content { false } else { true } }
+        var rows = [row(.post, vertical: 12) {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    IssueHeader(issue: issue, isNew: false)
+                        .modifier(PostMenu(post: .issue(issue), link: model.link))
+                    IssueContent(issue: issue, branches: branches)
+                }
+                PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue, onComments: {
+                    jumps += 1
+                    Task { await model.loadToEnd() }
+                })
+            }
+            .overlay(alignment: .bottom) { Divider().offset(y: 12) }
+        }]
+        rows += listed.map { event in
+            row(.event(event.id), vertical: 2) {
+                EventRow(event: event, isNew: !events.hasMore && event.id == listed.last?.id)
+            }
+        }
+        if let message = events.errorMessage {
+            rows.append(row(.note, vertical: 12) { Text(message).foregroundStyle(.red) })
+        } else if events.hasMore {
+            rows.append(row(.more(events.items.count), vertical: 12) {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .onAppear { Task { await events.more() } }
+            })
+        } else if listed.isEmpty {
+            rows.append(row(.note, vertical: 12) { ContentUnavailableView("No Comments", systemImage: "bubble.right") })
+        }
+        if let service = model.writer {
+            rows.append(row(.field, vertical: 12) {
+                CommentField(issue: model.id, projectID: branches.projectID, service: service) { sent in
+                    model.add(sent)
+                    jumps += 1
+                }
+            })
+        }
+        return rows
+    }
+
+    private func row(_ id: PostTableRow.ID, vertical: CGFloat, @ViewBuilder content: () -> some View) -> PostTableRow {
+        PostTableRow(id: id, content: AnyView(content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, vertical)
+            .padding(.horizontal, FeedPage.margin)
+            .modifier(PostTextSize())
+            .environment(\.openURL, openURL)
+            .environment(\.codeTextStyle, codeTextStyle)
+            .environment(diffRequests)))
     }
 
     // MARK: Its branch
@@ -137,44 +140,6 @@ struct IssuePage: View {
         case .rebase: "Rebase and Merge"
         }
     }
-
-    // MARK: Scrolling
-
-    private static let end = "end"
-
-    /// With what the feed knew, then with all of it, unless you've scrolled.
-    private func startAtEnd(of list: ScrollViewProxy) async {
-        await stayAtEnd(of: list)
-        isAtEnd = true
-        model.startsAtEnd = false
-        if !model.events.hasMore, !model.events.hasLoaded { await model.events.more(fromStart: true) }  // the feed's
-        await loadEvents()
-        await stayAtEnd(of: list)
-    }
-
-    /// Twice: the first time, the heights of the rows above are only guessed.
-    private func stayAtEnd(of list: ScrollViewProxy) async {
-        for _ in 1...2 {
-            try? await Task.sleep(for: .milliseconds(50))
-            if !hasScrolled { list.scrollTo(Self.end, anchor: .bottom) }
-        }
-    }
-
-    private func loadEvents() async {
-        while model.events.hasMore {
-            await model.events.more()
-            try? await Task.sleep(for: .milliseconds(50))  // the list may be loading them already
-        }
-    }
-
-    /// Where the latest comments and the field to add one are.
-    private func jumpToEnd(of list: ScrollViewProxy) {
-        Task {
-            await loadEvents()
-            try? await Task.sleep(for: .milliseconds(100))  // until they're in the list
-            withAnimation { list.scrollTo(Self.end, anchor: .bottom) }
-        }
-    }
 }
 
 /// Kept with its page, so going back finds it as it was.
@@ -188,8 +153,8 @@ final class IssueModel: StackPageContent {
     private(set) var errorMessage: String?
     /// Being merged, or its branch deleted.
     private(set) var isChanging = false
-    /// For its comments, not its text.
-    @ObservationIgnored var startsAtEnd: Bool
+    /// For its comments, not its text: shown once they're all in, or its end would keep moving.
+    private(set) var isGoingToEnd: Bool
     @ObservationIgnored private var hasLoaded = false
     private let projectID: String
 
@@ -201,7 +166,7 @@ final class IssueModel: StackPageContent {
         self.issue = issue
         self.projectID = projectID
         self.source = source
-        self.startsAtEnd = startsAtEnd
+        isGoingToEnd = startsAtEnd
         events = PagedList(saved: latest, pageSize: eventPageSize) { page in
             let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
             guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return [] }
@@ -216,8 +181,28 @@ final class IssueModel: StackPageContent {
         guard !hasLoaded else { return }
         hasLoaded = true
         link = await ProjectStore.shared.project(id: projectID)?.forgeLink
+        let comments = Task {
+            if !events.hasMore, !events.hasLoaded { await events.more(fromStart: true) }  // it has the feed's
+            if isGoingToEnd { await loadRest() }
+        }
         if issue == nil { await load() }
         if PullBranches.of(projectID).known[id] == nil { await loadBranch() }
+        await comments.value
+        isGoingToEnd = false
+    }
+
+    func loadToEnd() async {
+        guard events.hasMore else { return }
+        isGoingToEnd = true
+        await loadRest()
+        isGoingToEnd = false
+    }
+
+    private func loadRest() async {
+        while events.hasMore {
+            await events.more()
+            try? await Task.sleep(for: .milliseconds(20))  // `more` returns at once while the list loads them
+        }
     }
 
     private func loadBranch() async {

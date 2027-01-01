@@ -121,12 +121,12 @@ extension PagedList<Issue> {
 
 extension View {
     /// A list's row, with the feed's margins.
-    func postRow(vertical: CGFloat = 12) -> some View {
+    func postRow() -> some View {
         // The lines are as wide as the posts: by themselves they start at the text.
         frame(maxWidth: .infinity, alignment: .leading)
             .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
             .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-            .listRowInsets(EdgeInsets(top: vertical, leading: FeedPage.margin, bottom: vertical, trailing: FeedPage.margin))
+            .listRowInsets(EdgeInsets(top: 12, leading: FeedPage.margin, bottom: 12, trailing: FeedPage.margin))
     }
 }
 
@@ -569,43 +569,10 @@ struct ReadCheck: View {
     }
 }
 
-/// Opens the `CommentField`, and shows what's typed there.
-struct CommentRow: View {
-    let action: () -> Void
-    @AppStorage private var draft: String
-
-    init(issue: Int, projectID: String, action: @escaping () -> Void) {
-        self.action = action
-        _draft = AppStorage(wrappedValue: "", CommentField.draftKey(issue: issue, projectID: projectID))
-    }
-
-    var body: some View {
-        Button(action: action) {
-            (draft.isEmpty ? Text("Add a comment…") : Text(verbatim: draft))
-                .foregroundStyle(draft.isEmpty ? .secondary : .primary)
-                .lineLimit(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(CommentBox())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct CommentBox: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
-    }
-}
-
-/// To add a comment to an issue, on top of the keyboard (`KeyboardDocked`).
+/// To add a comment to an issue.
 struct CommentField: View {
     let issue: Int
     let service: any IssueWriter
-    /// The keyboard was put away.
-    let onClose: () -> Void
     let onSent: (IssueEvent) -> Void
     /// Kept until it's sent.
     @AppStorage private var draft: String
@@ -613,16 +580,12 @@ struct CommentField: View {
     @State private var errorMessage: String?
     @FocusState private var isFocused: Bool
 
-    init(issue: Int, projectID: String, service: any IssueWriter, onClose: @escaping () -> Void,
-         onSent: @escaping (IssueEvent) -> Void) {
+    init(issue: Int, projectID: String, service: any IssueWriter, onSent: @escaping (IssueEvent) -> Void) {
         self.issue = issue
         self.service = service
-        self.onClose = onClose
         self.onSent = onSent
-        _draft = AppStorage(wrappedValue: "", Self.draftKey(issue: issue, projectID: projectID))
+        _draft = AppStorage(wrappedValue: "", "commentDraft:\(issue):" + projectID)
     }
-
-    static func draftKey(issue: Int, projectID: String) -> String { "commentDraft:\(issue):" + projectID }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 10) {
@@ -630,7 +593,9 @@ struct CommentField: View {
                 .lineLimit(1...6)
                 .focused($isFocused)
                 .disabled(isSending)
-                .modifier(CommentBox())
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
             Button(action: send) {
                 Group {
                     if isSending {
@@ -644,11 +609,6 @@ struct CommentField: View {
             .disabled(isSending || text.isEmpty)
             .accessibilityLabel("Send")
         }
-        .padding(.horizontal, FeedPage.margin)
-        .padding(.vertical, 8)
-        .background(.bar)
-        .task { isFocused = true }
-        .onChange(of: isFocused) { if !isFocused, !isSending { onClose() } }
         .alert("Couldn’t Send the Comment", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
                presenting: errorMessage) { _ in
             Button("OK", role: .cancel) { isFocused = true }
@@ -660,8 +620,8 @@ struct CommentField: View {
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func send() {
+        isFocused = false  // or the keyboard comes back once the field is on again
         isSending = true
-        isFocused = false
         Task {
             defer { isSending = false }
             do {
@@ -671,32 +631,6 @@ struct CommentField: View {
             } catch {
                 errorMessage = error.localizedDescription
             }
-        }
-    }
-}
-
-/// A list's: the next page loads as its end is reached.
-struct EventRows: View {
-    let events: PagedList<IssueEvent>
-
-    var body: some View {
-        let listed = events.items.filter { if case .other = $0.content { false } else { true } }
-        ForEach(listed) { event in
-            EventRow(event: event, isNew: !events.hasMore && event.id == listed.last?.id)
-                .postRow(vertical: 2)
-                .listRowSeparator(.hidden)
-        }
-        if let message = events.errorMessage {
-            Text(message).foregroundStyle(.red)
-        } else if events.hasMore {
-            ProgressView()
-                .frame(maxWidth: .infinity)
-                .onAppear { Task { await events.more() } }
-                .id(events.items.count)  // a new one for each page
-                .listRowSeparator(.hidden)
-        } else if listed.isEmpty {
-            ContentUnavailableView("No Comments", systemImage: "bubble.right")
-                .listRowSeparator(.hidden)
         }
     }
 }
