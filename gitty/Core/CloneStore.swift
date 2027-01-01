@@ -277,8 +277,7 @@ actor CloneStore {
                 } else {
                     throw CloneError.notABranchOrTag(refName)
                 }
-                try repository.fetch(ref, depth: depth, token: token, progress: progress,
-                                     isCancelled: { Task.isCancelled })
+                try repository.fetch(ref, depth: depth, token: token, progress: progress)
                 let commit = try repository.switchWorkingTree(to: ref, progress: Self.checkingOut(progress)).commit
                 return (ref, refs, commit)
             } catch {
@@ -359,8 +358,8 @@ actor CloneStore {
     /// Checks out another branch or tag, and returns its file list. Downloads it only when `pulling`;
     /// otherwise throws `CloneError.notFetched` if it isn't here.
     @discardableResult
-    func switchTo(_ ref: GitRef, projectID: String, rawPrefix: String, pulling: Bool = false,
-                  progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws -> ProjectTree {
+    func switchTo(_ ref: GitRef, projectID: String, rawPrefix: String, pulling: Bool,
+                  progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> ProjectTree {
         guard var record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
         let token = pulling ? await GitHubAuth.shared.token() : nil
@@ -372,13 +371,14 @@ actor CloneStore {
             var fetched = false
             if pulling || repository.fetchedCommit(of: ref) == nil {
                 guard pulling else { throw CloneError.notFetched(ref.name) }
-                try repository.fetch(ref, depth: depth, token: token, progress: progress, isCancelled: { Task.isCancelled })
+                try repository.fetch(ref, depth: depth, token: token, progress: progress)
                 fetched = true
             }
             // A clone's own branch may be old: made again from the fetched one (it never has commits of
             // its own).
             if isClone { repository.forgetBranch(ref) }
-            let (branch, commit) = try repository.switchWorkingTree(to: ref, progress: fetched ? Self.checkingOut(progress) : nil)
+            let (branch, commit) = try repository.switchWorkingTree(
+                to: ref, progress: fetched ? Self.checkingOut(progress) : { _ in })
             return (branch, commit, fetched)
         }
         record.ref = branch.map { .branch($0) } ?? ref
@@ -535,7 +535,7 @@ actor CloneStore {
                 let old = repository.resolve(.checkedOut)
                 var depth = startDepth
                 func fetch() throws {
-                    try repository.fetch(ref, depth: depth, token: token, progress: progress, isCancelled: { Task.isCancelled })
+                    try repository.fetch(ref, depth: depth, token: token, progress: progress)
                 }
                 try fetch()
                 // More new commits than the clone is deep: deeper, until they reach the old one.
@@ -546,7 +546,8 @@ actor CloneStore {
                     depth = current + step
                     try fetch()
                 }
-                try repository.switchWorkingTree(to: ref)  // a clone from before checked out no branch of its own
+                // A clone from before checked out no branch of its own.
+                try repository.switchWorkingTree(to: ref, progress: { _ in })
                 let commit = try repository.fastForward(progress: Self.checkingOut(progress))
                 // Last: one rebased onto this branch needs its new commits.
                 let moved = (refs?.commits ?? [:]).filter { name, latest in
@@ -554,7 +555,7 @@ actor CloneStore {
                 }
                 // Failing, it's still pulled: they're fetched the next time.
                 if !moved.isEmpty {
-                    try? repository.fetchNew(Array(moved.keys), token: token, progress: progress, isCancelled: { Task.isCancelled })
+                    try? repository.fetchNew(Array(moved.keys), token: token, progress: progress)
                 }
                 guard let old, old != commit else { return (commit, depth, []) }
                 return (commit, depth, try repository.commits(from: old, to: commit, limit: 500).commits
@@ -589,7 +590,7 @@ actor CloneStore {
     // MARK: History
     // A Web project's history is `GitHubHistory`'s.
 
-    func history(projectID: String, path: String, limit: Int = 500) async throws -> GitFileHistory {
+    func history(projectID: String, path: String, limit: Int) async throws -> GitFileHistory {
         guard let record = index.record(forProject: projectID) else {
             return try await GitHubHistory.shared.log(projectID: projectID, path: path, limit: limit)
         }
@@ -609,21 +610,28 @@ actor CloneStore {
         }
     }
 
-    /// Fetches `historyStep` older commits of the checked-out branch or tag.
-    func loadMoreHistory(projectID: String,
-                         progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws {
-        guard var record = index.record(forProject: projectID), let depth = record.depth else { return }
+    /// `step` older commits of the checked-out branch or tag, and of `refs`.
+    func loadMoreHistory(of refs: [GitRef], step: Int, projectID: String,
+                         progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
+        guard let record = index.record(forProject: projectID), let depth = record.depth else { return }
+        try await fetch(Array(Set(refs + [record.ref])), depth: depth + step, projectID: projectID, progress: progress)
+    }
+
+    /// Nothing is checked out. `depth` becomes the clone's.
+    private func fetch(_ refs: [GitRef], depth: Int?, projectID: String,
+                       progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
+        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
         let folder = index.folder(of: record)
         let token = await GitHubAuth.shared.token()
-        let deeper = depth + Self.historyStep
-        let ref = record.ref
         try await serially(projectID) {
-            try GitRepository(at: folder).fetch(ref, depth: deeper, token: token, progress: progress,
-                                                isCancelled: { Task.isCancelled })
+            let repository = try GitRepository(at: folder)
+            for ref in refs { try repository.fetch(ref, depth: depth, token: token, progress: progress) }
         }
-        record.depth = deeper
-        index.save(record)
-        await noteFetched([ref], projectID: projectID)
+        if var latest = index.record(forProject: projectID), latest.depth != depth {
+            latest.depth = depth
+            index.save(latest)
+        }
+        await noteFetched(refs, projectID: projectID)
     }
 
     // MARK: Comparing
@@ -678,20 +686,6 @@ actor CloneStore {
         }
     }
 
-    /// Downloads a branch or tag without checking it out.
-    func fetchRef(_ ref: GitRef, projectID: String,
-                  progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
-        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
-        let folder = index.folder(of: record)
-        let token = await GitHubAuth.shared.token()
-        let depth = record.depth
-        try await serially(projectID) {
-            try GitRepository(at: folder).fetch(ref, depth: depth, token: token, progress: progress,
-                                                isCancelled: { Task.isCancelled })
-        }
-        await noteFetched([ref], projectID: projectID)
-    }
-
     /// `git fetch --prune`. Nothing is checked out.
     func fetchAll(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         let refs = try await refreshRefs(projectID: projectID)
@@ -699,7 +693,7 @@ actor CloneStore {
         let folder = index.folder(of: record)
         let token = await GitHubAuth.shared.token()
         try await serially(projectID) {
-            try GitRepository(at: folder).fetchNew(["*"], token: token, progress: progress, isCancelled: { Task.isCancelled })
+            try GitRepository(at: folder).fetchNew(["*"], token: token, progress: progress)
         }
         await noteFetched(refs.branches.map { .branch($0) }, projectID: projectID)
     }
@@ -709,10 +703,10 @@ actor CloneStore {
                   progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         let refs = [comparison.base, comparison.head].compactMap(\.ref)
         let fetched = await fetchedRefs(projectID: projectID)
-        for ref in refs where !fetched.contains(ref.name) {
-            try await fetchRef(ref, projectID: projectID, progress: progress)
-        }
         var depth = index.record(forProject: projectID)?.depth
+        for ref in refs where !fetched.contains(ref.name) {
+            try await fetch([ref], depth: depth, projectID: projectID, progress: progress)
+        }
         while true {
             do {
                 _ = try await compare(comparison, projectID: projectID)
@@ -721,33 +715,12 @@ actor CloneStore {
                 // Older history: where they split, or a commit side, is further back.
             }
             guard depth != nil else { return }  // the whole history is in: nothing more to fetch
-            try await loadMoreHistory(for: refs, projectID: projectID, progress: progress)
+            try await loadMoreHistory(of: refs, step: Self.deepenStep, projectID: projectID, progress: progress)
             let deeper = index.record(forProject: projectID)?.depth
             guard deeper != depth else { return }
             depth = deeper
             try Task.checkCancellation()
         }
-    }
-
-    /// More history, so where a comparison's sides split can be found.
-    func loadMoreHistory(for refs: [GitRef], projectID: String,
-                         progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
-        guard var record = index.record(forProject: projectID) else { return }
-        let folder = index.folder(of: record)
-        let token = await GitHubAuth.shared.token()
-        // A clone with all its history (no depth) gets all of theirs too.
-        let deeper = record.depth.map { $0 + Self.deepenStep }
-        let all = Array(Set(refs + [record.ref]))
-        try await serially(projectID) {
-            let repository = try GitRepository(at: folder)
-            for ref in all {
-                try repository.fetch(ref, depth: deeper, token: token, progress: progress,
-                                     isCancelled: { Task.isCancelled })
-            }
-        }
-        record.depth = deeper
-        index.save(record)
-        await noteFetched(all, projectID: projectID)
     }
 
     /// At the checked-out commit.

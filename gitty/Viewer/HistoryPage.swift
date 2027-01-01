@@ -204,7 +204,8 @@ final class HistoryModel: StackPageContent {
         guard let projectID else { return }
         GitDownloads.shared.start(projectID: projectID, title: String(localized: "Fetching Older…"),
                                   failure: String(localized: "Couldn’t Download")) { progress in
-            try await CloneStore.shared.loadMoreHistory(projectID: projectID, progress: progress)
+            try await CloneStore.shared.loadMoreHistory(of: [], step: CloneStore.historyStep, projectID: projectID,
+                                                         progress: progress)
             self.limit += CloneStore.historyStep
             await self.loadLog()
         }

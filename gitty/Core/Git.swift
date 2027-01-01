@@ -139,31 +139,33 @@ nonisolated final class GitRepository {
 
     // MARK: Fetching
 
-    /// Downloads `ref` from `origin`, `depth` commits deep (`nil`: all). `isCancelled` is checked as
-    /// data arrives.
+    /// Must be freed.
+    private func origin() throws -> OpaquePointer? {
+        var remote: OpaquePointer?
+        try Git.check(git_remote_lookup(&remote, pointer, "origin"))
+        return remote
+    }
+
+    /// Downloads `ref` from `origin`, `depth` commits deep (`nil`: all). Stops when its task is cancelled.
     func fetch(_ ref: GitRef, depth: Int?, token: String?,
-               progress: @escaping @Sendable (FetchProgress) -> Void = { _ in },
-               isCancelled: @escaping @Sendable () -> Bool = { false }) throws {
-        try fetch([ref.refspec], depth: depth.map { Int32(clamping: $0) }
+               progress: @escaping @Sendable (FetchProgress) -> Void) throws {
+        try fetch(refspecs: [ref.refspec], depth: depth.map { Int32(clamping: $0) }
                       ?? Int32(truncatingIfNeeded: GIT_FETCH_DEPTH_UNSHALLOW.rawValue),
-                  token: token, progress: progress, isCancelled: isCancelled)
+                  token: token, progress: progress)
     }
 
     /// These branches' new commits ("*": every one's). How far back the branches here go doesn't change.
-    func fetchNew(_ branches: [String], token: String?, progress: @escaping @Sendable (FetchProgress) -> Void,
-                  isCancelled: @escaping @Sendable () -> Bool) throws {
-        try fetch(branches.map { GitRef.branch($0).refspec }, depth: 0, token: token, progress: progress, isCancelled: isCancelled)
+    func fetchNew(_ branches: [String], token: String?,
+                  progress: @escaping @Sendable (FetchProgress) -> Void) throws {
+        try fetch(refspecs: branches.map { GitRef.branch($0).refspec }, depth: 0, token: token, progress: progress)
     }
 
-    private func fetch(_ refspecs: [String], depth: Int32, token: String?,
-                       progress: @escaping @Sendable (FetchProgress) -> Void,
-                       isCancelled: @escaping @Sendable () -> Bool) throws {
-        var remote: OpaquePointer?
-        try Git.check(git_remote_lookup(&remote, pointer, "origin"))
+    private func fetch(refspecs: [String], depth: Int32, token: String?,
+                       progress: @escaping @Sendable (FetchProgress) -> Void) throws {
+        let remote = try origin()
         defer { git_remote_free(remote) }
 
-        let context = FetchContext(token: Self.isGitHub(remote) ? token : nil, progress: progress,
-                                   isCancelled: isCancelled)
+        let context = FetchContext(token: Self.isGitHub(remote) ? token : nil, progress: progress)
         var options = git_fetch_options()
         git_fetch_options_init(&options, UInt32(GIT_FETCH_OPTIONS_VERSION))
         options.depth = depth
@@ -172,7 +174,7 @@ nonisolated final class GitRepository {
         options.callbacks.transfer_progress = { stats, payload in
             guard let payload else { return 0 }
             let context = Unmanaged<FetchContext>.fromOpaque(payload).takeUnretainedValue()
-            if context.isCancelled() { return -1 }  // stops the fetch
+            if Task.isCancelled { return -1 }  // stops the fetch
             if let stats = stats?.pointee, stats.total_objects > 0 {
                 let bytes = Int(stats.received_bytes)
                 if stats.received_objects == stats.total_objects, stats.total_deltas > 0 {
@@ -225,10 +227,9 @@ nonisolated final class GitRepository {
 
     /// `git push origin refspec`.
     func push(_ refspec: String, token: String?) throws {
-        var remote: OpaquePointer?
-        try Git.check(git_remote_lookup(&remote, pointer, "origin"))
+        let remote = try origin()
         defer { git_remote_free(remote) }
-        let context = FetchContext(token: Self.isGitHub(remote) ? token : nil, progress: { _ in }, isCancelled: { false })
+        let context = FetchContext(token: Self.isGitHub(remote) ? token : nil, progress: { _ in })
         var options = git_push_options()
         git_push_options_init(&options, UInt32(GIT_PUSH_OPTIONS_VERSION))
         options.callbacks = Self.callbacks(for: context)
@@ -247,10 +248,9 @@ nonisolated final class GitRepository {
 
     /// `git ls-remote`, sorted by name.
     func remoteRefs(token: String?) throws -> ProjectRefs {
-        var remote: OpaquePointer?
-        try Git.check(git_remote_lookup(&remote, pointer, "origin"))
+        let remote = try origin()
         defer { git_remote_free(remote) }
-        let context = FetchContext(token: Self.isGitHub(remote) ? token : nil, progress: { _ in }, isCancelled: { false })
+        let context = FetchContext(token: Self.isGitHub(remote) ? token : nil, progress: { _ in })
         var callbacks = Self.callbacks(for: context)
         return try withExtendedLifetime(context) {
             Usage.shared.add(.git, bytes: 0)  // libgit2 doesn't tell
@@ -327,16 +327,17 @@ nonisolated final class GitRepository {
 
     /// Where `origin`'s `ref` was when last fetched.
     func originCommit(of ref: GitRef) -> String? {
-        var object: OpaquePointer?
-        guard git_revparse_single(&object, pointer, ref.localReference + "^{commit}") == 0 else { return nil }
-        defer { git_object_free(object) }
-        return Git.string(git_object_id(object))
+        commitID(ref.localReference)
     }
 
     /// If it was ever fetched.
     func fetchedCommit(of ref: GitRef) -> String? {
+        commitID(referenceName(of: ref))
+    }
+
+    private func commitID(_ name: String) -> String? {
         var object: OpaquePointer?
-        guard git_revparse_single(&object, pointer, referenceName(of: ref) + "^{commit}") == 0 else { return nil }
+        guard git_revparse_single(&object, pointer, name + "^{commit}") == 0 else { return nil }
         defer { git_object_free(object) }
         return Git.string(git_object_id(object))
     }
@@ -362,27 +363,27 @@ nonisolated final class GitRepository {
 
     /// `git branch -a`, and the tags.
     func allRefs() -> ProjectRefs {
-        func names(_ glob: String, _ prefix: String) -> [String] {
-            var names: [String] = []
-            var iterator: UnsafeMutablePointer<git_reference_iterator>?
-            guard git_reference_iterator_glob_new(&iterator, pointer, glob) == 0 else { return [] }
-            defer { git_reference_iterator_free(iterator) }
-            var name: UnsafePointer<CChar>?
-            while git_reference_next_name(&name, iterator) == 0, let name {
-                let full = String(cString: name)
-                guard full.hasPrefix(prefix), !full.hasSuffix("/HEAD") else { continue }
-                names.append(String(full.dropFirst(prefix.count)))
-            }
-            return names.sorted()
+        func names(_ prefix: String) -> [String] {
+            references(prefix).filter { !$0.hasSuffix("/HEAD") }.map { String($0.dropFirst(prefix.count)) }.sorted()
         }
-        return ProjectRefs(branches: names("refs/heads/*", "refs/heads/") + names("refs/remotes/*", "refs/remotes/"),
-                           tags: names("refs/tags/*", "refs/tags/"))
+        return ProjectRefs(branches: names("refs/heads/") + names("refs/remotes/"), tags: names("refs/tags/"))
+    }
+
+    /// Their full names.
+    private func references(_ prefix: String) -> [String] {
+        // A full struct in libgit2's headers (its backends can make them), so not opaque here.
+        var iterator: UnsafeMutablePointer<git_reference_iterator>?
+        guard git_reference_iterator_glob_new(&iterator, pointer, prefix + "*") == 0 else { return [] }
+        defer { git_reference_iterator_free(iterator) }
+        var names: [String] = []
+        var name: UnsafePointer<CChar>?
+        while git_reference_next_name(&name, iterator) == 0, let name { names.append(String(cString: name)) }
+        return names
     }
 
     /// Where `origin` is, as written in the repository's settings.
     func originAddress() -> String? {
-        var remote: OpaquePointer?
-        guard git_remote_lookup(&remote, pointer, "origin") == 0 else { return nil }
+        guard let remote = try? origin() else { return nil }
         defer { git_remote_free(remote) }
         return git_remote_url(remote).map { String(cString: $0) }
     }
@@ -410,7 +411,7 @@ nonisolated final class GitRepository {
     /// uncommitted change would be overwritten (`LocalFolderError.uncommittedChanges`). Returns the
     /// branch (`nil` for a tag) and its commit.
     @discardableResult
-    func switchWorkingTree(to ref: GitRef, progress: (@Sendable (Double) -> Void)? = nil)
+    func switchWorkingTree(to ref: GitRef, progress: @escaping @Sendable (Double) -> Void)
         throws -> (branch: String?, commit: String) {
         let target: String
         var branch: String?
@@ -461,18 +462,16 @@ nonisolated final class GitRepository {
     }
 
     /// Never over an uncommitted change (`LocalFolderError.uncommittedChanges`).
-    private func safeCheckout(_ commit: OpaquePointer?, progress: (@Sendable (Double) -> Void)?) throws {
+    private func safeCheckout(_ commit: OpaquePointer?, progress: @escaping @Sendable (Double) -> Void) throws {
         var options = git_checkout_options()
         git_checkout_options_init(&options, UInt32(GIT_CHECKOUT_OPTIONS_VERSION))
         options.checkout_strategy = UInt32(truncatingIfNeeded: GIT_CHECKOUT_SAFE.rawValue)
-        let context = CheckoutContext(progress: progress ?? { _ in })
-        if progress != nil {
-            options.progress_payload = Unmanaged.passUnretained(context).toOpaque()
-            options.progress_cb = { _, completed, total, payload in
-                guard let payload, total > 0 else { return }
-                Unmanaged<CheckoutContext>.fromOpaque(payload).takeUnretainedValue()
-                    .report(Double(completed) / Double(total))
-            }
+        let context = CheckoutContext(progress: progress)
+        options.progress_payload = Unmanaged.passUnretained(context).toOpaque()
+        options.progress_cb = { _, completed, total, payload in
+            guard let payload, total > 0 else { return }
+            Unmanaged<CheckoutContext>.fromOpaque(payload).takeUnretainedValue()
+                .report(Double(completed) / Double(total))
         }
         do {
             try withExtendedLifetime(context) {
@@ -485,8 +484,7 @@ nonisolated final class GitRepository {
 
     /// `git pull --ff-only`'s last step, to what was fetched. Returns the commit it's at. Throws
     /// `LocalFolderError.diverged` when the branch has commits of its own.
-    @discardableResult
-    func fastForward(progress: (@Sendable (Double) -> Void)? = nil) throws -> String {
+    func fastForward(progress: @escaping @Sendable (Double) -> Void) throws -> String {
         var headReference: OpaquePointer?
         try Git.check(git_repository_head(&headReference, pointer))
         defer { git_reference_free(headReference) }
@@ -517,39 +515,19 @@ nonisolated final class GitRepository {
     /// By name, from its own refs.
     func fetchedRefNames() -> Set<String> {
         var names: Set<String> = []
-        for (glob, prefix) in [("refs/remotes/origin/*", "refs/remotes/origin/"), ("refs/tags/*", "refs/tags/")] {
-            // A full struct in libgit2's headers (its backends can make them), so not opaque here.
-            var iterator: UnsafeMutablePointer<git_reference_iterator>?
-            guard git_reference_iterator_glob_new(&iterator, pointer, glob) == 0 else { continue }
-            defer { git_reference_iterator_free(iterator) }
-            var name: UnsafePointer<CChar>?
-            while git_reference_next_name(&name, iterator) == 0, let name {
-                let full = String(cString: name)
-                guard full.hasPrefix(prefix), full != "refs/remotes/origin/HEAD" else { continue }
+        for prefix in ["refs/remotes/origin/", "refs/tags/"] {
+            for full in references(prefix) where full != "refs/remotes/origin/HEAD" {
                 names.insert(String(full.dropFirst(prefix.count)))
             }
         }
         return names
     }
 
-    /// `git fetch --prune`, except `kept`. Never a branch or tag of yours. Returns their names.
-    @discardableResult
-    func pruneRefs(notIn remote: ProjectRefs, keeping kept: GitRef) -> [String] {
-        var gone: [(reference: String, name: String)] = []
-        for (glob, prefix, names) in [("refs/remotes/origin/*", "refs/remotes/origin/", Set(remote.branches))] {
-            var iterator: UnsafeMutablePointer<git_reference_iterator>?
-            guard git_reference_iterator_glob_new(&iterator, pointer, glob) == 0 else { continue }
-            defer { git_reference_iterator_free(iterator) }
-            var name: UnsafePointer<CChar>?
-            while git_reference_next_name(&name, iterator) == 0, let name {
-                let full = String(cString: name)
-                guard full.hasPrefix(prefix), full != "refs/remotes/origin/HEAD", full != kept.localReference else { continue }
-                let short = String(full.dropFirst(prefix.count))
-                if !names.contains(short) { gone.append((full, short)) }
-            }
-        }
-        // Once the iterator is done with them.
-        return gone.compactMap { git_reference_remove(pointer, $0.reference) == 0 ? $0.name : nil }
+    /// `git fetch --prune`, except `kept`. Never a branch or tag of yours.
+    func pruneRefs(notIn remote: ProjectRefs, keeping kept: GitRef) {
+        let prefix = "refs/remotes/origin/"
+        let keeping = Set(remote.branches.map { prefix + $0 } + [prefix + "HEAD", kept.localReference])
+        for name in references(prefix) where !keeping.contains(name) { _ = git_reference_remove(pointer, name) }
     }
 
     /// Not at the commit `listed` has for it.
@@ -592,15 +570,19 @@ nonisolated final class GitRepository {
 
     // MARK: History
 
-    /// Newest first, looking at up to `limit` commits from HEAD.
-    func history(of path: String, limit: Int) throws -> GitFileHistory {
+    /// Must be freed.
+    private func newestFirst() throws -> OpaquePointer? {
         var walk: OpaquePointer?
         try Git.check(git_revwalk_new(&walk, pointer))
-        defer { git_revwalk_free(walk) }
         git_revwalk_sorting(walk, UInt32(truncatingIfNeeded: GIT_SORT_TIME.rawValue))
-        var head = git_oid()
-        try Git.check(git_reference_name_to_id(&head, pointer, "HEAD"))
-        try Git.check(git_revwalk_push(walk, &head))
+        return walk
+    }
+
+    /// Newest first, looking at up to `limit` commits from HEAD.
+    func history(of path: String, limit: Int) throws -> GitFileHistory {
+        let walk = try newestFirst()
+        defer { git_revwalk_free(walk) }
+        try Git.check(git_revwalk_push_head(walk))
 
         var commits: [GitCommit] = []
         var looked = 0
@@ -669,13 +651,9 @@ nonisolated final class GitRepository {
 
     /// Newest first. A shallow clone's oldest is marked as its boundary.
     func log(limit: Int) throws -> GitFileHistory {
-        var walk: OpaquePointer?
-        try Git.check(git_revwalk_new(&walk, pointer))
+        let walk = try newestFirst()
         defer { git_revwalk_free(walk) }
-        git_revwalk_sorting(walk, UInt32(truncatingIfNeeded: GIT_SORT_TIME.rawValue))
-        var head = git_oid()
-        try Git.check(git_reference_name_to_id(&head, pointer, "HEAD"))
-        try Git.check(git_revwalk_push(walk, &head))
+        try Git.check(git_revwalk_push_head(walk))
 
         var commits: [GitCommit] = []
         var reachedBoundary = false
@@ -743,17 +721,12 @@ nonisolated final class GitRepository {
 
     /// `nil` if it isn't downloaded.
     func resolve(_ side: GitSide) -> String? {
-        let spec: String
         switch side {
-        case .branch(let name): spec = referenceName(of: .branch(name))
-        case .tag(let name): spec = referenceName(of: .tag(name))
-        case .commit(let id): spec = id
-        case .checkedOut: spec = "HEAD"
+        case .branch(let name): fetchedCommit(of: .branch(name))
+        case .tag(let name): fetchedCommit(of: .tag(name))
+        case .commit(let id): commitID(id)
+        case .checkedOut: commitID("HEAD")
         }
-        var object: OpaquePointer?
-        guard git_revparse_single(&object, pointer, spec + "^{commit}") == 0 else { return nil }
-        defer { git_object_free(object) }
-        return Git.string(git_object_id(object))
     }
 
     /// `nil` if they don't meet in the downloaded history.
@@ -786,10 +759,8 @@ nonisolated final class GitRepository {
     }
 
     func commits(from base: String, to head: String, limit: Int) throws -> (commits: [GitCommit], hasMore: Bool) {
-        var walk: OpaquePointer?
-        try Git.check(git_revwalk_new(&walk, pointer))
+        let walk = try newestFirst()
         defer { git_revwalk_free(walk) }
-        git_revwalk_sorting(walk, UInt32(truncatingIfNeeded: GIT_SORT_TIME.rawValue))
         var headID = git_oid(), baseID = git_oid()
         try Git.check(git_oid_fromstr(&headID, head))
         try Git.check(git_oid_fromstr(&baseID, base))
@@ -921,14 +892,11 @@ nonisolated private final class FetchContext {
     /// Why the remote didn't take a push.
     var refusal: String?
     let progress: @Sendable (FetchProgress) -> Void
-    let isCancelled: @Sendable () -> Bool
     private var lastReported: ContinuousClock.Instant?
 
-    init(token: String?, progress: @escaping @Sendable (FetchProgress) -> Void,
-         isCancelled: @escaping @Sendable () -> Bool) {
+    init(token: String?, progress: @escaping @Sendable (FetchProgress) -> Void) {
         self.token = token
         self.progress = progress
-        self.isCancelled = isCancelled
     }
 
     /// Ten times a second, and as each phase starts and ends.
