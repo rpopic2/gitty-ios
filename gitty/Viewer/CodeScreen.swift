@@ -98,6 +98,7 @@ struct CodeScreen: View {
                      onOpen: { openPager(at: $0, anchor: nil) },
                      onOpenIssue: { showIssue($0.id, known: $0, atEnd: $1) },
                      onToDo: { go(to: .toDo) })
+                .modifier(PostTextSize())
         } bar: { isMenuOpen in
             levelBar(from: .feed, filter: $feedFilter, isMenuOpen: isMenuOpen)
                 .onChange(of: isMenuOpen.wrappedValue ? nil : feedFilter) { _, filter in

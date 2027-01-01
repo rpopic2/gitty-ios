@@ -72,7 +72,8 @@ private struct SelectableTextView: UIViewRepresentable {
 
     /// As `Text` shows it: UIKit doesn't know Markdown's bold, italics and code.
     private var styled: NSAttributedString {
-        let font = UIFont.preferredFont(forTextStyle: .subheadline)
+        let font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: UITraitCollection(
+            preferredContentSizeCategory: UIContentSizeCategory(typeSize)))
         let result = NSMutableAttributedString(string: String(text.characters),
                                                attributes: [.font: font, .foregroundColor: UIColor.label])
         for run in text.runs {

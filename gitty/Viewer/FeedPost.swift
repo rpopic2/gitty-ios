@@ -180,6 +180,7 @@ struct PostHeader: View {
                         }
                 } else {
                     Image(systemName: symbolImage)
+                        .font(.system(size: 17))  // the circle doesn't grow
                         .foregroundStyle(color)
                         .frame(width: 36, height: 36)
                         .background(.quaternary, in: Circle())

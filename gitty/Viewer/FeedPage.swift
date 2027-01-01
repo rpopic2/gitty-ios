@@ -53,6 +53,8 @@ struct FeedPage: View {
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
     @State private var size = CGSize.zero
+    /// Of a commit's, over its changes.
+    @ScaledMetric(relativeTo: .subheadline) private var textHeight: CGFloat = 150
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
@@ -627,7 +629,7 @@ struct FeedPage: View {
             } media: {
                 if let project = hunksProject(commit) {
                     FeedHunks(commit: commit.id, project: project, diffs: diffs,
-                              size: CGSize(width: size.width - 2 * Self.margin, height: size.height - 346)) { hunk in
+                              size: CGSize(width: size.width - 2 * Self.margin, height: size.height - 196 - textHeight)) { hunk in
                         saw(item)
                         diffRequests?.showCommit(commit, path: hunk.path, line: hunk.line)
                     }

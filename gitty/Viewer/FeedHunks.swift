@@ -146,11 +146,12 @@ struct FeedHunks: View {
     @State private var page: Int?
     /// Asked for with the counter: shown once it's read.
     @State private var nextFile: Int?
+    @ScaledMetric(relativeTo: .caption2) private var counterWidth: CGFloat = 80
     @Environment(\.codeTextStyle) private var codeTextStyle
 
     var body: some View {
         if let diff = diffs.read[commit] {
-            let font = codeTextStyle.uiFont(size: max(9, codeTextStyle.size - 2))  // `previewFont`
+            let font = codeTextStyle.uiFont(size: codeTextStyle.previewSize)
             let letter = ("0" as NSString).size(withAttributes: [.font: font]).width
             let lineHeight = font.lineHeight.rounded(.up)
             let rows = max(6, Int(size.height / lineHeight))
@@ -231,9 +232,9 @@ struct FeedHunks: View {
                     .lineLimit(1)
                     .truncationMode(.head)
             }
-            .font(.caption2)
+            .font(.system(size: codeTextStyle.previewSize))
             .padding(.leading, 6)
-            .padding(.trailing, 80)  // under the file's number
+            .padding(.trailing, counterWidth)  // under the file's number
             .padding(.vertical, 5)
             ForEach(hunk.lines) { line in
                 Text(line.text)

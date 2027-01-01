@@ -50,6 +50,7 @@ struct IssuePage: View {
                         .listRowSeparator(.hidden)
                 }
             }
+            .modifier(PostTextSize())
             .listStyle(.plain)
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
