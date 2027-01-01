@@ -42,14 +42,8 @@ nonisolated enum ReviewText {
     /// `### path:line` (or `:first-last`), then the lines in a fenced block, then room for the comment.
     private static func block(path: String, start: Int, end: Int, preview: String, language: String?) -> String {
         let heading = "### \(path):\(start)" + (end > start ? "-\(end)" : "") + "\n"
-        let preview = trimmingTrailingWhitespace(preview)
+        let preview = preview.trimmingTrailingWhitespace()
         return preview.isEmpty ? heading + "\n" : heading + "```\(language ?? "")\n\(preview)\n```\n\n"
-    }
-
-    private static func trimmingTrailingWhitespace(_ text: String) -> String {
-        var text = text
-        while let last = text.last, last.isWhitespace { text.removeLast() }
-        return text
     }
 
     /// In a `diff` fence: all of it, or the line of its first change. Numbered as after the change, but
@@ -80,8 +74,7 @@ nonisolated enum ReviewText {
 
     /// After a blank line.
     static func appending(_ block: String, to draft: String) -> String {
-        var trimmed = draft
-        while let last = trimmed.last, last.isWhitespace { trimmed.removeLast() }
+        let trimmed = draft.trimmingTrailingWhitespace()
         return trimmed.isEmpty ? block : trimmed + "\n\n" + block
     }
 

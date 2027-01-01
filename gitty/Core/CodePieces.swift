@@ -33,11 +33,13 @@ nonisolated enum CodePieces {
         guard before.allSatisfy({ $0 == " " || $0 == "\t" }) else { return 0 }
         return TabExpansion.expand(before).count
     }
+}
 
-    static func trimmingTrailingWhitespace(_ text: String) -> String {
-        var end = text.endIndex
-        while end > text.startIndex, text[text.index(before: end)].isWhitespace { end = text.index(before: end) }
-        return String(text[..<end])
+nonisolated extension String {
+    func trimmingTrailingWhitespace() -> String {
+        var end = endIndex
+        while end > startIndex, self[index(before: end)].isWhitespace { end = index(before: end) }
+        return String(self[..<end])
     }
 }
 

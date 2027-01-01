@@ -66,10 +66,9 @@ nonisolated enum SyntaxTheme: String, CaseIterable, Sendable {
     }
 
     /// Unchanged for `none` and file types without a grammar. Off the main thread for anything big.
-    func paint(_ text: NSMutableAttributedString, fileExtension: String) {
-        guard self != .none,
-              let runs = SyntaxHighlighter.runs(in: text.string, fileExtension: fileExtension)
-        else { return }
+    /// - Parameter code: what's parsed, as long as the text.
+    func paint(_ text: NSMutableAttributedString, parsing code: String, fileExtension: String) {
+        guard self != .none, let runs = SyntaxHighlighter.runs(in: code, fileExtension: fileExtension) else { return }
         for run in runs {
             guard let category = run.category, let color = color(for: category) else { continue }
             text.addAttribute(.foregroundColor, value: color, range: run.range)

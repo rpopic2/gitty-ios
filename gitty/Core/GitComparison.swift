@@ -58,11 +58,8 @@ nonisolated struct GitComparison: Hashable, Sendable {
 
 /// Its diff starts from where the two split.
 nonisolated struct ResolvedComparison: Hashable, Sendable {
-    let comparison: GitComparison
     let before: String
     let after: String
     let commits: [GitCommit]
     let hasMoreCommits: Bool
-
-    var title: String { comparison.title }
 }

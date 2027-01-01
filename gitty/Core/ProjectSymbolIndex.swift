@@ -76,9 +76,7 @@ actor ProjectSymbolIndex {
         func passes(_ metadata: DocumentMetadata) -> Bool {
             let address = metadata.url.absoluteString
             guard address.hasPrefix(prefix), !Self.isNeverText(address) else { return false }
-            guard !filter.isEmpty else { return true }
-            let relative = String(address.dropFirst(prefix.count))
-            return filter.matches(relative.removingPercentEncoding ?? relative)
+            return filter.isEmpty || filter.matches(metadata.url.path(under: prefix) ?? "")
         }
         let files: [DocumentMetadata]
         if let clone = CloneIndex.shared.record(forProject: project.id) {

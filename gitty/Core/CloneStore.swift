@@ -99,13 +99,10 @@ nonisolated final class CloneIndex: @unchecked Sendable {
         let address = url.absoluteString
         let all = lock.withLock { loaded() }
         guard let record = all.values.filter({ address.hasPrefix($0.rawPrefix) })
-            .max(by: { $0.rawPrefix.count < $1.rawPrefix.count })
+            .max(by: { $0.rawPrefix.count < $1.rawPrefix.count }),
+              let path = url.path(under: record.rawPrefix), !path.isEmpty,
+              !path.split(separator: "/").contains(where: { $0 == ".." || $0 == ".git" })
         else { return nil }
-        let relative = String(address.dropFirst(record.rawPrefix.count))
-        let path = relative.removingPercentEncoding ?? relative
-        guard !path.isEmpty, !path.split(separator: "/").contains(where: { $0 == ".." || $0 == ".git" }) else {
-            return nil
-        }
         return (record, path)
     }
 
@@ -646,7 +643,7 @@ actor CloneStore {
             let head = try commit(of: comparison.head)
             guard let split = repository.mergeBase(base, head) else { throw CloneError.historyTooShort }
             let (commits, hasMore) = try repository.commits(from: split, to: head, limit: 200)
-            return ResolvedComparison(comparison: comparison, before: split, after: head,
+            return ResolvedComparison(before: split, after: head,
                                       commits: commits, hasMoreCommits: hasMore)
         }
     }

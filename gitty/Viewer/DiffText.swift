@@ -68,12 +68,7 @@ nonisolated enum DiffText {
             if index < diff.lines.count - 1 { code += "\n" }
             location += length + 1
         }
-        if style.theme != .none, let runs = SyntaxHighlighter.runs(in: code, fileExtension: fileExtension) {
-            for run in runs {
-                guard let category = run.category, let color = style.theme.color(for: category) else { continue }
-                text.addAttribute(.foregroundColor, value: color, range: run.range)
-            }
-        }
+        style.theme.paint(text, parsing: code, fileExtension: fileExtension)
         for header in headers {
             text.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: header)
         }

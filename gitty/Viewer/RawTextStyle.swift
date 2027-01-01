@@ -152,7 +152,7 @@ nonisolated enum RawTextStyle {
             .paragraphStyle: paragraphStyle(for: font),
         ]
         let text = NSMutableAttributedString(string: string, attributes: attributes)
-        style.theme.paint(text, fileExtension: document.url.pathExtension)
+        style.theme.paint(text, parsing: string, fileExtension: document.url.pathExtension)
         return RenderedText(attributedString: text)
     }
 }

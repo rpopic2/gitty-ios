@@ -374,12 +374,7 @@ final class CodeDocumentModel {
         let filter = ProjectFilterStore.filter(for: projectID)
         guard !filter.isEmpty else { return diffCards }
         let scope = collapseScope
-        return diffCards.filter { card in
-            let address = card.fileURL.absoluteString
-            guard address.hasPrefix(scope) else { return true }
-            let relative = String(address.dropFirst(scope.count))
-            return filter.matches(relative.removingPercentEncoding ?? relative)
-        }
+        return diffCards.filter { card in card.fileURL.path(under: scope).map { filter.matches($0) } ?? true }
     }
 
     /// On a diff page, whose text has one line per diff line.

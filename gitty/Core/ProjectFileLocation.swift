@@ -10,11 +10,18 @@ nonisolated struct ProjectFileLocation: Equatable, Sendable {
     static func locate(_ url: URL, in projects: [ProjectInfo]) -> ProjectFileLocation? {
         guard let project = ProjectSymbolIndex.project(containing: url, in: projects),
               let root = project.rawURL(for: "")?.absoluteString,
-              url.absoluteString.hasPrefix(root)
+              let path = url.path(under: root), !path.isEmpty
         else { return nil }
-        let relative = String(url.absoluteString.dropFirst(root.count))
-        let path = relative.removingPercentEncoding ?? relative
-        guard !path.isEmpty else { return nil }
         return ProjectFileLocation(project: project, path: path)
+    }
+}
+
+nonisolated extension URL {
+    /// From where a project's files start, as it's read. `nil`: it isn't there.
+    func path(under prefix: String) -> String? {
+        let address = absoluteString
+        guard address.hasPrefix(prefix) else { return nil }
+        let path = String(address.dropFirst(prefix.count))
+        return path.removingPercentEncoding ?? path
     }
 }

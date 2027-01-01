@@ -346,11 +346,8 @@ struct SymbolsView: View, Equatable {
 
     /// A file outside the project: its whole path or address.
     private func pathInProject(_ file: URL) -> String {
+        if let path = file.path(under: collapseScope), !path.isEmpty { return path }
         let address = file.absoluteString
-        if address.hasPrefix(collapseScope), address.count > collapseScope.count {
-            let relative = String(address.dropFirst(collapseScope.count))
-            return relative.removingPercentEncoding ?? relative
-        }
         return file.isFileURL ? file.path : (address.removingPercentEncoding ?? address)
     }
 
@@ -863,7 +860,7 @@ private final class CodeBlock {
                 let plain: String
                 var fromPreview = false
                 if let loaded = await FileTextCache.shared.code(of: range, in: file, priority: priority) {
-                    plain = CodePieces.trimmingTrailingWhitespace(loaded.code)
+                    plain = loaded.code.trimmingTrailingWhitespace()
                     firstLine = loaded.firstLine
                     indent = loaded.indent
                 } else {

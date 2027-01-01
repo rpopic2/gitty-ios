@@ -9,11 +9,6 @@ nonisolated struct FileLineQuery: Equatable, Sendable {
     /// 1-based.
     let line: Int
 
-    init(file: String, line: Int) {
-        self.file = file
-        self.line = line
-    }
-
     init?(_ text: String) {
         var parts = text.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
         if parts.count >= 3, let last = parts.last, !last.isEmpty, last.allSatisfy(\.isASCII), Int(last) != nil {
@@ -74,11 +69,11 @@ nonisolated enum FileNameSearch {
 nonisolated struct FolderGroup: Identifiable, Sendable {
     let path: String
     let symbols: [CodeSymbol]
-    let fileCount: Int
     /// Kept: going through all its symbols as each row scrolled in made scrolling hitch.
-    var files: [URL] = []
+    let files: [URL]
 
     var id: String { path }
+    var fileCount: Int { files.count }
 
     /// In the order each folder's first file comes: a folder's files are together even when its
     /// subfolders' come between them.
@@ -99,19 +94,13 @@ nonisolated struct FolderGroup: Identifiable, Sendable {
             byFolder[folder, default: []].append(symbol)
             if symbol.kind == .file { files[folder, default: []].append(file) }
         }
-        return order.map {
-            FolderGroup(path: $0, symbols: byFolder[$0] ?? [], fileCount: files[$0]?.count ?? 0, files: files[$0] ?? [])
-        }
+        return order.map { FolderGroup(path: $0, symbols: byFolder[$0] ?? [], files: files[$0] ?? []) }
     }
 
     /// "" at the project's top.
     static func path(of file: URL, scope: String) -> String {
-        let address = file.absoluteString
-        guard address.hasPrefix(scope) else { return "" }
-        let relative = String(address.dropFirst(scope.count))
-        let decoded = relative.removingPercentEncoding ?? relative
-        guard let slash = decoded.lastIndex(of: "/") else { return "" }
-        return String(decoded[..<slash])
+        guard let path = file.path(under: scope), let slash = path.lastIndex(of: "/") else { return "" }
+        return String(path[..<slash])
     }
 }
 
