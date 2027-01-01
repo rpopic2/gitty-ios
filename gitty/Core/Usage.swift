@@ -6,7 +6,7 @@ import Foundation
 nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     static let shared = Usage()
 
-    enum Kind: String, Codable, Sendable { case issues, git, files, commits, images, signIn }
+    enum Kind: String, Codable, CaseIterable, Sendable { case issues, git, files, commits, images, signIn }
 
     struct Count: Codable, Sendable {
         var requests = 0

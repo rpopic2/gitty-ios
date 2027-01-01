@@ -24,15 +24,17 @@ struct UsageView: View {
     }
 
     private static func report() -> String {
-        let counts = Usage.shared.current(), kinds = counts.kinds.sorted { $0.value.bytes > $1.value.bytes }
-        let total = Usage.Count(requests: kinds.reduce(0) { $0 + $1.value.requests },
-                                bytes: kinds.reduce(0) { $0 + $1.value.bytes })
+        let counts = Usage.shared.current()
+        let kinds = Usage.Kind.allCases.map { ($0.rawValue, counts.kinds[$0] ?? Usage.Count()) }
+            .sorted { $0.1.bytes > $1.1.bytes }
+        let total = Usage.Count(requests: kinds.reduce(0) { $0 + $1.1.requests },
+                                bytes: kinds.reduce(0) { $0 + $1.1.bytes })
         let units = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: .abbreviated,
                                               maximumUnitCount: 2)
         let times = [("open", counts.openTime), ("processor", counts.processorTime)]
             .map { "\($0): \(Duration.seconds($1).formatted(units))" }
             + ["reading symbols: \(Int(counts.symbolsTime * 1_000).formatted()) ms"]
-        let requests = (kinds.map { ($0.key.rawValue, $0.value) } + [("total", total)])
+        let requests = (kinds + [("total", total)])
             .map { "\($0): \($1.requests) requests, \($1.bytes.formatted(.byteCount(style: .file)))" }
         return (["gitty usage since \(counts.since.formatted(date: .abbreviated, time: .shortened))"] + times + requests)
             .joined(separator: "\n")
