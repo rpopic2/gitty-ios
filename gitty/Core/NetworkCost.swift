@@ -30,11 +30,6 @@ nonisolated final class NetworkCost: @unchecked Sendable {
     var isOffline: Bool {
         lock.withLock { path.map { $0.status != .satisfied } ?? false }
     }
-
-    /// `false` until it's known, a moment after launch.
-    var isExpensive: Bool {
-        lock.withLock { path.map { $0.isExpensive || $0.isConstrained } ?? false }
-    }
 }
 
 /// On which networks gitty does something by itself (Settings).
@@ -48,14 +43,8 @@ nonisolated enum AutoUpdate: String, CaseIterable, Sendable {
 
     static var refresh: AutoUpdate { saved(refreshKey) ?? defaultRefresh }
 
-    /// Whether a download asks first. The Pull, Fetch Older and Download buttons never do.
-    static var asksToDownload: Bool {
-        switch saved(downloadKey) ?? defaultDownload {
-        case .always: false
-        case .wifiOnly: NetworkCost.shared.isExpensive
-        case .off: true
-        }
-    }
+    /// What's tapped (Pull, Check Out, Fetch Older…) never asks.
+    static var download: AutoUpdate { saved(downloadKey) ?? defaultDownload }
 
     private static func saved(_ key: String) -> AutoUpdate? {
         UserDefaults.standard.string(forKey: key).flatMap { AutoUpdate(rawValue: $0) }

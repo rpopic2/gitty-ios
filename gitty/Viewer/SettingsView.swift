@@ -98,7 +98,7 @@ struct SettingsView: View {
         } header: {
             Text("Branches and Downloads")
         } footer: {
-            Text("Refresh looks for new branches, commits and issues. Download gets their code, or else gitty asks first.")
+            Text("Refresh looks for new branches, commits and issues. Download gets their code. What gitty doesn’t do by itself has a button.")
         }
     }
 

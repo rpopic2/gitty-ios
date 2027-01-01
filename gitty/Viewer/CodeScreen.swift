@@ -481,7 +481,7 @@ struct CodeScreen: View {
             try? await Task.sleep(for: .milliseconds(450))
             await diff.loaded()
             guard cardPath.last == .diff(diff) else { return }
-            if diff.downloadsAtOnce {
+            if await diff.downloadsAtOnce() {
                 diff.download()
             } else if shown.showsInfo || diff.needsDownload {
                 state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff)

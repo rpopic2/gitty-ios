@@ -46,7 +46,7 @@ struct DiffInfoView: View {
         // Each time the diff's read.
         .task(id: diff.version) {
             await diff.loaded()
-            if diff.downloadsAtOnce { return download() }
+            if await diff.downloadsAtOnce() { return download() }
             let projectID = diff.projectID
             totals = nil
             if case .commit(let id) = source {

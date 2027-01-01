@@ -62,10 +62,10 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         }
     }
 
-    /// Settings says not to ask. Not again when it's cancelled or fails.
-    var downloadsAtOnce: Bool {
-        needsDownload && !AutoUpdate.asksToDownload && !hasDownloaded
-            && canStartDownload
+    /// Settings allows it. Not again when it's cancelled or fails.
+    func downloadsAtOnce() async -> Bool {
+        guard needsDownload, !hasDownloaded, await AutoUpdate.download.isAllowed() else { return false }
+        return canStartDownload
     }
 
     var canStartDownload: Bool { GitDownloads.shared.canStart(branch: branch, in: projectID) }

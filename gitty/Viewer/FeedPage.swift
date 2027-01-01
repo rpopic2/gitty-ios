@@ -351,9 +351,9 @@ struct FeedPage: View {
         // A local folder's files are yours: only the button moves them.
         .onChange(of: notPulled, initial: true) { old, new in
             // Not as they come in: only the first time, when both are the same, and for more.
-            if !new.isEmpty, old == new || !new.isSubset(of: old), !AutoUpdate.asksToDownload, history.clone?.isLocal == false {
-                GitDownloads.shared.pull(projectID: branches.projectID)
-            }
+            guard !new.isEmpty, old == new || !new.isSubset(of: old), history.clone?.isLocal == false else { return }
+            let projectID = branches.projectID
+            Task { if await AutoUpdate.download.isAllowed() { GitDownloads.shared.pull(projectID: projectID) } }
         }
         // Read again, with other files.
         .onChange(of: CloneChanges.shared.filters[branches.projectID]) { diffs = FeedDiffs() }
@@ -722,7 +722,7 @@ struct FeedPage: View {
         }
     }
 
-    /// Fetched by themselves only if Settings doesn't ask before downloading.
+    /// Fetched by themselves only if Settings allows it.
     private var olderRow: some View {
         let isBusy = GitDownloads.shared.active.contains(branches.projectID)
         return Button("Fetch Older Commits", systemImage: "arrow.down.circle") {
@@ -731,9 +731,11 @@ struct FeedPage: View {
             .frame(maxWidth: .infinity)
             .disabled(isBusy)
             .onAppear {
-                guard !isBusy, !AutoUpdate.asksToDownload, fetchedAt != history.commits.count else { return }
-                fetchedAt = history.commits.count
-                GitDownloads.shared.fetchOlder(projectID: branches.projectID)
+                Task {
+                    guard !isBusy, await AutoUpdate.download.isAllowed(), fetchedAt != history.commits.count else { return }
+                    fetchedAt = history.commits.count
+                    GitDownloads.shared.fetchOlder(projectID: branches.projectID)
+                }
             }
             .id(isBusy ? -1 : history.commits.count)  // appears again once something else is done, and for the next ones
     }
