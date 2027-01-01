@@ -13,6 +13,13 @@ nonisolated enum Reference: Equatable, Sendable {
     // Not `\w` or `\b`: a Korean particle comes right after what it's about ("#1826은").
     private static let issuePattern = #"(?<![0-9A-Za-z_/#&])#([1-9][0-9]*)(?![0-9A-Za-z_])"#
 
+    // Made once: the feed looks for them as it's drawn.
+    // A hash has both digits and letters, so that a number or a word isn't one.
+    private static let hashes = try? NSRegularExpression(
+        pattern: #"(?<![0-9A-Za-z_/#.@-])(?=[a-f]*[0-9])(?=[0-9]*[a-f])([0-9a-f]{7,40})(?![0-9A-Za-z_/-])"#)
+    private static let addresses = try? NSRegularExpression(pattern: #"(https://[^\s<>()]+/[0-9a-f]+)(?![0-9A-Za-z_/])"#)
+    private static let issueNumbers = try? NSRegularExpression(pattern: issuePattern)
+
     init?(_ url: URL) {
         guard url.scheme == Self.scheme else { return nil }
         let text = url.absoluteString.dropFirst(Self.scheme.count + 1)
@@ -80,9 +87,8 @@ nonisolated enum Reference: Equatable, Sendable {
             }
         }
         let plain = String(text.characters)
-        func mark(_ pattern: String, inCode: Bool, _ reference: (Substring) -> Reference?) {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
-            for match in regex.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
+        func mark(_ regex: NSRegularExpression?, inCode: Bool, _ reference: (Substring) -> Reference?) {
+            for match in regex?.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) ?? [] {
                 guard let range = Range(match.range, in: result), let name = Range(match.range(at: 1), in: plain)
                 else { continue }
                 let run = result.runs[range.lowerBound]
@@ -92,16 +98,13 @@ nonisolated enum Reference: Equatable, Sendable {
                 result[range].link = reference(plain[name])?.url
             }
         }
-        // A hash has both digits and letters, so that a number or a word isn't one.
-        mark(#"(?<![0-9A-Za-z_/#.@-])(?=[a-f]*[0-9])(?=[0-9]*[a-f])([0-9a-f]{7,40})(?![0-9A-Za-z_/-])"#, inCode: true) {
-            .commit(String($0))
-        }
+        mark(hashes, inCode: true) { .commit(String($0)) }
         guard let link else { return result }
         // Addresses by themselves: a commit's message isn't Markdown.
-        mark(#"(https://[^\s<>()]+/[0-9a-f]+)(?![0-9A-Za-z_/])"#, inCode: false) {
+        mark(addresses, inCode: false) {
             URL(string: String($0)).flatMap { Reference($0, of: link) }
         }
-        mark(issuePattern, inCode: false) { Int($0).map { .issue($0) } }
+        mark(issueNumbers, inCode: false) { Int($0).map { .issue($0) } }
         return result
     }
 
