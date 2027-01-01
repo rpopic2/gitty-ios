@@ -28,6 +28,7 @@ struct UsageView: View {
                     Text("Profile pictures aren’t counted.")
                 }
             }
+            Button("Copy Usage") { UIPasteboard.general.string = report }
             Button("Reset", role: .destructive) {
                 Usage.shared.reset()
                 counts = Usage.shared.current()
@@ -36,6 +37,16 @@ struct UsageView: View {
         .navigationTitle("Usage")
         .onAppear { counts = Usage.shared.current() }
         .onChange(of: isOn) { Usage.shared.isOn = isOn }
+    }
+
+    /// To paste somewhere: what's shown, as plain text.
+    private var report: String {
+        let kinds = counts.kinds.sorted { $0.value.bytes > $1.value.bytes }.map { kind, count in
+            "\(kind.rawValue): \(count.requests) requests, \(count.bytes.formatted(.byteCount(style: .file)))"
+        }
+        return (["gitty usage since \(counts.since.formatted(date: .abbreviated, time: .shortened))",
+                 "open: \(Self.text(counts.openTime))", "processor: \(Self.text(counts.processorTime))"] + kinds)
+            .joined(separator: "\n")
     }
 
     private func row(_ count: Usage.Count, @ViewBuilder label: () -> some View) -> some View {
