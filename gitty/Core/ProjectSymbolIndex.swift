@@ -226,7 +226,7 @@ actor ProjectSymbolIndex {
     nonisolated private static func result(of document: StoredDocument) -> Result {
         let url = document.metadata.url
         guard isText(document.data) else { return .notText(url) }
-        let text = RawTextDecoder.decode(document.data, contentType: document.metadata.contentType)
+        let text = document.data.text
         // Listed even without symbols.
         return .indexed(FileSymbols(file: SymbolIndexer.fileEntry(of: url, text: text),
                                     symbols: SymbolIndexer.index(text, of: url)))

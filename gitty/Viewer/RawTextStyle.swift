@@ -143,7 +143,7 @@ nonisolated enum RawTextStyle {
 
     /// Safe to call off the main thread.
     static func render(_ document: StoredDocument) -> RenderedText {
-        let string = RawTextDecoder.decode(document.data, contentType: document.metadata.contentType)
+        let string = document.data.text
         let style = CodeTextStyle.current
         let font = style.uiFont
         let attributes: [NSAttributedString.Key: Any] = [

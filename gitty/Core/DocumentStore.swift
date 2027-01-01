@@ -10,7 +10,6 @@ nonisolated struct DocumentMetadata: Codable, Sendable, Equatable {
     var url: URL
     var etag: String?
     var lastModified: String?
-    var contentType: String?
     var fetchedAt: Date
 }
 
@@ -120,7 +119,6 @@ actor DocumentStore {
                 url: url,
                 etag: http.value(forHTTPHeaderField: "ETag"),
                 lastModified: http.value(forHTTPHeaderField: "Last-Modified"),
-                contentType: http.value(forHTTPHeaderField: "Content-Type"),
                 fetchedAt: .now
             )
             try save(data, metadata: metadata, for: url)

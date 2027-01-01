@@ -170,7 +170,7 @@ nonisolated final class CloneIndex: @unchecked Sendable {
     }
 
     private func metadata(_ url: URL, _ record: CloneRecord) -> DocumentMetadata {
-        DocumentMetadata(url: url, etag: record.commit, lastModified: nil, contentType: nil,
+        DocumentMetadata(url: url, etag: record.commit, lastModified: nil,
                          fetchedAt: record.checkedOutAt)
     }
 

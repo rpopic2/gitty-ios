@@ -44,7 +44,7 @@ actor FileTextCache {
         if let reading = reading[file] { return await reading.value }
         let read = Task.detached(priority: .userInitiated) { () -> String? in
             guard let document = await DocumentStore.shared.cached(file) else { return nil }
-            return RawTextDecoder.decode(document.data, contentType: document.metadata.contentType)
+            return document.data.text
         }
         reading[file] = read
         let text = await read.value
@@ -63,5 +63,12 @@ actor FileTextCache {
     private func touch(_ file: URL) {
         order.removeAll { $0 == file }
         order.append(file)
+    }
+}
+
+nonisolated extension Data {
+    /// As UTF-8, whatever it is, without the byte-order mark Visual Studio puts first.
+    var text: String {
+        String(decoding: starts(with: [0xEF, 0xBB, 0xBF]) ? dropFirst(3) : self, as: UTF8.self)
     }
 }
