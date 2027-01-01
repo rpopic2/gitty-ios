@@ -187,7 +187,6 @@ struct CodeScreen: View {
             reopen(stack)
         }
         .onChange(of: codeTextStyle) { model.forgetPageTexts() }
-        // From the feed, a list or a diff's info.
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
             if let path = shown.path {
@@ -197,10 +196,10 @@ struct CodeScreen: View {
             }
             diffRequests?.didShowDiff()
         }
-        // From a file's info.
         .onChange(of: diffRequests?.historyToShow) {
             guard let file = diffRequests?.historyToShow else { return }
-            showHistory(of: file)
+            cardPath.append(.history(HistoryModel(scope: .file(file),
+                                                  source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)))
             diffRequests?.didShowHistory()
         }
         .onChange(of: diffRequests?.cloneCount) { downloads.clone(projectID) }
@@ -279,7 +278,6 @@ struct CodeScreen: View {
             onOpen: { openPager(at: $0, anchor: nil) },
             onOpenAt: { openPager(at: $0, anchor: $1) },
             onBarCollapsedChange: { isBarHidden = $0 },
-            onShowHistory: { showHistory(of: $0) },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
             folders: model.folderGroups,
@@ -396,7 +394,7 @@ struct CodeScreen: View {
             guard let refs = try? await CloneStore.shared.refreshRefs(projectID: projectID),
                   refs.branches.contains(name)
             else { return }
-            showComparison(GitComparison(base: .checkedOut, head: .branch(name)))
+            diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)), showsInfo: true)
         }
     }
 
@@ -418,7 +416,6 @@ struct CodeScreen: View {
             onOpen: { open($0, nil) },
             onOpenAt: { open($0, $1) },
             onBarCollapsedChange: bar.setHidden,
-            onShowHistory: { showHistory(of: $0) },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
             folders: nil,
@@ -531,19 +528,6 @@ struct CodeScreen: View {
         openDiffFile(place.entry, anchor: place.anchor, in: diff)
     }
 
-    /// With its info up, to change the sides there.
-    private func showComparison(_ comparison: GitComparison) {
-        let source = DiffSpec.Source.comparison(base: comparison.base, head: comparison.head)
-        showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source), diff: DiffSpec(source: source),
-                                        showsInfo: true))
-    }
-
-    /// On top of the stack.
-    private func showHistory(of file: URL) {
-        let history = HistoryModel(scope: .file(file), source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)
-        cardPath.append(.history(history))
-    }
-
     private func showIssue(_ id: Int, known: Issue? = nil, atEnd: Bool = false) {
         state.diffInfo = nil  // a link in it
         let source = cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID
@@ -584,7 +568,7 @@ struct CodeScreen: View {
                 } else {
                     // Its page says why, and offers Fetch.
                     let source = DiffSpec.Source.commit(hash)
-                    showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source), diff: DiffSpec(source: source)))
+                    diffRequests?.showDiff(named: DiffSpec.name(for: source), diff: DiffSpec(source: source))
                 }
             }
         case .image(let image, let post):

@@ -16,11 +16,11 @@ final class DiffRequests {
         let name: String
         let diff: DiffSpec
         /// A file to open the card of, alone.
-        var path: String? = nil
+        let path: String?
         /// 1-based, in the diff's newer version of that file.
-        var line: Int? = nil
+        let line: Int?
         /// With its info up, to change its sides.
-        var showsInfo = false
+        let showsInfo: Bool
     }
 
     func showDiff(named name: String, diff: DiffSpec, path: String? = nil, line: Int? = nil,

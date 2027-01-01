@@ -28,8 +28,6 @@ struct SymbolsView: View, Equatable {
     /// With the tapped line where it was on screen.
     let onOpenAt: (CodeSymbol, PageAnchor) -> Void
     let onBarCollapsedChange: (Bool) -> Void
-    /// The file's commits.
-    let onShowHistory: (URL) -> Void
     /// A not-downloaded file's title was tapped.
     var onDownloadFile: ((URL) -> Void)? = nil
     let downloadingFiles: Set<URL>
@@ -443,7 +441,7 @@ struct SymbolsView: View, Equatable {
         return CodeMenu(symbol: symbol, part: part,
                         onOpen: open,
                         onShowInCodeLevel: onShowInCodeLevel,
-                        onShowHistory: onShowHistory,
+                        onShowHistory: { diffRequests?.showHistory(of: $0) },
                         textActions: textActions,
                         codeRange: codeRange,
                         levelAction: levelAction)
@@ -1255,7 +1253,7 @@ private struct CodeMenu {
     let onOpen: (CodeSymbol) -> Void
     /// A results page's (see `SymbolsView.onShowInCodeLevel`).
     let onShowInCodeLevel: ((CodeSymbol) -> Void)?
-    let onShowHistory: ((URL) -> Void)?
+    let onShowHistory: (URL) -> Void
     let textActions: CodeTextActions?
     /// What its block shows, worked out when an item is chosen.
     let codeRange: () -> NSRange
@@ -1269,11 +1267,7 @@ private struct CodeMenu {
         if let onShowInCodeLevel {
             first.append(action("Show in Code Level", "list.bullet.indent") { onShowInCodeLevel(symbol) })
         }
-        if let onShowHistory {
-            first.append(action("Show History", "clock.arrow.circlepath") {
-                onShowHistory(file)
-            })
-        }
+        first.append(action("Show History", "clock.arrow.circlepath") { onShowHistory(file) })
         if part == .title, let levelAction {
             first.append(levelAction)
         }
