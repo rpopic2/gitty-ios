@@ -427,6 +427,7 @@ struct CodeScreen: View {
 
     private var stackActions: StackActions {
         StackActions(
+            projectID: projectID,
             pages: stackPages.enumerated().map { index, page in
                 let named = label(of: page)
                 return FanItem(id: "page\(index)", title: named.title, symbolImage: named.image,
@@ -911,7 +912,7 @@ struct CodeScreen: View {
         }
         let isTimeline = level == .feed && isTimelineTicked
         return StackCaption(symbolImage: symbolImage, title: model.title,
-                            actions: StackActions(searchKinds: searchKinds, stacks: setAsideItems),
+                            actions: StackActions(projectID: projectID, searchKinds: searchKinds, stacks: setAsideItems),
                             viewItems: viewItems, viewImage: isTimeline ? Self.timelineImage : "ellipsis",
                             isFiltered: isTimeline,
                             levels: levels.filter { $0.level != level }.map(\.item), isMenuOpen: isMenuOpen) {}

@@ -76,7 +76,6 @@ struct BrowserView: View {
             if !screens.wrappedValue.isEmpty { StatusCapsule(projectID: openProjectID).id(openProjectID) }
         }
         .modifier(GitProblemAlert())
-        // Like Mail's compose window: swiping it down sets the review aside, docked above the bar.
         .sheet(isPresented: $review.isComposing) { ReviewComposer(draft: review) }
         .background {
             if let code { codeScreen(nil, code).id(ObjectIdentifier(code)) }

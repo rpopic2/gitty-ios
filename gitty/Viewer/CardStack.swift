@@ -512,6 +512,7 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
 
 /// What the bar at the bottom offers. The Code level's only searches and lists the stacks set aside.
 struct StackActions {
+    let projectID: String
     /// The stack's, growing up: down to the one on screen, then those gone back from.
     var pages: [FanItem] = []
     /// The bar's menu brings it back.
@@ -561,11 +562,9 @@ struct StackCaption<Detail: View>: View {
                                  symbolImage: "square.stack.3d.down.right", isFlicked: true, action: setAside))
         }
         items += levels
-        // The review in progress. Slid off to the left, it's hidden, not deleted.
-        if let review, review.isShown {
+        if let review, review.review(for: actions.projectID).hasDraft {
             items.append(FanItem(id: "review", title: String(localized: "Review"), symbolImage: "text.bubble",
-                                 action: { review.open(projectID: review.projectID) },
-                                 onClose: { review.putAway() }))
+                                 action: { review.open(projectID: actions.projectID) }))
         }
         if let close = actions.close {
             items.append(FanItem(id: "close", title: String(localized: "Close Stack"), symbolImage: "xmark",

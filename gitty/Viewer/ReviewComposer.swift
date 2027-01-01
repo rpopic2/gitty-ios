@@ -4,10 +4,7 @@ import UIKit
 /// The one being written, and the last one shared.
 nonisolated struct ProjectReview: Codable, Equatable, Sendable {
     var text = ""
-    /// Shown in the docked bar.
     var commentCount = 0
-    /// Closed with the composer's X: not docked, but still in To Do.
-    var isPutAway = false
     var shared: SharedReview?
 
     var hasDraft: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -21,13 +18,10 @@ nonisolated struct SharedReview: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// The reviews being written, one per project, kept across launches.
-/// The composer and the dock show `projectID`'s.
 @MainActor @Observable
 final class ReviewDraft {
-    /// The review in the composer and the dock.
-    private(set) var projectID: String {
-        didSet { UserDefaults.standard.set(projectID, forKey: Self.projectKey) }
-    }
+    /// The review in the composer.
+    private var projectID = ""
     private var reviews: [String: ProjectReview] {
         didSet { save() }
     }
@@ -36,28 +30,20 @@ final class ReviewDraft {
         get { reviews[projectID]?.text ?? "" }
         set { reviews[projectID, default: ProjectReview()].text = newValue }
     }
-    var commentCount: Int { reviews[projectID]?.commentCount ?? 0 }
 
-    /// Swiping the sheet down sets the draft aside: Review, in any capsule's fan, brings it back.
+    /// Swiped down, the draft is kept: Review in the bar's menu, or To Do, opens it again.
     var isComposing = false
     /// Changes whenever the cursor should go to the end of the text.
     private(set) var cursorRequest = UUID()
 
     private static let reviewsKey = "projectReviews"
-    private static let projectKey = "reviewProject"
 
     init() {
-        let defaults = UserDefaults.standard
-        reviews = defaults.data(forKey: Self.reviewsKey)
+        reviews = UserDefaults.standard.data(forKey: Self.reviewsKey)
             .flatMap { try? JSONDecoder().decode([String: ProjectReview].self, from: $0) } ?? [:]
-        projectID = defaults.string(forKey: Self.projectKey) ?? ""
     }
 
     var hasDraft: Bool { reviews[projectID]?.hasDraft ?? false }
-
-    /// Not put away: Review shows in the fan. A new comment, or opening it from To Do, shows it
-    /// again.
-    var isShown: Bool { hasDraft && !(reviews[projectID]?.isPutAway ?? false) }
 
     func review(for projectID: String) -> ProjectReview {
         reviews[projectID] ?? ProjectReview()
@@ -71,24 +57,15 @@ final class ReviewDraft {
         if !review.hasDraft { review.commentCount = 0 }
         review.text = ReviewText.appending(block, to: review.text)
         review.commentCount += 1
-        review.isPutAway = false
         reviews[projectID] = review
         cursorRequest = UUID()
         isComposing = true
     }
 
-    /// It's the one in the composer and the dock now.
     func open(projectID: String) {
         self.projectID = projectID
-        reviews[projectID, default: ProjectReview()].isPutAway = false
         cursorRequest = UUID()
         isComposing = true
-    }
-
-    /// The composer's X. The review stays in To Do.
-    func putAway() {
-        reviews[projectID, default: ProjectReview()].isPutAway = true
-        isComposing = false
     }
 
     /// It becomes the last shared review; the next comment starts a new one.
@@ -97,7 +74,6 @@ final class ReviewDraft {
         review.shared = SharedReview(text: review.text, commentCount: review.commentCount, date: .now)
         review.text = ""
         review.commentCount = 0
-        review.isPutAway = false
         reviews[projectID] = review
         isComposing = false
     }
@@ -127,8 +103,7 @@ final class ReviewDraft {
     }
 }
 
-/// The review, as a sheet like Mail's compose window: Share when done, swipe down to set it aside, or X
-/// to put it away in To Do.
+/// The review, as a sheet like Mail's compose window: Share when done, or swipe down to go on with it later.
 struct ReviewComposer: View {
     let draft: ReviewDraft
 
@@ -140,10 +115,6 @@ struct ReviewComposer: View {
                 .navigationTitle("Review")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    // The review stays in To Do.
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Close", systemImage: "xmark") { draft.putAway() }
-                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Share", systemImage: "square.and.arrow.up") { share() }
                             .disabled(!draft.hasDraft)
