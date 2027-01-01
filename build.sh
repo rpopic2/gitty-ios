@@ -93,8 +93,9 @@ if [ -n "$branch" ]; then
 fi
 git status --short --branch
 git pull --quiet --ff-only
-# What's new, the oldest first.
+# What's new, the oldest first, and how much it changed.
 git --no-pager log --reverse --format='- %s' "$old..HEAD"
+git --no-pager diff --shortstat "$old" HEAD
 if [ -n "$only_new" ] && [ "$old" = "$(git rev-parse HEAD)" ]; then echo "nothing new, not built"; exit; fi
 
 mkdir -p build
