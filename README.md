@@ -55,7 +55,6 @@
 
 ## Settings
 - Font, text size, wrapping lines and color themes
-- Same Kind Occurrences
 - Refresh and download automatically: always, only on Wi-Fi, or off
 - Sign in to GitHub
 - Usage of data and requests

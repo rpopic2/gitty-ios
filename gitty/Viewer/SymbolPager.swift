@@ -536,12 +536,9 @@ struct ReadOnlyTextView: UIViewRepresentable {
             }
         }
 
-        /// With Same Kind on, the identifier the selection is, from the page's parse (made now if
-        /// Highlight hasn't yet).
+        /// With the identifier the selection is, from the page's parse (made now if Highlight hasn't yet).
         private func occurrenceTerm(_ text: String, at range: NSRange, in textView: UITextView) -> OccurrenceTerm {
-            guard OccurrenceTerm.isSameKind,
-                  NSMaxRange(range) <= textView.textStorage.length
-            else { return OccurrenceTerm(text: text, identifier: nil) }
+            guard NSMaxRange(range) <= textView.textStorage.length else { return OccurrenceTerm(text: text, identifier: nil) }
             // The selection without the spaces around it.
             let selected = textView.textStorage.mutableString.substring(with: range) as NSString
             let inside = selected.range(of: text)

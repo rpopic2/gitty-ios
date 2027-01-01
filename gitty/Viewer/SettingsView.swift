@@ -11,8 +11,6 @@ struct SettingsView: View {
     @AppStorage(CodeTextStyle.sizeKey) private var codeFontSize = Double(CodeTextStyle.defaultSize)
     @AppStorage(CodeTextStyle.themeKey) private var syntaxTheme: SyntaxTheme = .default
     @AppStorage(CodeTextStyle.wrapsLinesKey) private var wrapsLines = true
-    /// Occurrences matches only identifiers of the selection's kind.
-    @AppStorage(OccurrenceTerm.sameKindKey) private var occurrencesSameKind = true
 
     @AppStorage(AutoUpdate.refreshKey) private var autoRefresh = AutoUpdate.defaultRefresh
     @AppStorage(AutoUpdate.downloadKey) private var autoDownload = AutoUpdate.defaultDownload
@@ -31,7 +29,6 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 codeSection
-                optionsSection
                 branchesSection
                 gitHubSection
                 aboutSection
@@ -49,7 +46,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Code and options
+    // MARK: Code
 
     private var codeSection: some View {
         Section("Code") {
@@ -70,17 +67,6 @@ struct SettingsView: View {
             .frame(height: lineHeight)
             CodePreviewLine(font: codeFont, size: codeFontSize, theme: syntaxTheme)
                 .frame(height: lineHeight * 2)
-        }
-    }
-
-    private var optionsSection: some View {
-        Section {
-            Toggle("Same Kind Occurrences", isOn: $occurrencesSameKind)
-                .frame(height: lineHeight)
-        } header: {
-            Text("Options")
-        } footer: {
-            Text("Leaves out comments, strings and names of another kind.")
         }
     }
 

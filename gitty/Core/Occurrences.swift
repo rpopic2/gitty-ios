@@ -1,13 +1,10 @@
 import Foundation
 
-/// What Occurrences looks for: a text and, with Same Kind on, the identifier it is.
+/// What Occurrences looks for: a text and, selected in code, the identifier it is.
 nonisolated struct OccurrenceTerm: Equatable, Sendable {
     let text: String
     /// `nil`: the whole word anywhere, comments and strings too.
     let identifier: IdentifierHighlight?
-
-    static let sameKindKey = "occurrencesSameKind"
-    static var isSameKind: Bool { UserDefaults.standard.object(forKey: sameKindKey) as? Bool ?? true }
 }
 
 /// Where a word is used, whole and with its exact case.

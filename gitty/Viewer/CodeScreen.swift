@@ -779,7 +779,7 @@ struct CodeScreen: View {
     /// Where a word is used in the project's downloaded files that pass its filter. The pages highlight it.
     private func findOccurrences(of query: OccurrenceTerm) {
         let search = occurrenceSearch(for: query, over: cardPath)
-        // Of its kind, with Same Kind; any identifier of the name otherwise.
+        // Of its kind, if it was selected in code; any identifier of the name otherwise.
         let term = query.text
         if let identifier = query.identifier {
             highlights?.current = identifier
