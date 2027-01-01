@@ -112,8 +112,10 @@ private extension FetchProgress {
         case .receiving: break
         }
         guard receivedBytes > 0 else { return String(localized: "Connecting…") }
-        // Not `.byteCount`: it leaves out ".0", and the capsule would shrink and grow.
-        return (Double(receivedBytes) / 1_000_000).formatted(.number.precision(.fractionLength(1))) + " MB · " + percent
+        let size = ByteCountFormatter()
+        size.countStyle = .file
+        size.zeroPadsFractionDigits = true  // "3.0 MB", not "3 MB": the capsule would shrink and grow
+        return size.string(fromByteCount: Int64(receivedBytes)) + " · " + percent
     }
 }
 
