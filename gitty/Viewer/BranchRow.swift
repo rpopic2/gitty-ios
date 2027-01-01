@@ -1,21 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// What a `BranchRow` does; `BranchDialogs` asks first.
+/// What a `BranchRow` does.
 @MainActor @Observable
 final class BranchActions {
     let branches: ProjectBranches
     /// When Settings says to ask.
-    fileprivate var toDownload: Request?
+    fileprivate var toDownload: String?
     fileprivate var toDelete: BranchDeletion?
     /// Being downloaded to open, unless the page is left.
     @ObservationIgnored fileprivate var opening: String?
-
-    /// Its diff, or to check it out.
-    fileprivate struct Request {
-        let name: String
-        let checksOut: Bool
-    }
 
     init(branches: ProjectBranches) {
         self.branches = branches
@@ -23,38 +17,22 @@ final class BranchActions {
 
     /// With the default branch, downloading it first if needed.
     func showDiff(of name: String, in diffRequests: DiffRequests?) {
-        ask(Request(name: name, checksOut: false), in: diffRequests)
-    }
-
-    fileprivate func ask(_ request: Request, in diffRequests: DiffRequests?) {
-        if AutoUpdate.asksToDownload, !isHere(request) {
-            toDownload = request
+        if AutoUpdate.asksToDownload, branches.missing(for: name) != nil {
+            toDownload = name
         } else {
-            run(request, in: diffRequests)
+            run(name, in: diffRequests)
         }
     }
 
-    private func isHere(_ request: Request) -> Bool {
-        request.checksOut ? branches.clone == nil || branches.fetched.contains(request.name)
-                          : branches.missing(for: request.name) == nil
-    }
-
-    fileprivate func run(_ request: Request, in diffRequests: DiffRequests?) {
-        let name = request.name
-        let needsDownload = !isHere(request)
-        if !request.checksOut { opening = name }
+    fileprivate func run(_ name: String, in diffRequests: DiffRequests?) {
+        opening = name
         Task {
             do {
-                if request.checksOut {
-                    try await branches.checkOut(name)
-                } else {
-                    if needsDownload { try await branches.download(name) }
-                    if opening == name { diffRequests?.showComparison(branches.comparison(for: name)) }
-                }
+                if branches.missing(for: name) != nil { try await branches.download(name) }
+                if opening == name { diffRequests?.showComparison(branches.comparison(for: name)) }
             } catch is CancellationError {
             } catch {
-                await GitDownloads.shared.failed(request.checksOut ? String(localized: "Couldn’t Check Out")
-                                                                   : String(localized: "Couldn’t Download"), error)
+                await GitDownloads.shared.failed(String(localized: "Couldn’t Download"), error)
             }
         }
     }
@@ -95,7 +73,7 @@ struct BranchRow: View {
                     Button("Checked Out", systemImage: "checkmark") {}.disabled(true)
                 } else {
                     Button("Check Out", systemImage: "arrow.triangle.branch") {
-                        actions.ask(.init(name: name, checksOut: true), in: diffRequests)
+                        branches.checkOut(name)
                     }
                     .disabled(GitDownloads.shared.active.contains(branches.projectID))
                 }
@@ -153,13 +131,12 @@ struct BranchDialogs: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onDisappear { actions.opening = nil }
-            .confirmationDialog(actions.toDownload.map { String(localized: "“\($0.checksOut ? $0.name : branches.missing(for: $0.name) ?? $0.name)”’s latest commit isn’t downloaded") } ?? "",
+            .confirmationDialog(actions.toDownload.map { String(localized: "“\(branches.missing(for: $0) ?? $0)”’s latest commit isn’t downloaded") } ?? "",
                                 isPresented: Binding(get: { actions.toDownload != nil }, set: { if !$0 { actions.toDownload = nil } }),
-                                titleVisibility: .visible, presenting: actions.toDownload) { request in
-                Button("Download") { actions.run(request, in: diffRequests) }
-            } message: { request in
-                Text(request.checksOut ? "Downloads it into the clone and checks it out."
-                                       : "Downloads it into the clone and shows its diff. The project stays on the branch checked out.")
+                                titleVisibility: .visible, presenting: actions.toDownload) { name in
+                Button("Download") { actions.run(name, in: diffRequests) }
+            } message: { _ in
+                Text("Downloads it into the clone and shows its diff. The project stays on the branch checked out.")
             }
             .modifier(DeleteBranchDialog(deletion: $actions.toDelete, branches: branches))
     }

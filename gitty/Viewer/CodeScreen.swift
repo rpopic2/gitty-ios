@@ -56,7 +56,8 @@ struct CodeScreen: View {
     @AppStorage("feedShowsAll") private var isTimelineTicked = false
     @State private var showsTimeline = UserDefaults.standard.bool(forKey: "feedShowsAll")
     @State private var isFilteringFiles = false
-    @State private var downloads = DownloadGuard()
+    /// On a mobile network.
+    @State private var asksToClone = false
     let onOpen: (URL) -> Void
     private var projectID: String { model.projectID }
 
@@ -201,13 +202,21 @@ struct CodeScreen: View {
             showHistory(of: file)
             diffRequests?.didShowHistory()
         }
-        .onChange(of: diffRequests?.cloneCount) { downloads.clone(projectID) }
+        .onChange(of: diffRequests?.cloneCount) {
+            Task {
+                if await NetworkCost.shared.isKnownCheap() { GitDownloads.shared.clone(projectID) } else { asksToClone = true }
+            }
+        }
     }
 
     /// The sheets and alerts.
     private func dialogs<Content: View>(on screen: Content) -> some View {
         screen
-        .downloadConfirmation(downloads)
+        .confirmationDialog("Clone on a Mobile Network?", isPresented: $asksToClone, titleVisibility: .visible) {
+            Button("Clone") { GitDownloads.shared.clone(projectID) }
+        } message: {
+            Text("It downloads the whole project.")
+        }
         .sheet(item: $state.diffInfo) { item in
             DiffInfoView(diff: item.diff)
                 .environment(\.openURL, followsReferences)
@@ -922,7 +931,7 @@ struct CodeScreen: View {
                                      action: { GitDownloads.shared.pull(projectID: projectID) }))
             }
         } else {
-            items.append(FanItem(id: "clone", title: String(localized: "Clone…"), symbolImage: "arrow.down.circle",
+            items.append(FanItem(id: "clone", title: String(localized: "Clone"), symbolImage: "arrow.down.circle",
                                  action: { diffRequests?.clone() }))
         }
         return items

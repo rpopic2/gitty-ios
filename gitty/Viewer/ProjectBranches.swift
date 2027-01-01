@@ -191,14 +191,13 @@ final class ProjectBranches {
 
     /// Checks out a branch, downloading its latest commit first if it isn't in. A Web project's files
     /// are listed at it instead.
-    func checkOut(_ name: String) async throws {
-        guard let old = await ProjectStore.shared.project(id: projectID), old.ref != name else { return }
-        var moved = old
-        moved.ref = name
-        guard let prefix = moved.rawURL(for: "")?.absoluteString else { return }
+    func checkOut(_ name: String) {
         let id = projectID, isCloned = clone != nil, isHere = fetched.contains(name)
-        try await GitDownloads.shared.run(projectID: id, title: String(localized: "Checking Out \(name)…"),
-                                          branch: name) { progress in
+        GitDownloads.shared.start(projectID: id, title: String(localized: "Checking Out \(name)…"), branch: name,
+                                  failure: String(localized: "Couldn’t Check Out")) { progress in
+            guard var project = await ProjectStore.shared.project(id: id), project.ref != name else { return }
+            project.ref = name
+            guard let prefix = project.rawURL(for: "")?.absoluteString else { return }
             if isCloned {
                 try await CloneStore.shared.switchTo(.branch(name), projectID: id, rawPrefix: prefix,
                                                      pulling: !isHere, progress: progress)
@@ -242,7 +241,7 @@ final class ProjectBranches {
 
     func delete(_ name: String) {
         let remote = remoteName(name), id = projectID
-        GitDownloads.shared.start(projectID: id, title: String(localized: "Deleting \(name)…"),
+        GitDownloads.shared.start(projectID: id, title: String(localized: "Deleting \(name)…"), branch: nil,
                                   failure: String(localized: "Couldn’t Delete the Branch")) { _ in
             if let remote {
                 guard let address = RepoLink.ofProject(id)?.cloneURL else { return }

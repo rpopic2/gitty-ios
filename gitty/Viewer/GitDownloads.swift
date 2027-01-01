@@ -149,10 +149,10 @@ final class GitDownloads {
     }
 
     /// `failure`: the alert's title if it fails.
-    func start(projectID: String, title: String, failure: String, work: @escaping Work) {
+    func start(projectID: String, title: String, branch: String?, failure: String, work: @escaping Work) {
         Task {
             do {
-                try await run(projectID: projectID, title: title, branch: nil, work)
+                try await run(projectID: projectID, title: title, branch: branch, work)
             } catch is CancellationError {
             } catch {
                 await failed(failure, error)
@@ -160,8 +160,16 @@ final class GitDownloads {
         }
     }
 
+    func clone(_ projectID: String) {
+        start(projectID: projectID, title: String(localized: "Cloning…"), branch: nil,
+              failure: String(localized: "Couldn’t Clone")) { progress in
+            guard let project = await ProjectStore.shared.project(id: projectID) else { return }
+            try await CloneStore.shared.clone(project, progress: progress)
+        }
+    }
+
     func pull(projectID: String) {
-        start(projectID: projectID, title: String(localized: "Pulling…"),
+        start(projectID: projectID, title: String(localized: "Pulling…"), branch: nil,
               failure: String(localized: "Couldn’t Pull")) { progress in
             try await CloneStore.shared.pull(projectID: projectID, progress: progress)
         }
@@ -169,7 +177,7 @@ final class GitDownloads {
 
     /// The checked-out branch's.
     func fetchOlder(projectID: String) {
-        start(projectID: projectID, title: String(localized: "Fetching Older…"),
+        start(projectID: projectID, title: String(localized: "Fetching Older…"), branch: nil,
               failure: String(localized: "Couldn’t Download")) { progress in
             try await CloneStore.shared.loadMoreHistory(of: [], step: CloneStore.historyStep, projectID: projectID,
                                                         progress: progress)
