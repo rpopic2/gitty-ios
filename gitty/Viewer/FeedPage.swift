@@ -724,7 +724,7 @@ struct FeedPage: View {
 
     /// Fetched by themselves only if Settings allows it.
     private var olderRow: some View {
-        let isBusy = GitDownloads.shared.active.contains(branches.projectID)
+        let isBusy = GitDownloads.shared.downloads[branches.projectID] != nil
         return Button("Fetch Older Commits", systemImage: "arrow.down.circle") {
             GitDownloads.shared.fetchOlder(projectID: branches.projectID)
         }

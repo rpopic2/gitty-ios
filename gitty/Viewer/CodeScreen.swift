@@ -888,7 +888,7 @@ struct CodeScreen: View {
     private var projectItems: [FanItem] {
         var items = [FanItem(id: "files", title: String(localized: "Filter Files…"), symbolImage: "line.3.horizontal.decrease.circle",
                              action: { isFilteringFiles = true })]
-        if !GitDownloads.shared.active.contains(projectID), let clone = ProjectBranches.of(projectID).clone,
+        if GitDownloads.shared.downloads[projectID] == nil, let clone = ProjectBranches.of(projectID).clone,
            CloneIndex.shared.isRepository(clone) {
             items.append(FanItem(id: "pull", title: String(localized: "Pull"), symbolImage: "arrow.down.circle",
                                  action: { GitDownloads.shared.pull(projectID: projectID) }))

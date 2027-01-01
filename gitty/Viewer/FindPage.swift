@@ -173,7 +173,7 @@ struct FindPage: View {
             Button("Fetch Older Commits", systemImage: "arrow.down.circle") {
                 GitDownloads.shared.fetchOlder(projectID: branches.projectID)
             }
-            .disabled(GitDownloads.shared.active.contains(branches.projectID))
+            .disabled(GitDownloads.shared.downloads[branches.projectID] != nil)
         }
     }
 

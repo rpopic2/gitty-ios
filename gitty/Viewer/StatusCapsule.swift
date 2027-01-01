@@ -12,9 +12,9 @@ struct StatusCapsule: View {
             // It gets what it shows from here, so it still has it as it goes.
             switch status {
             case .work:
-                let download = downloads.download(for: projectID), canCancel = download?.isCanceling == false
+                let download = downloads.downloads[projectID], canCancel = download?.isCanceling == false
                 Status(title: download?.title ?? downloads.activity(in: projectID) ?? "",
-                       progress: canCancel ? download?.progress.text : nil,
+                       progress: canCancel ? downloads.progress[projectID]?.text : nil,
                        onCancel: canCancel ? { downloads.cancel(projectID: projectID) } : nil)
                     .transition(.opacity)
             case .failure:

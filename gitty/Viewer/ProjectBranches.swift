@@ -206,7 +206,7 @@ final class ProjectBranches {
         let remote = remoteName(name)
         return name != clone?.ref.name ?? current && remote ?? name != defaultBranch
             && (remote == nil || RepoLink.ofProject(projectID)?.forge == .github)
-            && !GitDownloads.shared.active.contains(projectID)
+            && GitDownloads.shared.downloads[projectID] == nil
     }
 
     /// To confirm.
@@ -324,7 +324,7 @@ final class ProjectBranches {
             if refs == nil { await load() }
             return true
         }
-        guard !GitDownloads.shared.active.contains(projectID) else { return false }
+        guard GitDownloads.shared.downloads[projectID] == nil else { return false }
         if let lastAutoRefresh, lastAutoRefresh.date.timeIntervalSinceNow > -60 { return lastAutoRefresh.worked }
         let task = Task {
             defer { autoTask = nil }

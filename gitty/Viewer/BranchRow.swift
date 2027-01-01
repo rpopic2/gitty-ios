@@ -15,7 +15,7 @@ struct BranchRow: View {
         Button(action: onTap) { label(isBookmarked: isBookmarked) }
             .accessibilityHint("Shows its diff with the default branch")
             // Being downloaded: it'd start over.
-            .disabled(GitDownloads.shared.branches[branches.projectID] == name)
+            .disabled(GitDownloads.shared.downloads[branches.projectID]?.branch == name)
             .foregroundStyle(.primary)
             .swipeActions(edge: .trailing) {
                 Button(isBookmarked ? "Remove Bookmark" : "Bookmark", systemImage: isBookmarked ? "bookmark.slash" : "bookmark") {
@@ -37,7 +37,7 @@ struct BranchRow: View {
                     Button("Check Out", systemImage: "arrow.triangle.branch") {
                         branches.checkOut(name)
                     }
-                    .disabled(GitDownloads.shared.active.contains(branches.projectID))
+                    .disabled(GitDownloads.shared.downloads[branches.projectID] != nil)
                 }
                 Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = name }
             }

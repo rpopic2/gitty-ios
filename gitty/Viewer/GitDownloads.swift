@@ -9,16 +9,17 @@ final class GitDownloads {
     typealias Work = @MainActor (_ progress: @escaping @Sendable (FetchProgress) -> Void) async throws -> Void
 
     struct Download {
-        let id = UUID()
         var title: String
-        var progress = FetchProgress.start
+        /// Being downloaded for its diff, or checked out.
+        let branch: String?
+        fileprivate let task: Task<Void, any Error>
         var isCanceling = false
     }
 
-    /// Changes ten times a second: read it only where its progress shows.
+    /// By project.
     private(set) var downloads: [String: Download] = [:]
-    /// Changes only as one starts or ends.
-    private(set) var active: Set<String> = []
+    /// Theirs. It changes ten times a second: read it only where it shows.
+    private(set) var progress: [String: FetchProgress] = [:]
     /// What else is going on.
     private var activities: [Activity] = []
     /// The open project, while its files' symbols are read. Changes only as that starts or ends.
@@ -29,9 +30,6 @@ final class GitDownloads {
     var problem: Problem?
     /// Why the last refresh failed, by project, until `StatusCapsule` has shown it.
     private(set) var failures: [String: Problem] = [:]
-    /// Being downloaded for its diff, or checked out, by project.
-    private(set) var branches: [String: String] = [:]
-    @ObservationIgnored private var tasks: [String: Task<Void, any Error>] = [:]
 
     struct Problem {
         let id = UUID()
@@ -68,7 +66,7 @@ final class GitDownloads {
 
     /// The first of these that's going on. `nil`: nothing.
     func status(of projectID: String) -> Status? {
-        if active.contains(projectID) || activity(in: projectID) != nil { return .work }
+        if downloads[projectID] != nil || activity(in: projectID) != nil { return .work }
         if failures[projectID] != nil { return .failure }
         return readingSymbols == projectID ? .symbols : nil
     }
@@ -124,13 +122,9 @@ final class GitDownloads {
         UIApplication.shared.endBackgroundTask(task)
     }
 
-    func download(for projectID: String) -> Download? {
-        downloads[projectID]
-    }
-
     /// Nothing is going on, or another branch, whose place `branch` takes.
     func canStart(branch: String?, in projectID: String) -> Bool {
-        !active.contains(projectID) || branch != nil && branches[projectID] != nil
+        downloads[projectID] == nil || branch != nil && downloads[projectID]?.branch != nil
     }
 
     /// Runs `work`, unless something else is going on (see `canStart`): then, or cancelled, it
@@ -138,28 +132,21 @@ final class GitDownloads {
     func run(projectID: String, title: String, branch: String?,
              _ work: @escaping Work) async throws {
         guard canStart(branch: branch, in: projectID) else { throw CancellationError() }
-        tasks[projectID]?.cancel()
+        downloads[projectID]?.task.cancel()
         ProjectBranches.of(projectID).stopUpdating()
-        let shown = Download(title: title)
-        downloads[projectID] = shown
-        active.insert(projectID)
-        branches[projectID] = branch
         let (updates, continuation) = AsyncStream.makeStream(of: FetchProgress.self, bufferingPolicy: .bufferingNewest(1))
+        let task = Task { try await work { continuation.yield($0) } }
+        downloads[projectID] = Download(title: title, branch: branch, task: task)
+        progress[projectID] = .start
         Task {
             // A last update can arrive late.
-            for await update in updates where downloads[projectID]?.id == shown.id {
-                downloads[projectID]?.progress = update
-            }
+            for await update in updates where downloads[projectID]?.task == task { progress[projectID] = update }
         }
-        let task = Task { try await work { continuation.yield($0) } }
-        tasks[projectID] = task
         let result = await task.result
         continuation.finish()
-        if downloads[projectID]?.id == shown.id {
+        if downloads[projectID]?.task == task {
             downloads[projectID] = nil
-            tasks[projectID] = nil
-            active.remove(projectID)
-            branches[projectID] = nil
+            progress[projectID] = nil
         }
         CloneChanges.shared.didChange(projectID)
         do { try result.get() } catch { throw task.isCancelled ? CancellationError() as any Error : error }
@@ -204,6 +191,6 @@ final class GitDownloads {
     func cancel(projectID: String) {
         downloads[projectID]?.title = String(localized: "Canceling…")
         downloads[projectID]?.isCanceling = true
-        tasks[projectID]?.cancel()
+        downloads[projectID]?.task.cancel()
     }
 }

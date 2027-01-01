@@ -74,7 +74,7 @@ struct BrowserView: View {
         }
         .overlay(alignment: .top) {
             // Over the list of projects: a download, whichever project's, or what's being deleted.
-            StatusCapsule(projectID: screens.wrappedValue.isEmpty ? GitDownloads.shared.active.min() ?? "" : openProjectID)
+            StatusCapsule(projectID: screens.wrappedValue.isEmpty ? GitDownloads.shared.downloads.keys.min() ?? "" : openProjectID)
         }
         .modifier(GitProblemAlert())
         .sheet(isPresented: $review.isComposing) { ReviewComposer(draft: review) }

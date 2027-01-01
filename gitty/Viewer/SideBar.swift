@@ -276,7 +276,7 @@ private struct SideBarProjectRow: View {
                 }
             }
             Spacer(minLength: 8)
-            if GitDownloads.shared.active.contains(project.id) {
+            if GitDownloads.shared.downloads[project.id] != nil {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityLabel("Downloading")
