@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// What's going on behind the open project's pages, at the top of each: the Git operation, or else the
-/// pull request being merged or closed, a project being deleted, what's being refreshed, or why that
-/// failed, or the symbols being read. What a page waits for itself shows in the page.
+/// pull request being merged or closed, a project being deleted, what's being refreshed, symbols being
+/// read, or why a refresh failed. What a page waits for itself shows in the page.
 struct StatusCapsule: View {
     let projectID: String
 
@@ -22,10 +22,6 @@ struct StatusCapsule: View {
                     Failure(projectID: projectID, problem: problem)
                         .transition(.opacity)
                 }
-            case .symbols:
-                Status(title: String(localized: "Reading Symbols…"),
-                       progress: downloads.symbolsRead.formatted(.percent.precision(.fractionLength(0))), onCancel: nil)
-                    .transition(.opacity)
             case nil:
                 EmptyView()
             }

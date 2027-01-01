@@ -185,7 +185,6 @@ final class CodeDocumentModel {
     func close() {
         listingTask?.cancel()
         stopReading()
-        GitDownloads.shared.symbols(of: projectID, read: nil)
     }
 
     private func stopReading() {
@@ -204,29 +203,29 @@ final class CodeDocumentModel {
             var lastPublish = ContinuousClock.now
             var symbolCount = files.reduce(0) { $0 + (unread.contains($1.url) ? 0 : $1.symbols.count) }
             let hadUnread = !unread.isEmpty
-            while !Task.isCancelled, symbolCount < Self.backgroundSymbolLimit {
-                let folders = nextFolders(), files = folders.flatMap { $0 }
-                guard !files.isEmpty else { break }
-                await index.load(folders, in: project)
-                // A big folder in steps.
-                for start in stride(from: 0, to: files.count, by: 48) where symbolCount < Self.backgroundSymbolLimit {
-                    GitDownloads.shared.symbols(of: projectID, read: 1 - Double(unread.count) / Double(self.files.count))
-                    let batch = files[start..<min(start + 48, files.count)]
-                    let results = await index.read(Array(batch))
-                    guard !Task.isCancelled else { break }
-                    take(results, of: batch)
-                    for case .indexed(let file) in results { symbolCount += file.symbols.count }
-                    if ContinuousClock.now - lastPublish > .seconds(3) {
-                        await publishSymbols().value
-                        lastPublish = .now
+            await GitDownloads.shared.readingSymbols(projectID: projectID) {
+                while !Task.isCancelled, symbolCount < Self.backgroundSymbolLimit {
+                    let folders = nextFolders(), files = folders.flatMap { $0 }
+                    guard !files.isEmpty else { break }
+                    await index.load(folders, in: project)
+                    // A big folder in steps.
+                    for start in stride(from: 0, to: files.count, by: 48) where symbolCount < Self.backgroundSymbolLimit {
+                        let batch = files[start..<min(start + 48, files.count)]
+                        let results = await index.read(Array(batch))
+                        guard !Task.isCancelled else { break }
+                        take(results, of: batch)
+                        for case .indexed(let file) in results { symbolCount += file.symbols.count }
+                        if ContinuousClock.now - lastPublish > .seconds(3) {
+                            await publishSymbols().value
+                            lastPublish = .now
+                        }
                     }
+                    await index.save(folders, in: project)
                 }
-                await index.save(folders, in: project)
             }
             if hadUnread, !Task.isCancelled { await publishSymbols().value }
             guard !Task.isCancelled else { return }
             indexingTask = nil
-            GitDownloads.shared.symbols(of: projectID, read: nil)
             skippedFiles = unread.count
             prepareSearch()
             if hadUnread { ProjectSizes.shared.invalidate(project.id) }

@@ -22,10 +22,6 @@ final class GitDownloads {
     private(set) var progress: [String: FetchProgress] = [:]
     /// What else is going on.
     private var activities: [Activity] = []
-    /// The open project, while its files' symbols are read. Changes only as that starts or ends.
-    private(set) var readingSymbols: String?
-    /// How many of them are read, from 0 to 1. Read it only where it shows.
-    private(set) var symbolsRead = 0.0
     /// An alert shows it (`GitProblemAlert`).
     var problem: Problem?
     /// Why the last refresh failed, by project, until `StatusCapsule` has shown it.
@@ -44,7 +40,9 @@ final class GitDownloads {
         let projectID: String?
         /// "Merging #12…", or what a refresh asks about: "Issues".
         let name: String
-        let isRefresh: Bool
+        let kind: Kind
+
+        enum Kind { case change, refresh, symbols }
     }
 
     private func showing<Value>(_ activity: Activity, _ work: @MainActor () async throws -> Value) async rethrows -> Value {
@@ -53,29 +51,26 @@ final class GitDownloads {
         return try await work()
     }
 
-    /// "Merging #12…", or else "Refreshing Branches and Issues…".
+    /// "Merging #12…", or else "Refreshing Branches and Issues…", or else "Reading Symbols…".
     func activity(in projectID: String) -> String? {
         let shown = activities.filter { $0.projectID == nil || $0.projectID == projectID }
-        if let other = shown.last(where: { !$0.isRefresh }) { return other.name }
-        let refreshed = Set(shown.map(\.name)).sorted()
-        return refreshed.isEmpty ? nil : String(localized: "Refreshing \(refreshed.formatted(.list(type: .and)))…")
+        if let change = shown.last(where: { $0.kind == .change }) { return change.name }
+        let refreshed = Set(shown.filter { $0.kind == .refresh }.map(\.name)).sorted()
+        return refreshed.isEmpty ? shown.first?.name : String(localized: "Refreshing \(refreshed.formatted(.list(type: .and)))…")
     }
 
     /// What `StatusCapsule` shows.
-    nonisolated enum Status { case work, failure, symbols }
+    nonisolated enum Status { case work, failure }
 
     /// The first of these that's going on. `nil`: nothing.
     func status(of projectID: String) -> Status? {
         if downloads[projectID] != nil || activity(in: projectID) != nil { return .work }
-        if failures[projectID] != nil { return .failure }
-        return readingSymbols == projectID ? .symbols : nil
+        return failures[projectID] != nil ? .failure : nil
     }
 
-    /// `nil`: no longer reading.
-    func symbols(of projectID: String, read: Double?) {
-        let reading = read == nil ? nil : projectID
-        if reading != readingSymbols { readingSymbols = reading }
-        symbolsRead = read ?? 0
+    /// Shows that symbols are being read while `work` runs.
+    func readingSymbols(projectID: String, _ work: @MainActor () async -> Void) async {
+        await showing(Activity(projectID: projectID, name: String(localized: "Reading Symbols…"), kind: .symbols), work)
     }
 
     func failed(_ title: String, _ error: any Error) async {
@@ -101,24 +96,24 @@ final class GitDownloads {
     /// Shows that `name` is being refreshed while `work` runs. The first of them is another try.
     func refreshing<Value>(_ name: String, projectID: String,
                            _ work: @MainActor () async throws -> Value) async rethrows -> Value {
-        if !activities.contains(where: { $0.projectID == projectID && $0.isRefresh }) { failures[projectID] = nil }
-        return try await showing(Activity(projectID: projectID, name: name, isRefresh: true), work)
+        if !activities.contains(where: { $0.projectID == projectID && $0.kind == .refresh }) { failures[projectID] = nil }
+        return try await showing(Activity(projectID: projectID, name: name, kind: .refresh), work)
     }
 
     /// A pull request is being merged or closed: one at a time.
     func isChanging(_ projectID: String) -> Bool {
-        activities.contains { $0.projectID == projectID && !$0.isRefresh }
+        activities.contains { $0.projectID == projectID && $0.kind == .change }
     }
 
     /// Shows `title` while `work` runs.
     func changing(_ title: String, projectID: String, _ work: @MainActor () async -> Void) async {
-        await showing(Activity(projectID: projectID, name: title, isRefresh: false), work)
+        await showing(Activity(projectID: projectID, name: title, kind: .change), work)
     }
 
     /// Shows that it's being deleted while `work` runs, which goes on for a while with the app in the background.
     func deleting(_ name: String, _ work: @MainActor () async -> Void) async {
         let task = UIApplication.shared.beginBackgroundTask()
-        await showing(Activity(projectID: nil, name: String(localized: "Deleting \(name)…"), isRefresh: false), work)
+        await showing(Activity(projectID: nil, name: String(localized: "Deleting \(name)…"), kind: .change), work)
         UIApplication.shared.endBackgroundTask(task)
     }
 
