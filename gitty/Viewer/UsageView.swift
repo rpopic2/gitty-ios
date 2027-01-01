@@ -2,17 +2,14 @@ import SwiftUI
 
 /// In Settings. The numbers are from when it appears.
 struct UsageView: View {
-    @State private var isOn = Usage.shared.isOn
     @State private var report = ""
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Toggle("Count Usage", isOn: $isOn)
-                Text(verbatim: report).textSelection(.enabled)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+            Text(verbatim: report)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
         }
         .navigationTitle("Usage")
         .toolbar {
@@ -23,7 +20,6 @@ struct UsageView: View {
             Button("Copy") { UIPasteboard.general.string = report }
         }
         .onAppear { report = Self.report() }
-        .onChange(of: isOn) { Usage.shared.isOn = isOn }
     }
 
     private static func report() -> String {

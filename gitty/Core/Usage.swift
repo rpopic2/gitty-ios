@@ -22,7 +22,7 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         var kinds: [Kind: Count] = [:]
     }
 
-    private static let countsKey = "usage", isOnKey = "countsUsage"
+    private static let countsKey = "usage"
 
     private let lock = NSLock()
     private var counts: Counts
@@ -33,14 +33,6 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
     private override init() {
         counts = UserDefaults.standard.data(forKey: Usage.countsKey)
             .flatMap { try? JSONDecoder().decode(Counts.self, from: $0) } ?? Counts()
-    }
-
-    var isOn: Bool {
-        get { UserDefaults.standard.object(forKey: Self.isOnKey) as? Bool ?? true }
-        set {
-            lock.withLock { update() }  // the time until now, by what it was
-            UserDefaults.standard.set(newValue, forKey: Self.isOnKey)
-        }
     }
 
     func current() -> Counts {
@@ -68,7 +60,6 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
     }
 
     func add(_ kind: Kind, bytes: Int64) {
-        guard isOn else { return }
         lock.withLock {
             counts.kinds[kind, default: Count()].requests += 1
             counts.kinds[kind, default: Count()].bytes += bytes
@@ -80,7 +71,7 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         let value = work()
         let time = TimeInterval(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1_000_000_000
-        if isOn { lock.withLock { counts.symbolsTime = (counts.symbolsTime ?? 0) + time } }
+        lock.withLock { counts.symbolsTime = (counts.symbolsTime ?? 0) + time }
         return value
     }
 
@@ -110,10 +101,8 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
 
     private func update() {
         let processorTime = Self.processorTime(), now = Date.now
-        if isOn {
-            counts.processorTime += processorTime - lastProcessorTime
-            if let openedAt { counts.openTime += now.timeIntervalSince(openedAt) }
-        }
+        counts.processorTime += processorTime - lastProcessorTime
+        if let openedAt { counts.openTime += now.timeIntervalSince(openedAt) }
         lastProcessorTime = processorTime
         if openedAt != nil { openedAt = now }
     }
