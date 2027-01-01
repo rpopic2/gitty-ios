@@ -17,8 +17,8 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         var since = Date.now
         var openTime: TimeInterval = 0
         var processorTime: TimeInterval = 0
-        /// Part of the processor's. `nil`: none yet, or saved by an older version.
-        var symbolsTime: TimeInterval?
+        /// Part of the processor's.
+        var symbolsTime: TimeInterval = 0
         var kinds: [Kind: Count] = [:]
     }
 
@@ -38,7 +38,6 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
     func current() -> Counts {
         lock.withLock {
             update()
-            save()
             return counts
         }
     }
@@ -47,7 +46,6 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         lock.withLock {
             update()
             counts = Counts()
-            save()
         }
     }
 
@@ -55,7 +53,7 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
         lock.withLock {
             update()
             openedAt = isOnScreen ? .now : nil
-            save()
+            UserDefaults.standard.set(try? JSONEncoder().encode(counts), forKey: Self.countsKey)
         }
     }
 
@@ -68,10 +66,10 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
 
     /// `work` reads symbols, all on this thread.
     func readingSymbols<Value>(_ work: () -> Value) -> Value {
-        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let start = Self.seconds(CLOCK_THREAD_CPUTIME_ID)
         let value = work()
-        let time = TimeInterval(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1_000_000_000
-        lock.withLock { counts.symbolsTime = (counts.symbolsTime ?? 0) + time }
+        let time = Self.seconds(CLOCK_THREAD_CPUTIME_ID) - start
+        lock.withLock { counts.symbolsTime += time }
         return value
     }
 
@@ -100,22 +98,18 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
     // MARK: Time (with the lock)
 
     private func update() {
-        let processorTime = Self.processorTime(), now = Date.now
+        let processorTime = Self.seconds(CLOCK_PROCESS_CPUTIME_ID), now = Date.now
         counts.processorTime += processorTime - lastProcessorTime
-        if let openedAt { counts.openTime += now.timeIntervalSince(openedAt) }
         lastProcessorTime = processorTime
-        if openedAt != nil { openedAt = now }
+        if let openedAt {
+            counts.openTime += now.timeIntervalSince(openedAt)
+            self.openedAt = now
+        }
     }
 
-    private func save() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(counts), forKey: Self.countsKey)
-    }
-
-    /// Since gitty was launched.
-    private static func processorTime() -> TimeInterval {
-        var usage = rusage()
-        getrusage(RUSAGE_SELF, &usage)
-        return [usage.ru_utime, usage.ru_stime].reduce(0) { $0 + Double($1.tv_sec) + Double($1.tv_usec) / 1_000_000 }
+    /// The processor's, for this thread or since gitty was launched.
+    private static func seconds(_ clock: clockid_t) -> TimeInterval {
+        TimeInterval(clock_gettime_nsec_np(clock)) / 1_000_000_000
     }
 }
 

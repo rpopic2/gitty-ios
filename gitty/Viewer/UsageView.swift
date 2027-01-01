@@ -7,17 +7,18 @@ struct UsageView: View {
     var body: some View {
         ScrollView {
             Text(verbatim: report)
+                .monospaced()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
         }
         .navigationTitle("Usage")
         .toolbar {
-            Button("Reset", role: .destructive) {
+            Button("Reset") {
                 Usage.shared.reset()
                 report = Self.report()
             }
-            Button("Copy") { UIPasteboard.general.string = report }
+            .tint(.red)
         }
         .onAppear { report = Self.report() }
     }
@@ -26,17 +27,14 @@ struct UsageView: View {
         let counts = Usage.shared.current(), kinds = counts.kinds.sorted { $0.value.bytes > $1.value.bytes }
         let total = Usage.Count(requests: kinds.reduce(0) { $0 + $1.value.requests },
                                 bytes: kinds.reduce(0) { $0 + $1.value.bytes })
+        let units = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: .abbreviated,
+                                              maximumUnitCount: 2)
         let times = [("open", counts.openTime), ("processor", counts.processorTime),
-                     ("reading symbols", counts.symbolsTime ?? 0)]
-        let requests = kinds.map { ($0.key.rawValue, $0.value) } + [("total", total)]
-        return (["gitty usage since \(counts.since.formatted(date: .abbreviated, time: .shortened))"]
-            + times.map { "\($0): \(text($1))" }
-            + requests.map { "\($0): \($1.requests) requests, \($1.bytes.formatted(.byteCount(style: .file)))" })
+                     ("reading symbols", counts.symbolsTime)]
+            .map { "\($0): \(Duration.seconds($1).formatted(units))" }
+        let requests = (kinds.map { ($0.key.rawValue, $0.value) } + [("total", total)])
+            .map { "\($0): \($1.requests) requests, \($1.bytes.formatted(.byteCount(style: .file)))" }
+        return (["gitty usage since \(counts.since.formatted(date: .abbreviated, time: .shortened))"] + times + requests)
             .joined(separator: "\n")
-    }
-
-    private static func text(_ time: TimeInterval) -> String {
-        Duration.seconds(time).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated,
-                                                maximumUnitCount: 2))
     }
 }
