@@ -32,8 +32,8 @@ send_to_background() {
 install() {
     local list id
     list=$(xcrun devicectl list devices 2>&1)
-    # Its hostname, from columns set apart by several spaces: a name may have one.
-    id=$(awk -F '   *' -v name="$1" 'index($0, name) { print $2; exit }' <<<"$list")
+    # Its hostname, without the UDID in parentheses after it. Several spaces set the columns apart: a name may have one.
+    id=$(awk -F '   *' -v name="$1" 'index($0, name) { sub(/ .*/, "", $2); print $2; exit }' <<<"$list")
     if [ -z "$id" ]; then red "$1: not found. These are:"; echo "$list"; return 1; fi
     send_to_background "$id"
     if xcrun devicectl device install app --timeout 180 --device "$id" "$app" >"build/install-$1.log" 2>&1; then
