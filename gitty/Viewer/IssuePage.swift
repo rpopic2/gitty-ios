@@ -9,6 +9,7 @@ struct IssuePage: View {
     @State private var isBarHidden = false
     @State private var isAtEnd = false
     @State private var hasScrolled = false
+    @State private var isWriting = false
     @State private var asksToMerge = false
     @State private var asksToDelete = false
 
@@ -27,22 +28,17 @@ struct IssuePage: View {
                             IssueContent(issue: issue, branches: branches)
                         }
                         PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
-                                    onComments: { jump(to: Self.end, in: list) })
+                                    onComments: { jumpToEnd(of: list) })
                     }
                     .postRow()
                     EventRows(events: model.events)
                     VStack {
-                        if let service = model.writer {
-                            CommentField(issue: model.id, projectID: branches.projectID, service: service,
-                                         onTyping: { jump(to: Self.field, in: list) }) { sent in
-                                model.add(sent)
-                                jump(to: Self.end, in: list)
-                            }
+                        if model.writer != nil {
+                            CommentRow(issue: model.id, projectID: branches.projectID) { isWriting = true }
                         }
                     }
                     .postRow()
                     .listRowSeparator(.hidden)
-                    .id(Self.field)
                     // The bar's room. A row, as scrolling to one may not count the list's margins.
                     Color.clear
                         .frame(height: StackCaption<EmptyView>.height + 12)
@@ -84,6 +80,22 @@ struct IssuePage: View {
                 } else {
                     Text("It’s deleted on GitHub, for everyone.")
                 }
+            }
+        }
+        .overlay {
+            if isWriting, let service = model.writer {
+                GeometryReader { place in
+                    KeyboardDocked {
+                        CommentField(issue: model.id, projectID: branches.projectID, service: service,
+                                     onClose: { isWriting = false }) { sent in
+                            isWriting = false
+                            model.add(sent)
+                            jumpToEnd(of: list)
+                        }
+                        .frame(width: place.size.width)  // or it's only as high as one line
+                    }
+                }
+                .ignoresSafeArea(.keyboard)
             }
         }
         .task {
@@ -128,7 +140,7 @@ struct IssuePage: View {
 
     // MARK: Scrolling
 
-    private static let field = "field", end = "end"
+    private static let end = "end"
 
     /// With what the feed knew, then with all of it, unless you've scrolled.
     private func startAtEnd(of list: ScrollViewProxy) async {
@@ -156,11 +168,11 @@ struct IssuePage: View {
     }
 
     /// Where the latest comments and the field to add one are.
-    private func jump(to row: String, in list: ScrollViewProxy) {
+    private func jumpToEnd(of list: ScrollViewProxy) {
         Task {
             await loadEvents()
             try? await Task.sleep(for: .milliseconds(100))  // until they're in the list
-            withAnimation { list.scrollTo(row, anchor: .bottom) }
+            withAnimation { list.scrollTo(Self.end, anchor: .bottom) }
         }
     }
 }

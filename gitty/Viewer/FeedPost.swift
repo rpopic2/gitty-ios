@@ -534,12 +534,43 @@ struct ReadCheck: View {
     }
 }
 
-/// To add a comment to an issue.
+/// Opens the `CommentField`, and shows what's typed there.
+struct CommentRow: View {
+    let action: () -> Void
+    @AppStorage private var draft: String
+
+    init(issue: Int, projectID: String, action: @escaping () -> Void) {
+        self.action = action
+        _draft = AppStorage(wrappedValue: "", CommentField.draftKey(issue: issue, projectID: projectID))
+    }
+
+    var body: some View {
+        Button(action: action) {
+            (draft.isEmpty ? Text("Add a comment…") : Text(verbatim: draft))
+                .foregroundStyle(draft.isEmpty ? .secondary : .primary)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(CommentBox())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct CommentBox: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+/// To add a comment to an issue, on top of the keyboard (`KeyboardDocked`).
 struct CommentField: View {
     let issue: Int
     let service: any IssueWriter
-    /// The keyboard starts to come up. iOS scrolls only to the line typed in, not to the whole field.
-    let onTyping: () -> Void
+    /// The keyboard was put away.
+    let onClose: () -> Void
     let onSent: (IssueEvent) -> Void
     /// Kept until it's sent.
     @AppStorage private var draft: String
@@ -547,14 +578,16 @@ struct CommentField: View {
     @State private var errorMessage: String?
     @FocusState private var isFocused: Bool
 
-    init(issue: Int, projectID: String, service: any IssueWriter, onTyping: @escaping () -> Void,
+    init(issue: Int, projectID: String, service: any IssueWriter, onClose: @escaping () -> Void,
          onSent: @escaping (IssueEvent) -> Void) {
         self.issue = issue
         self.service = service
-        self.onTyping = onTyping
+        self.onClose = onClose
         self.onSent = onSent
-        _draft = AppStorage(wrappedValue: "", "commentDraft:\(issue):" + projectID)
+        _draft = AppStorage(wrappedValue: "", Self.draftKey(issue: issue, projectID: projectID))
     }
+
+    static func draftKey(issue: Int, projectID: String) -> String { "commentDraft:\(issue):" + projectID }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 10) {
@@ -562,9 +595,7 @@ struct CommentField: View {
                 .lineLimit(1...6)
                 .focused($isFocused)
                 .disabled(isSending)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+                .modifier(CommentBox())
             Button(action: send) {
                 Group {
                     if isSending {
@@ -575,16 +606,17 @@ struct CommentField: View {
                 }
                 .frame(width: 36, height: 36)
             }
-            .buttonStyle(.borderless)  // only the button, not the whole row
             .disabled(isSending || text.isEmpty)
             .accessibilityLabel("Send")
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            Task { if isFocused { onTyping() } }  // it may not be yet
-        }
+        .padding(.horizontal, FeedPage.margin)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .task { isFocused = true }
+        .onChange(of: isFocused) { if !isFocused, !isSending { onClose() } }
         .alert("Couldn’t Send the Comment", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
                presenting: errorMessage) { _ in
-            Button("OK", role: .cancel) {}
+            Button("OK", role: .cancel) { isFocused = true }
         } message: { message in
             Text(message)
         }
@@ -593,8 +625,8 @@ struct CommentField: View {
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func send() {
-        isFocused = false  // or the keyboard comes back once the field is on again
         isSending = true
+        isFocused = false
         Task {
             defer { isSending = false }
             do {
