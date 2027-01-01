@@ -52,11 +52,6 @@ nonisolated enum ReviewText {
         return text
     }
 
-    /// On a whole file or folder (whose path ends with `/`): no code.
-    static func block(forPath path: String) -> String {
-        "### \(path)\n\n"
-    }
-
     /// In a `diff` fence: all of it, or the line of its first change. Numbered as after the change, but
     /// removed lines by themselves as before it.
     static func block(for selection: ReviewDiffSelection) -> String {

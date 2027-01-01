@@ -472,11 +472,6 @@ struct CodeScreen: View {
         CodeTextActions(onSearch: { searchInStack(for: $0, from: page) },
                         onFindOccurrences: { findOccurrences(of: $0, from: page) },
                         onComment: { range, file, text in comment(on: range, inFile: file, text: text) },
-                        onCommentOnFile: { comment(onPathOf: $0, folder: nil) },
-                        onCommentOnFolder: { path in
-                            // Folders are named from where the project's files start.
-                            if let scope = URL(string: model.collapseScope) { comment(onPathOf: scope, folder: path) }
-                        },
                         onCommentOnDiff: { comment(onDiff: model.diffSelection(forHunk: $0)) })
     }
 
@@ -1066,25 +1061,6 @@ struct CodeScreen: View {
     private func comment(onDiff selection: ReviewDiffSelection?) {
         guard let selection else { return }
         review.add(selection, projectID: projectID)
-    }
-
-    /// A whole file or folder: its path is added to the review, without code.
-    /// - Parameters:
-    ///   - url: the file; for a folder, where the project's files start.
-    ///   - folder: the folder's path from there, or `nil` for the file.
-    private func comment(onPathOf url: URL, folder: String?) {
-        let review = review
-        Task {
-            let projects = await ProjectStore.shared.projects()
-            var path = ReviewText.location(for: url, projects: projects)
-            if let folder {
-                if !path.isEmpty, !path.hasSuffix("/") { path += "/" }
-                path += folder.isEmpty ? "" : folder + "/"
-                if path.isEmpty { path = "/" }  // the repository's top
-            }
-            let project = ProjectSymbolIndex.project(containing: url, in: projects)
-            review.add(path: path, projectID: project?.id ?? "")
-        }
     }
 
     /// On what's selected on a page. Added at the end of the review, which opens.

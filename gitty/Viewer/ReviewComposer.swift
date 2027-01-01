@@ -81,11 +81,6 @@ final class ReviewDraft {
         add(block: ReviewText.block(for: selection), projectID: projectID)
     }
 
-    /// A whole file or folder: just its path.
-    func add(path: String, projectID: String) {
-        add(block: ReviewText.block(forPath: path), projectID: projectID)
-    }
-
     /// On lines of a diff.
     func add(_ selection: ReviewDiffSelection, projectID: String) {
         add(block: ReviewText.block(for: selection), projectID: projectID)

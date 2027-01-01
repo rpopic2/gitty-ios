@@ -334,10 +334,6 @@ struct SymbolsView: View, Equatable {
     private func folderMenu(_ header: FolderRows.Header) -> CodeTableMenu {
         let collapsed = collapsed
         let scope = collapseScope
-        let comment = textActions?.onCommentOnFolder
-        func action(_ title: String.LocalizationValue, _ image: String, _ handler: @escaping () -> Void) -> UIAction {
-            UIAction(title: String(localized: title), image: UIImage(systemName: image)) { _ in handler() }
-        }
         var items: [UIMenuElement] = []
         let path: String, fileCount: Int
         switch header {
@@ -347,7 +343,6 @@ struct SymbolsView: View, Equatable {
             items.append(Self.levelAction(isOpen: collapsed.isGroupLevelOpen(node.path, folders: folders, scope: scope)) {
                 collapsed.setGroupLevel(open: $0, node.path, folders: folders, scope: scope)
             })
-            if let comment { items.append(action("Comment", "text.bubble") { comment(node.path) }) }
             path = rootFolderName + "/" + node.path
             fileCount = node.fileCount
         case .folder(let group, _, _):
@@ -355,7 +350,6 @@ struct SymbolsView: View, Equatable {
             items.append(Self.levelAction(isOpen: collapsed.isFolderLevelOpen(group.path, files: group.files, scope: scope)) {
                 collapsed.setFolderLevel(open: $0, group.path, files: group.files, scope: scope)
             })
-            if let comment { items.append(action("Comment", "text.bubble") { comment(group.path) }) }
             path = group.path.isEmpty ? rootFolderName : rootFolderName + "/" + group.path
             fileCount = group.fileCount
         }
@@ -1245,9 +1239,6 @@ struct CodeTextActions {
     let onFindOccurrences: ((OccurrenceTerm) -> Void)?
     /// A range of a file, and the file's text the range is in.
     let onComment: ((NSRange, URL, NSString) -> Void)?
-    /// A file's title: just its path.
-    var onCommentOnFile: ((URL) -> Void)? = nil
-    var onCommentOnFolder: ((String) -> Void)? = nil
     /// A diff's hunk: a comment on its change.
     var onCommentOnDiff: ((CodeSymbol) -> Void)? = nil
 }
@@ -1314,10 +1305,6 @@ private struct CodeMenu {
             let text = symbol.kind == .file ? symbol.name : CodeHeader.declaration(of: symbol)
             // No Definition: the title is the definition.
             if let occurrences { items.append(occurrences) }
-            if symbol.kind == .file, let onCommentOnFile = textActions?.onCommentOnFile {
-                let file = symbol.fileURL
-                items.append(action("Comment", "text.bubble") { onCommentOnFile(file) })
-            }
             if symbol.kind != .file, symbol.isDownloaded, let onComment = textActions?.onComment {
                 items.append(action("Comment", "text.bubble") {
                     withFileText { fileText in
