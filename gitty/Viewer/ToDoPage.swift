@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What waits for you in a project: reviews asked of you, your review in progress, your pull requests,
+/// What waits for you in a project: reviews asked of you, your review in progress and the last one shared, your pull requests,
 /// what's assigned to you and your bookmarks. Nothing is ticked off: each goes once it's done, or its bookmark is taken off.
 struct ToDoPage: View {
     static let symbolName = "checklist"
@@ -11,6 +11,7 @@ struct ToDoPage: View {
     @State private var hasLoaded = false
     @State private var bookmarks: [String: PostItem] = [:]
     @State private var bookmarksError: String?
+    @State private var shownReview: SharedReview?
     @Environment(ReviewDraft.self) private var review: ReviewDraft?
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     private var projectID: String { branches.projectID }
@@ -25,10 +26,20 @@ struct ToDoPage: View {
                 Text($0).foregroundStyle(.red)
             }
             section("Waiting for Your Review", issues?.reviews ?? [])
-            if let draft, draft.hasDraft {
+            if let draft, draft.hasDraft || draft.shared != nil {
                 Section("Your Review") {
-                    PostRow(title: String(localized: "In Progress"), detail: ReviewSection.comments(draft.commentCount),
-                            symbolImage: "text.bubble", color: .accentColor) { review?.open(projectID: projectID) }
+                    if draft.hasDraft {
+                        PostRow(title: String(localized: "In Progress"), detail: ReviewSection.comments(draft.commentCount),
+                                symbolImage: "text.bubble", color: .accentColor) { review?.open(projectID: projectID) }
+                    }
+                    if let shared = draft.shared {
+                        PostRow(title: String(localized: "Last Shared"), detail: ReviewSection.comments(shared.commentCount)
+                                    + " · " + shared.date.formatted(.relative(presentation: .named)),
+                                symbolImage: "checkmark.bubble") { shownReview = shared }
+                            .swipeActions {
+                                Button("Delete", systemImage: "trash", role: .destructive) { review?.deleteShared(projectID: projectID) }
+                            }
+                    }
                 }
             }
             section("Your Pull Requests", issues?.pulls ?? [])
@@ -54,6 +65,11 @@ struct ToDoPage: View {
             }
         }
         .listStyle(.insetGrouped)
+        .sheet(item: $shownReview) { review in
+            SharedReviewView(review: review)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
         .refreshable {
             // Not cancelled as the list changes.
