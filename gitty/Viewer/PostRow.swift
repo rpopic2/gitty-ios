@@ -65,10 +65,10 @@ struct PostRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: symbolImage)
                     .foregroundStyle(color)
-                    .frame(width: 24)
+                    .frame(width: 20)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title)
@@ -84,6 +84,8 @@ struct PostRow: View {
                 NavigationChevron()
             }
         }
+        // Around the icon as around a blue dot (`newDotInsets`).
+        .listRowInsets(EdgeInsets(top: 11, leading: 10, bottom: 11, trailing: 10))
     }
 }
 
