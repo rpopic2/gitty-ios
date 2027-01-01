@@ -19,6 +19,16 @@ nonisolated struct UnifiedDiff: Equatable, Sendable {
         var oldNumber: Int?
         /// `nil` for a removed line.
         var newNumber: Int?
+
+        /// As in the unified diff.
+        var marked: String {
+            switch kind {
+            case .added: "+" + text
+            case .removed: "-" + text
+            case .context: " " + text
+            case .hunk, .note: text
+            }
+        }
     }
 
     let lines: [Line]
@@ -75,15 +85,8 @@ nonisolated struct UnifiedDiff: Equatable, Sendable {
     func selection(_ indices: ClosedRange<Int>) -> (old: Int?, new: Int?, text: String) {
         guard !lines.isEmpty else { return (nil, nil, "") }
         let picked = lines[max(0, indices.lowerBound)...min(lines.count - 1, indices.upperBound)]
-        let text = picked.map { line -> String in
-            switch line.kind {
-            case .added: "+" + line.text
-            case .removed: "-" + line.text
-            case .context: " " + line.text
-            case .hunk, .note: line.text
-            }
-        }.joined(separator: "\n")
-        return (picked.lazy.compactMap(\.oldNumber).first, picked.lazy.compactMap(\.newNumber).first, text)
+        return (picked.lazy.compactMap(\.oldNumber).first, picked.lazy.compactMap(\.newNumber).first,
+                picked.map(\.marked).joined(separator: "\n"))
     }
 
     /// The first old and new line numbers in `@@ -12,5 +12,7 @@`.

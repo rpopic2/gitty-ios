@@ -60,16 +60,9 @@ nonisolated struct DiffPart: Codable, Hashable, Sendable {
 
     /// A comment on the whole hunk.
     var reviewSelection: ReviewDiffSelection {
-        let text = lines.map { line in
-            switch line.kind {
-            case .added: "+" + line.text
-            case .removed: "-" + line.text
-            case .context: " " + line.text
-            case .hunk, .note: line.text
-            }
-        }.joined(separator: "\n")
         return ReviewDiffSelection(path: path, oldLine: lines.lazy.compactMap(\.oldNumber).first,
-                                   newLine: lines.lazy.compactMap(\.newNumber).first, diff: text,
+                                   newLine: lines.lazy.compactMap(\.newNumber).first,
+                                   diff: lines.map(\.marked).joined(separator: "\n"),
                                    isSelected: false)
     }
 
@@ -94,7 +87,6 @@ nonisolated enum DiffContents {
         let store = CloneStore.shared
         let projectID = project.id
         let sides: DiffSides
-        let changes: [GitChange]
         switch diff.source {
         case .commit(var id):
             // A link's hash may be short, or not here. (GitHub takes a short one.)
@@ -102,12 +94,11 @@ nonisolated enum DiffContents {
                 id = try await store.commit(projectID: projectID, id: id).id
             }
             sides = DiffSides(commit: id, before: id, after: id)
-            changes = try await store.changes(projectID: projectID, commit: id)
         case .comparison(let base, let head):
             let resolved = try await store.compare(GitComparison(base: base, head: head), projectID: projectID)
             sides = DiffSides(commit: nil, before: resolved.before, after: resolved.after)
-            changes = try await store.changes(projectID: projectID, from: resolved.before, to: resolved.after)
         }
+        let changes = try await store.changes(sides, projectID: projectID)
         let folder = project.folder.map { $0.isEmpty ? "" : $0 + "/" } ?? ""
         return (sides, changes.filter { folder.isEmpty || $0.path.hasPrefix(folder) }, changes.count)
     }
@@ -117,14 +108,6 @@ nonisolated enum DiffContents {
         var entry = cards(for: change, patch: "", project: project, sides: sides).first
         entry?.isIndexed = false
         return entry
-    }
-
-    static func patch(of path: String, sides: DiffSides, projectID: String, wholeFile: Bool = false) async throws -> String {
-        if let commit = sides.commit {
-            return try await CloneStore.shared.patch(projectID: projectID, commit: commit, path: path, wholeFile: wholeFile)
-        }
-        return try await CloneStore.shared.patch(projectID: projectID, from: sides.before, to: sides.after,
-                                                 path: path, wholeFile: wholeFile)
     }
 
     static func cards(for change: GitChange, patch: String, project: ProjectInfo, sides: DiffSides) -> [CodeSymbol] {
@@ -178,24 +161,11 @@ nonisolated enum DiffContents {
 
     /// As a unified diff again, its title first.
     static func unified(_ lines: [UnifiedDiff.Line], header: String) -> String {
-        ([header] + lines.map { line in
-            switch line.kind {
-            case .added: "+" + line.text
-            case .removed: "-" + line.text
-            case .context: " " + line.text
-            case .hunk, .note: line.text
-            }
-        }).joined(separator: "\n")
+        ([header] + lines.map(\.marked)).joined(separator: "\n")
     }
 
     /// What stands in until its code is laid out.
     static func preview(of lines: [UnifiedDiff.Line]) -> String {
-        lines.prefix(SymbolIndexer.previewLineCount).map { line in
-            switch line.kind {
-            case .added: "+" + line.text
-            case .removed: "-" + line.text
-            default: " " + line.text
-            }
-        }.joined(separator: "\n")
+        lines.prefix(SymbolIndexer.previewLineCount).map(\.marked).joined(separator: "\n")
     }
 }

@@ -53,14 +53,6 @@ actor GitHubHistory {
         try await detail(projectID: projectID, id: id).commit
     }
 
-    func changes(projectID: String, commit: String) async throws -> [GitChange] {
-        try await detail(projectID: projectID, id: commit).files.map(\.change)
-    }
-
-    func patch(projectID: String, commit: String, path: String) async throws -> String {
-        Self.patch(of: path, in: try await detail(projectID: projectID, id: commit).files)
-    }
-
     private func detail(projectID: String, id: String) async throws -> (commit: GitCommit, files: [ChangedFile]) {
         let key = projectID + "|" + id
         if let commit = commits[key], let files = files[key] { return (commit, files) }
@@ -102,21 +94,24 @@ actor GitHubHistory {
                                   commits: listed, hasMoreCommits: response.total_commits > listed.count)
     }
 
-    func changes(projectID: String, from before: String, to after: String) async throws -> [GitChange] {
-        try await compared(projectID, before, after).map(\.change)
+    func changes(_ sides: DiffSides, projectID: String) async throws -> [GitChange] {
+        try await files(between: sides, projectID).map(\.change)
     }
 
-    func patch(projectID: String, from before: String, to after: String, path: String) async throws -> String {
-        Self.patch(of: path, in: try await compared(projectID, before, after))
+    /// From its first hunk, as `UnifiedDiff` reads it; a note when GitHub has none.
+    func patch(of path: String, _ sides: DiffSides, projectID: String) async throws -> String {
+        guard let file = try await files(between: sides, projectID).first(where: { $0.change.path == path }) else { return "" }
+        return file.patch ?? "Binary files differ, or the change is too big to show"
     }
 
     /// `before` is where `after` split off, or a side compared directly (which `compare` has kept).
-    private func compared(_ projectID: String, _ before: String, _ after: String) async throws -> [ChangedFile] {
-        let key = Self.key(projectID, before, after)
+    private func files(between sides: DiffSides, _ projectID: String) async throws -> [ChangedFile] {
+        if let commit = sides.commit { return try await detail(projectID: projectID, id: commit).files }
+        let key = Self.key(projectID, sides.before, sides.after)
         if let known = files[key] { return known }
         nonisolated struct Response: Decodable { let files: [Item.File]? }
         let (link, _) = try await repository(projectID)
-        let basehead = Self.pathSegment(before) + "..." + Self.pathSegment(after)
+        let basehead = Self.pathSegment(sides.before) + "..." + Self.pathSegment(sides.after)
         let changed = (try await decode(Response.self, path: "/repos/\(link.owner)/\(link.repo)/compare/\(basehead)")
             .files ?? []).map(Self.changedFile)
         files[key] = changed
@@ -183,12 +178,6 @@ actor GitHubHistory {
         }
         return ChangedFile(change: GitChange(path: file.filename, oldPath: file.previous_filename, kind: kind),
                            patch: file.patch)
-    }
-
-    /// From its first hunk, as `UnifiedDiff` reads it; a note when GitHub has none.
-    private static func patch(of path: String, in files: [ChangedFile]) -> String {
-        guard let file = files.first(where: { $0.change.path == path }) else { return "" }
-        return file.patch ?? "Binary files differ, or the change is too big to show"
     }
 
     private static func key(_ projectID: String, _ before: String, _ after: String) -> String {

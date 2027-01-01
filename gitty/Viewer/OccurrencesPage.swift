@@ -189,7 +189,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     nonisolated private static func find(_ query: OccurrenceTerm, in part: DiffPart, file: OccurrenceFile,
                                          projectID: String) async -> [Found] {
         guard let sides = part.sides,
-              let patch = try? await DiffContents.patch(of: part.path, sides: sides, projectID: projectID, wholeFile: true)
+              let patch = try? await CloneStore.shared.patch(of: part.path, sides, projectID: projectID, wholeFile: true)
         else { return [] }
         let lines = UnifiedDiff(patch).lines
         func isCode(_ line: UnifiedDiff.Line) -> Bool { line.kind != .hunk && line.kind != .note }

@@ -695,18 +695,15 @@ nonisolated final class GitRepository {
                               reachedDownloadedStart: reachedBoundary)
     }
 
-    /// Against its first parent, with renames found.
-    func changes(in commitID: String) throws -> [GitChange] {
-        try withDiff(of: commitID, path: nil, Self.changeList)
+    /// With renames found.
+    func changes(_ sides: DiffSides) throws -> [GitChange] {
+        try withDiff(sides, path: nil, wholeFile: false, Self.changeList)
     }
 
-    func changes(from before: String, to after: String) throws -> [GitChange] {
-        try withDiff(from: before, to: after, path: nil, Self.changeList)
-    }
-
+    /// Empty if it didn't change.
     /// - Parameter wholeFile: every line of the file, not just 3 around each change.
-    func patch(from before: String, to after: String, path: String, wholeFile: Bool = false) throws -> String {
-        try withDiff(from: before, to: after, path: path, wholeFile: wholeFile, Self.patchText)
+    func patch(of path: String, _ sides: DiffSides, wholeFile: Bool) throws -> String {
+        try withDiff(sides, path: path, wholeFile: wholeFile, Self.patchText)
     }
 
     private static func changeList(_ diff: OpaquePointer?) -> [GitChange] {
@@ -726,11 +723,6 @@ nonisolated final class GitRepository {
                 return GitChange(path: kind == .deleted ? oldPath : newPath,
                                  oldPath: kind == .renamed || kind == .copied ? oldPath : nil, kind: kind)
             }
-    }
-
-    /// Empty if the commit didn't change it.
-    func patch(in commitID: String, path: String, wholeFile: Bool = false) throws -> String {
-        try withDiff(of: commitID, path: path, wholeFile: wholeFile, Self.patchText)
     }
 
     private static func patchText(_ diff: OpaquePointer?) -> String {
@@ -840,51 +832,30 @@ nonisolated final class GitRepository {
         )
     }
 
-    private func withDiff<Result>(of commitID: String, path: String?, wholeFile: Bool = false,
+    private func withDiff<Result>(_ sides: DiffSides, path: String?, wholeFile: Bool,
                                   _ body: (OpaquePointer?) throws -> Result) throws -> Result {
-        var id = git_oid()
-        try Git.check(git_oid_fromstr(&id, commitID))
-        var commit: OpaquePointer?
-        try Git.check(git_commit_lookup(&commit, pointer, &id))
-        defer { git_commit_free(commit) }
-        var tree: OpaquePointer?
-        try Git.check(git_commit_tree(&tree, commit))
-        defer { git_tree_free(tree) }
-        var parentTree: OpaquePointer?
-        if git_commit_parentcount(commit) > 0 {
-            var parent: OpaquePointer?
-            if git_commit_parent(&parent, commit, 0) == 0 {
-                _ = git_commit_tree(&parentTree, parent)
-                git_commit_free(parent)
-            }
-        }
-        defer { git_tree_free(parentTree) }
-        return try withDiff(parentTree, tree, path: path, wholeFile: wholeFile, body)
-    }
-
-    private func withDiff<Result>(from before: String, to after: String, path: String?, wholeFile: Bool = false,
-                                  _ body: (OpaquePointer?) throws -> Result) throws -> Result {
-        func tree(of commitID: String) throws -> OpaquePointer? {
+        func tree(of hash: String, isParents: Bool) throws -> OpaquePointer? {
             var id = git_oid()
-            try Git.check(git_oid_fromstr(&id, commitID))
+            try Git.check(git_oid_fromstr(&id, hash))
             var commit: OpaquePointer?
             try Git.check(git_commit_lookup(&commit, pointer, &id))
             defer { git_commit_free(commit) }
             var tree: OpaquePointer?
-            try Git.check(git_commit_tree(&tree, commit))
+            guard isParents else {
+                try Git.check(git_commit_tree(&tree, commit))
+                return tree
+            }
+            var parent: OpaquePointer?
+            guard git_commit_parentcount(commit) > 0, git_commit_parent(&parent, commit, 0) == 0 else { return nil }
+            defer { git_commit_free(parent) }
+            _ = git_commit_tree(&tree, parent)
             return tree
         }
-        let old = try tree(of: before)
+        // A commit's are against its first parent. `nil`: nothing, so everything is added.
+        let old = try tree(of: sides.before, isParents: sides.commit != nil)
         defer { git_tree_free(old) }
-        let new = try tree(of: after)
+        let new = try tree(of: sides.after, isParents: false)
         defer { git_tree_free(new) }
-        return try withDiff(old, new, path: path, wholeFile: wholeFile, body)
-    }
-
-    /// `nil`: nothing, so everything is added.
-    private func withDiff<Result>(_ parentTree: OpaquePointer?, _ tree: OpaquePointer?, path: String?,
-                                  wholeFile: Bool = false,
-                                  _ body: (OpaquePointer?) throws -> Result) throws -> Result {
         var options = git_diff_options()
         git_diff_options_init(&options, UInt32(GIT_DIFF_OPTIONS_VERSION))
         // The whole file as one hunk: more context than any file has lines.
@@ -896,7 +867,7 @@ nonisolated final class GitRepository {
                 options.flags |= UInt32(truncatingIfNeeded: GIT_DIFF_DISABLE_PATHSPEC_MATCH.rawValue)
             }
             var diff: OpaquePointer?
-            try Git.check(git_diff_tree_to_tree(&diff, pointer, parentTree, tree, &options))
+            try Git.check(git_diff_tree_to_tree(&diff, pointer, old, new, &options))
             defer { git_diff_free(diff) }
             if path == nil { _ = git_diff_find_similar(diff, nil) }
             return try body(diff)

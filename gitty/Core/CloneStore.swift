@@ -659,23 +659,22 @@ actor CloneStore {
         }
     }
 
-    func changes(projectID: String, from before: String, to after: String) async throws -> [GitChange] {
+    func changes(_ sides: DiffSides, projectID: String) async throws -> [GitChange] {
         guard let record = index.record(forProject: projectID) else {
-            return try await GitHubHistory.shared.changes(projectID: projectID, from: before, to: after)
+            return try await GitHubHistory.shared.changes(sides, projectID: projectID)
         }
         let folder = index.folder(of: record)
-        return try await serially(projectID) { try GitRepository(at: folder).changes(from: before, to: after) }
+        return try await serially(projectID) { try GitRepository(at: folder).changes(sides) }
     }
 
-    func patch(projectID: String, from before: String, to after: String, path: String,
-               wholeFile: Bool = false) async throws -> String {
+    /// - Parameter wholeFile: GitHub's always have 3 lines around each change.
+    func patch(of path: String, _ sides: DiffSides, projectID: String, wholeFile: Bool) async throws -> String {
         guard let record = index.record(forProject: projectID) else {
-            // GitHub's patches always have 3 lines around each change.
-            return try await GitHubHistory.shared.patch(projectID: projectID, from: before, to: after, path: path)
+            return try await GitHubHistory.shared.patch(of: path, sides, projectID: projectID)
         }
         let folder = index.folder(of: record)
         return try await serially(projectID) {
-            try GitRepository(at: folder).patch(from: before, to: after, path: path, wholeFile: wholeFile)
+            try GitRepository(at: folder).patch(of: path, sides, wholeFile: wholeFile)
         }
     }
 
@@ -771,24 +770,6 @@ actor CloneStore {
             let repository = try GitRepository(at: folder)
             guard let commit = try? repository.commit(id) else { throw CloneError.missingCommit(id) }
             return commit
-        }
-    }
-
-    func changes(projectID: String, commit: String) async throws -> [GitChange] {
-        guard let record = index.record(forProject: projectID) else {
-            return try await GitHubHistory.shared.changes(projectID: projectID, commit: commit)
-        }
-        let folder = index.folder(of: record)
-        return try await serially(projectID) { try GitRepository(at: folder).changes(in: commit) }
-    }
-
-    func patch(projectID: String, commit: String, path: String, wholeFile: Bool = false) async throws -> String {
-        guard let record = index.record(forProject: projectID) else {
-            return try await GitHubHistory.shared.patch(projectID: projectID, commit: commit, path: path)
-        }
-        let folder = index.folder(of: record)
-        return try await serially(projectID) {
-            try GitRepository(at: folder).patch(in: commit, path: path, wholeFile: wholeFile)
         }
     }
 
