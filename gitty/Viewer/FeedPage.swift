@@ -3,7 +3,7 @@ import UIKit
 
 /// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
 /// branches, issues and pull requests as one feed. The new ones are on top, the
-/// oldest first, then the just fetched ones; then those never seen, back in time from where you left off. Or all of them, the latest
+/// oldest first; then those never seen, back in time from where you left off. Or all of them, the latest
 /// first. What was here last time shows at once; what loads comes in below what you've reached. Tap a commit or a branch for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
@@ -32,12 +32,9 @@ struct FeedPage: View {
     @State private var isRefreshing = false
     @State private var reached = Reached()
     @State private var issueNumbers = IssueNumbers()
-    /// The posts here at first (`FeedPlace.Post.key`): any other was fetched since.
-    @State private var arranged: Set<String> = []
-    /// Of the fetched ones, those listed while more is asked for: the rest come in together, once all is known.
-    @State private var listedFetched: Set<String>?
-    /// That was tapped: the fetched ones come before the other new ones.
-    @State private var isBrought = false
+    /// The posts listed while more is asked for (`FeedPlace.Post.key`): other new ones come in together,
+    /// once all is known.
+    @State private var listedBefore: Set<String>?
     /// The issues' texts and comments that show whole, and how much taller that makes their posts.
     @State private var expanded: [String: CGFloat] = [:]
     @State private var diffs = FeedDiffs()
@@ -175,9 +172,7 @@ struct FeedPage: View {
             if isComplete { past.insert(Item(id: "caughtUp:all", date: .now, subject: .caughtUp), at: seen) }
             return past
         }
-        let new = listed.filter { place.isNew($0.post) }.reversed()
-        let waiting = new.filter { !wasFetched($0) }, fetched = new.filter(wasFetched)
-        var items = grouped(isBrought ? fetched + waiting : waiting + fetched)
+        var items = grouped(listed.filter { place.isNew($0.post) }.reversed())
         guard isComplete else { return items + past }
         items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
         return suggestions == nil ? items : items + mixed(past, under: items + top)
@@ -317,11 +312,6 @@ struct FeedPage: View {
         .onChange(of: Set(items.filter { $0.kind != nil && place.isNew($0.post) }.map(\.post.key)), initial: true) {
             place.listedNew = $1
         }
-        .onChange(of: items.filter(wasFetched).count) { old, count in
-            let below = items.dropFirst(reachedItems.count).filter(wasFetched).count
-            guard count > old, below > 0 else { return }
-            if below <= count - old { isBrought = false }  // you've reached those before
-        }
         // The posts don't show behind the status bar.
         .overlay(alignment: .top) {
             Color.clear
@@ -337,17 +327,13 @@ struct FeedPage: View {
             ZStack {
                 if hasPull { pullCapsule.transition(.opacity) }
                 if hasCount {
-                    Button { bringFetched(in: list) } label: {
-                        let count = Self.countText(new: items.filter(hasDot).count, unread: place.unreadCount)
-                        Text("\(Text.newDot) \(count)")
-                            .modifier(BlurIn())
-                            .id(count)
-                            .padding(.horizontal, 16)
-                            .modifier(Floating())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Goes to them")
-                    .transition(.opacity)
+                    Text("\(Text.newDot) \(place.unreadCount) Unread")
+                        .modifier(BlurIn())
+                        .id(place.unreadCount)
+                        .padding(.horizontal, 16)
+                        .modifier(Floating())
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
                 }
             }
             .animation(.floating, value: [hasPull, hasCount])
@@ -392,34 +378,14 @@ struct FeedPage: View {
         project != nil && !commits.isEmpty && (branches.clone == nil || branches.refs != nil)
     }
 
-    private func wasFetched(_ item: Item) -> Bool {
-        item.kind != nil && place.isNew(item.post) && !arranged.contains(item.post.key)
-    }
-
     /// For what else is new.
     private func isWaiting(_ item: Item) -> Bool {
-        listedFetched.map { wasFetched(item) && !$0.contains(item.post.key) } ?? false
+        listedBefore.map { place.isNew(item.post) && !$0.contains(item.post.key) } ?? false
     }
 
     /// The blue dot.
     private func hasDot(_ item: Item) -> Bool {
-        wasFetched(item) && !place.read.contains(item.post.key)
-    }
-
-    private static func countText(new: Int, unread: Int) -> String {
-        if new == 0 { return String(localized: "\(unread) Unread") }
-        if unread > new { return String(localized: "\(new) New · \(unread) Unread") }
-        return new == 1 ? String(localized: "1 New Post") : String(localized: "\(new) New Posts")
-    }
-
-    /// To right under what you've reached, so none is skipped.
-    private func bringFetched(in list: ScrollViewProxy) {
-        isBrought = true
-        Task {
-            try? await Task.sleep(for: .milliseconds(100))  // until they're moved in the list
-            guard let first = items.dropFirst(reachedItems.count).first else { return }
-            withAnimation { list.scrollTo(first.id, anchor: .top) }
-        }
+        item.kind != nil && place.isNew(item.post) && !place.read.contains(item.post.key)
     }
 
     /// Not as it appears: the list makes it before it's on screen, and new posts would come in under it.
@@ -469,15 +435,15 @@ struct FeedPage: View {
         defer { if isPulled { isRefreshing = false } else { isUpdating = false } }
         await kept.readSaved()
         project = await ProjectStore.shared.project(id: branches.projectID)
-        listedFetched = Set(known.filter(wasFetched).map(\.post.key))
+        listedBefore = Set(allPosts.map(\.key))
         async let isListed = loadCommits(isPulled: isPulled)
         if isAsked {
             if let link, link.forge.issues(of: link) != nil { await kept.refresh() }
             kept.askedAt = .now
         }
         let isUpToDate = await isListed && isAllowed
-        listedFetched = nil
         if isPulled || !isReady { arrange() }
+        listedBefore = nil
         isComplete = true
         if isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil {
             // Those not pulled aren't here yet: without them, they'd count as seen.
@@ -616,7 +582,7 @@ struct FeedPage: View {
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there.
     private func arrange() {
         place.arrange(end: listedEnd)
-        if !isReady { arranged = Set(allPosts.map(\.key)) }
+        listedBefore = Set(allPosts.map(\.key))
         isReady = true
     }
 

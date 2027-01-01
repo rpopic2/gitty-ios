@@ -153,7 +153,7 @@ extension Text {
 /// What a post is about; under it who, which and when.
 struct PostHeader: View {
     let title: AttributedString
-    /// Just fetched.
+    /// Unread.
     let isNew: Bool
     var font = Font.headline
     let detail: String
