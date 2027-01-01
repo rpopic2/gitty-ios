@@ -331,10 +331,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                          viewItems: onInfo.map { [[FanItem.info($0)]] } ?? [],
                          isMenuOpen: isMenuOpen,
                          onEditSearch: editAction) {
-                if search.isPending {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Text(verbatim: "· \(shownCount(search.results))")
+                if !search.results.isEmpty {
+                    Text(verbatim: "· \(shownCount(search.results))\(search.isPending ? "+" : "")")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
