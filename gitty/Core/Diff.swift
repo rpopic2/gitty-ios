@@ -69,7 +69,8 @@ nonisolated struct DiffPart: Codable, Hashable, Sendable {
             }
         }.joined(separator: "\n")
         return ReviewDiffSelection(path: path, oldLine: lines.lazy.compactMap(\.oldNumber).first,
-                                   newLine: lines.lazy.compactMap(\.newNumber).first, diff: text)
+                                   newLine: lines.lazy.compactMap(\.newNumber).first, diff: text,
+                                   isSelected: false)
     }
 
     /// A hunk's first changed line (0-based, in `lines`), where its page opens.

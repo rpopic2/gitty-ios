@@ -325,11 +325,11 @@ struct CodeScreen: View {
             onComment: { symbol, range in
                 // A diff page's text is the diff: the comment is on its lines.
                 if symbol.diff != nil {
-                    comment(onDiff: model.diffSelection(for: symbol, range: range))
+                    commentOnDiff(model.diffSelection(for: symbol, range: range))
                     return
                 }
-                comment(on: NSRange(location: symbol.range.location + range.location, length: range.length),
-                        inFile: symbol.fileURL)
+                commentOnSelection(NSRange(location: symbol.range.location + range.location, length: range.length),
+                                   in: symbol.fileURL)
             },
             stackActions: stackActions
         )
@@ -471,8 +471,8 @@ struct CodeScreen: View {
     private func codeTextActions(from page: CardRoute?) -> CodeTextActions {
         CodeTextActions(onSearch: { searchInStack(for: $0, from: page) },
                         onFindOccurrences: { findOccurrences(of: $0, from: page) },
-                        onComment: { range, file, text in comment(on: range, inFile: file, text: text) },
-                        onCommentOnDiff: { comment(onDiff: model.diffSelection(forHunk: $0)) })
+                        onComment: { range, file, text in commentOnCode(range, in: file, text: text, isSelected: false) },
+                        onCommentOnDiff: { commentOnDiff(model.diffSelection(forHunk: $0)) })
     }
 
     /// The commit's diff, with the blamed file's card on top at the line.
@@ -1057,35 +1057,31 @@ struct CodeScreen: View {
         SymbolSearch.query(fromSelection: selection)
     }
 
-    /// Added at the end of the project's review.
-    private func comment(onDiff selection: ReviewDiffSelection?) {
+    /// On lines of a diff. Added at the end of the review, which opens.
+    private func commentOnDiff(_ selection: ReviewDiffSelection?) {
         guard let selection else { return }
-        review.add(selection, projectID: projectID)
+        review.add(ReviewText.diffBlock(for: selection), projectID: projectID)
     }
 
-    /// On what's selected on a page. Added at the end of the review, which opens.
-    private func comment(on range: NSRange, inFile file: URL) {
+    /// On what's selected on a page.
+    private func commentOnSelection(_ range: NSRange, in file: URL) {
         guard let text = model.fullText(of: file)?.string as NSString?, NSMaxRange(range) <= text.length else { return }
         // Several lines are quoted whole, wherever in them the selection starts and ends.
         let lines = ReviewText.lines(of: range, in: text)
-        comment(on: lines.end > lines.start ? text.lineRange(for: range) : range, inFile: file, text: text, isSelected: true)
+        commentOnCode(lines.end > lines.start ? text.lineRange(for: range) : range, in: file, text: text, isSelected: true)
     }
 
     /// - Parameter text: the file's.
-    private func comment(on range: NSRange, inFile file: URL, text: NSString, isSelected: Bool = false) {
+    private func commentOnCode(_ range: NSRange, in file: URL, text: NSString, isSelected: Bool) {
         guard range.length > 0, NSMaxRange(range) <= text.length else { return }
-        let line = ReviewText.lineNumber(at: range.location, in: text)
-        let code = text.substring(with: range)
-        let review = review
         Task {
-            let projects = await ProjectStore.shared.projects()
+            guard let project = await model.findProject(),
+                  let location = ProjectFileLocation.locate(file, in: [project]) else { return }
             let selection = ReviewSelection(
-                location: ReviewText.location(for: file, projects: projects),
-                startLine: line, code: code, language: ReviewText.language(for: file), isSelected: isSelected
+                path: location.path, startLine: ReviewText.lineNumber(at: range.location, in: text),
+                code: text.substring(with: range), language: ReviewText.language(for: file), isSelected: isSelected
             )
-            let project = ProjectSymbolIndex.project(containing: file, in: projects)
-            // "" for files outside projects.
-            review.add(selection, projectID: project?.id ?? "")
+            review.add(ReviewText.codeBlock(for: selection), projectID: projectID)
         }
     }
 

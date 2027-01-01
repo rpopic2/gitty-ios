@@ -20,7 +20,7 @@ nonisolated struct SharedReview: Codable, Equatable, Sendable, Identifiable {
     let date: Date
 }
 
-/// The reviews being written, one per project ("" for files outside projects), kept across launches.
+/// The reviews being written, one per project, kept across launches.
 /// The composer and the dock show `projectID`'s.
 @MainActor @Observable
 final class ReviewDraft {
@@ -46,23 +46,11 @@ final class ReviewDraft {
     @ObservationIgnored private let defaults: UserDefaults
     private static let reviewsKey = "projectReviews"
     private static let projectKey = "reviewProject"
-    /// Before reviews were per project: one draft.
-    private static let oldTextKey = "reviewDraft"
-    private static let oldCountKey = "reviewCommentCount"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        var reviews = defaults.data(forKey: Self.reviewsKey)
+        reviews = defaults.data(forKey: Self.reviewsKey)
             .flatMap { try? JSONDecoder().decode([String: ProjectReview].self, from: $0) } ?? [:]
-        if let old = defaults.string(forKey: Self.oldTextKey) {
-            if !old.isEmpty {
-                reviews["", default: ProjectReview()].text = old
-                reviews["", default: ProjectReview()].commentCount = defaults.integer(forKey: Self.oldCountKey)
-            }
-            defaults.removeObject(forKey: Self.oldTextKey)
-            defaults.removeObject(forKey: Self.oldCountKey)
-        }
-        self.reviews = reviews
         projectID = defaults.string(forKey: Self.projectKey) ?? ""
     }
 
@@ -77,16 +65,8 @@ final class ReviewDraft {
     }
 
     /// Added at the end of its project's review; the composer opens, cursor ready.
-    func add(_ selection: ReviewSelection, projectID: String) {
-        add(block: ReviewText.block(for: selection), projectID: projectID)
-    }
-
-    /// On lines of a diff.
-    func add(_ selection: ReviewDiffSelection, projectID: String) {
-        add(block: ReviewText.block(for: selection), projectID: projectID)
-    }
-
-    private func add(block: String, projectID: String) {
+    /// - Parameter block: `ReviewText`'s.
+    func add(_ block: String, projectID: String) {
         self.projectID = projectID
         var review = reviews[projectID] ?? ProjectReview()
         if !review.hasDraft { review.commentCount = 0 }
@@ -98,17 +78,12 @@ final class ReviewDraft {
         isComposing = true
     }
 
-    /// Brings a set-aside draft back.
-    func resume() {
-        cursorRequest = UUID()
-        isComposing = true
-    }
-
     /// It's the one in the composer and the dock now.
     func open(projectID: String) {
         self.projectID = projectID
         reviews[projectID, default: ProjectReview()].isPutAway = false
-        resume()
+        cursorRequest = UUID()
+        isComposing = true
     }
 
     /// The composer's X. The review stays in To Do.
@@ -157,7 +132,6 @@ final class ReviewDraft {
 /// to put it away in To Do.
 struct ReviewComposer: View {
     let draft: ReviewDraft
-
 
     var body: some View {
         @Bindable var draft = draft
