@@ -1329,8 +1329,8 @@ private struct FilePathPreview: View {
 }
 
 /// Drawn from Core Text layouts made in the background (`CodePieceLayout`), so scrolling a block in
-/// neither measures nor shapes text. Long code is several pieces of `CodePieces.linesPerPiece` lines in
-/// a lazy stack.
+/// neither measures nor shapes text. Long code is several pieces of `CodePieces.linesPerPiece` lines. A
+/// lazy stack makes them all in a table's row, so each piece draws only near the screen.
 private struct SymbolCodeText: View {
     let block: CodeBlock
     let peek: CodePeek
@@ -1388,7 +1388,7 @@ private struct SymbolCodeText: View {
     @ViewBuilder
     private var code: some View {
         if let layouts = block.layouts, layouts.count > 1 {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(layouts.indices, id: \.self) { index in
                     piece(layouts[index])
                 }

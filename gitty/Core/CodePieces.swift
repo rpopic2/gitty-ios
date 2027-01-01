@@ -1,6 +1,6 @@
 import Foundation
 
-/// Long code in pieces of a few lines: SwiftUI lays out only those on screen.
+/// Long code in pieces of a few lines: only those near the screen are drawn.
 nonisolated enum CodePieces {
     static let linesPerPiece = 100
 

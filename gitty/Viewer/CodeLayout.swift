@@ -201,62 +201,109 @@ struct CodePieceView: UIViewRepresentable {
     }
 }
 
+/// What it draws are views of their own, there only near the screen: each takes a bitmap of its size, and all
+/// of a file with 10,000 lines took 3 GB, for which iOS ends the app.
 final class CodePieceUIView: UIView {
     private var layout: CodePieceLayout?
     private var firstFileLine = 1
+    private var isPeeking = false
+    private let code = CodeDrawingView()
     private let numbers = CodeLineNumbersView()
     private let blameView = CodeBlameView()
+    /// Edge to edge, past the code's margins.
+    private let diffBackground = CodeDiffBackgroundView()
     /// While the blame shows.
     private(set) var blame: BlameStore.FileBlame?
     var mark: String? {
-        didSet { if mark != oldValue { setNeedsDisplay() } }
+        didSet {
+            guard mark != oldValue else { return }
+            code.mark = mark
+            code.setNeedsDisplay()
+        }
     }
+    /// `nil`: in a menu's preview.
+    private weak var table: CodeTableView?
 
     /// The peek's slide and the block's margin.
     static let gutterWidth = CodePeek.width + RawTextStyle.insets.left
-    /// Edge to edge, past the code's margins.
-    private let diffBackground = CodeDiffBackgroundView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
         backgroundColor = .clear
         isUserInteractionEnabled = false  // taps go to SwiftUI (see `SymbolCodeText`)
-        contentMode = .redraw
         clipsToBounds = false  // the numbers sit left of the code
-        diffBackground.isHidden = true
-        addSubview(diffBackground)
-        numbers.isHidden = true
-        addSubview(numbers)
-        blameView.isHidden = true
-        addSubview(blameView)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     func showBlame(_ blame: BlameStore.FileBlame?) {
-        guard blame != self.blame || (blame != nil && blameView.layout !== layout) else { return }
+        guard blame != self.blame else { return }
         self.blame = blame
-        blameView.layout = layout
-        blameView.firstFileLine = firstFileLine
         blameView.hunks = blame?.hunks ?? []
-        blameView.isHidden = blame == nil
         blameView.setNeedsDisplay()
+        showWhatsNear()
     }
 
     func update(layout: CodePieceLayout, firstFileLine: Int, isPeeking: Bool) {
-        if layout !== self.layout || firstFileLine != self.firstFileLine {
-            self.layout = layout
-            self.firstFileLine = firstFileLine
-            setNeedsDisplay()
-            numbers.layout = layout
-            numbers.firstFileLine = firstFileLine
-            numbers.setNeedsDisplay()
-            diffBackground.layout = layout
-            diffBackground.isHidden = layout.diffLines == nil
-            diffBackground.setNeedsDisplay()
+        self.layout = layout
+        self.firstFileLine = firstFileLine
+        self.isPeeking = isPeeking
+        showWhatsNear()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        var view = superview
+        while let other = view, !(other is CodeTableView) { view = other.superview }
+        table = view as? CodeTableView
+        table?.pieces.add(self)
+        showWhatsNear()
+    }
+
+    /// Up to a screen above and below.
+    private var isNearScreen: Bool {
+        guard window != nil else { return false }
+        guard let table else { return true }
+        let frame = convert(bounds, to: table), screen = table.bounds.insetBy(dx: 0, dy: -table.bounds.height)
+        return frame.maxY > screen.minY && frame.minY < screen.maxY
+    }
+
+    /// As it's placed, and as the table scrolls.
+    func showWhatsNear() {
+        let isNear = isNearScreen
+        show(diffBackground, isNear && layout?.diffLines != nil)
+        show(code, isNear)
+        show(numbers, isNear && isPeeking)
+        show(blameView, isNear && blame != nil)
+    }
+
+    private func show(_ view: CodeOverlayView, _ isShown: Bool) {
+        guard isShown, let layout else {
+            if view.superview != nil {
+                view.removeFromSuperview()
+                view.layer.contents = nil
+            }
+            return
         }
-        numbers.isHidden = !isPeeking
+        if view.superview == nil || view.layout !== layout || view.firstFileLine != firstFileLine {
+            view.layout = layout
+            view.firstFileLine = firstFileLine
+            view.setNeedsDisplay()
+        }
+        if view.superview == nil {
+            insertSubview(view, at: view === diffBackground ? 0 : subviews.count)
+            UIView.performWithoutAnimation(placeViews)
+        }
+    }
+
+    private func placeViews() {
+        let width = Self.gutterWidth, margin = RawTextStyle.insets.left
+        code.frame = bounds
+        numbers.frame = CGRect(x: -width, y: 0, width: width, height: bounds.height)
+        diffBackground.frame = CGRect(x: -margin, y: 0, width: bounds.width + 2 * margin, height: bounds.height)
+        blameView.frame = CGRect(x: -width - CodePeek.blameWidth, y: 0, width: CodePeek.blameWidth,
+                                 height: bounds.height)
     }
 
     /// See `layoutSubviews`.
@@ -271,23 +318,8 @@ final class CodePieceUIView: UIView {
             layer.removeAllAnimations()
             superview?.layer.removeAllAnimations()
         }
-        let width = Self.gutterWidth
-        numbers.frame = CGRect(x: -width, y: 0, width: width, height: bounds.height)
-        let margin = RawTextStyle.insets.left
-        diffBackground.frame = CGRect(x: -margin, y: 0, width: bounds.width + 2 * margin, height: bounds.height)
-        blameView.frame = CGRect(x: -width - CodePeek.blameWidth, y: 0, width: CodePeek.blameWidth,
-                                 height: bounds.height)
-    }
-
-    override func draw(_ rect: CGRect) {
-        guard let layout, let context = UIGraphicsGetCurrentContext() else { return }
-        if let mark, !mark.isEmpty {
-            tintColor.withAlphaComponent(0.3).setFill()
-            for rect in layout.rects(of: mark) {
-                UIBezierPath(roundedRect: rect, cornerRadius: 3).fill()
-            }
-        }
-        layout.draw(in: context)
+        placeViews()
+        showWhatsNear()
     }
 
     /// For a tap in the blame. Found when asked, so nothing tracks the pieces while scrolling.
@@ -327,7 +359,7 @@ nonisolated struct PageAnchor: Codable, Hashable, Sendable {
     let screenY: CGFloat
 }
 
-/// What a piece draws beside or behind its code.
+/// What a piece draws: its code, or what's beside or behind it.
 class CodeOverlayView: UIView {
     var layout: CodePieceLayout?
     var firstFileLine = 1
@@ -341,6 +373,23 @@ class CodeOverlayView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+
+/// The code, with the word marked in it.
+final class CodeDrawingView: CodeOverlayView {
+    /// See `CodePieceLayout.rects(of:)`.
+    var mark: String?
+
+    override func draw(_ rect: CGRect) {
+        guard let layout, let context = UIGraphicsGetCurrentContext() else { return }
+        if let mark, !mark.isEmpty {
+            tintColor.withAlphaComponent(0.3).setFill()
+            for rect in layout.rects(of: mark) {
+                UIBezierPath(roundedRect: rect, cornerRadius: 3).fill()
+            }
+        }
+        layout.draw(in: context)
+    }
 }
 
 /// Who last changed a piece's lines: "Kim · 3y" at the first line of each commit's run, and a bar

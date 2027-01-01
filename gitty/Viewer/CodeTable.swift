@@ -501,6 +501,8 @@ final class CodeTableView: UITableView {
     /// It turned: the rows on screen are made again.
     var onSideInsetsChange: (() -> Void)?
     var onLayout: (() -> Void)?
+    /// The code in its rows.
+    let pieces = NSHashTable<CodePieceUIView>.weakObjects()
 
     override func layoutSubviews() {
         let safe = window?.safeAreaInsets ?? .zero
@@ -511,6 +513,7 @@ final class CodeTableView: UITableView {
         }
         super.layoutSubviews()
         onLayout?()
+        for piece in pieces.allObjects { piece.showWhatsNear() }
     }
 }
 
