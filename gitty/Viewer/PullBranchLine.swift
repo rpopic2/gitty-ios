@@ -34,7 +34,7 @@ final class PullBranches {
 
     /// Those that changed lately. Failing, the line just doesn't show.
     func loadLatest() async {
-        guard let latest = try? await service()?.pullBranches() else { return }
+        guard let latest = try? await service?.pullBranches() else { return }
         known.merge(latest) { $1 }
         guard latest != saved else { return }
         saved = latest
@@ -42,7 +42,7 @@ final class PullBranches {
     }
 
     func load(_ id: Int) async {
-        if let branch = try? await service()?.pullBranch(of: id) { known[id] = branch }
+        if let branch = try? await service?.pullBranch(of: id) { known[id] = branch }
     }
 
     /// The last pull request from a branch. Whether it's open is asked, unless it was merged.
@@ -51,14 +51,11 @@ final class PullBranches {
         guard let (id, branch) = known.filter({ $0.value.name == name && !$0.value.isFork }).max(by: { $0.key < $1.key })
         else { return nil }
         if branch.mergeCommit != nil { return (id, true, false) }
-        let state = try? await service()?.issue(id).state
+        let state = try? await service?.issue(id).state
         return (id, state == .merged, state == .open || state == .draft)
     }
 
-    private func service() async -> (any IssueService)? {
-        let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
-        return link.flatMap { $0.forge.issues(of: $0) }
-    }
+    private var service: (any IssueService)? { RepoLink.ofProject(projectID)?.issues }
 }
 
 /// A post's branch. Tapped, it shows what's changed there.

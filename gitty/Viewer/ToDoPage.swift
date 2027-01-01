@@ -184,8 +184,7 @@ final class ToDoList {
 
     func load() async {
         do {
-            let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
-            issues = try await link.flatMap { $0.forge.issues(of: $0) }?.toDo() ?? ToDoIssues()
+            issues = try await RepoLink.ofProject(projectID)?.issues.toDo() ?? ToDoIssues()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

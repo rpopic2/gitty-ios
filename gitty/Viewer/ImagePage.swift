@@ -61,10 +61,9 @@ final class ImageModel: StackPageContent {
     var title: String { url.pathExtension.isEmpty ? String(localized: "Image") : url.lastPathComponent }
 
     func load() async {
-        guard image == nil, let link = await ProjectStore.shared.project(id: projectID)?.forgeLink,
-              let service = link.forge.issues(of: link) else { return }
+        guard image == nil, let link = RepoLink.ofProject(projectID) else { return }
         do {
-            let data = try await service.image(url, in: post)
+            let data = try await link.issues.image(url, in: post)
             if let file = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(file) > 1 { animation = data }
             image = await UIImage(data: data)?.byPreparingForDisplay()
             errorMessage = image == nil ? String(localized: "It isn’t in a format gitty can show.") : nil

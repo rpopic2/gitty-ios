@@ -5,24 +5,24 @@ nonisolated struct CodebergIssues: IssueService {
     let link: RepoLink
 
     func issues(page: Int, onlyOpen: Bool) async throws -> [Issue] {
-        try await issues("state=\(onlyOpen ? "open" : "all")&sort=recentupdate&page=\(page)&limit=\(issuePageSize)")
+        try await listed("state=\(onlyOpen ? "open" : "all")&sort=recentupdate&page=\(page)&limit=\(issuePageSize)")
     }
 
     func issue(_ id: Int) async throws -> Issue {
         try await get(Item.self, "issues/\(id)").issue(in: link)
     }
 
-    func issues(_ suggestion: IssueSuggestion) async throws -> [Issue] {
+    func suggested(_ suggestion: IssueSuggestion) async throws -> [Issue] {
         switch suggestion {
         case .random:
-            try await issues("state=open&page=1&limit=50").shuffled()
+            try await listed("state=open&page=1&limit=50").shuffled()
         case .forgotten:
             []  // it doesn't know who you are
         }
     }
 
     func search(_ text: String) async throws -> [Issue] {
-        try await issues("state=all&sort=relevance&page=1&limit=50&q=\(GitHubHistory.queryValue(text))")
+        try await listed("state=all&sort=relevance&page=1&limit=50&q=\(GitHubHistory.queryValue(text))")
     }
 
     /// It doesn't know who you are.
@@ -49,7 +49,7 @@ nonisolated struct CodebergIssues: IssueService {
             "approve_pull_request": "approve", "reject_pull_request": "reject",
         ]
         var found: [Int: [(date: Date, event: IssueEvent)]] = [:]
-        for activity in try await list(Activity.self, "activities/feeds", query: "page=1&limit=50") {
+        for activity in try await list(Activity.self, "activities/feeds?page=1&limit=50") {
             // "<number>|<title>"
             guard let kind = kinds[activity.opType], let id = Int(activity.content.prefix { $0 != "|" }) else { continue }
             let event = IssueEvent(id: "activity \(activity.id)", content: content(kind, by: activity.actUser,
@@ -62,7 +62,7 @@ nonisolated struct CodebergIssues: IssueService {
     }
 
     func pullBranches() async throws -> [Int: PullBranch] {
-        let pulls = try await list(Pull.self, "pulls", query: "state=all&sort=recentupdate&page=1&limit=50")
+        let pulls = try await list(Pull.self, "pulls?state=all&sort=recentupdate&page=1&limit=50")
         return Dictionary(pulls.map { ($0.number, $0.branch) }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -224,18 +224,18 @@ nonisolated struct CodebergIssues: IssueService {
         var avatar: URL? { avatarUrl.flatMap { URL(string: $0) } }
     }
 
-    private func issues(_ query: String) async throws -> [Issue] {
-        try await list(Item.self, "issues", query: query).map { $0.issue(in: link) }
+    private func listed(_ query: String) async throws -> [Issue] {
+        try await list(Item.self, "issues?" + query).map { $0.issue(in: link) }
     }
 
     /// Forgejo sends `null` for an empty list, and for something it couldn't read.
-    private func list<Element: Decodable>(_ type: Element.Type, _ path: String, query: String? = nil) async throws -> [Element] {
-        try await get([Element?]?.self, path, query: query)?.compactMap { $0 } ?? []
+    private func list<Element: Decodable>(_ type: Element.Type, _ path: String) async throws -> [Element] {
+        try await get([Element?]?.self, path)?.compactMap { $0 } ?? []
     }
 
-    private func get<Answer: Decodable>(_ type: Answer.Type, _ path: String, query: String? = nil) async throws -> Answer {
+    private func get<Answer: Decodable>(_ type: Answer.Type, _ path: String) async throws -> Answer {
         let address = "https://\(link.forge.host)/api/v1/repos/\(link.owner)/\(link.repo)/\(path)"
-        guard let url = URL(string: address + (query.map { "?" + $0 } ?? "")) else { throw ProjectError.notFound }
+        guard let url = URL(string: address) else { throw ProjectError.notFound }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         decoder.dateDecodingStrategy = .iso8601

@@ -157,7 +157,7 @@ final class IssueModel: StackPageContent {
     let id: Int
     let events: PagedList<IssueEvent>
     private(set) var issue: Issue?
-    private(set) var link: RepoLink?
+    let link: RepoLink?
     private(set) var errorMessage: String?
     /// Being merged or closed.
     private(set) var isChanging = false
@@ -174,10 +174,10 @@ final class IssueModel: StackPageContent {
         self.issue = issue
         self.projectID = projectID
         isGoingToEnd = startsAtEnd
+        let link = RepoLink.ofProject(projectID)
+        self.link = link
         events = PagedList(saved: latest, pageSize: eventPageSize) { page in
-            let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
-            guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return [] }
-            return try await service.events(of: id, page: page)
+            try await link?.issues.events(of: id, page: page) ?? []
         }
     }
 
@@ -187,7 +187,6 @@ final class IssueModel: StackPageContent {
     func loadOnce() async {
         guard !hasLoaded else { return }
         hasLoaded = true
-        link = await ProjectStore.shared.project(id: projectID)?.forgeLink
         let comments = Task {
             if !events.hasMore, !events.hasLoaded { await events.more(fromStart: true) }  // it has the feed's
             if isGoingToEnd { await loadRest() }
@@ -238,7 +237,7 @@ final class IssueModel: StackPageContent {
     }
 
     /// `nil`: gitty can only read there.
-    var writer: (any IssueWriter)? { link.flatMap { $0.forge.issues(of: $0) as? any IssueWriter } }
+    var writer: (any IssueWriter)? { link?.issues as? any IssueWriter }
 
     func merge(by method: MergeMethod) {
         change(failure: String(localized: "Couldn’t Merge")) { [id] writer in
@@ -274,7 +273,7 @@ final class IssueModel: StackPageContent {
     }
 
     private func load() async {
-        guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return }
+        guard let service = link?.issues else { return }
         do {
             issue = try await service.issue(id)
             errorMessage = nil

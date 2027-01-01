@@ -74,8 +74,7 @@ final class FeedIssues {
     }
 
     private func load(_ page: Int) async throws -> [Issue] {
-        guard let link = await ProjectStore.shared.project(id: projectID)?.forgeLink,
-              let service = link.forge.issues(of: link) else { return [] }
+        guard let service = RepoLink.ofProject(projectID)?.issues else { return [] }
         let found = try await service.issues(page: page, onlyOpen: false)
         let known = list?.items ?? []
         let changed = found.filter { issue in

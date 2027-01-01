@@ -36,7 +36,7 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
         let link = RepoLink.ofProject(projectID)
         return allCases.filter { kind in
             switch kind {
-            case .issue: link.flatMap { $0.forge.issues(of: $0) } != nil
+            case .issue: link != nil
             case .commit, .branch: record.map { CloneIndex.shared.isRepository($0) } ?? (link?.forge.hasWebAPI == true)
             }
         }
@@ -258,7 +258,7 @@ final class FindModel: StackPageContent {
         self.query = query
         self.projectID = projectID
         openIssues = kind != .issue ? nil : PagedList {
-            try await Self.issues(of: projectID)?.issues(page: $0, onlyOpen: true) ?? []
+            try await RepoLink.ofProject(projectID)?.issues.issues(page: $0, onlyOpen: true) ?? []
         }
         if kind != .issue || !text.isEmpty { search() }
     }
@@ -326,8 +326,8 @@ final class FindModel: StackPageContent {
     private func find(_ text: String) async throws -> [PostItem] {
         switch kind {
         case .issue:
-            guard let service = await Self.issues(of: projectID) else { return [] }
-            return try await service.search(text).map { .issue($0) }
+            guard let link = RepoLink.ofProject(projectID) else { return [] }
+            return try await link.issues.search(text).map { .issue($0) }
         case .commit:
             var found = await matches(text)
             while found.count < limit, hasMoreCommits, isCloned || commits.count < allowedCommits {
@@ -348,11 +348,6 @@ final class FindModel: StackPageContent {
             let newest = (branches.refs?.branches ?? []).sorted { dates[$0] ?? .distantPast > dates[$1] ?? .distantPast }
             return SymbolSearch.matchingNames(text, in: newest).prefix(limit).map { .branch($0) }
         }
-    }
-
-    private static func issues(of projectID: String) async -> (any IssueService)? {
-        guard let link = await ProjectStore.shared.project(id: projectID)?.forgeLink else { return nil }
-        return link.forge.issues(of: link)
     }
 
     private func matches(_ text: String) async -> [GitCommit] {

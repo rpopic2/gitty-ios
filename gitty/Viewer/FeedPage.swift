@@ -459,7 +459,7 @@ struct FeedPage: View {
         listedBefore = Set(allPosts.map(\.key))
         async let isListed = loadCommits(isPulled: isPulled)
         if isAsked {
-            if let link, link.forge.issues(of: link) != nil { await kept.refresh() }
+            if link != nil { await kept.refresh() }
             kept.askedAt = .now
         }
         let isUpToDate = await isListed && isAllowed
@@ -512,10 +512,10 @@ struct FeedPage: View {
     private func loadSuggestions() async {
         let chances = [4, 2, 7]  // open, forgotten, bookmarks
         var lists: [[Item]] = []
-        let service = issues?.hasLoaded != true ? nil : link.flatMap { $0.forge.issues(of: $0) }
+        let service = issues?.hasLoaded == true ? link?.issues : nil
         // All at once: the old posts wait for them.
         let loading = IssueSuggestion.allCases.map { suggestion in
-            (suggestion, Task { (try? await service?.issues(suggestion)) ?? [] })
+            (suggestion, Task { (try? await service?.suggested(suggestion)) ?? [] })
         }
         // Not branches, whose names have no colon, and not all: each issue is a request.
         let projectID = branches.projectID

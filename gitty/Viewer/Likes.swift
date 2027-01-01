@@ -46,8 +46,7 @@ final class Likes {
         guard sending.insert(issue.id).inserted else { return }
         Task {
             defer { sending.remove(issue.id) }
-            let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
-            guard let service = link.flatMap({ $0.forge.issues(of: $0) as? any IssueWriter }) else { return }
+            guard let service = RepoLink.ofProject(projectID)?.issues as? any IssueWriter else { return }
             let key = String(issue.id)
             let count = sentCount(of: issue)
             do {

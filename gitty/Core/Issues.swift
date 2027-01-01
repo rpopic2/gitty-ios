@@ -117,13 +117,13 @@ nonisolated struct ToDoIssues: Sendable {
 }
 
 /// Where a repository's issues and pull requests come from: one for each forge that has them
-/// (`Forge.issues(of:)`). Clones use it too, as Git doesn't know them.
+/// (`RepoLink.issues`). Clones use it too, as Git doesn't know them.
 nonisolated protocol IssueService: Sendable {
     /// `issuePageSize` at a time, from page 1, the latest to change first.
     func issues(page: Int, onlyOpen: Bool) async throws -> [Issue]
     func issue(_ id: Int) async throws -> Issue
     /// The best first.
-    func issues(_ suggestion: IssueSuggestion) async throws -> [Issue]
+    func suggested(_ suggestion: IssueSuggestion) async throws -> [Issue]
     /// Open or not, the best matches first.
     func search(_ text: String) async throws -> [Issue]
     /// The open ones that are yours to do.
@@ -150,11 +150,11 @@ nonisolated protocol IssueWriter: IssueService {
     func close(_ id: Int) async throws
 }
 
-nonisolated extension Forge {
-    func issues(of link: RepoLink) -> (any IssueService)? {
-        switch self {
-        case .github: GitHubIssues(link: link)
-        case .codeberg: CodebergIssues(link: link)
+nonisolated extension RepoLink {
+    var issues: any IssueService {
+        switch forge {
+        case .github: GitHubIssues(link: self)
+        case .codeberg: CodebergIssues(link: self)
         }
     }
 }
@@ -171,7 +171,7 @@ nonisolated struct GitHubIssues: IssueWriter {
         try await get(Item.self, "issues/\(id)").issue(in: link)
     }
 
-    func issues(_ suggestion: IssueSuggestion) async throws -> [Issue] {
+    func suggested(_ suggestion: IssueSuggestion) async throws -> [Issue] {
         let login = await GitHubAuth.shared.login
         if suggestion == .forgotten, login == nil { return [] }
         let query = switch suggestion {

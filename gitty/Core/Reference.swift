@@ -45,7 +45,7 @@ nonisolated enum Reference: Equatable, Sendable {
         guard path.count == 4 else { return nil }
         switch path[3] {
         case "issues", "pull", "pulls":
-            guard link.forge.issues(of: link) != nil, let id = Int(path[4]) else { return nil }
+            guard let id = Int(path[4]) else { return nil }
             self = .issue(id)
         case "commit": self = .commit(path[4])
         default: return nil
@@ -101,9 +101,7 @@ nonisolated enum Reference: Equatable, Sendable {
         mark(#"(https://[^\s<>()]+/[0-9a-f]+)(?![0-9A-Za-z_/])"#, inCode: false) {
             URL(string: String($0)).flatMap { Reference($0, of: link) }
         }
-        if link.forge.issues(of: link) != nil {
-            mark(issuePattern, inCode: false) { Int($0).map { .issue($0) } }
-        }
+        mark(issuePattern, inCode: false) { Int($0).map { .issue($0) } }
         return result
     }
 
