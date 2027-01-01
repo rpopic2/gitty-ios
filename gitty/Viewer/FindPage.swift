@@ -51,8 +51,6 @@ struct FindPage: View {
     let stackActions: StackActions
     /// With what's known of it.
     let onOpenIssue: (Int, Issue?) -> Void
-    /// Not listed: it may be new.
-    let onLookUpBranch: (String) -> Void
     @State private var isEditing: Bool
     @State private var isBarHidden = false
     @State private var actions: BranchActions
@@ -60,13 +58,12 @@ struct FindPage: View {
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     init(model: FindModel, branches: ProjectBranches, stackActions: StackActions,
-         onOpenIssue: @escaping (Int, Issue?) -> Void, onLookUpBranch: @escaping (String) -> Void) {
+         onOpenIssue: @escaping (Int, Issue?) -> Void) {
         self.model = model
         self.branches = branches
         _actions = State(initialValue: BranchActions(branches: branches))
         self.stackActions = stackActions
         self.onOpenIssue = onOpenIssue
-        self.onLookUpBranch = onLookUpBranch
         // Come forward to again, it's not being typed anymore.
         _isEditing = State(initialValue: model.text.isEmpty)
     }
@@ -201,8 +198,6 @@ struct FindPage: View {
         let text = model.text
         if model.kind == .issue, let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) {
             onOpenIssue(number, nil)
-        } else if model.kind == .branch, model.results.isEmpty, !model.isPending {
-            onLookUpBranch(text)
         } else {
             model.submit()
         }
@@ -284,7 +279,25 @@ final class FindModel: StackPageContent {
 
     /// Return.
     func submit() {
-        if kind == .issue, !text.isEmpty { search() }
+        guard !text.isEmpty else { return }
+        switch kind {
+        case .issue: search()
+        case .branch: if results.isEmpty, !isPending { listAgain() }
+        case .commit: break
+        }
+    }
+
+    /// The branch may have been made since.
+    private func listAgain() {
+        isPending = true
+        Task {
+            do {
+                try await ProjectBranches.of(projectID).refresh()
+            } catch {
+                await GitDownloads.shared.refreshFailed(error, projectID: projectID)
+            }
+            search()
+        }
     }
 
     func branchesChanged() {

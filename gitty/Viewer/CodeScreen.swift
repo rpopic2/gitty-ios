@@ -373,22 +373,6 @@ struct CodeScreen: View {
         RecentNamesStore.searches.add(query, for: projectID)
     }
 
-    /// Return with nothing found: the remote is asked for a branch made since the last fetch. Its diff
-    /// opens, offering to download it.
-    private func lookUpBranch(_ query: String) {
-        let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty,
-              !name.contains(where: \.isWhitespace),
-              CloneIndex.shared.record(forProject: projectID) != nil
-        else { return }
-        Task {
-            guard let refs = try? await CloneStore.shared.refreshRefs(projectID: projectID),
-                  refs.branches.contains(name)
-            else { return }
-            diffRequests?.showComparison(GitComparison(base: .checkedOut, head: .branch(name)), showsInfo: true)
-        }
-    }
-
     /// As code blocks, like the Code level's.
     private func resultsList(_ symbols: [CodeSymbol], query: String, bar: ResultsBar,
                              collapsed: CollapsedCodeStore,
@@ -614,8 +598,7 @@ struct CodeScreen: View {
 
     private func findView(_ find: FindModel) -> some View {
         FindPage(model: find, branches: ProjectBranches.of(projectID),
-                 stackActions: stackActions, onOpenIssue: { showIssue($0, known: $1, atEnd: false) },
-                 onLookUpBranch: { lookUpBranch($0) })
+                 stackActions: stackActions, onOpenIssue: { showIssue($0, known: $1, atEnd: false) })
     }
 
     // MARK: Stacks set aside
