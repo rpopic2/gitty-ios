@@ -253,13 +253,10 @@ actor CloneStore {
         await documents.clonesChanged()
     }
 
-    /// A local folder is only forgotten: its files stay.
+    /// Also what's left of a clone that didn't finish. A local folder has nothing here: its files stay.
     func delete(projectID: String) async {
-        guard let record = index.record(forProject: projectID) else { return }
-        if !record.isLocal {
-            let folder = index.folder(of: record)
-            try? await serially(projectID) { try? FileManager.default.removeItem(at: folder) }
-        }
+        let folder = index.directory.appending(path: projectID.hash(bytes: 16), directoryHint: .isDirectory)
+        try? await serially(projectID) { try? FileManager.default.removeItem(at: folder) }
         index.remove(projectID: projectID)
         await documents.clonesChanged()
     }
