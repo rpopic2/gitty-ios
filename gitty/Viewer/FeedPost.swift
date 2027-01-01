@@ -538,6 +538,8 @@ struct ReadCheck: View {
 struct CommentField: View {
     let issue: Int
     let service: any IssueWriter
+    /// The keyboard starts to come up. iOS scrolls only to the line typed in, not to the whole field.
+    let onTyping: () -> Void
     let onSent: (IssueEvent) -> Void
     /// Kept until it's sent.
     @AppStorage private var draft: String
@@ -545,9 +547,11 @@ struct CommentField: View {
     @State private var errorMessage: String?
     @FocusState private var isFocused: Bool
 
-    init(issue: Int, projectID: String, service: any IssueWriter, onSent: @escaping (IssueEvent) -> Void) {
+    init(issue: Int, projectID: String, service: any IssueWriter, onTyping: @escaping () -> Void,
+         onSent: @escaping (IssueEvent) -> Void) {
         self.issue = issue
         self.service = service
+        self.onTyping = onTyping
         self.onSent = onSent
         _draft = AppStorage(wrappedValue: "", "commentDraft:\(issue):" + projectID)
     }
@@ -574,6 +578,9 @@ struct CommentField: View {
             .buttonStyle(.borderless)  // only the button, not the whole row
             .disabled(isSending || text.isEmpty)
             .accessibilityLabel("Send")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            Task { if isFocused { onTyping() } }  // it may not be yet
         }
         .alert("Couldn’t Send the Comment", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
                presenting: errorMessage) { _ in
