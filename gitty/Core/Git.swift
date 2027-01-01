@@ -144,18 +144,18 @@ nonisolated final class GitRepository {
     func fetch(_ ref: GitRef, depth: Int?, token: String?,
                progress: @escaping @Sendable (FetchProgress) -> Void = { _ in },
                isCancelled: @escaping @Sendable () -> Bool = { false }) throws {
-        try fetch(ref.refspec, depth: depth.map { Int32(clamping: $0) }
+        try fetch([ref.refspec], depth: depth.map { Int32(clamping: $0) }
                       ?? Int32(truncatingIfNeeded: GIT_FETCH_DEPTH_UNSHALLOW.rawValue),
                   token: token, progress: progress, isCancelled: isCancelled)
     }
 
-    /// `git fetch`: every branch's new commits. How far back the branches here go doesn't change.
-    func fetchAll(token: String?, progress: @escaping @Sendable (FetchProgress) -> Void,
+    /// These branches' new commits ("*": every one's). How far back the branches here go doesn't change.
+    func fetchNew(_ branches: [String], token: String?, progress: @escaping @Sendable (FetchProgress) -> Void,
                   isCancelled: @escaping @Sendable () -> Bool) throws {
-        try fetch("+refs/heads/*:refs/remotes/origin/*", depth: 0, token: token, progress: progress, isCancelled: isCancelled)
+        try fetch(branches.map { GitRef.branch($0).refspec }, depth: 0, token: token, progress: progress, isCancelled: isCancelled)
     }
 
-    private func fetch(_ refspec: String, depth: Int32, token: String?,
+    private func fetch(_ refspecs: [String], depth: Int32, token: String?,
                        progress: @escaping @Sendable (FetchProgress) -> Void,
                        isCancelled: @escaping @Sendable () -> Bool) throws {
         var remote: OpaquePointer?
@@ -190,7 +190,7 @@ nonisolated final class GitRepository {
         let boundaries = shallowCommits()
         defer { Usage.shared.add(.git, bytes: Int64(git_remote_stats(remote)?.pointee.received_bytes ?? 0)) }
         try withExtendedLifetime(context) {
-            try Git.withStrArray([refspec]) { refspecs in
+            try Git.withStrArray(refspecs) { refspecs in
                 try Git.check(git_remote_fetch(remote, refspecs, &options, nil))
             }
         }

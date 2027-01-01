@@ -130,28 +130,32 @@ struct FeedPage: View {
         history.commits.isEmpty ? kept.commits(on: project?.ref) : history.commits
     }
 
-    /// The latest commits of the downloaded branches, less the checked-out one. Not a pull request's, whose
-    /// post says it already.
-    private var latest: [(branch: String, commit: GitCommit)] {
+    /// The downloaded branches, less the checked-out one. Not a pull request's, whose post says it already.
+    private var others: [String] {
         let pulled = PullBranches.of(branches.projectID).names
         let current = branches.clone?.ref.name ?? ""
-        return branches.names.compactMap { name in
-            guard name != current, name != "origin/" + current, !pulled.contains(name) else { return nil }
-            return branches.latest[name].map { (name, $0) }
+        return branches.names.filter {
+            branches.latest[$0] != nil && $0 != current && $0 != "origin/" + current && !pulled.contains($0)
         }
+    }
+
+    /// What Pull would bring, by hash: the checked-out branch's new commits, and the latest of the others.
+    private var notPulled: Set<String> {
+        Set(history.newCommits.map(\.id) + others.compactMap { branches.newCommit(on: $0) })
     }
 
     /// Where a commit is, if it isn't on the checked-out branch.
     private func branch(of commit: GitCommit) -> String? {
         guard !commits.contains(where: { $0.id == commit.id }) else { return nil }
-        return latest.first { $0.commit.id == commit.id && !branches.merged.contains($0.branch) }?.branch
+        return others.first { branches.latest[$0]?.id == commit.id && !branches.merged.contains($0) }
     }
 
     /// All that's known, in no order. A commit once, whichever branches it's on, and not one that merges: its
     /// pull request's post says it.
     private var known: [Item] {
         var ids: Set<String> = []
-        var posts = (commits + latest.map(\.commit)).filter { !$0.isMerge && ids.insert($0.id).inserted }.map(PostItem.commit)
+        var posts = (commits + others.compactMap { branches.latest[$0] })
+            .filter { !$0.isMerge && ids.insert($0.id).inserted }.map(PostItem.commit)
         posts += (issues?.items ?? []).map(PostItem.issue)
         return posts.map { Item(id: $0.id, date: $0.date(in: branches) ?? .distantPast, subject: .post($0)) }
     }
@@ -267,7 +271,7 @@ struct FeedPage: View {
     }
 
     private func feed(_ list: ScrollViewProxy) -> some View {
-        let items = self.items
+        let items = self.items, notPulled = self.notPulled
         let isBusy = GitDownloads.shared.isShowing(branches.projectID)
         return List {
             ForEach([history.errorMessage, issues?.errorMessage].compactMap { $0 }, id: \.self) {
@@ -338,10 +342,10 @@ struct FeedPage: View {
         .overlay(alignment: .top) {
             // With the bar at the bottom, where the status shows.
             let isShown = !isBarHidden && !isBusy
-            let hasPull = isShown && !history.newCommits.isEmpty
+            let hasPull = isShown && !notPulled.isEmpty
             let hasCount = isShown && !hasPull && isReady && place.unreadCount > 0
             ZStack {
-                if hasPull { pullCapsule.transition(.opacity) }
+                if hasPull { pullCapsule(notPulled.count).transition(.opacity) }
                 if hasCount {
                     Text("\(Text.newDot) \(place.unreadCount) Unread")
                         .modifier(BlurIn())
@@ -357,8 +361,9 @@ struct FeedPage: View {
         .overlay(alignment: .top) { ReadCheck(place: place) }
         .onChange(of: place.unreadCount > 0, initial: true) { if $1 { place.isCelebrated = false } }
         // A local folder's files are yours: only the button moves them.
-        .onChange(of: history.newCommits.count, initial: true) { _, count in
-            if count > 0, !AutoUpdate.asksToDownload, history.clone?.isLocal == false { history.pull() }
+        .onChange(of: notPulled, initial: true) { old, new in
+            // Not as they come in: only the first time, when both are the same, and for more.
+            if !new.isEmpty, old == new || !new.isSubset(of: old), !AutoUpdate.asksToDownload, history.clone?.isLocal == false { history.pull() }
         }
         // Read again, with other files.
         .onChange(of: CloneChanges.shared.filters[branches.projectID]) { diffs = FeedDiffs() }
@@ -373,9 +378,9 @@ struct FeedPage: View {
     }
 
     /// The new commits have posts from then on.
-    private var pullCapsule: some View {
+    private func pullCapsule(_ count: Int) -> some View {
         Button { history.pull() } label: {
-            let title = String(localized: "Pull \(history.newCommits.count) New Commits")
+            let title = count == 1 ? String(localized: "Pull 1 New Commit") : String(localized: "Pull \(count) New Commits")
             Label {
                 Text(title)
             } icon: {
@@ -463,8 +468,12 @@ struct FeedPage: View {
         isComplete = true
         if isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil {
             // Those not pulled aren't here yet: without them, they'd count as seen.
-            let notPulled = history.newCommits.map { FeedPlace.Post(id: PostItem.commit($0).id, date: $0.date) }
-            place.save(allPosts + notPulled, end: listedEnd)
+            let new = history.newCommits.map { FeedPlace.Post(id: PostItem.commit($0).id, date: $0.date) }
+                + others.compactMap { name in
+                    guard let id = branches.newCommit(on: name), let date = branches.dates[name] else { return nil }
+                    return FeedPlace.Post(id: "commit:" + id, date: date)
+                }
+            place.save(allPosts + new, end: listedEnd)
             kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref,
                       readTo: place.savedDate ?? .now)
         }

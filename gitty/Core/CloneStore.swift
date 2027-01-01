@@ -425,11 +425,10 @@ actor CloneStore {
         }) ?? []
     }
 
-    /// The downloaded branches' latest commits.
+    /// The downloaded branches' latest commits here: the remote may have newer ones.
     func latestCommits(projectID: String) async -> [String: GitCommit] {
         guard let record = index.record(forProject: projectID), let refs = record.remoteRefs else { return [:] }
-        let fetched = await fetchedRefs(projectID: projectID)
-        let names = refs.branches.filter(fetched.contains)
+        let names = refs.branches
         let folder = index.folder(of: record)
         let isLocal = record.isLocal
         return (try? await serially(projectID) { () throws -> [String: GitCommit] in
@@ -517,7 +516,8 @@ actor CloneStore {
 
     /// `git pull --prune --ff-only`, in a clone or a local folder. The new commits are marked
     /// (`UnseenCommits`). Refused over an uncommitted change it would overwrite, or commits of the
-    /// branch's own. Returns whether anything changed.
+    /// branch's own. The other downloaded branches' new commits are fetched too, nothing more. Returns
+    /// whether anything changed in what's checked out.
     @discardableResult
     func pull(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void = { _ in }) async throws -> Bool {
         guard let before = index.record(forProject: projectID) else { throw CloneError.notCloned }
@@ -559,6 +559,14 @@ actor CloneStore {
                 }
                 try repository.switchWorkingTree(to: ref)  // a clone from before checked out no branch of its own
                 let commit = try repository.fastForward(progress: Self.checkingOut(progress))
+                // Last: one rebased onto this branch needs its new commits.
+                let moved = (refs?.commits ?? [:]).filter { name, latest in
+                    repository.originCommit(of: .branch(name)).map { $0 != latest } ?? false
+                }
+                // Failing, it's still pulled: they're fetched the next time.
+                if !moved.isEmpty {
+                    try? repository.fetchNew(Array(moved.keys), token: token, progress: progress, isCancelled: { Task.isCancelled })
+                }
                 guard let old, old != commit else { return (commit, depth, []) }
                 return (commit, depth, try repository.commits(from: old, to: commit, limit: 500).commits
                     .filter { !$0.isMerge }.map(\.id))  // those have no posts
@@ -703,7 +711,7 @@ actor CloneStore {
         let folder = index.folder(of: record)
         let token = await GitHubAuth.shared.token()
         try await serially(projectID) {
-            try GitRepository(at: folder).fetchAll(token: token, progress: progress, isCancelled: { Task.isCancelled })
+            try GitRepository(at: folder).fetchNew(["*"], token: token, progress: progress, isCancelled: { Task.isCancelled })
         }
         await noteFetched(refs.branches.map { .branch($0) }, projectID: projectID)
     }

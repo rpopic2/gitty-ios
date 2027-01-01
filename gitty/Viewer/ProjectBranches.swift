@@ -28,7 +28,7 @@ final class ProjectBranches {
     private(set) var fetched: Set<String> = []
     /// When their latest commits were made, as far as known: from the clone, or as the remote told.
     private(set) var dates: [String: Date] = [:]
-    /// The downloaded ones' latest commits.
+    /// The downloaded ones' latest commits here.
     private(set) var latest: [String: GitCommit] = [:]
     var current: String? {
         didSet { if current != oldValue { update() } }
@@ -116,6 +116,12 @@ final class ProjectBranches {
         return [name, defaultBranch].compactMap { $0 }.first { !fetched.contains($0) }
     }
 
+    /// The remote's latest commit on a downloaded branch, if it isn't here.
+    func newCommit(on name: String) -> String? {
+        guard let here = latest[name], let listed = refs?.commits?[name], listed != here.id else { return nil }
+        return listed
+    }
+
     // MARK: Reading
 
     /// The commit each branch was read at ("" when the list had none): elsewhere now, it's unread.
@@ -131,8 +137,9 @@ final class ProjectBranches {
 
     func update() {
         guard let refs else { return }
-        let saved = savedDates, read = readCommits
-        dates = (refs.commits ?? [:]).compactMapValues { saved[$0] }.merging(latest.mapValues(\.date)) { $1 }
+        let read = readCommits
+        let known = savedDates.merging(latest.values.map { ($0.id, $0.date) }) { $1 }
+        dates = refs.commits?.compactMapValues { known[$0] } ?? latest.mapValues(\.date)
         names = refs.branches
         unread = Set(names.filter { read[$0] != refs.commits?[$0] ?? "" })
     }
@@ -334,7 +341,7 @@ final class ProjectBranches {
 
     /// Asks the remote for the missing ones. Failing says nothing: it's tried again next time.
     private func fetchDates() async {
-        let listed = Set((refs?.commits ?? [:]).filter { latest[$0.key] == nil }.values)
+        let listed = Set((refs?.commits ?? [:]).values).subtracting(latest.values.map(\.id))
         let saved = savedDates.filter { listed.contains($0.key) }
         let missing = listed.subtracting(saved.keys)
         guard !missing.isEmpty, let remote = await gitAddress(),
