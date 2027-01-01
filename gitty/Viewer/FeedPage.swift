@@ -19,7 +19,6 @@ struct FeedPage: View {
     /// The one at the bottom. The capsule at the top hides with it.
     let isBarHidden: Bool
     let onOpenIssue: (Issue, _ atEnd: Bool) -> Void
-    let onToDo: () -> Void
     /// The checked-out branch's.
     @State private var history: HistoryModel
     /// `nil` until what's saved is read.
@@ -56,12 +55,11 @@ struct FeedPage: View {
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     init(branches: ProjectBranches, showsAll: Bool, isBarHidden: Bool,
-         onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void, onToDo: @escaping () -> Void) {
+         onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void) {
         self.branches = branches
         self.showsAll = showsAll
         self.isBarHidden = isBarHidden
         self.onOpenIssue = onOpenIssue
-        self.onToDo = onToDo
         _history = State(initialValue: HistoryModel(scope: .branch(projectID: branches.projectID)))
     }
 
@@ -668,9 +666,6 @@ struct FeedPage: View {
                 CaughtUpLabel(place: place)
             } description: {
                 Text("You’ve seen all new posts.")
-            } actions: {
-                Button("To Do", systemImage: ToDoPage.symbolName, action: onToDo)
-                    .buttonStyle(.borderless)  // only the button, not the whole row
             }
                 // The last new ones may not get to scroll off.
                 .onScrollVisibilityChange(threshold: 0.95) { isShown in

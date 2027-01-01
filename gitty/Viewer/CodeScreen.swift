@@ -97,8 +97,7 @@ struct CodeScreen: View {
     private var feedLevel: some View {
         BarPage(isHidden: $isBarHidden) {
             FeedPage(branches: ProjectBranches.of(projectID), showsAll: showsTimeline, isBarHidden: isBarHidden,
-                     onOpenIssue: { showIssue($0.id, known: $0, atEnd: $1) },
-                     onToDo: { go(to: .toDo) })
+                     onOpenIssue: { showIssue($0.id, known: $0, atEnd: $1) })
                 .modifier(PostTextSize())
         } bar: { isMenuOpen in
             levelBar(from: .feed, isMenuOpen: isMenuOpen)
