@@ -1139,7 +1139,6 @@ private struct SymbolCode: View {
 }
 
 struct CodeTextActions {
-    let onSearch: (String) -> Void
     let onFindOccurrences: (OccurrenceTerm) -> Void
     /// A range of a file, and the file's text the range is in.
     let onComment: (NSRange, URL, NSString) -> Void
@@ -1148,9 +1147,9 @@ struct CodeTextActions {
 }
 
 /// The long-press menu of a symbol's title or code: a small preview (tap it to open the card), Show in
-/// Code Level (on a results page), Show History, then the items a page's text menu has, for the title
-/// or for all the block shows. UIKit's, made only when it opens: SwiftUI's was made for every row each
-/// time it was drawn.
+/// Code Level (on a results page), Show History, then the items a page's text menu has (not
+/// Definition: this is it), for the title or for all the block shows. UIKit's, made only when it opens:
+/// SwiftUI's was made for every row each time it was drawn.
 private struct CodeMenu {
     let symbol: CodeSymbol
     let part: CodeTableMenuPart
@@ -1192,7 +1191,6 @@ private struct CodeMenu {
         switch part {
         case .title:
             let text = symbol.kind == .file ? symbol.name : CodeHeader.declaration(of: symbol)
-            // No Definition: the title is the definition.
             if let occurrences { items.append(occurrences) }
             if symbol.kind != .file, symbol.isDownloaded {
                 items.append(action("Comment", "text.bubble") {
@@ -1206,15 +1204,6 @@ private struct CodeMenu {
             items.append(action("Copy", "doc.on.doc") { UIPasteboard.general.string = text })
             items.append(action("Share", "square.and.arrow.up") { TextSharer.share(text) { _ in } })
         case .row:
-            items.append(action("Definition", "magnifyingglass") {
-                withCode { range, fileText in
-                    // A long selection searches with its start, as on a page.
-                    let head = NSRange(location: range.location, length: min(range.length, 500))
-                    if let query = SymbolSearch.query(fromSelection: fileText.substring(with: head)) {
-                        textActions.onSearch(query)
-                    }
-                }
-            })
             if let occurrences { items.append(occurrences) }
             items.append(action("Comment", "text.bubble") {
                 withCode { range, fileText in textActions.onComment(range, symbol.fileURL, fileText) }

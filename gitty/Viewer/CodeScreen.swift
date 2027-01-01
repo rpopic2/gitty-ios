@@ -442,8 +442,7 @@ struct CodeScreen: View {
 
     /// From a symbol's hold menu.
     private var codeTextActions: CodeTextActions {
-        CodeTextActions(onSearch: { searchInStack(for: $0, startsEditing: false) },
-                        onFindOccurrences: { findOccurrences(of: $0) },
+        CodeTextActions(onFindOccurrences: { findOccurrences(of: $0) },
                         onComment: { range, file, text in commentOnCode(range, in: file, text: text, isSelected: false) },
                         onCommentOnDiff: { commentOnDiff(model.hunkSelection(of: $0)) })
     }
