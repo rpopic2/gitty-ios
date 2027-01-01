@@ -164,8 +164,8 @@ extension BrowserView {
     }
 }
 
-/// Keeps the open project up to date: opened or come back to, a local folder is read again and the
-/// branches listed.
+/// Keeps the open project up to date: opened or come back to, a local folder is read again. The feed asks
+/// for what's new.
 private struct FollowsProject: ViewModifier {
     let projectID: String
 
@@ -197,7 +197,5 @@ private struct FollowsProject: ViewModifier {
         let branches = ProjectBranches.of(projectID)
         branches.current = project.ref
         if branches.refs == nil { await branches.load() }
-        guard branches.clone.map({ CloneIndex.shared.isRepository($0) }) ?? (project.webLink != nil) else { return }
-        await branches.updateAutomatically()
     }
 }

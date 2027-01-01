@@ -317,7 +317,6 @@ final class ProjectBranches {
     /// At most once a minute, if Settings says so on this network. Not a local folder's. Failing says
     /// nothing.
     /// - Returns: whether they're the latest.
-    @discardableResult
     func updateAutomatically() async -> Bool {
         if let autoTask { return await autoTask.value }
         guard clone?.isLocal != true else {
