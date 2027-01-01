@@ -168,17 +168,7 @@ nonisolated final class GitRepository {
         git_fetch_options_init(&options, UInt32(GIT_FETCH_OPTIONS_VERSION))
         options.depth = depth
         options.download_tags = GIT_REMOTE_DOWNLOAD_TAGS_NONE
-        options.callbacks.payload = Unmanaged.passUnretained(context).toOpaque()
-        options.callbacks.credentials = { out, _, _, allowed, payload in
-            guard let payload else { return GIT_PASSTHROUGH.rawValue }
-            let context = Unmanaged<FetchContext>.fromOpaque(payload).takeUnretainedValue()
-            // Once only: if GitHub turns the token down, asking again would loop.
-            guard let token = context.token, !context.triedToken,
-                  allowed & UInt32(truncatingIfNeeded: GIT_CREDENTIAL_USERPASS_PLAINTEXT.rawValue) != 0
-            else { return GIT_PASSTHROUGH.rawValue }
-            context.triedToken = true
-            return git_credential_userpass_plaintext_new(out, "x-access-token", token)
-        }
+        options.callbacks = Self.callbacks(for: context)
         options.callbacks.transfer_progress = { stats, payload in
             guard let payload else { return 0 }
             let context = Unmanaged<FetchContext>.fromOpaque(payload).takeUnretainedValue()
@@ -207,6 +197,24 @@ nonisolated final class GitRepository {
         keepBoundaries(boundaries + shallowCommits())
     }
 
+    /// They sign in with its token.
+    private static func callbacks(for context: FetchContext) -> git_remote_callbacks {
+        var callbacks = git_remote_callbacks()
+        git_remote_init_callbacks(&callbacks, UInt32(GIT_REMOTE_CALLBACKS_VERSION))
+        callbacks.payload = Unmanaged.passUnretained(context).toOpaque()
+        callbacks.credentials = { out, _, _, allowed, payload in
+            guard let payload else { return GIT_PASSTHROUGH.rawValue }
+            let context = Unmanaged<FetchContext>.fromOpaque(payload).takeUnretainedValue()
+            // Once only: if GitHub turns the token down, asking again would loop.
+            guard let token = context.token, !context.triedToken,
+                  allowed & UInt32(truncatingIfNeeded: GIT_CREDENTIAL_USERPASS_PLAINTEXT.rawValue) != 0
+            else { return GIT_PASSTHROUGH.rawValue }
+            context.triedToken = true
+            return git_credential_userpass_plaintext_new(out, "x-access-token", token)
+        }
+        return callbacks
+    }
+
     /// The GitHub token goes to github.com only (`origin` may be anywhere).
     private static func isGitHub(_ remote: OpaquePointer?) -> Bool {
         guard let raw = git_remote_url(remote), let url = URL(string: String(cString: raw)),
@@ -215,24 +223,35 @@ nonisolated final class GitRepository {
         return host == "github.com" || host == "www.github.com"
     }
 
+    /// `git push origin refspec`.
+    func push(_ refspec: String, token: String?) throws {
+        var remote: OpaquePointer?
+        try Git.check(git_remote_lookup(&remote, pointer, "origin"))
+        defer { git_remote_free(remote) }
+        let context = FetchContext(token: Self.isGitHub(remote) ? token : nil, progress: { _ in }, isCancelled: { false })
+        var options = git_push_options()
+        git_push_options_init(&options, UInt32(GIT_PUSH_OPTIONS_VERSION))
+        options.callbacks = Self.callbacks(for: context)
+        // A branch the remote refuses (a protected one) is told only here: the push itself succeeds.
+        options.callbacks.push_update_reference = { _, status, payload in
+            guard let status, let payload else { return 0 }
+            Unmanaged<FetchContext>.fromOpaque(payload).takeUnretainedValue().refusal = String(cString: status)
+            return 0
+        }
+        Usage.shared.add(.git, bytes: 0)  // libgit2 doesn't tell
+        try withExtendedLifetime(context) {
+            try Git.withStrArray([refspec]) { try Git.check(git_remote_push(remote, $0, &options)) }
+        }
+        if let refusal = context.refusal { throw GitError(message: refusal, code: GIT_ERROR.rawValue) }
+    }
+
     /// `git ls-remote`, sorted by name.
     func remoteRefs(token: String?) throws -> ProjectRefs {
         var remote: OpaquePointer?
         try Git.check(git_remote_lookup(&remote, pointer, "origin"))
         defer { git_remote_free(remote) }
         let context = FetchContext(token: Self.isGitHub(remote) ? token : nil, progress: { _ in }, isCancelled: { false })
-        var callbacks = git_remote_callbacks()
-        git_remote_init_callbacks(&callbacks, UInt32(GIT_REMOTE_CALLBACKS_VERSION))
-        callbacks.payload = Unmanaged.passUnretained(context).toOpaque()
-        callbacks.credentials = { out, _, _, allowed, payload in
-            guard let payload else { return GIT_PASSTHROUGH.rawValue }
-            let context = Unmanaged<FetchContext>.fromOpaque(payload).takeUnretainedValue()
-            guard let token = context.token, !context.triedToken,
-                  allowed & UInt32(truncatingIfNeeded: GIT_CREDENTIAL_USERPASS_PLAINTEXT.rawValue) != 0
-            else { return GIT_PASSTHROUGH.rawValue }
-            context.triedToken = true
-            return git_credential_userpass_plaintext_new(out, "x-access-token", token)
-        }
+        var callbacks = Self.callbacks(for: context)
         return try withExtendedLifetime(context) {
             Usage.shared.add(.git, bytes: 0)  // libgit2 doesn't tell
             try Git.check(git_remote_connect(remote, GIT_DIRECTION_FETCH, &callbacks, nil, nil))
@@ -542,6 +561,14 @@ nonisolated final class GitRepository {
     func forgetBranch(_ ref: GitRef) {
         guard case .branch(let name) = ref, originCommit(of: ref) != nil else { return }
         _ = git_reference_remove(pointer, "refs/heads/" + name)
+    }
+
+    /// `git branch -D`. Refused for the one checked out.
+    func deleteBranch(_ name: String) throws {
+        var branch: OpaquePointer?
+        try Git.check(git_branch_lookup(&branch, pointer, name, GIT_BRANCH_LOCAL))
+        defer { git_reference_free(branch) }
+        try Git.check(git_branch_delete(branch))
     }
 
     /// In Git's order, so a big clone's list needs no sorting, nor a walk through its folder.
@@ -918,6 +945,8 @@ nonisolated private final class CheckoutContext {
 nonisolated private final class FetchContext {
     let token: String?
     var triedToken = false
+    /// Why the remote didn't take a push.
+    var refusal: String?
     let progress: @Sendable (FetchProgress) -> Void
     let isCancelled: @Sendable () -> Bool
     private var lastReported: ContinuousClock.Instant?

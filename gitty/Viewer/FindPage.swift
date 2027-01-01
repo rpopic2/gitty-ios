@@ -55,6 +55,7 @@ struct FindPage: View {
     let onLookUpBranch: (String) -> Void
     @State private var isEditing: Bool
     @State private var isBarHidden = false
+    @State private var toDelete: BranchDeletion?
     @Environment(\.dismiss) private var dismiss
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
@@ -92,6 +93,8 @@ struct FindPage: View {
                 .ignoresSafeArea(.keyboard)
             }
         }
+        .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))
+        .onChange(of: branches.refs?.branches) { model.branchesChanged() }
     }
 
     /// Before anything was typed: back to where it was.
@@ -142,7 +145,14 @@ struct FindPage: View {
     private var results: some View {
         Section {
             ForEach(model.results) { item in
-                PostRow(item, date: item.date(in: branches)) { open(item) }
+                PostRow(item, in: branches) { open(item) }
+                    .swipeActions {
+                        if case .branch(let name) = item, branches.canDelete(name) {
+                            // Not `.destructive`: the row would go before it's confirmed.
+                            Button("Delete", systemImage: "trash") { Task { toDelete = await branches.deletion(of: name) } }
+                                .tint(.red)
+                        }
+                    }
             }
             if let message = model.errorMessage {
                 Text(message).foregroundStyle(.red)
@@ -168,7 +178,7 @@ struct FindPage: View {
     private func openIssues(_ list: PagedList<Issue>) -> some View {
         Section("Open") {
             ForEach(list.items) { issue in
-                PostRow(.issue(issue), date: issue.date) { open(.issue(issue)) }
+                PostRow(.issue(issue), in: branches) { open(.issue(issue)) }
             }
             if let message = list.errorMessage {
                 Text(message).foregroundStyle(.red)
@@ -276,6 +286,10 @@ final class FindModel: StackPageContent {
     /// Return.
     func submit() {
         if kind == .issue, !text.isEmpty { search() }
+    }
+
+    func branchesChanged() {
+        if kind == .branch { search() }
     }
 
     private func changed() {

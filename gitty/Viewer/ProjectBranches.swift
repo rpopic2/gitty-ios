@@ -110,9 +110,10 @@ final class ProjectBranches {
         names.filter { !unreadOnly || unread.contains($0) || justRead.contains($0) || bookmarked.contains($0) }
     }
 
-    /// As last listed.
-    func isOnRemote(_ name: String) -> Bool {
-        refs?.branches.contains(clone?.isLocal == true ? "origin/" + name : name) == true
+    /// The remote's `name`, if it was there when last listed.
+    func listed(_ name: String) -> String? {
+        let own = clone?.isLocal == true ? "origin/" + name : name
+        return refs?.branches.contains(own) == true ? own : nil
     }
 
     /// The remote's default one. A folder's repository doesn't say: `main` or `master`.
@@ -243,6 +244,54 @@ final class ProjectBranches {
             }
             RecentNamesStore.refs.add(name, for: id)
             self.current = await ProjectStore.shared.project(id: id)?.ref ?? self.current
+        }
+    }
+
+    // MARK: Deleting
+
+    /// Its name there. `nil`: a local folder's own.
+    private func remoteName(_ name: String) -> String? {
+        guard projectID.hasPrefix("local/") else { return name }
+        return name.hasPrefix("origin/") ? String(name.dropFirst(7)) : nil
+    }
+
+    /// Not the default one, nor the one checked out. On a remote, gitty can only sign in to GitHub.
+    func canDelete(_ name: String) -> Bool {
+        let remote = remoteName(name)
+        return name != clone?.ref.name ?? current && remote ?? name != defaultBranch
+            && (remote == nil || RepoLink.ofProject(projectID)?.forge == .github)
+            && !GitDownloads.shared.active.contains(projectID)
+    }
+
+    /// To confirm.
+    func deletion(of name: String) async -> BranchDeletion {
+        let remote = remoteName(name)
+        var warnings: [String] = []
+        var isMerged = merged.contains(name)
+        if let remote, let pull = await PullBranches.of(projectID).latest(from: remote) {
+            isMerged = isMerged || pull.isMerged
+            if pull.isOpen { warnings.append(String(localized: "Its pull request #\(String(pull.id)) is open: GitHub will close it.")) }
+        }
+        if !isMerged { warnings.append(String(localized: "It isn’t merged: its commits may be lost.")) }
+        warnings.append(remote == nil ? String(localized: "It’s deleted from the folder on this device.")
+                                      : String(localized: "It’s deleted on GitHub, for everyone."))
+        return BranchDeletion(name: name, warning: warnings.joined(separator: " "))
+    }
+
+    func delete(_ name: String) {
+        let remote = remoteName(name), id = projectID
+        GitDownloads.shared.start(projectID: id, title: String(localized: "Deleting \(name)…"),
+                                  failure: String(localized: "Couldn’t Delete the Branch")) { _ in
+            if let remote {
+                guard let link = RepoLink.ofProject(id), let address = link.forge.cloneURL(owner: link.owner, repo: link.repo)
+                else { return }
+                try await RemoteCommits.deleteBranch(remote, on: address, token: GitHubAuth.shared.token())
+                try? await self.refresh()
+            } else {
+                try await CloneStore.shared.deleteBranch(name, projectID: id)
+                await self.load()
+            }
+            if self.bookmarked.contains(name) { self.toggleBookmark(name) }
         }
     }
 

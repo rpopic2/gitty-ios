@@ -34,6 +34,13 @@ nonisolated enum RemoteCommits {
         }.value
     }
 
+    /// Nothing of it needs to be here.
+    static func deleteBranch(_ name: String, on remote: URL, token: String?) async throws {
+        try await Task.detached {
+            try inTemporaryRepository(of: remote) { try $0.push(":refs/heads/" + name, token: token) }
+        }.value
+    }
+
     private static func inTemporaryRepository<Result>(of remote: URL,
                                                       _ read: (GitRepository) throws -> Result) throws -> Result {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)

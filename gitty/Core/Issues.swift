@@ -146,7 +146,6 @@ nonisolated protocol IssueWriter: IssueService {
     func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool)
     func unlike(_ id: Int, reaction: Int) async throws
     func merge(_ id: Int, by method: MergeMethod) async throws
-    func deleteBranch(_ name: String) async throws
 }
 
 nonisolated extension Forge {
@@ -369,10 +368,6 @@ nonisolated struct GitHubIssues: IssueWriter {
 
     func merge(_ id: Int, by method: MergeMethod) async throws {
         _ = try await ProjectStore.shared.send("PUT", path("pulls/\(id)/merge"), body: ["merge_method": method.rawValue])
-    }
-
-    func deleteBranch(_ name: String) async throws {
-        _ = try await ProjectStore.shared.send("DELETE", path("git/refs/heads/\(GitHubHistory.pathSegment(name))"))
     }
 
     /// Which of these it has depends on `event`.

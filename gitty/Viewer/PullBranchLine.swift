@@ -45,6 +45,16 @@ final class PullBranches {
         if let branch = try? await service()?.pullBranch(of: id) { known[id] = branch }
     }
 
+    /// The last pull request from a branch. Whether it's open is asked, unless it was merged.
+    func latest(from name: String) async -> (id: Int, isMerged: Bool, isOpen: Bool)? {
+        if known.isEmpty { await loadLatest() }
+        guard let (id, branch) = known.filter({ $0.value.name == name && !$0.value.isFork }).max(by: { $0.key < $1.key })
+        else { return nil }
+        if branch.mergeCommit != nil { return (id, true, false) }
+        let state = try? await service()?.issue(id).state
+        return (id, state == .merged, state == .open || state == .draft)
+    }
+
     private func service() async -> (any IssueService)? {
         let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
         return link.flatMap { $0.forge.issues(of: $0) }

@@ -496,6 +496,14 @@ actor CloneStore {
         return index.record(forProject: projectID)?.remoteRefs ?? refs
     }
 
+    /// A local folder's own, not one of its `origin`.
+    func deleteBranch(_ name: String, projectID: String) async throws {
+        guard let record = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        let folder = index.folder(of: record)
+        try await serially(projectID) { try GitRepository(at: folder).deleteBranch(name) }
+        try await refreshLocal(projectID: projectID)
+    }
+
     /// A clone's list is the remote's; a local folder's, its own branches (`git branch -a`).
     private func keepRefs(_ refs: ProjectRefs?, projectID: String) async throws {
         guard var latest = index.record(forProject: projectID) else { return }

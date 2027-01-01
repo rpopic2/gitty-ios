@@ -88,14 +88,16 @@ struct PostRow: View {
 }
 
 extension PostRow {
-    init(_ item: PostItem, date: Date?, action: @escaping () -> Void) {
-        let ago = date?.formatted(.relative(presentation: .named))
+    init(_ item: PostItem, in branches: ProjectBranches, action: @escaping () -> Void) {
+        let ago = item.date(in: branches)?.formatted(.relative(presentation: .named))
         switch item {
         case .commit(let commit):
             self.init(title: commit.summary, detail: [commit.author, commit.shortID, ago].compactMap { $0 }.joined(separator: " · "),
                       symbolImage: "plusminus", action: action)
         case .branch(let name):
-            self.init(title: name, detail: ago ?? String(localized: "Branch"), symbolImage: "arrow.triangle.branch", action: action)
+            let merged = branches.merged.contains(name) ? String(localized: "Merged") : nil
+            self.init(title: name, detail: [merged, ago ?? String(localized: "Branch")].compactMap { $0 }.joined(separator: " · "),
+                      symbolImage: "arrow.triangle.branch", action: action)
         case .issue(let issue):
             self.init(title: issue.title, detail: ["#\(issue.id)", ago].compactMap { $0 }.joined(separator: " · "),
                       symbolImage: issue.symbolImage, color: issue.color, action: action)

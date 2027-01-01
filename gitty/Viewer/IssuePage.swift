@@ -13,7 +13,7 @@ struct IssuePage: View {
     /// To the end.
     @State private var jumps = 0
     @State private var asksToMerge = false
-    @State private var asksToDelete = false
+    @State private var toDelete: BranchDeletion?
 
     var body: some View {
         BarPage(isHidden: $isBarHidden) {
@@ -31,17 +31,7 @@ struct IssuePage: View {
                     Button(Self.name(of: method)) { model.merge(by: method) }
                 }
             }
-            .confirmationDialog("Delete \(branch?.name ?? "")?", isPresented: $asksToDelete, titleVisibility: .visible) {
-                Button("Delete Branch", role: .destructive) {
-                    if let branch { model.deleteBranch(branch.name) }
-                }
-            } message: {
-                if model.issue?.state == .closed {
-                    Text("It wasn’t merged: its commits may be lost. It’s deleted on GitHub, for everyone.")
-                } else {
-                    Text("It’s deleted on GitHub, for everyone.")
-                }
-            }
+            .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))
         }
         .task {
             await Task { await model.loadOnce() }.value
@@ -126,9 +116,9 @@ struct IssuePage: View {
             return [[FanItem(id: "merge", title: String(localized: "Merge…"), symbolImage: "arrow.triangle.merge",
                              action: { asksToMerge = true })]]
         case .merged, .closed:
-            guard !branch.isFork, branch.name != branches.defaultBranch, branches.isOnRemote(branch.name) else { return [] }
+            guard !branch.isFork, let name = branches.listed(branch.name), branches.canDelete(name) else { return [] }
             return [[FanItem(id: "deleteBranch", title: String(localized: "Delete Branch…"), symbolImage: "trash",
-                             isDestructive: true, action: { asksToDelete = true })]]
+                             isDestructive: true, action: { Task { toDelete = await branches.deletion(of: name) } })]]
         case .draft: return []
         }
     }
@@ -151,7 +141,7 @@ final class IssueModel: StackPageContent {
     private(set) var issue: Issue?
     private(set) var link: RepoLink?
     private(set) var errorMessage: String?
-    /// Being merged, or its branch deleted.
+    /// Being merged.
     private(set) var isChanging = false
     /// For its comments, not its text: shown once they're all in, or its end would keep moving.
     private(set) var isGoingToEnd: Bool
@@ -234,24 +224,16 @@ final class IssueModel: StackPageContent {
     var writer: (any IssueWriter)? { link.flatMap { $0.forge.issues(of: $0) as? any IssueWriter } }
 
     func merge(by method: MergeMethod) {
-        change(failure: String(localized: "Couldn’t Merge")) { [id] in try await $0.merge(id, by: method) }
-    }
-
-    func deleteBranch(_ name: String) {
-        change(failure: String(localized: "Couldn’t Delete the Branch")) { try await $0.deleteBranch(name) }
-    }
-
-    private func change(failure: String, _ work: @escaping (any IssueWriter) async throws -> Void) {
         guard let writer, !isChanging else { return }
         isChanging = true
         Task {
             defer { isChanging = false }
             do {
-                try await work(writer)
+                try await writer.merge(id, by: method)
                 await refresh()
                 try? await ProjectBranches.of(projectID).refresh()  // GitHub may have deleted it too
             } catch {
-                await GitDownloads.shared.failed(failure, error)
+                await GitDownloads.shared.failed(String(localized: "Couldn’t Merge"), error)
             }
         }
     }
