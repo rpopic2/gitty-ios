@@ -7,28 +7,8 @@ nonisolated struct StoredDocument: Sendable {
 }
 
 nonisolated struct DocumentMetadata: Codable, Sendable, Equatable {
-    var url: URL
-    var etag: String?
-    var lastModified: String?
-    var fetchedAt: Date
-}
-
-nonisolated enum DocumentStoreError: LocalizedError, Equatable {
-    case notHTTP
-    case badStatus(Int)
-    /// A clone's or folder's file that isn't there: never downloaded.
-    case notInProject
-
-    var errorDescription: String? {
-        switch self {
-        case .notHTTP:
-            "The server sent an unexpected response."
-        case .notInProject:
-            "This file isn’t in the project any more: it was moved or deleted, or it’s on another branch."
-        case .badStatus(let code):
-            "The server responded with status \(code) (\(HTTPURLResponse.localizedString(forStatusCode: code)))."
-        }
-    }
+    let url: URL
+    let fetchedAt: Date
 }
 
 /// Keeps downloaded files (in Application Support, which iOS never purges) and only goes to the network
@@ -37,7 +17,6 @@ actor DocumentStore {
     static let shared = DocumentStore()
 
     private let directory = URL.applicationSupportDirectory.appending(path: "Documents", directoryHint: .isDirectory)
-    private let session = URLSession.uncached()
     private let clones = CloneIndex.shared
 
     /// Never touches the network.
@@ -85,51 +64,23 @@ actor DocumentStore {
         }
     }
 
-    /// Asks the server first whether a saved copy changed. On failure that copy is left as it is.
+    /// On failure a saved copy is left as it is.
     func fetch(_ url: URL) async throws {
         // A cloned file is as current as its checkout. One that isn't there is gone from the project.
         if clones.document(for: url) != nil { return }
-        if clones.location(of: url) != nil { throw DocumentStoreError.notInProject }
-        let existing = cached(url)
-
-        var request = URLRequest(url: url)
-        if let existing {
-            if let etag = existing.metadata.etag {
-                request.setValue(etag, forHTTPHeaderField: "If-None-Match")
-            }
-            if let lastModified = existing.metadata.lastModified {
-                request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since")
-            }
-        }
-
-        let (data, response) = try await GitHubAuth.shared.data(for: request, with: session)
-        guard let http = response as? HTTPURLResponse else { throw DocumentStoreError.notHTTP }
-
-        switch http.statusCode {
-        case 304:
-            return
-        case 200:
-            let metadata = DocumentMetadata(
-                url: url,
-                etag: http.value(forHTTPHeaderField: "ETag"),
-                lastModified: http.value(forHTTPHeaderField: "Last-Modified"),
-                fetchedAt: .now
-            )
-            try save(data, metadata: metadata, for: url)
-            await FileTextCache.shared.forget(url)
-        default:
-            throw DocumentStoreError.badStatus(http.statusCode)
-        }
+        if clones.location(of: url) != nil { throw ProjectError.notInProject }
+        try save(await ProjectStore.shared.data(at: url), for: url)
+        await FileTextCache.shared.forget(url)
     }
 
     // MARK: - Disk
 
-    private func save(_ data: Data, metadata: DocumentMetadata, for url: URL) throws {
+    private func save(_ data: Data, for url: URL) throws {
         known = nil
         try directory.createFolder()
         let paths = paths(for: url)
         try data.write(to: paths.data, options: .atomic)
-        try JSONEncoder().encode(metadata).write(to: paths.metadata, options: .atomic)
+        try JSONEncoder().encode(DocumentMetadata(url: url, fetchedAt: .now)).write(to: paths.metadata, options: .atomic)
     }
 
     private func paths(for url: URL) -> (data: URL, metadata: URL) {

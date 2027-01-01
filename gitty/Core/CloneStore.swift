@@ -142,8 +142,7 @@ nonisolated final class CloneIndex: @unchecked Sendable {
     }
 
     private func metadata(_ url: URL, _ record: CloneRecord) -> DocumentMetadata {
-        DocumentMetadata(url: url, etag: record.commit, lastModified: nil,
-                         fetchedAt: record.checkedOutAt)
+        DocumentMetadata(url: url, fetchedAt: record.checkedOutAt)
     }
 
     // MARK: Disk (call with the lock held)

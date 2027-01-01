@@ -112,7 +112,7 @@ nonisolated enum LocalFiles {
             }
             entries.append(ProjectTree.Entry(path: item.path, kind: .file, size: item.size))
         }
-        return ProjectTree(entries: entries, etag: nil)
+        return ProjectTree(entries: entries)
     }
 
     /// Changes whenever the file does.

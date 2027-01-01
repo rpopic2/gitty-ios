@@ -318,7 +318,7 @@ nonisolated final class GitRepository {
             }
             return ProjectTree.Entry(path: item.path, kind: item.kind, size: size)
         }
-        return ProjectTree(entries: entries, etag: nil)
+        return ProjectTree(entries: entries)
     }
 
     /// Where `origin`'s `ref` was when last fetched.

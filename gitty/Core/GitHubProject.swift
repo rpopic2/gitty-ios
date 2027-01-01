@@ -308,7 +308,6 @@ nonisolated struct ProjectTree: Codable, Sendable {
     }
 
     let entries: [Entry]
-    let etag: String?
 
     /// At any depth.
     func files(under folder: String, matching filter: FileFilter) -> [Entry] {
@@ -327,14 +326,17 @@ nonisolated enum ProjectError: LocalizedError, Equatable {
     case badStatus(Int, String)
     case unknownProject
     case signedOut
+    /// A clone's or folder's file that isn't there: never downloaded.
+    case notInProject
 
     var errorDescription: String? {
         switch self {
-        case .notFound: "This repository, branch or folder couldn't be found. If it's private on GitHub, check your sign-in in Settings."
+        case .notFound: "This repository, branch, folder or file couldn't be found. If it's private on GitHub, check your sign-in in Settings."
         case .rateLimited: "The server's limit on requests was reached. Try again in a while."
         case .badStatus(let code, let reason): "The server responded with status \(code). \(reason)"
         case .unknownProject: "This project is no longer in the list."
         case .signedOut: "Sign in to GitHub in Settings first."
+        case .notInProject: "This file isn’t in the project any more: it was moved or deleted, or it’s on another branch."
         }
     }
 }
@@ -419,7 +421,7 @@ actor ProjectStore {
             if !refresh, let tree = trees[id] { return (project, tree) }
             // Not cloned yet: no files until it is.
             if project.link != nil, await CloneStore.shared.record(forProject: id) == nil {
-                return (project, ProjectTree(entries: [], etag: nil))
+                return (project, ProjectTree(entries: []))
             }
             let tree = try await CloneStore.shared.tree(projectID: id)
             // `nil` for a plain folder, or HEAD detached.
@@ -443,10 +445,8 @@ actor ProjectStore {
             return (project, tree)
         }
 
-        // `nil`: unchanged (304), only when there's a saved tree.
-        guard let ref = project.ref, let tree = try await fetchTree(link, ref: ref, etag: saved?.etag) ?? saved else {
-            throw ProjectError.notFound
-        }
+        guard let ref = project.ref else { throw ProjectError.notFound }
+        let tree = try await fetchTree(link, ref: ref)
         saveTree(tree, for: id)
         return (project, tree)
     }
@@ -455,7 +455,7 @@ actor ProjectStore {
     private func firstTree(of link: RepoLink) async throws -> (ref: String, folder: String, tree: ProjectTree) {
         for (ref, folder) in try await refCandidates(for: link) {
             do {
-                guard let tree = try await fetchTree(link, ref: ref, etag: nil) else { continue }
+                let tree = try await fetchTree(link, ref: ref)
                 if !folder.isEmpty, !tree.entries.contains(where: { $0.path == folder && $0.kind == .folder }) {
                     continue  // that split didn't name a real folder
                 }
@@ -491,7 +491,7 @@ actor ProjectStore {
     func setRef(_ ref: String, for id: String, tree: ProjectTree?) async throws {
         guard var project = project(id: id) else { throw ProjectError.unknownProject }
         var tree = tree
-        if tree == nil, let link = project.webLink { tree = try await fetchTree(link, ref: ref, etag: nil) }
+        if tree == nil, let link = project.webLink { tree = try await fetchTree(link, ref: ref) }
         guard let files = tree else { throw ProjectError.notFound }
         project.ref = ref
         update(project)
@@ -515,25 +515,20 @@ actor ProjectStore {
         return try JSONDecoder().decode(Repository.self, from: data).default_branch
     }
 
-    /// `nil`: unchanged (HTTP 304).
-    private func fetchTree(_ link: RepoLink, ref: String, etag: String?) async throws -> ProjectTree? {
+    private func fetchTree(_ link: RepoLink, ref: String) async throws -> ProjectTree {
         nonisolated struct Response: Decodable {
             nonisolated struct Item: Decodable { let path: String; let type: String; let size: Int? }
             let tree: [Item]
         }
         let encodedRef = ref.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ref
-        let request = try gitHubRequest("/repos/\(link.owner)/\(link.repo)/git/trees/\(encodedRef)", query: "recursive=1",
-                                        etag: etag)
-        let (data, response) = try await GitHubAuth.shared.data(for: request, with: session)
-        if (response as? HTTPURLResponse)?.statusCode == 304 { return nil }
-        try check(response, data)
+        let data = try await api("/repos/\(link.owner)/\(link.repo)/git/trees/\(encodedRef)", query: "recursive=1")
         let decoded = try JSONDecoder().decode(Response.self, from: data)
         let entries = decoded.tree.compactMap { item in
             ProjectTree.Entry.Kind(rawValue: item.type).map {
                 ProjectTree.Entry(path: item.path, kind: $0, size: item.size)
             }
         }
-        return ProjectTree(entries: entries, etag: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag"))
+        return ProjectTree(entries: entries)
     }
 
     /// GitHub's answer.
