@@ -140,7 +140,7 @@ private struct Avatar: View {
 }
 
 extension Text {
-    /// In a line of text: as `newDot(_:distance:)`.
+    /// In a line of text: as `newDot(_:)`.
     static var newDot: Text {
         Text(Image(systemName: "circle.fill"))
             .font(.system(size: 8))

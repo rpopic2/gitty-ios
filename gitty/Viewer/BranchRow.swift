@@ -79,8 +79,7 @@ struct BranchRow: View {
             .disabled(branches.missing(for: name) != nil && !GitDownloads.shared.canStartBranch(in: branches.projectID)
                 || GitDownloads.shared.branches[branches.projectID] == name)  // or it'd start over
             .foregroundStyle(.primary)
-            // The dot, 8 wide, has 10 on both sides.
-            .listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
+            .newDotInsets()
             .swipeActions(edge: .trailing) {
                 Button(isBookmarked ? "Remove Bookmark" : "Bookmark", systemImage: isBookmarked ? "bookmark.slash" : "bookmark") {
                     branches.toggleBookmark(name)
@@ -155,7 +154,7 @@ struct BranchRow: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .newDot(isUnread, distance: 18)
+        .newDot(isUnread)
         .contentShape(Rectangle())
     }
 }

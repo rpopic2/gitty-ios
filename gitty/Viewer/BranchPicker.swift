@@ -25,19 +25,23 @@ nonisolated struct RecentNamesStore: @unchecked Sendable {
 }
 
 extension View {
-    /// Like Mail's unread one.
-    /// - Parameter distance: from the dot's left side to the row's content (the dot is 8 wide).
-    func newDot(_ isNew: Bool, distance: CGFloat = 14) -> some View {
+    /// Like Mail's unread one, left of the row's content. Its row has `newDotInsets`.
+    func newDot(_ isNew: Bool) -> some View {
         overlay(alignment: .leading) {
             if isNew {
                 Image(systemName: "circle.fill")
                     .resizable()
                     .frame(width: 8, height: 8)
                     .foregroundStyle(.blue)
-                    .offset(x: -distance)
+                    .offset(x: -18)
                     .accessibilityLabel("New")
             }
         }
+    }
+
+    /// The dot, 8 wide, has 10 on both sides.
+    func newDotInsets() -> some View {
+        listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
     }
 }
 

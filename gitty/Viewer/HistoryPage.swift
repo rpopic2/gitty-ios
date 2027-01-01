@@ -289,6 +289,7 @@ struct CommitButton: View {
         let isUnseen = UnseenCommits.shared.contains(commit.id, in: projectID)
         Button(action: onTap) { CommitRow(commit: commit).newDot(isUnseen) }
             .foregroundStyle(.primary)
+            .newDotInsets()
             .contextMenu {
                 Button("Copy Commit Hash", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = commit.id
