@@ -425,21 +425,21 @@ actor CloneStore {
         }) ?? []
     }
 
-    /// The downloaded branches' latest commits' dates.
-    func branchDates(projectID: String) async -> [String: Date] {
+    /// The downloaded branches' latest commits.
+    func latestCommits(projectID: String) async -> [String: GitCommit] {
         guard let record = index.record(forProject: projectID), let refs = record.remoteRefs else { return [:] }
         let fetched = await fetchedRefs(projectID: projectID)
         let names = refs.branches.filter(fetched.contains)
         let folder = index.folder(of: record)
         let isLocal = record.isLocal
-        return (try? await serially(projectID) { () throws -> [String: Date] in
+        return (try? await serially(projectID) { () throws -> [String: GitCommit] in
             let repository = try GitRepository(at: folder)
-            var dates: [String: Date] = [:]
+            var commits: [String: GitCommit] = [:]
             for name in names {
                 let commit = isLocal ? repository.fetchedCommit(of: .branch(name)) : repository.originCommit(of: .branch(name))
-                dates[name] = commit.flatMap { try? repository.commit($0).date }
+                commits[name] = commit.flatMap { try? repository.commit($0) }
             }
-            return dates
+            return commits
         }) ?? [:]
     }
 

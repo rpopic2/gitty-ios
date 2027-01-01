@@ -654,7 +654,7 @@ nonisolated final class GitRepository {
         }
     }
 
-    /// By its hash, or the start of one (at least 4 digits).
+    /// By its hash, or the start of one (at least 4 digits). Marked if it's a shallow clone's boundary.
     func commit(_ id: String) throws -> GitCommit {
         var oid = git_oid()
         let length = id.utf8.count
@@ -662,7 +662,9 @@ nonisolated final class GitRepository {
         var commit: OpaquePointer?
         try Git.check(git_commit_lookup_prefix(&commit, pointer, &oid, length))
         defer { git_commit_free(commit) }
-        return Self.commit(commit)
+        var info = Self.commit(commit)
+        info.isBoundary = git_commit_parentcount(commit) == 0 && isShallow
+        return info
     }
 
     /// Newest first. A shallow clone's oldest is marked as its boundary.

@@ -28,7 +28,8 @@ final class ProjectBranches {
     private(set) var fetched: Set<String> = []
     /// When their latest commits were made, as far as known: from the clone, or as the remote told.
     private(set) var dates: [String: Date] = [:]
-    @ObservationIgnored private var clonedDates: [String: Date] = [:]
+    /// The downloaded ones' latest commits.
+    private(set) var latest: [String: GitCommit] = [:]
     var current: String? {
         didSet { if current != oldValue { update() } }
     }
@@ -131,7 +132,7 @@ final class ProjectBranches {
     func update() {
         guard let refs else { return }
         let saved = savedDates, read = readCommits
-        dates = (refs.commits ?? [:]).compactMapValues { saved[$0] }.merging(clonedDates) { $1 }
+        dates = (refs.commits ?? [:]).compactMapValues { saved[$0] }.merging(latest.mapValues(\.date)) { $1 }
         names = refs.branches
         unread = Set(names.filter { read[$0] != refs.commits?[$0] ?? "" })
     }
@@ -170,7 +171,7 @@ final class ProjectBranches {
         }
         // A clone without the remote's list still knows what it has.
         fetched = clone == nil ? [] : await CloneStore.shared.fetchedRefs(projectID: projectID)
-        clonedDates = clone == nil ? [:] : await CloneStore.shared.branchDates(projectID: projectID)
+        latest = clone == nil ? [:] : await CloneStore.shared.latestCommits(projectID: projectID)
         update()
         await fetchDates()
     }
@@ -333,7 +334,7 @@ final class ProjectBranches {
 
     /// Asks the remote for the missing ones. Failing says nothing: it's tried again next time.
     private func fetchDates() async {
-        let listed = Set((refs?.commits ?? [:]).filter { clonedDates[$0.key] == nil }.values)
+        let listed = Set((refs?.commits ?? [:]).filter { latest[$0.key] == nil }.values)
         let saved = savedDates.filter { listed.contains($0.key) }
         let missing = listed.subtracting(saved.keys)
         guard !missing.isEmpty, let remote = await gitAddress(),
