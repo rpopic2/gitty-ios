@@ -44,7 +44,6 @@ struct IssuePage: View {
             }
         }
         .task {
-            model.startsAtEnd = false  // not when it's opened again
             await Task { await model.loadOnce() }.value
         }
     }
@@ -52,7 +51,7 @@ struct IssuePage: View {
     // MARK: Its rows
 
     private var rows: [PostTableRow] {
-        guard let issue = model.issue else {
+        guard let issue = model.issue, !model.startsAtEnd else {
             return [row(.note, vertical: 12) {
                 if let message = model.errorMessage {
                     Text(message).foregroundStyle(.red)
@@ -151,8 +150,8 @@ final class IssueModel: StackPageContent {
     private(set) var errorMessage: String?
     /// Being merged, or its branch deleted.
     private(set) var isChanging = false
-    /// For its comments, not its text.
-    @ObservationIgnored var startsAtEnd: Bool
+    /// For its comments, not its text: shown once they're all in, or its end would keep moving.
+    private(set) var startsAtEnd: Bool
     @ObservationIgnored private var hasLoaded = false
     private let projectID: String
 
@@ -179,9 +178,17 @@ final class IssueModel: StackPageContent {
         guard !hasLoaded else { return }
         hasLoaded = true
         link = await ProjectStore.shared.project(id: projectID)?.forgeLink
-        if !events.hasMore, !events.hasLoaded { Task { await events.more(fromStart: true) } }  // it has the feed's
+        let comments = Task {
+            if !events.hasMore, !events.hasLoaded { await events.more(fromStart: true) }  // it has the feed's
+            while startsAtEnd, events.hasMore {
+                await events.more()
+                await Task.yield()  // `more` returns at once while something else loads them
+            }
+        }
         if issue == nil { await load() }
         if PullBranches.of(projectID).known[id] == nil { await loadBranch() }
+        await comments.value
+        startsAtEnd = false
     }
 
     private func loadBranch() async {

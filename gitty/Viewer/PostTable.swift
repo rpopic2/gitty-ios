@@ -49,6 +49,7 @@ struct PostTable: UIViewRepresentable {
 
     func updateUIView(_ table: CodeTableView, context: Context) {
         context.coordinator.parent = self
+        table.isScrollEnabled = !startsAtEnd  // not there yet
         context.coordinator.update()
     }
 
@@ -105,6 +106,7 @@ struct PostTable: UIViewRepresentable {
             var snapshot = NSDiffableDataSourceSnapshot<Int, PostTableRow.ID>()
             snapshot.appendSections([0])
             snapshot.appendItems(ids)
+            if ids != source.snapshot().itemIdentifiers { lastEnd = nil }  // the table may have moved by itself
             snapshot.reconfigureItems(source.snapshot().itemIdentifiers.filter(known.contains))
             source.apply(snapshot, animatingDifferences: false)
             // Rows that came in may have stopped it on its way.
