@@ -91,6 +91,7 @@ struct FindPage: View {
         }
         .modifier(BranchDialogs(actions: actions))
         .onChange(of: branches.refs?.branches) { model.branchesChanged() }
+        .onChange(of: CloneChanges.shared.changes[branches.projectID]) { model.projectChanged() }
     }
 
     /// Before anything was typed: back to where it was.
@@ -300,6 +301,14 @@ final class FindModel: StackPageContent {
 
     func branchesChanged() {
         if kind == .branch { search() }
+    }
+
+    /// Pulled, say. As many as needed are read again.
+    func projectChanged() {
+        guard kind == .commit else { return }
+        commits = []
+        hasMoreCommits = true
+        search()
     }
 
     private func changed() {
