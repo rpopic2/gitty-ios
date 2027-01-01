@@ -16,14 +16,14 @@ struct UsageView: View {
         .toolbar {
             Button("Reset") {
                 Usage.shared.reset()
-                report = Self.report()
+                Task { report = await Self.report() }
             }
             .tint(.red)
         }
-        .onAppear { report = Self.report() }
+        .task { report = await Self.report() }
     }
 
-    private static func report() -> String {
+    private static func report() async -> String {
         let counts = Usage.shared.current()
         let kinds = Usage.Kind.allCases.map { ($0.rawValue, counts.kinds[$0] ?? Usage.Count()) }
             .sorted { $0.1.bytes > $1.1.bytes }
@@ -31,9 +31,11 @@ struct UsageView: View {
                                 bytes: kinds.reduce(0) { $0 + $1.1.bytes })
         let units = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: .abbreviated,
                                               maximumUnitCount: 2)
+        let memory = await Int64(ProjectSymbolIndex.shared.memory())
         let times = [("open", counts.openTime), ("processor", counts.processorTime)]
             .map { line($0, "", Duration.seconds($1).formatted(units)) }
-            + [line("symbols", "", "\(Int(counts.symbolsTime * 1_000).formatted()) ms")]
+            + [line("symbols", "", "\(Int(counts.symbolsTime * 1_000).formatted()) ms"),
+               line("  memory", "", memory.formatted(.byteCount(style: .memory)))]
         let requests = (kinds + [("total", total)])
             .map { line($0, $1.requests.formatted(), $1.bytes.formatted(.byteCount(style: .file))) }
         let since = "gitty usage since \(counts.since.formatted(date: .abbreviated, time: .shortened))"

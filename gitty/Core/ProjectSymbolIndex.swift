@@ -144,6 +144,19 @@ actor ProjectSymbolIndex {
         }
     }
 
+    /// What the open project's symbols take in memory, here and in the Code list, which shares their texts. An
+    /// estimate: Swift doesn't tell.
+    func memory() -> Int {
+        // A short text is kept in the symbol itself.
+        func bytes(of text: String) -> Int { text.utf8.count > 15 ? text.utf8.count + 32 : 0 }
+        return cache.values.reduce(0) { total, entry in
+            guard case .indexed(let found) = entry.result else { return total }
+            return found.symbols.reduce(total) {
+                $0 + 2 * MemoryLayout<CodeSymbol>.stride + bytes(of: $1.name) + bytes(of: $1.preview)
+            }
+        }
+    }
+
     /// Parses these files at once, with the caller's priority (Swift runs as many as there are cores),
     /// but for those known. Those gone aren't in the result, nor the rest once it's cancelled.
     func read(_ files: [URL]) async -> [Result] {
