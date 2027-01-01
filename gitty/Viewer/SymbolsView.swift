@@ -13,7 +13,7 @@ struct SymbolsView: View, Equatable {
     /// The pager closed on another symbol. Each request scrolls once, even to the same symbol.
     let scrollRequest: SymbolScrollRequest?
     /// The saved place in the list.
-    var initialID: () -> Int? = { nil }
+    let initialID: () -> Int?
     /// Another symbol reached the top of the screen. It happens many times a second, so nothing is
     /// redrawn for it.
     let onCenteredSymbolChange: (CodeSymbol) -> Void
@@ -24,32 +24,29 @@ struct SymbolsView: View, Equatable {
     let collapseScope: String
     /// The top folder's name: the project's.
     let rootFolderName: String
-    let onOpen: (CodeSymbol) -> Void
-    /// With the tapped line where it was on screen.
-    let onOpenAt: (CodeSymbol, PageAnchor) -> Void
+    /// With the tapped line where it was on screen (`nil`: at the top).
+    let onOpen: (CodeSymbol, PageAnchor?) -> Void
     let onBarCollapsedChange: (Bool) -> Void
     /// A not-downloaded file's title was tapped.
-    var onDownloadFile: ((URL) -> Void)? = nil
+    let onDownloadFile: (URL) -> Void
     let downloadingFiles: Set<URL>
-    /// `symbols`' folders, built with them off the main thread. `nil`: a list without folder headers.
+    /// `symbols`' folders, built with them off the main thread. `nil`: a results page, without folder
+    /// headers.
     let folders: [FolderGroup]?
     /// A file's title came on screen before its symbols were known.
-    var onNeedsSymbols: ((URL) -> Void)? = nil
+    let onNeedsSymbols: (URL) -> Void
     /// Open on a not-downloaded file's title.
-    var onOpenURL: ((URL) -> Void)? = nil
+    let onOpenURL: (URL) -> Void
     /// The Code level's (shared, saved), or a results page's own.
     let collapsed: CollapsedCodeStore
-    /// A blame's commit was tapped (its project and hash).
-    var onShowCommit: ((String, String, BlameFocus?) -> Void)? = nil
-    /// A file with no symbols shows its whole text while unfolded. Only at the Code level: elsewhere a
-    /// file's title may come without its symbols.
-    var showsWholeFiles = false
-    /// For the hold menu's text items. `nil`: just Copy and Share.
-    let textActions: CodeTextActions?
+    /// A blame's commit was tapped (its hash).
+    let onShowCommit: (String, BlameFocus) -> Void
+    /// For the hold menu's text items.
+    let textActions: CodeTextActions
     /// Dragged, coasting, or moved to a symbol.
-    var onScrollingChange: ((Bool) -> Void)? = nil
+    let onScrollingChange: (Bool) -> Void
     /// The hold menu's, on a results page. `nil`: not offered.
-    var onShowInCodeLevel: ((CodeSymbol) -> Void)? = nil
+    let onShowInCodeLevel: ((CodeSymbol) -> Void)?
 
     @State private var codeBlocks = CodeBlockStore()
     /// For grouping a project with many.
@@ -257,9 +254,10 @@ struct SymbolsView: View, Equatable {
         symbol.kind != .file || isWholeFile(symbol)
     }
 
-    /// A file with no symbols (a README, say): otherwise unfolding it would show nothing.
+    /// A file with no symbols (a README, say): otherwise unfolding it would show nothing. Only at the
+    /// Code level: on a results page a file's title may come without its symbols.
     private func isWholeFile(_ symbol: CodeSymbol) -> Bool {
-        showsWholeFiles && symbol.kind == .file && symbol.diff == nil && symbol.isDownloaded && symbol.isIndexed
+        folders != nil && symbol.kind == .file && symbol.diff == nil && symbol.isDownloaded && symbol.isIndexed
             && codeBlocks.symbolCount(of: symbol) == 0
     }
 
@@ -344,11 +342,11 @@ struct SymbolsView: View, Equatable {
             path = group.path.isEmpty ? rootFolderName : rootFolderName + "/" + group.path
             fileCount = group.fileCount
         }
-        return CodeTableMenu(menu: UIMenu(children: items)) {
+        return CodeTableMenu(menu: UIMenu(children: items), preview: {
             let controller = UIHostingController(rootView: FolderPathPreview(path: path, fileCount: fileCount))
             controller.preferredContentSize = controller.sizeThatFits(in: CGSize(width: 320, height: 600))
             return controller
-        }
+        }, onPreviewTap: nil)
     }
 
     /// Collapse All when something one level under it shows, or else Expand All. `set` opens (`true`)
@@ -392,12 +390,11 @@ struct SymbolsView: View, Equatable {
 
     private func code(for symbol: CodeSymbol) -> some View {
         SymbolCode(symbol: symbol, isWholeFile: isWholeFile(symbol), store: codeBlocks, peek: peek, blames: blames,
-                   collapsed: collapsed, scope: collapseScope, onTap: { onOpen(symbol) },
-                   onTapAt: { onOpenAt(symbol, $0) })
+                   collapsed: collapsed, scope: collapseScope, onOpen: { onOpen(symbol, $0) })
     }
 
     /// - Parameter indent: one step in from its folder's header inside a group.
-    private func header(for symbol: CodeSymbol, indent: Int = 0) -> some View {
+    private func header(for symbol: CodeSymbol, indent: Int) -> some View {
         CodeHeader(symbol: symbol, collapsed: collapsed, blocks: codeBlocks, peek: peek,
                    scope: collapseScope, indent: indent,
                    symbolCount: codeBlocks.symbolCount(of: symbol),
@@ -424,7 +421,7 @@ struct SymbolsView: View, Equatable {
         let codeRange: () -> NSRange = { blocks.shownRange(of: symbol) }
         let open: (CodeSymbol) -> Void = { symbol in
             // Opening the file downloads it.
-            if !symbol.isDownloaded, let onOpenURL { onOpenURL(symbol.fileURL) } else { onOpen(symbol) }
+            if symbol.isDownloaded { onOpen(symbol, nil) } else { onOpenURL(symbol.fileURL) }
         }
         return CodeMenu(symbol: symbol, part: part,
                         onOpen: open,
@@ -444,12 +441,11 @@ struct SymbolsView: View, Equatable {
 
     /// Left of the code, while it stays open.
     private func openBlameCommit(at point: CGPoint) {
-        guard let onShowCommit,
-              let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
               let found = CodePieceUIView.piece(atWindowY: point.y, in: window)?.blameHunk(atWindowY: point.y),
               !found.hunk.commitID.allSatisfy({ $0 == "0" })  // not committed
         else { return }
-        onShowCommit(found.projectID, found.hunk.commitID, found.focus)
+        onShowCommit(found.hunk.commitID, found.focus)
     }
 
     // MARK: Scrolling
@@ -465,7 +461,7 @@ struct SymbolsView: View, Equatable {
             }
             .background(Color(uiColor: RawTextStyle.backgroundColor))
             // Gone mid-scroll, it never says it stopped: new lists would wait for good.
-            .onDisappear { onScrollingChange?(false) }
+            .onDisappear { onScrollingChange(false) }
     }
 }
 
@@ -484,9 +480,9 @@ private struct CodeHeader: View {
     let symbolCount: Int
     let isDownloading: Bool
     /// A not-downloaded file's title was tapped.
-    let onDownload: ((URL) -> Void)?
+    let onDownload: (URL) -> Void
     /// A file's title showed before its symbols were known.
-    let onNeedsSymbols: ((URL) -> Void)?
+    let onNeedsSymbols: (URL) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -502,7 +498,7 @@ private struct CodeHeader: View {
                                   isDownloaded: symbol.isDownloaded, isDownloading: isDownloading,
                                   isIndexed: symbol.isIndexed, indent: indent, change: symbol.diff?.change)
                             .onAppear {
-                                if !symbol.isIndexed { onNeedsSymbols?(symbol.fileURL) }
+                                if !symbol.isIndexed { onNeedsSymbols(symbol.fileURL) }
                             }
                     } else {
                         // Collapsed, the title has its line's number. Otherwise the code draws it,
@@ -523,7 +519,7 @@ private struct CodeHeader: View {
     /// A one-line symbol has nothing under its title.
     private func toggle(_ isCollapsed: Bool) {
         if !symbol.isDownloaded {
-            onDownload?(symbol.fileURL)
+            onDownload(symbol.fileURL)
             return
         }
         guard symbol.kind == .file || canCollapse(isCollapsed) else { return }
@@ -552,14 +548,14 @@ private struct FileTitle: View {
     let count: Int
     let isFolded: Bool
     /// If not: grayed, with a download mark, no chevron or count.
-    var isDownloaded = true
-    var isDownloading = false
+    let isDownloaded: Bool
+    let isDownloading: Bool
     /// If not: no count yet.
-    var isIndexed = true
+    let isIndexed: Bool
     /// Steps in, in line with its folder's header (inside a group).
-    var indent = 0
+    let indent: Int
     /// A diff's file: how it changed (`count` is its hunks).
-    var change: GitChange.Kind? = nil
+    let change: GitChange.Kind?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -880,7 +876,7 @@ private final class CodeBlock {
     /// Roughly, before its text is read (`nil`: not known).
     let estimatedLines: Int?
 
-    init(symbol: CodeSymbol, range: NSRange, fileExtension: String, theme: SyntaxTheme, estimatedLines: Int? = nil) {
+    init(symbol: CodeSymbol, range: NSRange, fileExtension: String, theme: SyntaxTheme, estimatedLines: Int?) {
         self.symbol = symbol
         self.range = range
         self.estimatedLines = estimatedLines
@@ -1173,8 +1169,7 @@ private struct SymbolCode: View {
     let blames: BlameStore
     let collapsed: CollapsedCodeStore
     let scope: String
-    let onTap: () -> Void
-    let onTapAt: (PageAnchor) -> Void
+    let onOpen: (PageAnchor?) -> Void
     /// Read so a new theme makes it take its new block.
     @Environment(\.codeTextStyle) private var codeTextStyle
 
@@ -1183,7 +1178,7 @@ private struct SymbolCode: View {
             if isShown {
                 let block = store.block(for: symbol)
                 SymbolCodeText(block: block, peek: peek, blames: blames, file: symbol.fileURL,
-                               layoutKey: store.layoutKey, onTap: onTap, onTapAt: onTapAt)
+                               layoutKey: store.layoutKey, onOpen: onOpen)
                     .onAppear { store.appeared(symbol) }
                     // A new theme's block, or its file's new text's, while this is on screen.
                     .onChange(of: ObjectIdentifier(block)) { store.appeared(symbol) }
@@ -1208,11 +1203,11 @@ private struct SymbolCode: View {
 
 struct CodeTextActions {
     let onSearch: (String) -> Void
-    let onFindOccurrences: ((OccurrenceTerm) -> Void)?
+    let onFindOccurrences: (OccurrenceTerm) -> Void
     /// A range of a file, and the file's text the range is in.
-    let onComment: ((NSRange, URL, NSString) -> Void)?
+    let onComment: (NSRange, URL, NSString) -> Void
     /// A diff's hunk: a comment on its change.
-    var onCommentOnDiff: ((CodeSymbol) -> Void)? = nil
+    let onCommentOnDiff: (CodeSymbol) -> Void
 }
 
 /// The long-press menu of a symbol's title or code: a small preview (tap it to open the card), Show in
@@ -1228,7 +1223,7 @@ private struct CodeMenu {
     /// A results page's (see `SymbolsView.onShowInCodeLevel`).
     let onShowInCodeLevel: ((CodeSymbol) -> Void)?
     let onShowHistory: (URL) -> Void
-    let textActions: CodeTextActions?
+    let textActions: CodeTextActions
     /// What its block shows, worked out when an item is chosen.
     let codeRange: () -> NSRange
     /// A file's title: Collapse All or Expand All in it.
@@ -1273,11 +1268,11 @@ private struct CodeMenu {
             let text = symbol.kind == .file ? symbol.name : CodeHeader.declaration(of: symbol)
             // No Definition: the title is the definition.
             if let occurrences { items.append(occurrences) }
-            if symbol.kind != .file, symbol.isDownloaded, let onComment = textActions?.onComment {
+            if symbol.kind != .file, symbol.isDownloaded {
                 items.append(action("Comment", "text.bubble") {
                     withFileText { fileText in
                         if let range = Self.declarationRange(of: symbol, in: fileText) {
-                            onComment(range, symbol.fileURL, fileText)
+                            textActions.onComment(range, symbol.fileURL, fileText)
                         }
                     }
                 })
@@ -1285,23 +1280,19 @@ private struct CodeMenu {
             items.append(action("Copy", "doc.on.doc") { UIPasteboard.general.string = text })
             items.append(action("Share", "square.and.arrow.up") { TextSharer.share(text) { _ in } })
         case .code:
-            if let onSearch = textActions?.onSearch {
-                items.append(action("Definition", "magnifyingglass") {
-                    withCode { range, fileText in
-                        // A long selection searches with its start, as on a page.
-                        let head = NSRange(location: range.location, length: min(range.length, 500))
-                        if let query = SymbolSearch.query(fromSelection: fileText.substring(with: head)) {
-                            onSearch(query)
-                        }
+            items.append(action("Definition", "magnifyingglass") {
+                withCode { range, fileText in
+                    // A long selection searches with its start, as on a page.
+                    let head = NSRange(location: range.location, length: min(range.length, 500))
+                    if let query = SymbolSearch.query(fromSelection: fileText.substring(with: head)) {
+                        textActions.onSearch(query)
                     }
-                })
-            }
+                }
+            })
             if let occurrences { items.append(occurrences) }
-            if let onComment = textActions?.onComment {
-                items.append(action("Comment", "text.bubble") {
-                    withCode { range, fileText in onComment(range, symbol.fileURL, fileText) }
-                })
-            }
+            items.append(action("Comment", "text.bubble") {
+                withCode { range, fileText in textActions.onComment(range, symbol.fileURL, fileText) }
+            })
             items.append(action("Copy", "doc.on.doc") {
                 withCode { range, fileText in UIPasteboard.general.string = fileText.substring(with: range) }
             })
@@ -1317,9 +1308,10 @@ private struct CodeMenu {
     private var occurrences: UIAction? {
         let isWhole = [.file, .lines, .rule, .element].contains(symbol.kind)
         let name = isWhole ? symbol.name : SymbolSearch.definedNames(in: symbol.name).first ?? symbol.name
-        guard let onFind = textActions?.onFindOccurrences, let term = Occurrences.term(fromSelection: name)
-        else { return nil }
-        return action("Occurrences", "text.magnifyingglass") { onFind(OccurrenceTerm(text: term, identifier: nil)) }
+        guard let term = Occurrences.term(fromSelection: name) else { return nil }
+        return action("Occurrences", "text.magnifyingglass") {
+            textActions.onFindOccurrences(OccurrenceTerm(text: term, identifier: nil))
+        }
     }
 
     /// Copy and Share the change as a unified diff (a file's path for its title). Its text is the
@@ -1327,9 +1319,8 @@ private struct CodeMenu {
     private func diffItems(_ diff: DiffPart) -> [UIMenuElement] {
         let text = diff.lines.isEmpty ? diff.path : DiffContents.unified(diff.lines, header: symbol.name)
         var items: [UIMenuElement] = []
-        if !diff.lines.isEmpty, let onCommentOnDiff = textActions?.onCommentOnDiff {
-            let symbol = symbol
-            items.append(action("Comment", "text.bubble") { onCommentOnDiff(symbol) })
+        if !diff.lines.isEmpty {
+            items.append(action("Comment", "text.bubble") { textActions.onCommentOnDiff(symbol) })
         }
         items.append(action("Copy", "doc.on.doc") { UIPasteboard.general.string = text })
         items.append(action("Share", "square.and.arrow.up") { TextSharer.share(text) { _ in } })
@@ -1443,10 +1434,8 @@ private struct SymbolCodeText: View {
     /// An occurrences page's word, or else the identifier highlighted on pages.
     @Environment(\.codeMark) private var codeMark
     @Environment(HighlightState.self) private var highlights: HighlightState?
-    /// Around the code, or before it's laid out: opens the page at the top.
-    let onTap: () -> Void
-    /// Opens the page at the line tapped.
-    let onTapAt: (PageAnchor) -> Void
+    /// The page at the line tapped; at the top (`nil`) around the code, or before it's laid out.
+    let onOpen: (PageAnchor?) -> Void
     @Environment(\.codeTextStyle) private var codeTextStyle
 
     /// A one-line symbol: its declaration is all of it.
@@ -1463,12 +1452,12 @@ private struct SymbolCodeText: View {
             .padding(.vertical, isEmpty ? 0 : 8)
             .background(Color(uiColor: RawTextStyle.backgroundColor))
             .contentShape(Rectangle())
-            .onTapGesture { tapped(onTap) }
+            .onTapGesture { tapped(nil) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(block.symbol.spokenDescription)
             .accessibilityHint(Text("Opens its page"))
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { onTap() }
+            .accessibilityAction { onOpen(nil) }
             // Laid out again for another width, font, colors or appearance.
             .task(id: layoutKey) {
                 if let layoutKey { block.prepare(for: layoutKey, isVisible: true) }
@@ -1486,8 +1475,8 @@ private struct SymbolCodeText: View {
     }
 
     /// While the blame stays open, a tap closes it (and opens nothing).
-    private func tapped(_ action: () -> Void) {
-        if peek.isLocked { peek.close() } else { action() }
+    private func tapped(_ anchor: PageAnchor?) {
+        if peek.isLocked { peek.close() } else { onOpen(anchor) }
     }
 
     @ViewBuilder
@@ -1536,8 +1525,8 @@ private struct SymbolCodeText: View {
                     .onEnded { value in
                         guard let local = value.first?.location, let screen = value.second?.location,
                               let found = layout.line(atY: local.y)
-                        else { return tapped(onTap) }
-                        tapped { onTapAt(PageAnchor(line: found.line, screenY: screen.y - (local.y - found.top))) }
+                        else { return tapped(nil) }
+                        tapped(PageAnchor(line: found.line, screenY: screen.y - (local.y - found.top)))
                     }
             )
     }

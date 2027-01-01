@@ -276,8 +276,7 @@ struct CodeScreen: View {
             projectID: projectID,
             collapseScope: model.collapseScope,
             rootFolderName: model.title,
-            onOpen: { openPager(at: $0, anchor: nil) },
-            onOpenAt: { openPager(at: $0, anchor: $1) },
+            onOpen: { openPager(at: $0, anchor: $1) },
             onBarCollapsedChange: { isBarHidden = $0 },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
@@ -285,11 +284,11 @@ struct CodeScreen: View {
             onNeedsSymbols: { model.needsSymbols(of: $0) },
             onOpenURL: { onOpen($0) },
             collapsed: .shared,
-            onShowCommit: { showBlameCommit(projectID: $0, id: $1, focus: $2) },
-            showsWholeFiles: true,
+            onShowCommit: { showBlameCommit($0, focus: $1) },
             textActions: codeTextActions,
             // New lists wait until it stops.
-            onScrollingChange: { model.setListScrolling($0) }
+            onScrollingChange: { model.setListScrolling($0) },
+            onShowInCodeLevel: nil
         )
         // The bar collapsing redraws this screen, not the list.
         .equatable()
@@ -397,14 +396,14 @@ struct CodeScreen: View {
             symbols: symbols,
             query: query,
             scrollRequest: nil,
+            initialID: { nil },
             onCenteredSymbolChange: { _ in },
             // Without it, scrolling up never brought the capsule back.
             isBarCollapsed: bar.isHidden,
             projectID: projectID,
             collapseScope: model.collapseScope,
             rootFolderName: model.title,
-            onOpen: { open($0, nil) },
-            onOpenAt: { open($0, $1) },
+            onOpen: open,
             onBarCollapsedChange: bar.setHidden,
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
@@ -412,8 +411,9 @@ struct CodeScreen: View {
             onNeedsSymbols: onNeedsSymbols,
             onOpenURL: { onOpen($0) },
             collapsed: collapsed,
-            onShowCommit: { showBlameCommit(projectID: $0, id: $1, focus: $2) },
+            onShowCommit: { showBlameCommit($0, focus: $1) },
             textActions: codeTextActions,
+            onScrollingChange: { _ in },
             onShowInCodeLevel: { showInCodeLevel($0) }
         )
         .equatable()
@@ -463,10 +463,10 @@ struct CodeScreen: View {
     }
 
     /// The blamed file's card, at the line.
-    private func showBlameCommit(projectID: String, id: String, focus: BlameFocus?) {
+    private func showBlameCommit(_ id: String, focus: BlameFocus) {
         Task {
             guard let commit = try? await CloneStore.shared.commit(projectID: projectID, id: id) else { return }
-            diffRequests?.showCommit(commit, path: focus?.path, line: focus?.line)
+            diffRequests?.showCommit(commit, path: focus.path, line: focus.line)
         }
     }
 

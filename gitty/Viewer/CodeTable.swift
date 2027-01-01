@@ -21,7 +21,7 @@ struct CodeTableMenu {
     let menu: UIMenu
     let preview: (@MainActor () -> UIViewController)?
     /// A tap on the preview opens the symbol's card. `nil`: it just closes.
-    var onPreviewTap: (() -> Void)? = nil
+    let onPreviewTap: (() -> Void)?
 }
 
 /// For the bar collapsing (`BarCollapseTracker`).
@@ -62,7 +62,7 @@ struct CodeTable: UIViewRepresentable {
     let onPositioned: () -> Void
     let onScroll: (CodeTableScroll) -> Void
     let onBeginDragging: (CGFloat) -> Void
-    let onScrollingChange: ((Bool) -> Void)?
+    let onScrollingChange: (Bool) -> Void
     /// Reads what rows' heights depend on (what's collapsed), to be told when it changes.
     let observeHeights: () -> Void
     /// A drag sideways.
@@ -70,7 +70,7 @@ struct CodeTable: UIViewRepresentable {
     /// Sections given to the table at a time, more as it nears its end (`nil`: all). UIKit adds up
     /// those before a section to place it, and goes through all on each resize: thousands of results
     /// hung for over a second.
-    var pageSize: Int? = nil
+    let pageSize: Int?
 
     /// See `PeekPan`.
     struct Peek {
@@ -485,24 +485,24 @@ struct CodeTable: UIViewRepresentable {
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             heldTitle = nil  // the reader's scrolling from here
-            parent.onScrollingChange?(true)
+            parent.onScrollingChange(true)
             parent.onBeginDragging(scrollView.contentOffset.y)
         }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-            if !decelerate { parent.onScrollingChange?(false) }
+            if !decelerate { parent.onScrollingChange(false) }
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-            parent.onScrollingChange?(false)
+            parent.onScrollingChange(false)
         }
 
         func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-            parent.onScrollingChange?(false)
+            parent.onScrollingChange(false)
         }
 
         func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
-            parent.onScrollingChange?(false)
+            parent.onScrollingChange(false)
         }
     }
 }

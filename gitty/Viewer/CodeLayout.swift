@@ -307,13 +307,13 @@ final class CodePieceUIView: UIView {
     }
 
     /// `nil` if there's none.
-    func blameHunk(atWindowY y: CGFloat) -> (hunk: GitBlameHunk, projectID: String, focus: BlameFocus)? {
+    func blameHunk(atWindowY y: CGFloat) -> (hunk: GitBlameHunk, focus: BlameFocus)? {
         guard let blame, let found = layout?.line(atY: convert(CGPoint(x: 0, y: y), from: nil).y) else { return nil }
         let line = firstFileLine + found.line
         guard let hunk = blame.hunks.first(where: { $0.lines.contains(line) }) else { return nil }
         // In the commit's version of the file.
         let lineThere = (hunk.originalStartLine ?? hunk.startLine) + (line - hunk.startLine)
-        return (hunk, blame.projectID, BlameFocus(path: hunk.originalPath ?? blame.path, line: lineThere))
+        return (hunk, BlameFocus(path: hunk.originalPath ?? blame.path, line: lineThere))
     }
 }
 

@@ -64,9 +64,8 @@ final class CodePeek {
 @MainActor @Observable
 final class BlameStore {
     struct FileBlame: Equatable {
-        let projectID: String
         let hunks: [GitBlameHunk]
-        var path: String = ""
+        let path: String
     }
 
     enum State: Equatable {
@@ -134,7 +133,7 @@ final class BlameStore {
         needsClone = false
         do {
             let hunks = try await CloneStore.shared.blame(projectID: projectID, path: location.path)
-            states[key] = .loaded(FileBlame(projectID: projectID, hunks: hunks, path: location.path))
+            states[key] = .loaded(FileBlame(hunks: hunks, path: location.path))
         } catch is CancellationError {
             states[key] = nil
         } catch {
