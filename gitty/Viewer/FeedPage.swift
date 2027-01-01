@@ -27,10 +27,8 @@ struct FeedPage: View {
     @State private var isReady = false
     /// The first pages are loaded, so the new posts are known.
     @State private var isComplete = false
-    /// By itself.
-    @State private var isUpdating = false
-    /// By a pull.
-    @State private var isRefreshing = false
+    /// One at a time (see `load`).
+    @State private var loading: Task<Void, Never>?
     /// Made by `makeList`.
     @State private var items: [Item] = []
     @State private var reached = Reached()
@@ -305,7 +303,7 @@ struct FeedPage: View {
         .scrollIndicators(.hidden)
         .background(StatusBarTap {
             if let first = items.first { withAnimation { list.scrollTo(first.id, anchor: .top) } }
-            if !isRefreshing { Task { await load(isPulled: true) } }
+            if loading == nil { Task { await load(isPulled: true) } }
         }.ignoresSafeArea())
         .contentMargins(.top, 36, for: .scrollContent)  // the capsule's: it doesn't cover the first title
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
@@ -446,38 +444,44 @@ struct FeedPage: View {
     }
 
     /// On opening, on coming back to the app, near You're All Caught Up, and on a pull: that one asks
-    /// whatever Settings says, and puts the posts in order again. What's here shows meanwhile.
+    /// whatever Settings says, and puts the posts in order again. What's here shows meanwhile. One
+    /// at a time: a pull waits for the one going on.
     private func load(isPulled: Bool) async {
         let isAllowed = await isPulled ? true : AutoUpdate.refresh.isAllowed()
         let isAsked = isPulled || isAllowed && kept.isDue
-        guard isPulled || !isUpdating && !isRefreshing && (!isComplete || isAsked) else { return }
-        if isPulled { isRefreshing = true } else { isUpdating = true }
-        defer { if isPulled { isRefreshing = false } else { isUpdating = false } }
-        await kept.readSaved()
-        project = await ProjectStore.shared.project(id: branches.projectID)
-        listedBefore = Set(allPosts.map(\.key))
-        async let isListed = loadCommits(isPulled: isPulled, isAsked: isAsked)
-        if isAsked, link != nil { await kept.refresh() }
-        kept.hasLatestBranches = await isListed
-        if isAsked { kept.askedAt = .now }
-        let isUpToDate = kept.hasLatestBranches && isAllowed
-        if isPulled || !isReady { arrange() }
-        listedBefore = nil
-        isComplete = true
-        if isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil {
-            // Those not pulled aren't here yet: without them, they'd count as seen.
-            let new = history.newCommits.map { FeedPlace.Post(id: PostItem.commit($0).id, date: $0.date) }
-                + others.compactMap { name in
-                    guard let id = branches.newCommit(on: name), let date = branches.dates[name] else { return nil }
-                    return FeedPlace.Post(id: "commit:" + id, date: date)
-                }
-            place.save(allPosts + new, end: listedEnd)
-            kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref,
-                      readTo: place.savedDate ?? .now)
+        let last = loading
+        guard isPulled || last == nil && (!isComplete || isAsked) else { return }
+        let task = Task<Void, Never> {
+            await last?.value
+            await kept.readSaved()
+            project = await ProjectStore.shared.project(id: branches.projectID)
+            listedBefore = Set(allPosts.map(\.key))
+            async let isListed = loadCommits(isPulled: isPulled, isAsked: isAsked)
+            if isAsked, link != nil { await kept.refresh() }
+            kept.hasLatestBranches = await isListed
+            if isAsked { kept.askedAt = .now }
+            let isUpToDate = kept.hasLatestBranches && isAllowed
+            if isPulled || !isReady { arrange() }
+            listedBefore = nil
+            isComplete = true
+            if isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil {
+                // Those not pulled aren't here yet: without them, they'd count as seen.
+                let new = history.newCommits.map { FeedPlace.Post(id: PostItem.commit($0).id, date: $0.date) }
+                    + others.compactMap { name in
+                        guard let id = branches.newCommit(on: name), let date = branches.dates[name] else { return nil }
+                        return FeedPlace.Post(id: "commit:" + id, date: date)
+                    }
+                place.save(allPosts + new, end: listedEnd)
+                kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref,
+                          readTo: place.savedDate ?? .now)
+            }
+            makeList()
+            await tell(issues?.error ?? history.error)
+            if isPulled, !showsAll, suggestions != nil { await loadSuggestions() }
         }
-        makeList()
-        await tell(issues?.error ?? history.error)
-        if isPulled, !showsAll, suggestions != nil { await loadSuggestions() }
+        loading = task
+        await task.value
+        if loading == task { loading = nil }
     }
 
     /// Not in the list: it would move.
