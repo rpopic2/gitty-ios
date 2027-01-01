@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// The commits Pull brought whose diffs haven't been opened yet: a blue dot in History, and on the
+/// The commits Pull brought whose diffs or posts haven't been seen yet: a blue dot in History and search, and on the
 /// Code level's bar until the project's page is opened.
 @MainActor @Observable
 final class UnseenCommits {

@@ -25,14 +25,15 @@ struct ToDoPage: View {
             ForEach([toDo.errorMessage, bookmarksError].compactMap { $0 }, id: \.self) {
                 Text($0).foregroundStyle(.red)
             }
-            section("Waiting for Your Review", issues?.reviews ?? [])
-            if let draft, draft.hasDraft || draft.shared != nil {
-                Section("Your Review") {
-                    if draft.hasDraft {
+            let reviews = issues?.reviews ?? []
+            if !reviews.isEmpty || draft?.hasDraft == true || draft?.shared != nil {
+                Section {
+                    ForEach(reviews) { row(.issue($0)) }
+                    if let draft, draft.hasDraft {
                         PostRow(title: String(localized: "In Progress"), detail: ReviewSection.comments(draft.commentCount),
                                 symbolImage: "text.bubble", color: .accentColor) { review?.open(projectID: projectID) }
                     }
-                    if let shared = draft.shared {
+                    if let shared = draft?.shared {
                         PostRow(title: String(localized: "Last Shared"), detail: ReviewSection.comments(shared.commentCount)
                                     + " · " + shared.date.formatted(.relative(presentation: .named)),
                                 symbolImage: "checkmark.bubble") { shownReview = shared }
@@ -40,12 +41,14 @@ struct ToDoPage: View {
                                 Button("Delete", systemImage: "trash", role: .destructive) { review?.deleteShared(projectID: projectID) }
                             }
                     }
+                } header: {
+                    header("Review")
                 }
             }
-            section("Your Pull Requests", issues?.pulls ?? [])
+            section("Pull Requests", issues?.pulls ?? [])
             section("Assigned to You", issues?.assigned ?? [])
             if !shownBookmarks.isEmpty {
-                Section("Bookmarks") {
+                Section {
                     ForEach(shownBookmarks, id: \.id) { id, bookmark, _ in
                         row(bookmark)
                             .swipeActions {
@@ -53,6 +56,8 @@ struct ToDoPage: View {
                                     .tint(.orange)
                             }
                     }
+                } header: {
+                    header("Bookmarks")
                 }
             }
             if issues == nil, toDo.errorMessage == nil {
@@ -114,10 +119,17 @@ struct ToDoPage: View {
     @ViewBuilder
     private func section(_ title: LocalizedStringKey, _ issues: [Issue]) -> some View {
         if !issues.isEmpty {
-            Section(title) {
+            Section {
                 ForEach(issues) { row(.issue($0)) }
+            } header: {
+                header(title)
             }
         }
+    }
+
+    /// Not in capitals.
+    private func header(_ title: LocalizedStringKey) -> some View {
+        Text(title).textCase(nil)
     }
 
     private func row(_ item: PostItem) -> some View {

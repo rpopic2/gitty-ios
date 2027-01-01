@@ -583,6 +583,7 @@ struct FeedPage: View {
 
     private func saw(_ item: Item) {
         place.see(item.post)
+        clearDot(of: item)
         // Only with all of them here: the others would be skipped.
         guard isComplete, !showsAll, filter.only == nil, history.errorMessage == nil,
               issues.map({ $0.hasLoaded && $0.errorMessage == nil }) ?? true,
@@ -594,6 +595,23 @@ struct FeedPage: View {
         var page: Int?
         if case .post(.issue(let issue)) = item.subject { page = issues?.pages[issue.id] }
         place.explore(item.post, page: page)
+    }
+
+    /// In the lists of commits and branches. A pull request's post is its branch's too.
+    private func clearDot(of item: Item) {
+        var branch: String?
+        switch item.subject {
+        case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
+            UnseenCommits.shared.markSeen(commit.id, in: branches.projectID)
+        case .post(.branch(let name)), .suggestion(.branch(let name), _):
+            branch = name
+        case .post(.issue(let issue)), .suggestion(.issue(let issue), _):
+            let pull = PullBranches.of(branches.projectID).known[issue.id]
+            branch = pull.flatMap { $0.isFork ? nil : branches.listed($0.name) }
+        case .function, .caughtUp, .olderCommits:
+            break
+        }
+        if let branch, branches.unread.contains(branch) { branches.markRead([branch]) }
     }
 
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there.

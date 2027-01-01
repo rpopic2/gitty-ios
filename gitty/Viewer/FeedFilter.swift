@@ -44,7 +44,12 @@ struct FeedFilter: Equatable {
         return [[FanItem(id: "all", title: String(localized: "Full Timeline"), symbolImage: timelineImage,
                          isTicked: filter.wrappedValue.showsAll, action: { filter.wrappedValue.showsAll.toggle() }),
                  FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
-                         action: { FeedPlace.of(projectID).markAllSeen() })],
+                         action: {
+                             FeedPlace.of(projectID).markAllSeen()
+                             UnseenCommits.shared.markAllSeen(in: projectID)
+                             let branches = ProjectBranches.of(projectID)
+                             branches.markRead(Array(branches.unread))
+                         })],
                 kinds.reversed().map { kind in
                     let title = kind?.title ?? String(localized: "Everything")
                     return FanItem(id: title, title: title, symbolImage: kind?.symbolImage ?? "square.stack",
