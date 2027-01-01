@@ -254,6 +254,40 @@ struct FeedPage: View {
 
     var body: some View {
         ScrollViewReader { feed($0) }
+            .onChange(of: sources) { makeList() }
+            .onChange(of: order) {
+                items = []  // nothing stays in place
+                makeList()
+            }
+    }
+
+    /// What the list is made of. Unchanged arrays are compared at once.
+    private var sources: [AnyHashable] {
+        let latest: [GitCommit?] = others.map { branches.latest[$0] }
+        return [AnyHashable(commits), AnyHashable(issues?.items), AnyHashable(latest)]
+    }
+
+    private var order: [AnyHashable] { [AnyHashable(place.arrangement), AnyHashable(showsAll)] }
+
+    /// Always one view: the list makes only the rows near the screen.
+    private func listRow(_ index: Int, in items: [Item]) -> some View {
+        let item = items[index]
+        return VStack(alignment: .leading, spacing: 10) {
+            label(of: item)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            row(item)
+        }
+        .modifier(TurnsIntoCheck(isOn: { getsCheck(item) }) {
+            if getsCheck(item) { place.checks += 1 }
+            passed(items[...index])
+        })
+        .onAppear { appeared(index, in: items) }
+        .onScrollVisibilityChange(threshold: 0.01) { isShown in
+            if isShown { reach(item) } else { reached.shown.remove(item.id) }
+        }
+        .onDisappear { reached.shown.remove(item.id) }
+        .postRow()
     }
 
     private func feed(_ list: ScrollViewProxy) -> some View {
@@ -261,25 +295,7 @@ struct FeedPage: View {
         let items = self.items, notPulled = self.notPulled
         let isBusy = GitDownloads.shared.status(of: branches.projectID) != nil
         return List {
-            ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, item in
-                // Always one view: the list makes only the rows near the screen.
-                VStack(alignment: .leading, spacing: 10) {
-                    label(of: item)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    row(item)
-                }
-                    .modifier(TurnsIntoCheck(isOn: { getsCheck(item) }) {
-                        if getsCheck(item) { place.checks += 1 }
-                        passed(items[...index])
-                    })
-                    .onAppear { appeared(index, in: items) }
-                    .onScrollVisibilityChange(threshold: 0.01) { isShown in
-                        if isShown { reach(item) } else { reached.shown.remove(item.id) }
-                    }
-                    .onDisappear { reached.shown.remove(item.id) }
-                    .postRow()
-            }
+            ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, _ in listRow(index, in: items) }
             if foundNothing, hasMoreCommits || hasMoreIssues {
                 Button("Look Further Back", systemImage: "arrow.down.circle") { loadMore() }
                     .frame(maxWidth: .infinity)
@@ -320,14 +336,6 @@ struct FeedPage: View {
         .onChange(of: isHere, initial: true) { _, isHere in
             guard isHere, !isReady, place.isStarted else { return }
             arrange()
-            makeList()
-        }
-        // Unchanged arrays are compared at once.
-        .onChange(of: [AnyHashable(commits), AnyHashable(issues?.items), AnyHashable(others.map { branches.latest[$0] })]) {
-            makeList()
-        }
-        .onChange(of: [AnyHashable(place.arrangement), AnyHashable(showsAll)]) {
-            items = []  // nothing stays in place
             makeList()
         }
         // The posts don't show behind the status bar.
