@@ -17,8 +17,8 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
     private let frame: CTFrame
     private let lines: [CTLine]
     private let origins: [CGPoint]
-    /// Each row that starts a line, and which line of the piece it is.
-    private let lineStarts: [(row: Int, line: Int)]
+    /// The row each of its lines starts at.
+    private let lineStarts: [Int]
     /// Counted from its block's first (0).
     let firstLine: Int
     /// For marking a word in it.
@@ -69,30 +69,18 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
         self.height = height
         frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0),
                                          CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), nil)
-        lines = (CTFrameGetLines(frame) as? [CTLine]) ?? []
+        let lines = (CTFrameGetLines(frame) as? [CTLine]) ?? []
+        self.lines = lines
         var origins = [CGPoint](repeating: .zero, count: lines.count)
         CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
         self.origins = origins
 
         let utf16 = text.string as NSString
         self.string = utf16
-        var starts: [(row: Int, line: Int)] = []
-        var line = 0
-        var counted = 0  // where newlines have been counted up to
-        for (row, ctLine) in lines.enumerated() {
-            let location = CTLineGetStringRange(ctLine).location
-            guard location == 0 || (location <= utf16.length && utf16.character(at: location - 1) == 0x0A) else { continue }
-            if location > counted {
-                var index = counted
-                while index < location {
-                    if utf16.character(at: index) == 0x0A { line += 1 }
-                    index += 1
-                }
-                counted = location
-            }
-            starts.append((row: row, line: line))
+        lineStarts = lines.indices.filter { row in
+            let location = CTLineGetStringRange(lines[row]).location
+            return location == 0 || (location <= utf16.length && utf16.character(at: location - 1) == 0x0A)
         }
-        lineStarts = starts
     }
 
     /// A row's.
@@ -104,21 +92,14 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
 
     /// The line at `y` (counted from the block's first), and where its first row starts in this piece.
     func line(atY y: CGFloat) -> (line: Int, top: CGFloat)? {
-        guard !lines.isEmpty else { return nil }
-        var row = 0
-        while row + 1 < lines.count, top(of: row + 1) <= y { row += 1 }
-        guard let start = lineStarts.last(where: { $0.row <= row }) ?? lineStarts.first else { return nil }
-        return (firstLine + start.line, top(of: start.row))
+        let rows = lineRows()
+        return (rows.last { $0.top <= y } ?? rows.first).map { ($0.line, $0.top) }
     }
 
     /// Each line (counted from the block's first), with its rows' top and bottom.
     func lineRows() -> [(line: Int, top: CGFloat, bottom: CGFloat)] {
-        var rows: [(line: Int, top: CGFloat, bottom: CGFloat)] = []
-        for (index, start) in lineStarts.enumerated() where start.row < origins.count {
-            let next = index + 1 < lineStarts.count ? lineStarts[index + 1].row : lines.count
-            rows.append((firstLine + start.line, top(of: start.row), next < lines.count ? top(of: next) : height))
-        }
-        return rows
+        let tops = lineStarts.map(top(of:))
+        return zip(tops, tops.dropFirst() + [height]).enumerated().map { (firstLine + $0, $1.0, $1.1) }
     }
 
     /// Whole words, exact case: a rectangle per row. Worked out once per word.
@@ -161,7 +142,7 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
         let font = UIFont.monospacedDigitSystemFont(ofSize: max(9, key.style.size - 2), weight: .regular)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.secondaryLabel]
         UIGraphicsPushContext(context)
-        for (row, line) in lineStarts where row < origins.count {
+        for (line, row) in lineStarts.enumerated() {
             // A hunk's lines have their own (none for a note).
             let number: Int? = if let diffLines { line < diffLines.count ? diffLines[line].number : nil }
                                else { firstFileLine + firstLine + line }
@@ -213,7 +194,7 @@ final class CodePieceUIView: UIView {
     /// Edge to edge, past the code's margins.
     private let diffBackground = CodeDiffBackgroundView()
     /// While the blame shows.
-    private(set) var blame: BlameStore.FileBlame?
+    private var blame: BlameStore.FileBlame?
     var mark: String? {
         didSet {
             guard mark != oldValue else { return }
@@ -322,22 +303,10 @@ final class CodePieceUIView: UIView {
         showWhatsNear()
     }
 
-    /// For a tap in the blame. Found when asked, so nothing tracks the pieces while scrolling.
-    static func piece(atWindowY y: CGFloat, in window: UIWindow) -> CodePieceUIView? {
-        var views: [UIView] = [window]
-        while let view = views.popLast() {
-            if let piece = view as? CodePieceUIView, piece.blame != nil {
-                let frame = piece.convert(piece.bounds, to: nil)
-                if frame.minY <= y, y < frame.maxY { return piece }
-            }
-            views.append(contentsOf: view.subviews.filter { !$0.isHidden && $0.alpha > 0 })
-        }
-        return nil
-    }
-
-    /// `nil` if there's none.
+    /// `nil` if there's none, or the piece isn't there.
     func blameHunk(atWindowY y: CGFloat) -> (hunk: GitBlameHunk, focus: BlameFocus)? {
-        guard let blame, let found = layout?.line(atY: convert(CGPoint(x: 0, y: y), from: nil).y) else { return nil }
+        let y = convert(CGPoint(x: 0, y: y), from: nil).y
+        guard let blame, (0..<bounds.height).contains(y), let found = layout?.line(atY: y) else { return nil }
         let line = firstFileLine + found.line
         guard let hunk = blame.hunks.first(where: { $0.lines.contains(line) }) else { return nil }
         // In the commit's version of the file.

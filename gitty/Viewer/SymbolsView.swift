@@ -220,7 +220,10 @@ struct SymbolsView: View, Equatable {
                         && startX > CodePeek.edgeWidth
                 },
                 onChange: { [peek] in peek.follow($0) },
-                onEnd: { [peek] in peek.end() }
+                onEnd: { [peek, scroll] table in
+                    scroll.peekedTable = table
+                    peek.end()
+                }
             ),
             // Results a page at a time: thousands of sections hung UIKit.
             pageSize: query.isEmpty ? nil : 200
@@ -398,8 +401,7 @@ struct SymbolsView: View, Equatable {
 
     /// Left of the code, while it stays open.
     private func openBlameCommit(at point: CGPoint) {
-        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
-              let found = CodePieceUIView.piece(atWindowY: point.y, in: window)?.blameHunk(atWindowY: point.y),
+        guard let found = scroll.peekedTable?.blameHunk(atWindowY: point.y),
               !found.hunk.commitID.allSatisfy({ $0 == "0" })  // not committed
         else { return }
         onShowCommit(found.hunk.commitID, found.focus)
@@ -1435,6 +1437,8 @@ private struct SymbolCodeText: View {
 /// The symbol at the top, and the bar's tracking. Not observed: updated every scroll frame.
 private final class ScrollTracking {
     var tracker = BarCollapseTracker()
+    /// For a tap in the blame beside it.
+    weak var peekedTable: CodeTableView?
     var centeredID: Int?
     /// The list has moved to where it starts: later changes are the reader's.
     var isPositioned = false

@@ -66,7 +66,7 @@ struct CodeTable: UIViewRepresentable {
     struct Peek {
         let shouldBegin: (_ startX: CGFloat, _ velocity: CGPoint) -> Bool
         let onChange: (CGFloat) -> Void
-        let onEnd: () -> Void
+        let onEnd: (CodeTableView) -> Void
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -101,7 +101,9 @@ struct CodeTable: UIViewRepresentable {
         let coordinator = context.coordinator
         pan.shouldBegin = { [weak coordinator] in coordinator?.parent.peek.shouldBegin($0, $1) ?? false }
         pan.onChange = { [weak coordinator] in coordinator?.parent.peek.onChange($0) }
-        pan.onEnd = { [weak coordinator] in coordinator?.parent.peek.onEnd() }
+        pan.onEnd = { [weak coordinator, weak table] in
+            if let table { coordinator?.parent.peek.onEnd(table) }
+        }
         table.addGestureRecognizer(pan.recognizer)
         return table
     }
@@ -514,6 +516,13 @@ final class CodeTableView: UITableView {
         super.layoutSubviews()
         onLayout?()
         for piece in pieces.allObjects { piece.showWhatsNear() }
+    }
+
+    /// For a tap beside it. A cell waiting to be used again keeps its piece, so only those that show count.
+    func blameHunk(atWindowY y: CGFloat) -> (hunk: GitBlameHunk, focus: BlameFocus)? {
+        let cells = visibleCells
+        return pieces.allObjects.filter { piece in cells.contains { piece.isDescendant(of: $0) } }
+            .compactMap { $0.blameHunk(atWindowY: y) }.first
     }
 }
 
