@@ -43,6 +43,9 @@ struct BarPage<Content: View, Bar: View>: View {
                 .opacity(isHidden ? 0 : 1)
                 .allowsHitTesting(!isHidden)
                 .animation(.smooth(duration: 0.25), value: isHidden)
+                // The keyboard covers it, or it'd cover what's typed in.
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea(.keyboard)
         }
         .animation(.smooth(duration: 0.25), value: isMenuOpen)
         .toolbar(.hidden, for: .navigationBar)

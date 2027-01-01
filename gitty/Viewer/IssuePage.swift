@@ -33,7 +33,8 @@ struct IssuePage: View {
                     EventRows(events: model.events)
                     VStack {
                         if let service = model.writer {
-                            CommentField(issue: model.id, projectID: branches.projectID, service: service) { sent in
+                            CommentField(issue: model.id, projectID: branches.projectID, service: service,
+                                         onTyping: { jumpToEnd(of: list) }) { sent in
                                 model.add(sent)
                                 jumpToEnd(of: list)
                             }
