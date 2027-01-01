@@ -17,7 +17,7 @@ struct IssuePage: View {
 
     var body: some View {
         BarPage(isHidden: $isBarHidden) {
-            PostTable(rows: rows, startsAtEnd: model.startsAtEnd, jumps: jumps, isBarHidden: $isBarHidden,
+            PostTable(rows: rows, isGoingToEnd: model.isGoingToEnd, jumps: jumps, isBarHidden: $isBarHidden,
                       onRefresh: { await model.refresh() })
                 .ignoresSafeArea(edges: .vertical)  // the keyboard's too: the table makes room for it
         } bar: { isMenuOpen in
@@ -51,7 +51,7 @@ struct IssuePage: View {
     // MARK: Its rows
 
     private var rows: [PostTableRow] {
-        guard let issue = model.issue, !model.startsAtEnd else {
+        guard let issue = model.issue, !model.isGoingToEnd else {
             return [row(.note, vertical: 12) {
                 if let message = model.errorMessage {
                     Text(message).foregroundStyle(.red)
@@ -69,7 +69,10 @@ struct IssuePage: View {
                         .modifier(PostMenu(post: .issue(issue), link: model.link))
                     IssueContent(issue: issue, branches: branches)
                 }
-                PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue, onComments: { jumps += 1 })
+                PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue, onComments: {
+                    jumps += 1
+                    Task { await model.loadToEnd() }
+                })
             }
             .overlay(alignment: .bottom) { Divider().offset(y: 12) }
         }]
@@ -151,7 +154,7 @@ final class IssueModel: StackPageContent {
     /// Being merged, or its branch deleted.
     private(set) var isChanging = false
     /// For its comments, not its text: shown once they're all in, or its end would keep moving.
-    private(set) var startsAtEnd: Bool
+    private(set) var isGoingToEnd: Bool
     @ObservationIgnored private var hasLoaded = false
     private let projectID: String
 
@@ -163,7 +166,7 @@ final class IssueModel: StackPageContent {
         self.issue = issue
         self.projectID = projectID
         self.source = source
-        self.startsAtEnd = startsAtEnd
+        isGoingToEnd = startsAtEnd
         events = PagedList(saved: latest, pageSize: eventPageSize) { page in
             let link = await ProjectStore.shared.project(id: projectID)?.forgeLink
             guard let service = link.flatMap({ $0.forge.issues(of: $0) }) else { return [] }
@@ -180,15 +183,26 @@ final class IssueModel: StackPageContent {
         link = await ProjectStore.shared.project(id: projectID)?.forgeLink
         let comments = Task {
             if !events.hasMore, !events.hasLoaded { await events.more(fromStart: true) }  // it has the feed's
-            while startsAtEnd, events.hasMore {
-                await events.more()
-                await Task.yield()  // `more` returns at once while something else loads them
-            }
+            if isGoingToEnd { await loadRest() }
         }
         if issue == nil { await load() }
         if PullBranches.of(projectID).known[id] == nil { await loadBranch() }
         await comments.value
-        startsAtEnd = false
+        isGoingToEnd = false
+    }
+
+    func loadToEnd() async {
+        guard events.hasMore else { return }
+        isGoingToEnd = true
+        await loadRest()
+        isGoingToEnd = false
+    }
+
+    private func loadRest() async {
+        while events.hasMore {
+            await events.more()
+            try? await Task.sleep(for: .milliseconds(20))  // `more` returns at once while the list loads them
+        }
     }
 
     private func loadBranch() async {

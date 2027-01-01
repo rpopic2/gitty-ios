@@ -17,8 +17,9 @@ struct PostTableRow {
 /// as rows load, which a `List` can't.
 struct PostTable: UIViewRepresentable {
     let rows: [PostTableRow]
-    let startsAtEnd: Bool
-    /// Raised to scroll to the end.
+    /// Its rows aren't all there yet.
+    let isGoingToEnd: Bool
+    /// Raised to jump to the end.
     let jumps: Int
     @Binding var isBarHidden: Bool
     let onRefresh: () async -> Void
@@ -49,7 +50,7 @@ struct PostTable: UIViewRepresentable {
 
     func updateUIView(_ table: CodeTableView, context: Context) {
         context.coordinator.parent = self
-        table.isScrollEnabled = !startsAtEnd  // not there yet
+        table.isScrollEnabled = !isGoingToEnd
         context.coordinator.update()
     }
 
@@ -57,13 +58,12 @@ struct PostTable: UIViewRepresentable {
     final class Coordinator: NSObject, UITableViewDelegate {
         static let barRoom = StackCaption<EmptyView>.height + 12
 
-        private enum Place { case free, goingToEnd, atEnd }
-
         var parent: PostTable
         private weak var table: CodeTableView?
         private var source: UITableViewDiffableDataSource<Int, PostTableRow.ID>?
         private var rows: [PostTableRow.ID: PostTableRow] = [:]
-        private var place: Place
+        /// Until you scroll.
+        private var isAtEnd: Bool
         /// Where the end was as it was last moved there.
         private var lastEnd: CGFloat?
         private var jumps = 0
@@ -75,7 +75,7 @@ struct PostTable: UIViewRepresentable {
 
         init(_ parent: PostTable) {
             self.parent = parent
-            place = parent.startsAtEnd ? .atEnd : .free
+            isAtEnd = parent.isGoingToEnd
         }
 
         func attach(to table: CodeTableView) {
@@ -106,12 +106,16 @@ struct PostTable: UIViewRepresentable {
             var snapshot = NSDiffableDataSourceSnapshot<Int, PostTableRow.ID>()
             snapshot.appendSections([0])
             snapshot.appendItems(ids)
-            if ids != source.snapshot().itemIdentifiers { lastEnd = nil }  // the table may have moved by itself
+            let isChanged = ids != source.snapshot().itemIdentifiers
             snapshot.reconfigureItems(source.snapshot().itemIdentifiers.filter(known.contains))
             source.apply(snapshot, animatingDifferences: false)
-            // Rows that came in may have stopped it on its way.
-            if jumps != parent.jumps || place == .goingToEnd { goToEnd() }
-            jumps = parent.jumps
+            if jumps != parent.jumps {
+                jumps = parent.jumps
+                isAtEnd = true
+                jumpToEnd()
+            } else if isChanged, isAtEnd {
+                jumpToEnd()
+            }
         }
 
         @objc func refresh(_ control: UIRefreshControl) {
@@ -145,22 +149,23 @@ struct PostTable: UIViewRepresentable {
 
         /// After each layout: rows load in, and those not made yet have only a guessed height.
         func stayAtEnd() {
-            guard place == .atEnd, let table, table.bounds.height > 0 else { return }
+            guard isAtEnd, let table, table.bounds.height > 0 else { return }
             let end = endOffset(of: table)
             guard end != lastEnd else { return }  // VoiceOver may have scrolled away
             lastEnd = end
             table.contentOffset.y = end
         }
 
-        private func goToEnd() {
-            guard let table else { return }
-            let end = endOffset(of: table)
-            if abs(table.contentOffset.y - end) < 1 {
-                place = .atEnd
-                lastEnd = end
-            } else {
-                place = .goingToEnd
-                table.setContentOffset(CGPoint(x: 0, y: end), animated: true)
+        /// Twice, before it's shown: the first jump measures the rows it lands on, which moves the end.
+        private func jumpToEnd() {
+            guard let table, table.window != nil else { return }
+            let last = IndexPath(row: table.numberOfRows(inSection: 0) - 1, section: 0)
+            UIView.performWithoutAnimation {
+                for _ in 0..<2 {
+                    lastEnd = nil
+                    table.scrollToRow(at: last, at: .bottom, animated: false)
+                    table.layoutIfNeeded()
+                }
             }
         }
 
@@ -171,7 +176,7 @@ struct PostTable: UIViewRepresentable {
             guard let table, let window = table.window, table.hasFirstResponder,
                   let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             let keyboardTop = table.convert(frame, from: window.screen.coordinateSpace).minY
-            if keyboard == 0 { place = .atEnd }
+            if keyboard == 0 { isAtEnd = true }
             keyboard = max(0, table.bounds.maxY - keyboardTop)
             follow(notification)
         }
@@ -191,7 +196,7 @@ struct PostTable: UIViewRepresentable {
                 // The table drops the rows that go off the top as the animation starts: a picture of them stays.
                 let start = table.contentOffset.y
                 let strip = CGRect(x: 0, y: start, width: table.bounds.width, height: endOffset(of: table) - start)
-                if place == .atEnd, strip.height > 0 {
+                if isAtEnd, strip.height > 0 {
                     leaving = table.resizableSnapshotView(from: strip, afterScreenUpdates: false, withCapInsets: .zero)
                     leaving?.frame = strip
                     if let leaving { table.insertSubview(leaving, at: 0) }
@@ -202,7 +207,7 @@ struct PostTable: UIViewRepresentable {
             UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: curve << 16)) {
                 self.makeRoom()
                 let end = self.endOffset(of: table)
-                if self.place == .atEnd || table.contentOffset.y > end {
+                if self.isAtEnd || table.contentOffset.y > end {
                     self.lastEnd = end
                     table.contentOffset.y = end
                 }
@@ -228,18 +233,13 @@ struct PostTable: UIViewRepresentable {
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-            place = .free
+            isAtEnd = false
             tracker.beginDrag(at: scrollView.contentOffset.y)
         }
 
         func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-            place = .free
+            isAtEnd = false
             return true
-        }
-
-        /// Again, if the rows it passed weren't as high as guessed.
-        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-            if place == .goingToEnd { goToEnd() }
         }
     }
 }
