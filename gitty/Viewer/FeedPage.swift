@@ -53,7 +53,6 @@ struct FeedPage: View {
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
     /// How many times You're All Caught Up bounced.
-    @State private var catchUps = 0
     @State private var size = CGSize.zero
     /// Of a commit's, over its changes.
     @ScaledMetric(relativeTo: .subheadline) private var textHeight: CGFloat = 150
@@ -370,6 +369,7 @@ struct FeedPage: View {
             .animation(.floating, value: [hasPull, hasCount])
         }
         .overlay(alignment: .top) { ReadCheck(place: place) }
+        .onChange(of: place.unreadCount > 0, initial: true) { if $1 { place.isCelebrated = false } }
         // A local folder's files are yours: only the button moves them.
         .onChange(of: history.newCommits.count, initial: true) { _, count in
             if count > 0, !AutoUpdate.asksToDownload, history.clone?.isLocal == false { history.pull() }
@@ -651,9 +651,7 @@ struct FeedPage: View {
             FeedFunction(symbol: symbol, functions: functions) { onOpen(symbol) }
         case .caughtUp:
             ContentUnavailableView {
-                Label("You’re All Caught Up", systemImage: "checkmark.circle")
-                    .symbolEffect(.bounce, value: catchUps)
-                    .sensoryFeedback(.success, trigger: catchUps)
+                CaughtUpLabel(place: place)
             } description: {
                 Text("Pull down to look for new posts.")
             } actions: {
@@ -665,9 +663,7 @@ struct FeedPage: View {
                     let items = self.items
                     guard isShown, let end = items.firstIndex(where: { $0.id == item.id }) else { return }
                     _ = passed(items[..<end])
-                    guard place.unreadCount == 0, !place.read.isEmpty, place.read != place.celebrated else { return }
-                    place.celebrated = place.read
-                    catchUps += 1
+                    place.isCelebrated = true
                 }
         case .olderCommits:
             olderRow
