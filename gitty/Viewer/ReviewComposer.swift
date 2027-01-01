@@ -244,7 +244,7 @@ enum TextSharer {
     }
 }
 
-/// Read it, copy it or share it again.
+/// Read it or share it again.
 struct SharedReviewView: View {
     let review: SharedReview
 
@@ -264,9 +264,6 @@ struct SharedReviewView: View {
                     Button("Share", systemImage: "square.and.arrow.up") {
                         TextSharer.share(review.text) { _ in }
                     }
-                }
-                ToolbarItem(placement: .secondaryAction) {
-                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = review.text }
                 }
             }
         }
