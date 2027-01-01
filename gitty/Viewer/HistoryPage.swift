@@ -39,21 +39,6 @@ struct HistoryPage: View {
         .modifier(HistoryEvents(model: model))
     }
 
-    /// A local folder's always shows: its remote's commits aren't known.
-    @ViewBuilder
-    private var pullRow: some View {
-        if model.isRepository, let clone = model.clone, clone.hasNewCommits || clone.isLocal {
-            Button { model.pull() } label: {
-                HStack {
-                    Label("Pull", systemImage: "arrow.triangle.2.circlepath")
-                    Spacer()
-                    if clone.hasNewCommits { Text("New commits").foregroundStyle(.secondary) }
-                }
-            }
-            .disabled(isBusy)
-        }
-    }
-
     private var isBusy: Bool { model.projectID.map { GitDownloads.shared.active.contains($0) } ?? false }
 
     /// A shallow clone's older commits, fetched only when asked.
@@ -81,7 +66,6 @@ struct HistoryPage: View {
                 Text("History is shown for files in a project, at the branch the project is on.")
                     .foregroundStyle(.secondary)
             }
-            pullRow
             ForEach(model.commits) { commit in
                 CommitButton(commit: commit, projectID: model.projectID ?? "") {
                     diffRequests?.showCommit(commit, path: model.filePath)
