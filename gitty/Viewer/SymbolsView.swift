@@ -109,7 +109,7 @@ struct SymbolsView: View, Equatable {
         let collapsed = collapsed
         let scope = collapseScope
         codeBlocks.isShown = {
-            !collapsed.isHidden($0, scope: scope) && !collapsed.isCollapsed($0)
+            !collapsed.isHidden($0, scope: scope) && collapsed.isOpen($0.fold, scope: scope)
         }
         codeBlocks.layoutKey = codeWidth > 0
             ? CodeLayoutKey(width: codeWidth - 2 * RawTextStyle.insets.left, style: codeTextStyle,
@@ -130,12 +130,7 @@ struct SymbolsView: View, Equatable {
 
     /// Each folder's header is a row above its files.
     private func groupedRows(_ groups: [FolderGroup]) -> [FolderRows.Item] {
-        let collapsed = collapsed
-        let scope = collapseScope
-        return FolderRows(groups: groups, tree: folderTrees.tree(of: groups),
-                          isGroupOpen: { collapsed.isGroupOpen($0, scope: scope) },
-                          isFolded: { collapsed.isFolderFolded($0.path, scope: scope) },
-                          isShown: { !collapsed.isHidden($0, scope: scope) }).items
+        FolderRows(groups: groups, tree: folderTrees.tree(of: groups), collapsed: collapsed, scope: collapseScope).items
     }
 
     /// Each title and row is made as it comes on screen.
@@ -211,7 +206,6 @@ struct SymbolsView: View, Equatable {
             observeHeights: { [collapsed, blocks] in
                 _ = blocks.emptied.count
                 _ = collapsed.changed
-                _ = collapsed.collapsed
             },
             // A drag to the right peeks (either way while the blame stays open: left closes it). From
             // the left edge it's going back.
@@ -243,10 +237,7 @@ struct SymbolsView: View, Equatable {
 
     /// Not closed, for one in the table. A file's entry has nothing under its title, unless it's a whole file.
     private func isCodeShown(_ symbol: CodeSymbol) -> Bool {
-        if symbol.kind == .file {
-            return isWholeFile(symbol) && !collapsed.isFileCollapsed(symbol.fileURL, scope: collapseScope)
-        }
-        return !collapsed.isCollapsed(symbol)
+        (symbol.kind != .file || isWholeFile(symbol)) && collapsed.isOpen(symbol.fold, scope: collapseScope)
     }
 
     /// For a table cell: with this list's environment, and its own identity, so a cell used again for
@@ -270,18 +261,15 @@ struct SymbolsView: View, Equatable {
     private func folderHeader(_ header: FolderRows.Header) -> some View {
         let collapsed = collapsed
         let scope = collapseScope
-        let name: String, count: Int, isFolded: Bool, indent: Int, toggle: () -> Void
+        let fold = header.fold, isFolded = !collapsed.isOpen(fold, scope: scope)
+        let name: String, count: Int, indent: Int
         switch header {
         case .folder(let group, let label, let steps):
             (name, count, indent) = (label.isEmpty ? rootFolderName : label, group.fileCount, steps)
-            isFolded = collapsed.isFolderFolded(group.path, scope: scope)
-            toggle = { collapsed.toggleFolder(group.path, scope: scope) }
         case .group(let node, let label, let steps):
             (name, count, indent) = (label, node.fileCount, steps)
-            isFolded = !collapsed.isGroupOpen(node.path, scope: scope)
-            toggle = { collapsed.toggleGroup(node.path, scope: scope) }
         }
-        return Button(action: toggle) {
+        return Button { collapsed.toggle(fold, scope: scope) } label: {
             FoldTitle(name: name, truncation: .head, count: count, isFolded: isFolded, indent: indent) {
                 Image(systemName: "folder.fill").foregroundStyle(.tint)
             } end: {}
@@ -294,38 +282,31 @@ struct SymbolsView: View, Equatable {
     /// Made when it opens. Its preview is the folder's whole path (the header cuts a long one short)
     /// and how many files it has.
     private func folderMenu(_ header: FolderRows.Header) -> CodeTableMenu {
-        let collapsed = collapsed
-        let scope = collapseScope
-        var items: [UIMenuElement] = []
-        let path: String, fileCount: Int
+        let path: String, fileCount: Int, under: [Fold]
         switch header {
         case .group(let node, _, _):
-            // One level under it: its folders.
-            let folders = ((node.group.map { [$0] } ?? []) + node.below).map(\.path)
-            items.append(Self.levelAction(isOpen: collapsed.isGroupLevelOpen(node.path, folders: folders, scope: scope)) {
-                collapsed.setGroupLevel(open: $0, node.path, folders: folders, scope: scope)
-            })
-            path = rootFolderName + "/" + node.path
-            fileCount = node.fileCount
+            under = ((node.group.map { [$0] } ?? []) + node.below).map { .folder($0.path) }
+            (path, fileCount) = (node.path, node.fileCount)
         case .folder(let group, _, _):
-            // One level under it: its files.
-            items.append(Self.levelAction(isOpen: collapsed.isFolderLevelOpen(group.path, files: group.files, scope: scope)) {
-                collapsed.setFolderLevel(open: $0, group.path, files: group.files, scope: scope)
-            })
-            path = group.path.isEmpty ? rootFolderName : rootFolderName + "/" + group.path
-            fileCount = group.fileCount
+            under = group.files.map(Fold.file)
+            (path, fileCount) = (group.path, group.fileCount)
         }
-        return CodeTableMenu(menu: UIMenu(children: items), preview: {
-            menuPreview(FolderPathPreview(path: path, fileCount: fileCount))
+        let whole = path.isEmpty ? rootFolderName : rootFolderName + "/" + path
+        return CodeTableMenu(menu: UIMenu(children: [levelAction(header.fold, under: under)]), preview: {
+            menuPreview(FolderPathPreview(path: whole, fileCount: fileCount))
         }, onPreviewTap: nil)
     }
 
-    /// Collapse All when something one level under it shows, or else Expand All. `set` opens (`true`)
-    /// or closes it and what's one level under it.
-    private static func levelAction(isOpen: Bool, _ set: @escaping (_ opens: Bool) -> Void) -> UIAction {
-        UIAction(title: isOpen ? String(localized: "Collapse All") : String(localized: "Expand All"),
-                 image: UIImage(systemName: isOpen ? "chevron.right.2" : "chevron.down.2")) { _ in
-            set(!isOpen)
+    /// Collapse All when something one level under it (`under`) shows, or else Expand All: for it and
+    /// that level.
+    private func levelAction(_ fold: Fold, under: [Fold]) -> UIAction {
+        let collapsed = collapsed
+        let scope = collapseScope
+        let isOpen = collapsed.isOpen(fold, scope: scope)
+            && (under.isEmpty || under.contains { collapsed.isOpen($0, scope: scope) })
+        return UIAction(title: isOpen ? String(localized: "Collapse All") : String(localized: "Expand All"),
+                        image: UIImage(systemName: isOpen ? "chevron.right.2" : "chevron.down.2")) { _ in
+            collapsed.set(open: !isOpen, [fold] + under, scope: scope)
         }
     }
 
@@ -381,12 +362,8 @@ struct SymbolsView: View, Equatable {
         // A file's title: one level under it, its symbols' code.
         var levelAction: UIAction?
         if symbol.kind == .file, symbol.isDownloaded {
-            let collapsed = collapsed, scope = collapseScope
-            let file = symbol.fileURL
-            let inFile = symbols.filter { $0.kind != .file && $0.fileURL == file }
-            levelAction = Self.levelAction(isOpen: collapsed.isFileLevelOpen(file, inFile, scope: scope)) {
-                collapsed.setFileLevel(open: $0, file, inFile, scope: scope)
-            }
+            let inFile = symbols.filter { $0.kind != .file && $0.fileURL == symbol.fileURL }
+            levelAction = self.levelAction(symbol.fold, under: inFile.map(\.fold))
         }
         let codeRange: () -> NSRange = { blocks.shownRange(of: symbol) }
         let open: (CodeSymbol) -> Void = { symbol in
@@ -450,9 +427,7 @@ private struct CodeHeader: View {
     let onNeedsSymbols: (URL) -> Void
 
     var body: some View {
-        let isCollapsed = symbol.kind == .file
-            ? collapsed.isFileCollapsed(symbol.fileURL, scope: scope)
-            : collapsed.isCollapsed(symbol)
+        let isCollapsed = !collapsed.isOpen(symbol.fold, scope: scope)
         Button {
             toggle(isCollapsed)
         } label: {
@@ -499,7 +474,7 @@ private struct CodeHeader: View {
             return
         }
         guard symbol.kind == .file || canCollapse(isCollapsed) else { return }
-        collapsed.toggle(symbol)
+        collapsed.toggle(symbol.fold, scope: scope)
     }
 
     /// So it has a chevron: a closed one always, an open one unless nothing is under its title.
@@ -593,10 +568,10 @@ private struct FolderRows {
         case folder(FolderGroup, label: String, indent: Int)
         case group(FolderTree.Node, label: String, indent: Int)
 
-        var key: String {
+        var fold: Fold {
             switch self {
-            case .folder(let group, _, _): "folder:" + group.path
-            case .group(let node, _, _): "group:" + node.path
+            case .folder(let group, _, _): .folder(group.path)
+            case .group(let node, _, _): .group(node.path)
             }
         }
     }
@@ -616,24 +591,21 @@ private struct FolderRows {
 
     private(set) var items: [Item] = []
 
-    /// - Parameters:
-    ///   - tree: when the project has many folders: each open group shows its folders, then its own
-    ///     files' folder. `nil`: every folder, as they come.
-    ///   - isShown: whether a symbol shows (not in a folded file).
-    init(groups: [FolderGroup], tree: FolderTree?, isGroupOpen: (String) -> Bool,
-         isFolded: (FolderGroup) -> Bool, isShown: (CodeSymbol) -> Bool) {
+    /// With many folders, each open group shows its folders, then its own files' folder. Otherwise every
+    /// folder shows, as they come.
+    init(groups: [FolderGroup], tree: FolderTree, collapsed: CollapsedCodeStore, scope: String) {
         func addHeader(_ header: Header) {
-            let hash = UInt(bitPattern: header.key.hashValue) >> 1
+            let hash = UInt(bitPattern: header.fold.hashValue) >> 1
             items.append(Item(id: -1 - Int(hash), content: .header(header)))
         }
         func add(_ group: FolderGroup, label: String, indent: Int, fileIndent: Int) {
             addHeader(.folder(group, label: label, indent: indent))
-            guard !isFolded(group) else { return }
-            for symbol in group.symbols where isShown(symbol) {
+            guard collapsed.isOpen(.folder(group.path), scope: scope) else { return }
+            for symbol in group.symbols where !collapsed.isHidden(symbol, scope: scope) {
                 items.append(Item(id: symbol.id, content: .symbol(symbol, indent: fileIndent)))
             }
         }
-        guard let tree, tree.root.isGroup else {
+        guard tree.root.isGroup else {
             for group in groups { add(group, label: group.path, indent: 0, fileIndent: 0) }
             return
         }
@@ -645,7 +617,7 @@ private struct FolderRows {
                 guard let child = tree.node(path) else { continue }
                 if child.isGroup {
                     addHeader(.group(child, label: relative(child.path, to: node.path), indent: indent))
-                    guard isGroupOpen(child.path) else { continue }
+                    guard collapsed.isOpen(.group(child.path), scope: scope) else { continue }
                     addChildren(of: child, indent: indent + 1)
                     if let own = child.group { add(own, label: child.name, indent: indent + 1, fileIndent: indent + 2) }
                 } else {

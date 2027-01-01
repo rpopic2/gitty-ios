@@ -165,6 +165,19 @@ nonisolated struct FolderTree: Sendable {
     func node(_ path: String) -> Node? { nodes[path] }
 }
 
+/// What a title in the Code list opens and closes.
+nonisolated enum Fold: Hashable {
+    /// By their path.
+    case group(String), folder(String)
+    case file(URL)
+    /// Its code.
+    case symbol(CodeSymbol)
+}
+
+nonisolated extension CodeSymbol {
+    var fold: Fold { kind == .file ? .file(fileURL) : .symbol(self) }
+}
+
 /// What's folded in a list. In a project, groups, folders and files start folded, and symbols open;
 /// only what differs is kept. `scope` is the project's address (it ends with `/`).
 @MainActor @Observable
@@ -175,85 +188,51 @@ final class CollapsedCodeStore {
     /// hide its results.
     static func temporary() -> CollapsedCodeStore { CollapsedCodeStore(defaults: nil) }
 
-    /// Groups, folders and files that aren't as they start.
+    /// What isn't as it starts.
     private(set) var changed: Set<String> {
-        didSet { defaults?.set(Array(changed), forKey: Self.changedKey) }
+        didSet {
+            defaults?.set(Array(changed), forKey: Self.changedKey)
+            hasClosedSymbols = Self.hasSymbols(changed)
+        }
     }
-    private(set) var collapsed: Set<String> {
-        didSet { defaults?.set(Array(collapsed), forKey: Self.collapsedKey) }
-    }
+    /// Working out a symbol's key reads its declaration, and the table asks for every result: only when
+    /// needed.
+    private var hasClosedSymbols: Bool
     /// `nil`: not saved.
     @ObservationIgnored private let defaults: UserDefaults?
 
     private static let changedKey = "collapsedCode.changed"
-    private static let collapsedKey = "collapsedCode.symbols"
 
     init(defaults: UserDefaults?) {
         self.defaults = defaults
-        changed = Set(defaults?.stringArray(forKey: Self.changedKey) ?? [])
-        collapsed = Set(defaults?.stringArray(forKey: Self.collapsedKey) ?? [])
+        let saved = Set(defaults?.stringArray(forKey: Self.changedKey) ?? [])
+        changed = saved
+        hasClosedSymbols = Self.hasSymbols(saved)
     }
+
+    private static func hasSymbols(_ keys: Set<String>) -> Bool { keys.contains { $0.hasPrefix("symbol#") } }
 
     /// The project's gone.
     func forget(under prefix: String) {
         changed = changed.filter { !$0.contains(prefix) }
-        collapsed = collapsed.filter { !$0.hasPrefix(prefix) }
     }
-
-    // MARK: Groups, folders and files
 
     /// At the Code level, not on a results page.
-    private func startsFolded(_ scope: String) -> Bool { defaults != nil && scope.hasSuffix("/") }
-
-    private func isFolded(_ key: String, _ scope: String) -> Bool {
-        startsFolded(scope) != changed.contains(key)
+    private func startsOpen(_ fold: Fold, _ scope: String) -> Bool {
+        if case .symbol = fold { true } else { defaults == nil || !scope.hasSuffix("/") }
     }
 
-    private func setFolded(_ isFolded: Bool, _ keys: [String], _ scope: String) {
-        if isFolded == startsFolded(scope) { changed.subtract(keys) } else { changed.formUnion(keys) }
-    }
-
-    private static func groupKey(_ path: String, _ scope: String) -> String { "group#" + scope + path }
-    private static func folderKey(_ path: String, _ scope: String) -> String { "folder#" + scope + path }
-    private static func fileKey(_ file: URL) -> String { "file#" + file.absoluteString }
-
-    func isGroupOpen(_ path: String, scope: String) -> Bool {
-        !isFolded(Self.groupKey(path, scope), scope)
-    }
-
-    func toggleGroup(_ path: String, scope: String) {
-        changed.formSymmetricDifference([Self.groupKey(path, scope)])
-    }
-
-    func isFolderFolded(_ path: String, scope: String) -> Bool {
-        isFolded(Self.folderKey(path, scope), scope)
-    }
-
-    func toggleFolder(_ path: String, scope: String) {
-        changed.formSymmetricDifference([Self.folderKey(path, scope)])
-    }
-
-    func isFileCollapsed(_ file: URL, scope: String) -> Bool {
-        isFolded(Self.fileKey(file), scope)
-    }
-
-    /// In a folded file (its own title always shows).
-    func isHidden(_ symbol: CodeSymbol, scope: String) -> Bool {
-        symbol.kind != .file && isFileCollapsed(symbol.fileURL, scope: scope)
-    }
-
-    // MARK: Symbols
-
-    nonisolated private static func key(for symbol: CodeSymbol) -> String {
-        let key = symbol.fileURL.absoluteString + "#" + symbol.kind.rawValue + "#" + symbol.name
-        switch symbol.kind {
-        case .hunk, .lines:
-            // Hunks often share their title: their line tells them apart.
-            return key + "#" + String(symbol.line)
-        default:
-            // Overloads share their name: their declaration tells them apart, not their line, which
-            // moves.
-            return key + "#" + signature(of: symbol)
+    private static func key(for fold: Fold, _ scope: String) -> String {
+        switch fold {
+        case .group(let path): "group#" + scope + path
+        case .folder(let path): "folder#" + scope + path
+        case .file(let file): "file#" + file.absoluteString
+        // Overloads share their name: their declaration tells them apart, not their line, which moves.
+        // Hunks often share their title: theirs is their line.
+        case .symbol(let symbol):
+            ["symbol", symbol.fileURL.absoluteString, symbol.kind.rawValue, symbol.name,
+             symbol.kind == .hunk || symbol.kind == .lines ? String(symbol.line) : signature(of: symbol)]
+                .joined(separator: "#")
         }
     }
 
@@ -265,63 +244,35 @@ final class CollapsedCodeStore {
         return declaration.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    func isCollapsed(_ symbol: CodeSymbol) -> Bool {
-        // Working out the key reads the declaration, and the table asks for every result: only when
-        // needed.
-        !collapsed.isEmpty && collapsed.contains(Self.key(for: symbol))
+    func isOpen(_ fold: Fold, scope: String) -> Bool {
+        if case .symbol = fold, !hasClosedSymbols { return true }
+        return startsOpen(fold, scope) != changed.contains(Self.key(for: fold, scope))
     }
 
-    /// A file, or a symbol's code.
-    func toggle(_ symbol: CodeSymbol) {
-        if symbol.kind == .file {
-            changed.formSymmetricDifference([Self.fileKey(symbol.fileURL)])
-        } else {
-            collapsed.formSymmetricDifference([Self.key(for: symbol)])
+    func toggle(_ fold: Fold, scope: String) {
+        changed.formSymmetricDifference([Self.key(for: fold, scope)])
+    }
+
+    func set(open: Bool, _ folds: [Fold], scope: String) {
+        var changed = changed  // saved once
+        for fold in folds {
+            let key = Self.key(for: fold, scope)
+            if open == startsOpen(fold, scope) { changed.remove(key) } else { changed.insert(key) }
         }
+        self.changed = changed
     }
 
-    // MARK: A title or a header and one level under it (its Collapse All and Expand All)
-    // Expand All opens it and what's one level under it; Collapse All closes both.
-
-    func setFileLevel(open: Bool, _ file: URL, _ symbols: [CodeSymbol], scope: String) {
-        let keys = symbols.map { Self.key(for: $0) }
-        if open { collapsed.subtract(keys) } else { collapsed.formUnion(keys) }
-        setFolded(!open, [Self.fileKey(file)], scope)
-    }
-
-    func isFileLevelOpen(_ file: URL, _ symbols: [CodeSymbol], scope: String) -> Bool {
-        !isFileCollapsed(file, scope: scope)
-            && (symbols.isEmpty || symbols.contains { !isCollapsed($0) })
-    }
-
-    func setFolderLevel(open: Bool, _ path: String, files: [URL], scope: String) {
-        setFolded(!open, [Self.folderKey(path, scope)] + files.map { Self.fileKey($0) }, scope)
-    }
-
-    func isFolderLevelOpen(_ path: String, files: [URL], scope: String) -> Bool {
-        !isFolderFolded(path, scope: scope) && files.contains { !isFileCollapsed($0, scope: scope) }
-    }
-
-    func setGroupLevel(open: Bool, _ path: String, folders paths: [String], scope: String) {
-        setFolded(!open, [Self.groupKey(path, scope)] + paths.map { Self.folderKey($0, scope) }, scope)
-    }
-
-    func isGroupLevelOpen(_ path: String, folders paths: [String], scope: String) -> Bool {
-        isGroupOpen(path, scope: scope) && paths.contains { !isFolderFolded($0, scope: scope) }
+    /// In a folded file (its own title always shows).
+    func isHidden(_ symbol: CodeSymbol, scope: String) -> Bool {
+        symbol.kind != .file && !isOpen(.file(symbol.fileURL), scope: scope)
     }
 
     /// Unfolds what a symbol is in, and its code. Nothing else changes.
     func reveal(_ symbol: CodeSymbol, scope: String) {
-        let file = symbol.fileURL
-        let folder = FolderGroup.path(of: file, scope: scope)
-        var keys = [Self.folderKey(folder, scope), Self.fileKey(file)]
+        let folder = FolderGroup.path(of: symbol.fileURL, scope: scope)
         // Any folder down to it may be a group.
-        var path = ""
-        for part in folder.split(separator: "/") {
-            path = path.isEmpty ? String(part) : path + "/" + part
-            keys.append(Self.groupKey(path, scope))
-        }
-        setFolded(false, keys, scope)
-        collapsed.remove(Self.key(for: symbol))
+        var groups: [String] = []
+        for part in folder.split(separator: "/") { groups.append((groups.last.map { $0 + "/" } ?? "") + part) }
+        set(open: true, groups.map(Fold.group) + [.folder(folder), .file(symbol.fileURL), symbol.fold], scope: scope)
     }
 }
