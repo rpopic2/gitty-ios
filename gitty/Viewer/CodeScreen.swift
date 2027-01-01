@@ -197,8 +197,7 @@ struct CodeScreen: View {
         }
         .onChange(of: diffRequests?.historyToShow) {
             guard let file = diffRequests?.historyToShow else { return }
-            cardPath.append(.find(FindModel(kind: .commit, query: "", file: file.path(under: model.collapseScope),
-                                            projectID: projectID)))
+            showHistory(of: file)
             diffRequests?.didShowHistory()
         }
         .onChange(of: diffRequests?.cloneCount) { downloads.clone(projectID) }
@@ -587,6 +586,14 @@ struct CodeScreen: View {
                 FanItem(id: kind.rawValue, title: kind.title, symbolImage: kind.symbolImage,
                         action: { cardPath.append(.find(FindModel(kind: kind, query: "", file: nil, projectID: projectID))) })
             }
+    }
+
+    private func showHistory(of file: URL) {
+        Task {
+            guard let project = await model.findProject(),
+                  let location = ProjectFileLocation.locate(file, in: [project]) else { return }
+            cardPath.append(.find(FindModel(kind: .commit, query: "", file: location.path, projectID: projectID)))
+        }
     }
 
     private func findView(_ find: FindModel) -> some View {
