@@ -45,11 +45,6 @@ final class ProjectBranches {
 
     private init(projectID: String) {
         self.projectID = projectID
-        // From before they had their times: older than any change since.
-        if let old = UserDefaults.standard.stringArray(forKey: "flaggedBranches:" + projectID) {
-            bookmarks = Dictionary(uniqueKeysWithValues: Set(old).map { (sharedName($0), 1) }).merging(bookmarks) { $1 }
-            UserDefaults.standard.removeObject(forKey: "flaggedBranches:" + projectID)
-        }
         readBookmarks()
     }
 
