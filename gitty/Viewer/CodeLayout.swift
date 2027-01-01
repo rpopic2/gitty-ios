@@ -27,11 +27,8 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
     let diffLines: [DiffLineMark]?
     /// The last word marked. Main thread only.
     private var markCache: (word: String, rects: [CGRect])?
-    /// The symbol's own indentation, so its level is at the edge.
-    private let shift: CGFloat
 
-    /// - Parameter indent: in spaces: the code is drawn that far left. A line indented less is cut off.
-    init(_ text: CodeText, key: CodeLayoutKey, indent: Int) {
+    init(_ text: CodeText, key: CodeLayoutKey) {
         self.key = key
         firstLine = text.firstLine
         diffLines = text.diffLines
@@ -47,21 +44,9 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
             attributed.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String),
                                 value: color.resolvedColor(with: traits).cgColor, range: run.range)
         }
-        let shift = indent > 0 ? (String(repeating: " ", count: indent) as NSString).size(withAttributes: [.font: font]).width : 0
-        self.shift = shift
-        if shift > 0 {
-            var headIndent = shift
-            let style = withUnsafeBytes(of: &headIndent) { bytes in
-                var setting = CTParagraphStyleSetting(spec: .headIndent, valueSize: MemoryLayout<CGFloat>.size,
-                                                      value: bytes.baseAddress!)
-                return CTParagraphStyleCreate(&setting, 1)
-            }
-            attributed.addAttribute(NSAttributedString.Key(kCTParagraphStyleAttributeName as String), value: style,
-                                    range: NSRange(location: 0, length: attributed.length))
-        }
         let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
         // Not wrapped, what's past the edge isn't drawn.
-        let width = key.style.wrapsLines ? max(1, key.width + shift) : 100_000
+        let width = key.style.wrapsLines ? max(1, key.width) : 100_000
         let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
             framesetter, CFRange(location: 0, length: 0), nil,
             CGSize(width: width, height: .greatestFiniteMagnitude), nil)
@@ -119,7 +104,7 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
                     let x0 = CTLineGetOffsetForStringIndex(line, start, nil)
                     let x1 = CTLineGetOffsetForStringIndex(line, end, nil)
                     let top = height - origins[row].y - ascent
-                    rects.append(CGRect(x: origins[row].x + x0 - 1 - shift, y: top - 1,
+                    rects.append(CGRect(x: origins[row].x + x0 - 1, y: top - 1,
                                         width: x1 - x0 + 2, height: ascent + descent + 2))
                 }
             }
@@ -131,7 +116,7 @@ nonisolated final class CodePieceLayout: @unchecked Sendable {
     func draw(in context: CGContext) {
         context.saveGState()
         context.textMatrix = .identity
-        context.translateBy(x: -shift, y: height)
+        context.translateBy(x: 0, y: height)
         context.scaleBy(x: 1, y: -1)
         CTFrameDraw(frame, context)
         context.restoreGState()

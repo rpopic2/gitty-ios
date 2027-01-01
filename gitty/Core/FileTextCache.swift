@@ -10,15 +10,14 @@ actor FileTextCache {
     private var texts: [URL: String] = [:]
     private var order: [URL] = []
 
-    /// Tabs expanded, with its first line and indentation. `nil` if the file isn't saved.
+    /// As it's shown (`CodePieces.code`), with its first line. `nil` if the file isn't saved.
     nonisolated func code(of range: NSRange, in file: URL,
-                          priority: TaskPriority) async -> (code: String, firstLine: Int, indent: Int)? {
+                          priority: TaskPriority) async -> (code: String, firstLine: Int)? {
         guard let text = await text(of: file) else { return nil }
         return await Task.detached(priority: priority) {
             let utf16 = text as NSString
             guard NSMaxRange(range) <= utf16.length else { return nil }
-            return (TabExpansion.expand(utf16.substring(with: range)), ReviewText.lineNumber(at: range.location, in: utf16),
-                    CodePieces.indentation(before: range.location, in: utf16))
+            return (CodePieces.code(in: range, of: utf16), ReviewText.lineNumber(at: range.location, in: utf16))
         }.value
     }
 

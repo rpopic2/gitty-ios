@@ -25,13 +25,17 @@ nonisolated enum CodePieces {
         return ranges
     }
 
-    /// How many columns of white space are before `location` on its line; 0 when there's code before
-    /// it.
-    static func indentation(before location: Int, in text: NSString) -> Int {
-        let start = text.lineRange(for: NSRange(location: min(location, text.length), length: 0)).location
-        let before = text.substring(with: NSRange(location: start, length: min(location, text.length) - start))
-        guard before.allSatisfy({ $0 == " " || $0 == "\t" }) else { return 0 }
-        return TabExpansion.expand(before).count
+    /// With its tabs expanded, and as far left as its first line: without the white space before
+    /// `range`, unless there's code there too.
+    static func code(in range: NSRange, of text: NSString) -> String {
+        let code = TabExpansion.expand(text.substring(with: range))
+        let start = text.lineRange(for: NSRange(location: range.location, length: 0)).location
+        let before = text.substring(with: NSRange(location: start, length: range.location - start))
+        guard !before.isEmpty, before.allSatisfy({ $0 == " " || $0 == "\t" }) else { return code }
+        let indent = TabExpansion.expand(before).count
+        return code.utf8.split(separator: 0x0A, omittingEmptySubsequences: false)
+            .map { line in Substring(line.dropFirst(min(indent, line.prefix { $0 == 0x20 }.count))) }
+            .joined(separator: "\n")
     }
 }
 

@@ -806,8 +806,6 @@ private final class CodeBlock {
     private(set) var layouts: [CodePieceLayout]?
     /// In its file, for the line peek.
     private(set) var firstLine = 1
-    /// In spaces: its code is shown that far left, one level out.
-    @ObservationIgnored private var indent = 0
     /// The symbol, or for a type, up to its first member.
     private let range: NSRange
     private let theme: SyntaxTheme
@@ -858,7 +856,6 @@ private final class CodeBlock {
                 if let loaded = await FileTextCache.shared.code(of: range, in: file, priority: priority) {
                     plain = loaded.code.trimmingTrailingWhitespace()
                     firstLine = loaded.firstLine
-                    indent = loaded.indent
                 } else {
                     plain = preview
                     fromPreview = true  // starts at the declaration
@@ -872,9 +869,8 @@ private final class CodeBlock {
                 texts = made
             }
             guard let texts, !Task.isCancelled else { return }
-            let indent = hunkLines == nil ? self.indent : 0  // a hunk's lines are the diff's
             let laidOut = await Task.detached(priority: priority) {
-                texts.map { CodePieceLayout($0, key: key, indent: indent) }
+                texts.map { CodePieceLayout($0, key: key) }
             }.value
             guard !Task.isCancelled, layoutKey == key else { return }
             layouts = laidOut
