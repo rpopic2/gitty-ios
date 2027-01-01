@@ -183,7 +183,7 @@ final class ProjectBranches {
     /// Downloads what its diff needs, without checking it out.
     func download(_ name: String) async throws {
         let comparison = comparison(for: name), id = projectID
-        try await GitDownloads.shared.run(projectID: id, title: String(localized: "Downloading \(name)…"), estimate: nil,
+        try await GitDownloads.shared.run(projectID: id, title: String(localized: "Downloading \(name)…"),
                                           branch: name) {
             try await CloneStore.shared.download(for: comparison, projectID: id, progress: $0)
         }
@@ -197,7 +197,7 @@ final class ProjectBranches {
         moved.ref = name
         guard let prefix = moved.rawURL(for: "")?.absoluteString else { return }
         let id = projectID, isCloned = clone != nil, isHere = fetched.contains(name)
-        try await GitDownloads.shared.run(projectID: id, title: String(localized: "Checking Out \(name)…"), estimate: nil,
+        try await GitDownloads.shared.run(projectID: id, title: String(localized: "Checking Out \(name)…"),
                                           branch: name) { progress in
             if isCloned {
                 try await CloneStore.shared.switchTo(.branch(name), projectID: id, rawPrefix: prefix,
@@ -242,7 +242,7 @@ final class ProjectBranches {
 
     func delete(_ name: String) {
         let remote = remoteName(name), id = projectID
-        GitDownloads.shared.start(projectID: id, title: String(localized: "Deleting \(name)…"), estimate: nil,
+        GitDownloads.shared.start(projectID: id, title: String(localized: "Deleting \(name)…"),
                                   failure: String(localized: "Couldn’t Delete the Branch")) { _ in
             if let remote {
                 guard let address = RepoLink.ofProject(id)?.cloneURL else { return }

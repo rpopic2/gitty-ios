@@ -24,25 +24,10 @@ final class DownloadGuard {
     }
 
     fileprivate func start(_ clone: Pending) {
-        GitDownloads.shared.start(projectID: clone.project.id, title: String(localized: "Cloning…"), estimate: clone.bytes,
+        GitDownloads.shared.start(projectID: clone.project.id, title: String(localized: "Cloning…"),
                                   failure: String(localized: "Couldn’t Clone")) { progress in
             try await CloneStore.shared.clone(clone.project, progress: progress)
         }
-    }
-
-    /// "Connecting…", "3.2 MB" (or "3.2 MB / ~48 MB" with an estimate), then "Unpacking 40%", "Writing
-    /// files 80%".
-    static func progressText(_ progress: FetchProgress, estimate: Int64?) -> String {
-        let percent = progress.fraction.formatted(.percent.precision(.fractionLength(0)))
-        switch progress.phase {
-        case .resolving: return String(localized: "Unpacking \(percent)")
-        case .checkingOut: return String(localized: "Writing files \(percent)")
-        case .receiving: break
-        }
-        guard progress.receivedBytes > 0 else { return String(localized: "Connecting…") }
-        let received = Int64(progress.receivedBytes).formatted(.byteCount(style: .file))
-        guard let estimate, estimate > 0 else { return received }
-        return received + " / ~" + estimate.formatted(.byteCount(style: .file))
     }
 }
 

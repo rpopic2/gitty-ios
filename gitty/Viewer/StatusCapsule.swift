@@ -67,7 +67,7 @@ struct StatusCapsule: View {
         @State private var isGrown = false
 
         var body: some View {
-            let progress = download.map { DownloadGuard.progressText($0.progress, estimate: $0.estimate) } ?? ""
+            let progress = download?.progress.text ?? ""
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                     .animation(.floating, value: isGrown ? title : "")  // slides to its place
@@ -99,6 +99,20 @@ struct StatusCapsule: View {
                 isGrown = true
             }
         }
+    }
+}
+
+private extension FetchProgress {
+    /// "Connecting…", "3.2 MB · 40%", then "Unpacking 40%", "Writing files 80%".
+    var text: String {
+        let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+        switch phase {
+        case .resolving: return String(localized: "Unpacking \(percent)")
+        case .checkingOut: return String(localized: "Writing files \(percent)")
+        case .receiving: break
+        }
+        guard receivedBytes > 0 else { return String(localized: "Connecting…") }
+        return Int64(receivedBytes).formatted(.byteCount(style: .file)) + " · " + percent
     }
 }
 
