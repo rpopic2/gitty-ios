@@ -578,8 +578,9 @@ nonisolated final class GitRepository {
         return walk
     }
 
-    /// Newest first, looking at up to `limit` commits from HEAD.
-    func history(of path: String, limit: Int) throws -> GitFileHistory {
+    /// Newest first, looking at up to `limit` commits from HEAD; with `path`, those that changed it. The
+    /// oldest downloaded are marked as boundaries.
+    func log(of path: String?, limit: Int) throws -> GitFileHistory {
         let walk = try newestFirst()
         defer { git_revwalk_free(walk) }
         try Git.check(git_revwalk_push_head(walk))
@@ -593,22 +594,18 @@ nonisolated final class GitRepository {
             var commit: OpaquePointer?
             guard git_commit_lookup(&commit, pointer, &id) == 0 else { continue }
             defer { git_commit_free(commit) }
-            let entry = entryID(of: path, in: commit)
-            if git_commit_parentcount(commit) == 0 {
-                guard entry != nil else { continue }
-                // The first commit, or the oldest downloaded.
-                var info = Self.info(of: commit)
-                if isShallow {
-                    info.isBoundary = true
-                    reachedBoundary = true
-                }
-                commits.append(info)
-                continue
+            if let path {
+                var parent: OpaquePointer?
+                let old = git_commit_parent(&parent, commit, 0) == 0 ? entryID(of: path, in: parent) : nil
+                git_commit_free(parent)
+                if Git.same(entryID(of: path, in: commit), old) { continue }
             }
-            var parent: OpaquePointer?
-            let parentEntry: git_oid? = git_commit_parent(&parent, commit, 0) == 0 ? entryID(of: path, in: parent) : nil
-            git_commit_free(parent)
-            if !Git.same(entry, parentEntry) { commits.append(Self.info(of: commit)) }
+            var info = Self.info(of: commit)
+            if git_commit_parentcount(commit) == 0, isShallow {
+                info.isBoundary = true
+                reachedBoundary = true
+            }
+            commits.append(info)
         }
         return GitFileHistory(commits: commits, hasMoreHere: looked >= limit, reachedDownloadedStart: reachedBoundary)
     }
@@ -647,30 +644,6 @@ nonisolated final class GitRepository {
         var info = Self.info(of: commit)
         info.isBoundary = git_commit_parentcount(commit) == 0 && isShallow
         return info
-    }
-
-    /// Newest first. A shallow clone's oldest is marked as its boundary.
-    func log(limit: Int) throws -> GitFileHistory {
-        let walk = try newestFirst()
-        defer { git_revwalk_free(walk) }
-        try Git.check(git_revwalk_push_head(walk))
-
-        var commits: [GitCommit] = []
-        var reachedBoundary = false
-        var id = git_oid()
-        while commits.count < limit, git_revwalk_next(&id, walk) == 0 {
-            var commit: OpaquePointer?
-            guard git_commit_lookup(&commit, pointer, &id) == 0 else { continue }
-            defer { git_commit_free(commit) }
-            var info = Self.info(of: commit)
-            if git_commit_parentcount(commit) == 0, isShallow {
-                info.isBoundary = true
-                reachedBoundary = true
-            }
-            commits.append(info)
-        }
-        return GitFileHistory(commits: commits, hasMoreHere: commits.count >= limit && !reachedBoundary,
-                              reachedDownloadedStart: reachedBoundary)
     }
 
     /// With renames found.

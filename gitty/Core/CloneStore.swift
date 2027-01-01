@@ -562,10 +562,7 @@ actor CloneStore {
         guard isCloned(projectID) else {
             return try await GitHubHistory.shared.log(projectID: projectID, path: path, limit: limit)
         }
-        return try await inClone(projectID) { repository, _ in
-            if let path { return try repository.history(of: path, limit: limit) }
-            return try repository.log(limit: limit)
-        }
+        return try await inClone(projectID) { repository, _ in try repository.log(of: path, limit: limit) }
     }
 
     /// `step` older commits of the checked-out branch or tag, and of `refs`.
