@@ -11,7 +11,7 @@ struct HistoryPage: View {
     static let symbolName = "clock.arrow.circlepath"
 
     let model: HistoryModel
-    let stackActions: StackActions?
+    let stackActions: StackActions
     @State private var isBarHidden = false
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 

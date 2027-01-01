@@ -48,7 +48,7 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
 struct FindPage: View {
     @Bindable var model: FindModel
     let branches: ProjectBranches
-    let stackActions: StackActions?
+    let stackActions: StackActions
     /// With what's known of it.
     let onOpenIssue: (Int, Issue?) -> Void
     /// Not listed: it may be new.
@@ -59,7 +59,7 @@ struct FindPage: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(model: FindModel, branches: ProjectBranches, stackActions: StackActions?,
+    init(model: FindModel, branches: ProjectBranches, stackActions: StackActions,
          onOpenIssue: @escaping (Int, Issue?) -> Void, onLookUpBranch: @escaping (String) -> Void) {
         self.model = model
         self.branches = branches

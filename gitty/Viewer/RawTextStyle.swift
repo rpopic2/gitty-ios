@@ -69,8 +69,8 @@ nonisolated enum RawTextStyle {
 
     /// Adds a comment on the selection to the review.
     @MainActor
-    static func commentItems(for range: NSRange, onComment: ((NSRange) -> Void)?) -> [UIMenuElement] {
-        guard let onComment, range.length > 0 else { return [] }
+    static func commentItems(for range: NSRange, onComment: @escaping (NSRange) -> Void) -> [UIMenuElement] {
+        guard range.length > 0 else { return [] }
         let action = UIAction(title: String(localized: "Comment"),
                               image: UIImage(systemName: "text.bubble")) { _ in onComment(range) }
         return [action]
@@ -81,10 +81,9 @@ nonisolated enum RawTextStyle {
     @MainActor
     static func searchItems(
         for range: NSRange, in textView: UITextView,
-        searchTerm: ((String) -> String?)?, onSearch: ((String) -> Void)?
+        searchTerm: (String) -> String?, onSearch: @escaping (String) -> Void
     ) -> [UIMenuElement] {
-        guard let searchTerm, let onSearch, range.length > 0,
-              NSMaxRange(range) <= textView.textStorage.length
+        guard range.length > 0, NSMaxRange(range) <= textView.textStorage.length
         else { return [] }
         // A long selection searches with its start.
         let head = NSRange(location: range.location, length: min(range.length, 500))
@@ -98,8 +97,8 @@ nonisolated enum RawTextStyle {
     /// For a one-line selection: where it's used, as a whole word.
     @MainActor
     static func occurrencesItems(for range: NSRange, in textView: UITextView,
-                                 onFind: ((String, NSRange) -> Void)?) -> [UIMenuElement] {
-        guard let onFind, range.length > 0, range.length <= 500, NSMaxRange(range) <= textView.textStorage.length,
+                                 onFind: @escaping (String, NSRange) -> Void) -> [UIMenuElement] {
+        guard range.length > 0, range.length <= 500, NSMaxRange(range) <= textView.textStorage.length,
               let term = Occurrences.term(fromSelection: textView.textStorage.mutableString.substring(with: range))
         else { return [] }
         let action = UIAction(title: String(localized: "Occurrences"),

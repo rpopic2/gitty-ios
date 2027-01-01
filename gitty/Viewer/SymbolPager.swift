@@ -20,17 +20,17 @@ struct SymbolPager: View {
     let symbolSearchTerm: (String) -> String?
     let onSearchSymbols: (String) -> Void
     /// On a page stacked over this one.
-    let onFindOccurrences: ((OccurrenceTerm) -> Void)?
+    let onFindOccurrences: (OccurrenceTerm) -> Void
     /// The symbol's file, stacked, at the symbol.
-    let onOpenWholeFile: ((CodeSymbol) -> Void)?
+    let onOpenWholeFile: (CodeSymbol) -> Void
     /// Where pages other than the first open, by symbol id: an occurrence's line.
     let pageAnchors: [Int: PageAnchor]
     /// A page's place, each time its scrolling stops.
-    let onLeave: ((Int, PageAnchor) -> Void)?
-    /// With the range in the symbol's text.
+    let onLeave: (Int, PageAnchor) -> Void
+    /// With the range in the symbol's text; on a diff page, on the diff's lines.
     let onComment: (CodeSymbol, NSRange) -> Void
     /// In the caption's fan.
-    let stackActions: StackActions?
+    let stackActions: StackActions
 
     @State private var scrolledID: Int?
     @State private var isPositioned = false
@@ -45,42 +45,7 @@ struct SymbolPager: View {
     /// A page takes its text again when the code font changes.
     @Environment(\.codeTextStyle) private var codeTextStyle
 
-    init(symbols: [CodeSymbol], initialID: Int, initialAnchor: PageAnchor? = nil, currentID: Binding<Int?>,
-         text: @escaping (CodeSymbol) -> NSAttributedString?,
-         onRefresh: @escaping (URL) async -> Void,
-         symbolSearchTerm: @escaping (String) -> String?,
-         onSearchSymbols: @escaping (String) -> Void,
-         onFindOccurrences: ((OccurrenceTerm) -> Void)? = nil,
-         onOpenWholeFile: ((CodeSymbol) -> Void)? = nil,
-         pageAnchors: [Int: PageAnchor] = [:],
-         onLeave: ((Int, PageAnchor) -> Void)? = nil,
-         onComment: @escaping (CodeSymbol, NSRange) -> Void,
-         stackActions: StackActions? = nil) {
-        self.symbols = Self.pages(of: symbols, around: initialID)
-        self.initialID = initialID
-        self.initialAnchor = initialAnchor
-        _currentID = currentID
-        self.text = text
-        self.onRefresh = onRefresh
-        self.symbolSearchTerm = symbolSearchTerm
-        self.onSearchSymbols = onSearchSymbols
-        self.onFindOccurrences = onFindOccurrences
-        self.onOpenWholeFile = onOpenWholeFile
-        self.pageAnchors = pageAnchors
-        self.onLeave = onLeave
-        self.onComment = onComment
-        self.stackActions = stackActions
-    }
-
     private var visibleID: Int { scrolledID ?? initialID }
-
-    /// The symbols of the tapped symbol's file, not the whole list: with a page for each of a project's
-    /// tens of thousands, a text coming in froze the app for seconds (iOS 18). A diff's pages are its
-    /// changed files.
-    private static func pages(of symbols: [CodeSymbol], around id: Int) -> [CodeSymbol] {
-        guard let tapped = symbols.first(where: { $0.id == id }), tapped.diff == nil else { return symbols }
-        return symbols.filter { $0.fileURL == tapped.fileURL && $0.diff == nil }
-    }
 
     private var current: CodeSymbol? {
         symbols.first { $0.id == visibleID }
@@ -110,7 +75,6 @@ struct SymbolPager: View {
                                 let isFilePage = symbol.kind == .file
                                 // Its file's whole diff, numbered from it.
                                 let isDiffPage = symbol.diff != nil
-                                let pageComment = commentAction(for: symbol)
                                 ReadOnlyTextView(
                                     text: pageText ?? NSAttributedString(),
                                     textID: pageID(for: symbol, text: pageText),
@@ -119,7 +83,7 @@ struct SymbolPager: View {
                                     symbolSearchTerm: symbolSearchTerm,
                                     onSearchSymbols: onSearchSymbols,
                                     onFindOccurrences: onFindOccurrences,
-                                    onComment: pageComment,
+                                    onComment: { onComment(symbol, $0) },
                                     fileExtension: symbol.fileURL.pathExtension,
                                     growsSelectionBySyntax: !isDiffPage,
                                     highlight: highlight,
@@ -127,10 +91,8 @@ struct SymbolPager: View {
                                     positionURL: isFilePage && !isDiffPage ? symbol.fileURL : nil,
                                     onRefresh: refreshAction(for: symbol),
                                     onScrollDown: { isCaptionHidden = $0 },
-                                    onPlace: onLeave.map { leave in
-                                        { (place: PageAnchor) in
-                                            leave(symbol.id, PageAnchor(line: place.line, screenY: place.screenY + safeArea.top))
-                                        }
+                                    onPlace: { place in
+                                        onLeave(symbol.id, PageAnchor(line: place.line, screenY: place.screenY + safeArea.top))
                                     },
                                     // The page's text view starts below the status bar.
                                     startAnchor: (symbol.id == initialID ? initialAnchor : pageAnchors[symbol.id])
@@ -168,8 +130,7 @@ struct SymbolPager: View {
                 // Hides while you scroll down.
                 VStack(spacing: 0) {
                     if let current {
-                        SymbolCaption(symbol: current, fileName: current.fileURL.displayFileName,
-                                      diffPlace: diffPlace(of: current),
+                        SymbolCaption(symbol: current, diffPlace: diffPlace(of: current),
                                       stackActions: stackActions,
                                       viewItems: viewItems(for: current),
                                       isMenuOpen: $isCaptionMenuOpen)
@@ -187,9 +148,7 @@ struct SymbolPager: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $infoFile) { file in
             FileInfoView(url: file.url,
-                         onOpenWholeFile: file.symbol.flatMap { symbol in
-                             onOpenWholeFile.map { open in { open(symbol) } }
-                         })
+                         onOpenWholeFile: file.symbol.map { symbol in { onOpenWholeFile(symbol) } })
         }
         .onChange(of: scrolledID) { _, id in
             // The first layout would overwrite it.
@@ -205,7 +164,7 @@ struct SymbolPager: View {
         var items = [FanItem.info { infoFile = InfoFile(url: file, symbol: symbol.kind == .file ? nil : symbol) },
                      FanItem(id: "history", title: String(localized: "Show History"), symbolImage: "clock.arrow.circlepath",
                              action: { diffRequests?.showHistory(of: file) })]
-        if let show = stackActions?.showInCodeLevel {
+        if let show = stackActions.showInCodeLevel {
             items.append(FanItem(id: "codeLevel", title: String(localized: "Show in Code Level"),
                                  symbolImage: "list.bullet.indent", action: { show(symbol) }))
         }
@@ -218,12 +177,6 @@ struct SymbolPager: View {
               let index = symbols.firstIndex(where: { $0.id == symbol.id })
         else { return nil }
         return String(localized: "\(index + 1) of \(symbols.count)")
-    }
-
-    /// On a diff page, on the diff's lines (see `CodeScreen`).
-    private func commentAction(for symbol: CodeSymbol) -> ((NSRange) -> Void)? {
-        let onComment = onComment
-        return { onComment(symbol, $0) }
     }
 
     /// On a file's page only.
@@ -288,11 +241,9 @@ private struct InfoFile: Identifiable {
 /// "name · file" in the bar at the bottom, with its menu and the stack's actions.
 private struct SymbolCaption: View {
     let symbol: CodeSymbol
-    /// Shown after the symbol's name.
-    let fileName: String
     /// "3 of 7", after a diff's file's name.
     let diffPlace: String?
-    let stackActions: StackActions?
+    let stackActions: StackActions
     let viewItems: [FanItem]
     @Binding var isMenuOpen: Bool
 
@@ -312,7 +263,7 @@ private struct SymbolCaption: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             } else if symbol.kind != .file {
-                Text(verbatim: "· " + fileName)
+                Text(verbatim: "· " + symbol.fileURL.displayFileName)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -332,34 +283,34 @@ struct ReadOnlyTextView: UIViewRepresentable {
     /// Only the page on screen answers a tap on the status bar.
     let isCurrent: Bool
     /// The search for a selection (`nil` hides the item)…
-    var symbolSearchTerm: ((String) -> String?)? = nil
+    let symbolSearchTerm: (String) -> String?
     /// …and searching symbols for it.
-    var onSearchSymbols: ((String) -> Void)? = nil
+    let onSearchSymbols: (String) -> Void
     /// In the text menu.
-    var onFindOccurrences: ((OccurrenceTerm) -> Void)? = nil
+    let onFindOccurrences: (OccurrenceTerm) -> Void
     /// With the selected range.
-    var onComment: ((NSRange) -> Void)? = nil
+    let onComment: (NSRange) -> Void
     /// For Highlight: the file's extension, for its tree-sitter grammar…
-    var fileExtension = ""
+    let fileExtension: String
     /// Off for a diff's page: its text is the diff.
-    var growsSelectionBySyntax = true
+    let growsSelectionBySyntax: Bool
     /// …the identifier highlighted on every page…
-    var highlight: IdentifierHighlight? = nil
-    /// …and choosing it (`nil`: Remove Highlight). `nil` hides the item.
-    var onHighlight: ((IdentifierHighlight?) -> Void)? = nil
+    let highlight: IdentifierHighlight?
+    /// …and choosing it (`nil`: remove the highlight).
+    let onHighlight: (IdentifierHighlight?) -> Void
     /// A file's page: the file whose reading position it keeps.
-    var positionURL: URL? = nil
+    let positionURL: URL?
     /// A file's page: pull to refresh.
-    var onRefresh: (() async -> Void)? = nil
+    let onRefresh: (() async -> Void)?
     /// Scrolled down (`true`: hide what covers the text) or back up.
-    var onScrollDown: ((Bool) -> Void)? = nil
+    let onScrollDown: (Bool) -> Void
     /// Each time its scrolling stops.
-    var onPlace: ((PageAnchor) -> Void)? = nil
+    let onPlace: (PageAnchor) -> Void
     /// Opens with this line's top this far below the text view's top, so a page opened from the Code
     /// level shows the lines that were on screen. Never past either end.
-    var startAnchor: PageAnchor? = nil
+    let startAnchor: PageAnchor?
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> PageTextView {
         // Its layout manager also draws whole-line backgrounds (a diff's).
@@ -410,18 +361,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         let textView = page.textView
         let coordinator = context.coordinator
         textView.scrollsToTop = isCurrent
-        coordinator.symbolSearchTerm = symbolSearchTerm
-        coordinator.onSearchSymbols = onSearchSymbols
-        coordinator.onFindOccurrences = onFindOccurrences
-        coordinator.onComment = onComment
-        coordinator.fileExtension = fileExtension
-        coordinator.growsSelectionBySyntax = growsSelectionBySyntax
-        coordinator.highlight = highlight
-        coordinator.onHighlight = onHighlight
-        coordinator.onRefresh = onRefresh
-        coordinator.onScrollDown = onScrollDown
-        coordinator.positionURL = positionURL
-        coordinator.onPlace = onPlace
+        coordinator.parent = self
 
         let contentInset = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
         if textView.contentInset != contentInset {
@@ -471,19 +411,9 @@ struct ReadOnlyTextView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
+        var parent: ReadOnlyTextView
+        /// The text shown.
         var textID: Int?
-        var symbolSearchTerm: ((String) -> String?)?
-        var onSearchSymbols: ((String) -> Void)?
-        var onFindOccurrences: ((OccurrenceTerm) -> Void)?
-        var onComment: ((NSRange) -> Void)?
-        var fileExtension = ""
-        var growsSelectionBySyntax = true
-        /// Wanted on this page.
-        var highlight: IdentifierHighlight?
-        var onHighlight: ((IdentifierHighlight?) -> Void)?
-        var onRefresh: (() async -> Void)?
-        var positionURL: URL?
-        var onPlace: ((PageAnchor) -> Void)?
 
         /// Made the first time Highlight needs them.
         private var identifiers: IdentifierMap?
@@ -492,14 +422,19 @@ struct ReadOnlyTextView: UIViewRepresentable {
         private var highlightedRanges: [NSRange] = []
         private var highlightTask: Task<Void, Never>?
 
+        init(_ parent: ReadOnlyTextView) {
+            self.parent = parent
+        }
+
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
                       suggestedActions: [UIMenuElement]) -> UIMenu? {
-            let extra = RawTextStyle.searchItems(for: range, in: textView,
-                                                 searchTerm: symbolSearchTerm,
-                                                 onSearch: onSearchSymbols)
-                + RawTextStyle.occurrencesItems(for: range, in: textView,
-                                                onFind: occurrencesAction(in: textView))
-                + RawTextStyle.commentItems(for: range, onComment: onComment)
+            let extra = RawTextStyle.searchItems(for: range, in: textView, searchTerm: parent.symbolSearchTerm,
+                                                 onSearch: parent.onSearchSymbols)
+                + RawTextStyle.occurrencesItems(for: range, in: textView) { [weak self, weak textView] text, range in
+                    guard let self, let textView else { return }
+                    self.parent.onFindOccurrences(self.occurrenceTerm(text, at: range, in: textView))
+                }
+                + RawTextStyle.commentItems(for: range, onComment: parent.onComment)
             // Highlight is holding an identifier, not a menu item.
             return RawTextStyle.editMenu(from: suggestedActions, adding: extra)
         }
@@ -515,9 +450,10 @@ struct ReadOnlyTextView: UIViewRepresentable {
             highlightedRanges = []
         }
 
-        /// Draws `highlight` if it isn't yet. The identifiers are found off the main thread the first
+        /// Draws the page's highlight if it isn't yet. The identifiers are found off the main thread the first
         /// time.
         func updateHighlight(in textView: UITextView) {
+            let highlight = parent.highlight
             guard highlight != shownHighlight else { return }
             shownHighlight = highlight
             highlightTask?.cancel()
@@ -531,7 +467,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
                 return
             }
             let text = textView.textStorage.string
-            let fileExtension = fileExtension
+            let fileExtension = parent.fileExtension
             highlightTask = Task { [weak self, weak textView] in
                 let map = await Task.detached(priority: .userInitiated) {
                     IdentifierMap(text: text, fileExtension: fileExtension)
@@ -560,7 +496,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
         @objc func handleRefresh(_ control: UIRefreshControl) {
             Task { @MainActor in
-                await onRefresh?()
+                await parent.onRefresh?()
                 control.endRefreshing()
             }
         }
@@ -575,12 +511,11 @@ struct ReadOnlyTextView: UIViewRepresentable {
             switch gesture.state {
             case .began:
                 cancelTextViewHold(textView, except: gesture)
-                guard let onHighlight, let found = identifierAt(gesture.location(in: textView), in: textView)
-                else { return }
+                guard let found = identifierAt(gesture.location(in: textView), in: textView) else { return }
                 let (identifier, index) = found
                 let isHighlighted = highlightedRanges.contains { NSLocationInRange(index, $0) }
                 UIImpactFeedbackGenerator(style: .light).impactOccurred(at: gesture.location(in: textView))
-                onHighlight(isHighlighted ? nil : identifier)
+                parent.onHighlight(isHighlighted ? nil : identifier)
             default:
                 break
             }
@@ -600,15 +535,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
             }
         }
 
-        /// What to look for is worked out when it's chosen.
-        private func occurrencesAction(in textView: UITextView) -> ((String, NSRange) -> Void)? {
-            guard let find = onFindOccurrences else { return nil }
-            return { [weak self, weak textView] text, range in
-                guard let self, let textView else { return }
-                find(self.occurrenceTerm(text, at: range, in: textView))
-            }
-        }
-
         /// With Same Kind on, the identifier the selection is, from the page's parse (made now if
         /// Highlight hasn't yet).
         private func occurrenceTerm(_ text: String, at range: NSRange, in textView: UITextView) -> OccurrenceTerm {
@@ -619,7 +545,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
             let selected = textView.textStorage.mutableString.substring(with: range) as NSString
             let inside = selected.range(of: text)
             guard inside.location != NSNotFound else { return OccurrenceTerm(text: text, identifier: nil) }
-            let map = identifiers ?? IdentifierMap(text: textView.textStorage.string, fileExtension: fileExtension)
+            let map = identifiers ?? IdentifierMap(text: textView.textStorage.string, fileExtension: parent.fileExtension)
             identifiers = map
             let found = map.identifier(containing: NSRange(location: range.location + inside.location, length: inside.length))
             let identifier = found.flatMap { $0.name == text && $0.kind != nil ? $0 : nil }
@@ -630,7 +556,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
         private func identifierAt(_ point: CGPoint, in textView: UITextView) -> (IdentifierHighlight, Int)? {
             guard let index = characterIndex(at: point, in: textView) else { return nil }
             let storage = textView.textStorage
-            let map = identifiers ?? IdentifierMap(text: storage.string, fileExtension: fileExtension)
+            let map = identifiers ?? IdentifierMap(text: storage.string, fileExtension: parent.fileExtension)
             identifiers = map
             return map.identifier(containing: NSRange(location: index, length: 1)).map { ($0, index) }
         }
@@ -673,9 +599,9 @@ struct ReadOnlyTextView: UIViewRepresentable {
             // On a selection: the smallest piece of syntax around it, bigger than it. Elsewhere: the
             // token there.
             pressTarget = nil
-            if let base = selectionAtTouch, let index, NSLocationInRange(index, base), growsSelectionBySyntax {
+            if let base = selectionAtTouch, let index, NSLocationInRange(index, base), parent.growsSelectionBySyntax {
                 pressTarget = SyntaxSelection.range(enclosing: base, in: textView.textStorage.string,
-                                                    fileExtension: fileExtension)
+                                                    fileExtension: parent.fileExtension)
             }
             selectionAtTouch = nil
             snapSelection(in: textView)  // in case the word was selected first
@@ -787,29 +713,11 @@ struct ReadOnlyTextView: UIViewRepresentable {
                     selectionAtTouch = selected.length > 0 ? selected : nil
                 }
                 lastTokenTouch = touch.timestamp
-                return true
-            }
-            return true
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            if gestureRecognizer === highlightPress {
-                // Pages that highlight take every hold.
-                return onHighlight != nil
             }
             return true
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            reportScrollDirection(scrollView)
-        }
-
-        // MARK: Scrolling down hides the caption
-
-        var onScrollDown: ((Bool) -> Void)?
-        private var tracker = BarCollapseTracker()
-
-        private func reportScrollDirection(_ scrollView: UIScrollView) {
             let inset = scrollView.adjustedContentInset
             let change = tracker.scrolled(
                 to: scrollView.contentOffset.y, top: -inset.top,
@@ -817,8 +725,11 @@ struct ReadOnlyTextView: UIViewRepresentable {
                 isUserScrolling: scrollView.isTracking || scrollView.isDecelerating,
                 isCoasting: scrollView.isDecelerating, contentHeight: scrollView.contentSize.height
             )
-            if let change { onScrollDown?(change) }
+            if let change { parent.onScrollDown(change) }
         }
+
+        /// Scrolling down hides the caption.
+        private var tracker = BarCollapseTracker()
 
         // MARK: The page's place
 
@@ -836,8 +747,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
 
         func save(_ textView: UITextView) {
             guard let anchor = currentAnchor(in: textView) else { return }
-            onPlace?(anchor)
-            if let positionURL { ReadingPositionStore.save(anchor, for: positionURL) }
+            parent.onPlace(anchor)
+            if let positionURL = parent.positionURL { ReadingPositionStore.save(anchor, for: positionURL) }
         }
 
         /// The line at the top of the page, and where it starts on screen.

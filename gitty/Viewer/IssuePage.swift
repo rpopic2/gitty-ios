@@ -5,7 +5,7 @@ import SwiftUI
 struct IssuePage: View {
     let model: IssueModel
     let branches: ProjectBranches
-    let stackActions: StackActions?
+    let stackActions: StackActions
     @Environment(\.openURL) private var openURL
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?

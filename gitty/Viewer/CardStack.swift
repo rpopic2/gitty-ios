@@ -38,8 +38,15 @@ final class StackedCard: StackPageContent {
     /// Where its pages were left, by symbol.
     @ObservationIgnored var leftAnchors: [Int: PageAnchor] = [:]
 
+    /// Of all those given, only the symbols of `initialID`'s file: with a page for each of a project's tens
+    /// of thousands, a text coming in froze the app for seconds (iOS 18). A diff's pages are its changed
+    /// files.
     init(symbols: [CodeSymbol], initialID: Int, anchor: PageAnchor?, pageAnchors: [Int: PageAnchor] = [:]) {
-        self.symbols = symbols
+        if let first = symbols.first(where: { $0.id == initialID }), first.diff == nil {
+            self.symbols = symbols.filter { $0.fileURL == first.fileURL && $0.diff == nil }
+        } else {
+            self.symbols = symbols
+        }
         self.initialID = initialID
         self.anchor = anchor
         self.pageAnchors = pageAnchors
@@ -204,25 +211,25 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     let search: Search
     /// `nil`: not editable (a diff's name).
     let text: Binding<String>?
-    let stackActions: StackActions?
+    let stackActions: StackActions
     /// Those not folded away.
     let shownCount: ([CodeSymbol]) -> Int
     @ViewBuilder let list: (_ symbols: [CodeSymbol], _ query: String, _ bar: ResultsBar) -> Results
 
     /// For an address typed: a row on top of the results opens it, as Return does.
-    var onOpenURL: ((URL) -> Void)? = nil
+    let onOpenURL: ((URL) -> Void)?
     /// `nil`: no Show Info.
-    var onInfo: (() -> Void)? = nil
+    let onInfo: (() -> Void)?
     /// Newest first, listed while nothing's typed. Read each time the field's emptied.
-    var recentQueries: () -> [String] = { [] }
+    let recentQueries: () -> [String]
     /// Return pressed: it counts as searched.
-    var onSearched: (() -> Void)? = nil
+    let onSearched: (() -> Void)?
 
     @State private var isEditing: Bool
     @State private var isBarHidden = false
     @Environment(\.dismiss) private var dismiss
 
-    init(search: Search, text: Binding<String>? = nil, stackActions: StackActions?,
+    init(search: Search, text: Binding<String>? = nil, stackActions: StackActions,
          onOpenURL: ((URL) -> Void)? = nil,
          onInfo: (() -> Void)? = nil,
          recentQueries: @escaping () -> [String] = { [] },
@@ -524,7 +531,7 @@ struct StackActions {
 struct StackCaption<Detail: View>: View {
     let symbolImage: String
     let title: String
-    let actions: StackActions?
+    let actions: StackActions
     /// The view's own actions. Without any, the left button isn't there.
     var viewItems: [[FanItem]] = []
     var viewImage = "ellipsis"
@@ -549,7 +556,7 @@ struct StackCaption<Detail: View>: View {
     /// Nearest the capsule first.
     private var menu: [FanItem] {
         var items: [FanItem] = []
-        if let setAside = actions?.setAside {
+        if let setAside = actions.setAside {
             items.append(FanItem(id: "aside", title: String(localized: "Set Aside"),
                                  symbolImage: "square.stack.3d.down.right", isFlicked: true, action: setAside))
         }
@@ -560,7 +567,7 @@ struct StackCaption<Detail: View>: View {
                                  action: { review.open(projectID: review.projectID) },
                                  onClose: { review.putAway() }))
         }
-        if let close = actions?.close {
+        if let close = actions.close {
             items.append(FanItem(id: "close", title: String(localized: "Close Stack"), symbolImage: "xmark",
                                  isDestructive: true, action: close))
         }
@@ -588,7 +595,7 @@ struct StackCaption<Detail: View>: View {
             }
             .opacity(isMenuOpen && openMenu != .left ? 0 : 1)
             .frame(width: Self.sideWidth, alignment: .leading)
-            HoldFan(sections: [menu, actions?.pages ?? [], actions?.stacks ?? []], isOpen: isOpen(.page)) {
+            HoldFan(sections: [menu, actions.pages, actions.stacks], isOpen: isOpen(.page)) {
                 capsule
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
@@ -596,20 +603,16 @@ struct StackCaption<Detail: View>: View {
             }
             .opacity(isMenuOpen && openMenu != .page ? 0 : 1)
             .frame(maxWidth: .infinity)
-            ZStack {
-                if let kinds = actions?.searchKinds {
-                    let edit = onEditSearch.map {
-                        FanItem(id: "edit", title: String(localized: "Edit Search"), symbolImage: "pencil", action: $0)
-                    }
-                    HoldFan(sections: [edit.map { [$0] } ?? [], kinds], edge: .trailing, isOpen: isOpen(.search)) {
-                        sideLabel { Image(systemName: "magnifyingglass") }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel("Search")
-                            .accessibilityAddTraits(.isButton)
-                    }
-                    .opacity(isMenuOpen && openMenu != .search ? 0 : 1)
-                }
+            let edit = onEditSearch.map {
+                FanItem(id: "edit", title: String(localized: "Edit Search"), symbolImage: "pencil", action: $0)
             }
+            HoldFan(sections: [edit.map { [$0] } ?? [], actions.searchKinds], edge: .trailing, isOpen: isOpen(.search)) {
+                sideLabel { Image(systemName: "magnifyingglass") }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Search")
+                    .accessibilityAddTraits(.isButton)
+            }
+            .opacity(isMenuOpen && openMenu != .search ? 0 : 1)
             .frame(width: Self.sideWidth, alignment: .trailing)
         }
         .font(.subheadline)
