@@ -561,7 +561,7 @@ struct ReadCheck: View {
             } animation: { isShown in
                 isShown ? .bouncy(duration: 0.3) : .easeOut(duration: 0.25).delay(0.25)
             }
-            .sensoryFeedback(.impact(weight: .light), trigger: place.checks)
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: place.checks)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
