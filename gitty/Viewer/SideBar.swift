@@ -283,7 +283,9 @@ private struct SideBarProjectRow: View {
             } else if ProjectBranches.of(project.id).clone == nil {
                 Button(action: onClone) {
                     Image(systemName: "icloud.and.arrow.down")
-                        .contentShape(Rectangle().inset(by: -10))  // easier to hit
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .contentShape(Rectangle().inset(by: -5))  // easier to hit, but not by accident
                 }
                 .buttonStyle(.borderless)  // only the button, not the whole row
                 .accessibilityLabel("Clone")
