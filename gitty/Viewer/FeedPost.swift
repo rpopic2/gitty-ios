@@ -515,27 +515,30 @@ private struct DrawnOn: ViewModifier {
     }
 }
 
-/// Over its last bit on screen, a new post gets smaller, to where `ReadCheck` comes up. Scrolled
-/// back, it grows again.
-struct ShrinksIntoCheck: ViewModifier {
+/// As its end gets near the top of the screen, a new post shrinks to where `ReadCheck` comes up, in one go.
+/// Scrolled back, it grows again.
+struct TurnsIntoCheck: ViewModifier {
     /// Asked here, as `PostHeader.isNew`.
     let isOn: () -> Bool
+    let onPassed: () -> Void
+    @State private var isPassed = false
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     func body(content: Content) -> some View {
-        let shrinks = isOn() && !reducesMotion
-        content.visualEffect { post, geometry in
-            // Of the last 80 points before the feed counts it as passed.
-            let left = shrinks ? min(max((geometry.frame(in: .global).maxY - 40) / 80, 0), 1) : 1
-            return post
-                .scaleEffect(left, anchor: .bottom)
-                .opacity(left)
-                .offset(y: (1 - left) * 24)  // the check is under the status bar
-        }
+        let isGone = isPassed && isOn() && !reducesMotion
+        content
+            .scaleEffect(isGone ? 0.05 : 1, anchor: .bottom)
+            .opacity(isGone ? 0 : 1)
+            .offset(y: isGone ? -48 : 0)  // from there to the check, under the status bar
+            .animation(.easeIn(duration: 0.3), value: isGone)
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 110 } action: { was, isNow in
+                isPassed = isNow
+                if isNow, !was { onPassed() }
+            }
     }
 }
 
-/// Pops up where a new post went off the screen: it won't be back. Its own view, so the feed isn't drawn again for it.
+/// Pops up out of a new post that was scrolled past (`TurnsIntoCheck`). Its own view, so the feed isn't drawn again for it.
 struct ReadCheck: View {
     let place: FeedPlace
 
@@ -549,7 +552,8 @@ struct ReadCheck: View {
                     .scaleEffect(isShown ? 1 : 0.3)
                     .opacity(isShown ? 1 : 0)
             } animation: { isShown in
-                isShown ? .bouncy(duration: 0.3) : .easeOut(duration: 0.25).delay(0.25)
+                // Out of the post as it gets small.
+                isShown ? .bouncy(duration: 0.35).delay(0.15) : .easeOut(duration: 0.25).delay(0.4)
             }
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: place.checks)
             .allowsHitTesting(false)

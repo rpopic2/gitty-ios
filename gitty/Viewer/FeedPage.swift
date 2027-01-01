@@ -280,16 +280,15 @@ struct FeedPage: View {
                         .foregroundStyle(.secondary)
                     row(item)
                 }
-                    .modifier(ShrinksIntoCheck(isOn: { getsCheck(item) }))
+                    .modifier(TurnsIntoCheck(isOn: { getsCheck(item) }) {
+                        passed(items[...index])
+                        if getsCheck(item) { place.checks += 1 }
+                    })
                     .onAppear { appeared(index, in: items) }
                     .onScrollVisibilityChange(threshold: 0.01) { isShown in
                         if isShown { reach(index, in: items) } else { reached.shown.remove(item.id) }
                     }
                     .onDisappear { reached.shown.remove(item.id) }
-                    // Its end went off the top of the screen.
-                    .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 40 } action: { was, isPassed in
-                        if isPassed, !was, passed(items[...index]) { place.checks += 1 }
-                    }
                     .postRow()
             }
             if foundNothing, hasMoreCommits || hasMoreIssues {
@@ -558,14 +557,12 @@ struct FeedPage: View {
 
     /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
     /// stay seen when you scroll back.
-    /// - Returns: whether one won't be listed again: a new one, which the full timeline still has.
-    private func passed(_ items: ArraySlice<Item>) -> Bool {
+    private func passed(_ items: ArraySlice<Item>) {
         let new = items.filter(\.isPost).reversed().prefix { place.passed.insert("\(showsAll) \($0.post.key)").inserted }
         for item in new.reversed() { saw(item) }
-        return new.contains(where: getsCheck)
     }
 
-    /// The first time it's scrolled past.
+    /// It won't be listed again: a new one, which the full timeline still has.
     private func getsCheck(_ item: Item) -> Bool {
         !showsAll && item.kind != nil && place.isNew(item.post)
     }
