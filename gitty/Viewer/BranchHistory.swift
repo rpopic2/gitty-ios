@@ -93,16 +93,12 @@ final class HistoryModel {
 /// A commit in a list. Hold it for its hash or its info.
 struct CommitButton: View {
     let commit: GitCommit
-    let projectID: String
     let onTap: () -> Void
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     var body: some View {
-        Button(action: onTap) {
-            CommitRow(commit: commit).newDot(UnseenCommits.shared.contains(commit.id, in: projectID))
-        }
+        Button(action: onTap) { CommitRow(commit: commit) }
             .foregroundStyle(.primary)
-            .newDotInsets()
             .contextMenu {
                 Button("Copy Commit Hash", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = commit.id

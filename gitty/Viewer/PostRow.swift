@@ -87,7 +87,6 @@ struct PostRow: View {
                 NavigationChevron()
             }
         }
-        // Around the icon as around a blue dot (`newDotInsets`).
         .listRowInsets(EdgeInsets(top: 11, leading: 10, bottom: 11, trailing: 10))
     }
 }

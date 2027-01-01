@@ -37,8 +37,7 @@ enum CloudSync {
     private static func isSynced(_ key: String) -> Bool {
         let parts = key.split(separator: ":", maxSplits: 1)
         return parts.count == 2 && !parts[1].hasPrefix("local/")
-            && ["feedPlace", "feedSeen", "feedExplored", "readRefs", "bookmarks"]
-                .contains(parts[0])
+            && ["feedPlace", "feedSeen", "feedExplored", "bookmarks"].contains(parts[0])
     }
 
     /// iCloud's keys have 64 bytes at most: the whole one is in the value.
@@ -50,7 +49,7 @@ enum CloudSync {
         cloud.set([key: value], forKey: cloudKey(key))
     }
 
-    /// The screens open now keep what they show, but for the bookmarks and the read branches.
+    /// The screens open now keep what they show, but for the bookmarks.
     private static func take(_ cloudKeys: [String]) {
         for cloudKey in cloudKeys {
             guard let (key, theirs) = cloud.dictionary(forKey: cloudKey)?.first, isSynced(key) else { continue }
@@ -71,8 +70,6 @@ enum CloudSync {
             return Array(Set(ours).union(theirs))
         case (let ours as [String: Int], let theirs as [String: Int]):
             return ours.merging(theirs) { (abs($0), $0) > (abs($1), $1) ? $0 : $1 }
-        case (let ours as [String: String], let theirs as [String: String]):
-            return ours.merging(theirs) { $1 }
         default:
             return theirs
         }

@@ -49,7 +49,6 @@ final class BranchActions {
                     try await branches.checkOut(name)
                 } else {
                     if needsDownload { try await branches.download(name) }
-                    // That page marks it read (`CodeScreen.showDiff`).
                     if opening == name { diffRequests?.showComparison(branches.comparison(for: name)) }
                 }
             } catch is CancellationError {
@@ -61,8 +60,8 @@ final class BranchActions {
     }
 }
 
-/// In a list of branches, like a mail in an inbox: swipe left to bookmark or delete it, right to mark it
-/// read, hold it to check it out.
+/// In a list of branches, like a mail in an inbox: swipe left to bookmark or delete it, hold
+/// it to check it out.
 struct BranchRow: View {
     let name: String
     let actions: BranchActions
@@ -71,15 +70,13 @@ struct BranchRow: View {
     private var branches: ProjectBranches { actions.branches }
 
     var body: some View {
-        let isUnread = branches.unread.contains(name)
         let isBookmarked = branches.bookmarked.contains(name)
-        Button(action: onTap) { label(isUnread: isUnread, isBookmarked: isBookmarked) }
+        Button(action: onTap) { label(isBookmarked: isBookmarked) }
             .accessibilityHint("Shows its diff with the default branch")
             // It has to be downloaded, but a pull is going on.
             .disabled(branches.missing(for: name) != nil && !GitDownloads.shared.canStartBranch(in: branches.projectID)
                 || GitDownloads.shared.branches[branches.projectID] == name)  // or it'd start over
             .foregroundStyle(.primary)
-            .newDotInsets()
             .swipeActions(edge: .trailing) {
                 Button(isBookmarked ? "Remove Bookmark" : "Bookmark", systemImage: isBookmarked ? "bookmark.slash" : "bookmark") {
                     branches.toggleBookmark(name)
@@ -91,12 +88,6 @@ struct BranchRow: View {
                         Task { actions.toDelete = await branches.deletion(of: name) }
                     }
                     .tint(.red)
-                }
-            }
-            .swipeActions(edge: .leading) {
-                if isUnread {
-                    Button("Read", systemImage: "envelope.open") { branches.markRead([name]) }
-                        .tint(.blue)
                 }
             }
             .contextMenu {
@@ -112,7 +103,7 @@ struct BranchRow: View {
             }
     }
 
-    private func label(isUnread: Bool, isBookmarked: Bool) -> some View {
+    private func label(isBookmarked: Bool) -> some View {
         HStack(spacing: 3) {
             Text(verbatim: name)
                 .font(.body.monospaced())
@@ -149,7 +140,6 @@ struct BranchRow: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .newDot(isUnread)
         .contentShape(Rectangle())
     }
 }
@@ -172,26 +162,5 @@ struct BranchDialogs: ViewModifier {
                                        : "Downloads it into the clone and shows its diff. The project stays on the branch checked out.")
             }
             .modifier(DeleteBranchDialog(deletion: $actions.toDelete, branches: branches))
-    }
-}
-
-extension View {
-    /// Like Mail's unread one, left of the row's content. Its row has `newDotInsets`.
-    func newDot(_ isNew: Bool) -> some View {
-        overlay(alignment: .leading) {
-            if isNew {
-                Image(systemName: "circle.fill")
-                    .resizable()
-                    .frame(width: 8, height: 8)
-                    .foregroundStyle(.blue)
-                    .offset(x: -18)
-                    .accessibilityLabel("New")
-            }
-        }
-    }
-
-    /// The dot, 8 wide, has 10 on both sides.
-    func newDotInsets() -> some View {
-        listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
     }
 }

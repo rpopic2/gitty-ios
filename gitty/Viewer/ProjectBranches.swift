@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// A project's branches as last listed, and which are read. One for each project, for the whole app.
+/// A project's branches as last listed. One for each project, for the whole app.
 @MainActor @Observable
 final class ProjectBranches {
     private static var all: [String: ProjectBranches] = [:]
@@ -30,12 +30,8 @@ final class ProjectBranches {
     private(set) var dates: [String: Date] = [:]
     /// The downloaded ones' latest commits here.
     private(set) var latest: [String: GitCommit] = [:]
-    var current: String? {
-        didSet { if current != oldValue { update() } }
-    }
+    var current: String?
     private(set) var names: [String] = []
-    /// Since they last changed.
-    private(set) var unread: Set<String> = []
     private(set) var merged: Set<String> = []
     /// What `findMerged` has asked about, for which commit of the default branch: not again.
     @ObservationIgnored private var askedMerged: (base: String, remote: Set<String>, here: Set<String>) = ("", [], [])
@@ -93,10 +89,7 @@ final class ProjectBranches {
 
     /// Another device's came.
     static func reloadSaved() {
-        for branches in all.values {
-            branches.readBookmarks()
-            branches.update()
-        }
+        for branches in all.values { branches.readBookmarks() }
     }
 
     /// The remote's `name`, if it was there when last listed.
@@ -127,26 +120,11 @@ final class ProjectBranches {
         return listed
     }
 
-    // MARK: Reading
-
-    /// The commit each branch was read at ("" when the list had none): elsewhere now, it's unread.
-    private var readCommits: [String: String] {
-        get { UserDefaults.standard.dictionary(forKey: "readRefs:" + projectID) as? [String: String] ?? [:] }
-        set { CloudSync.save(newValue, forKey: "readRefs:" + projectID) }
-    }
-
-    func markRead(_ names: [String]) {
-        readCommits.merge(names.map { ($0, refs?.commits?[$0] ?? "") }) { $1 }
-        unread.subtract(names)  // not `update()`: the feed would be drawn again
-    }
-
-    func update() {
+    private func update() {
         guard let refs else { return }
-        let read = readCommits
         let known = savedDates.merging(latest.values.map { ($0.id, $0.date) }) { $1 }
         dates = refs.commits?.compactMapValues { known[$0] } ?? latest.mapValues(\.date)
         names = refs.branches
-        unread = Set(names.filter { read[$0] != refs.commits?[$0] ?? "" })
     }
 
     // MARK: Listing

@@ -574,7 +574,6 @@ struct FeedPage: View {
 
     private func saw(_ item: Item) {
         place.see(item.post)
-        clearDot(of: item)
         // Only with all of them here: the others would be skipped.
         guard isComplete, !showsAll, history.errorMessage == nil,
               issues.map({ $0.hasLoaded && $0.errorMessage == nil }) ?? true,
@@ -586,24 +585,6 @@ struct FeedPage: View {
         var page: Int?
         if case .post(.issue(let issue)) = item.subject { page = issues?.pages[issue.id] }
         place.explore(item.post, page: page)
-    }
-
-    /// In the lists of commits and branches. A branch's latest commit is its post, or its pull request's.
-    private func clearDot(of item: Item) {
-        var names: [String] = []
-        switch item.subject {
-        case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
-            UnseenCommits.shared.markSeen(commit.id, in: branches.projectID)
-            // Listed elsewhere, it has newer ones. A folder's has no list.
-            names = branches.names.filter { (branches.refs?.commits?[$0] ?? branches.latest[$0]?.id) == commit.id }
-        case .post(.issue(let issue)), .suggestion(.issue(let issue), _):
-            let pull = PullBranches.of(branches.projectID).known[issue.id]
-            if let pull, !pull.isFork, let name = branches.listed(pull.name) { names = [name] }
-        case .post(.branch), .suggestion(.branch, _), .caughtUp, .olderCommits:
-            break
-        }
-        names.removeAll { !branches.unread.contains($0) }
-        if !names.isEmpty { branches.markRead(names) }
     }
 
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there.

@@ -144,7 +144,7 @@ struct FindPage: View {
             ForEach(model.results) { item in
                 switch item {
                 case .commit(let commit):
-                    CommitButton(commit: commit, projectID: branches.projectID) { open(item) }
+                    CommitButton(commit: commit) { open(item) }
                 case .branch(let name):
                     BranchRow(name: name, actions: actions) { open(item) }
                 case .issue:

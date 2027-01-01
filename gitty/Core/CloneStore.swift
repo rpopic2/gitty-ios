@@ -493,9 +493,9 @@ actor CloneStore {
         }
     }
 
-    /// `git pull --prune --ff-only`, in a clone or a local folder. The new commits are marked
-    /// (`UnseenCommits`). Refused over an uncommitted change it would overwrite, or commits of the
-    /// branch's own. The other downloaded branches' new commits are fetched too, nothing more.
+    /// `git pull --prune --ff-only`, in a clone or a local folder. Refused over an uncommitted
+    /// change it would overwrite, or commits of the branch's own. The other downloaded branches' new commits
+    /// are fetched too, nothing more.
     func pull(projectID: String, progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
         guard let before = index.record(forProject: projectID) else { throw CloneError.notCloned }
         // A folder without Git: there's only reading it again.
@@ -507,7 +507,7 @@ actor CloneStore {
         let token = await GitHubAuth.shared.token()
         let ref = before.ref
         let startDepth = before.depth
-        let commit: String, depth: Int?, new: [String]
+        let commit: String, depth: Int?
         do {
             // Listed first: offline or refused, the fetch below fails, and nothing is pruned.
             let refs = try? await serially(projectID) {
@@ -521,7 +521,7 @@ actor CloneStore {
                 let names = if case .tag = ref { refs.tags } else { refs.branches }
                 if !names.contains(ref.name) { throw CloneError.deletedOnRemote(ref.name) }
             }
-            (commit, depth, new) = try await serially(projectID) { () throws -> (String, Int?, [String]) in
+            (commit, depth) = try await serially(projectID) { () throws -> (String, Int?) in
                 let repository = try GitRepository(at: folder)
                 let old = repository.resolve(.checkedOut)
                 var depth = startDepth
@@ -548,16 +548,13 @@ actor CloneStore {
                 if !moved.isEmpty {
                     try? repository.fetchNew(Array(moved.keys), token: token, progress: progress)
                 }
-                guard let old, old != commit else { return (commit, depth, []) }
-                return (commit, depth, try repository.commits(from: old, to: commit, limit: 500).commits
-                    .filter { !$0.isMerge }.map(\.id))  // those have no posts
+                return (commit, depth)
             }
         } catch {
             // Read again all the same (its edits).
             if before.isLocal { _ = try? await refreshLocal(projectID: projectID) }
             throw error
         }
-        await UnseenCommits.shared.add(new, for: projectID)
         // Its edits too.
         if before.isLocal {
             try await refreshLocal(projectID: projectID)

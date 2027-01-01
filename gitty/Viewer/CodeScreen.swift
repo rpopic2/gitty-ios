@@ -466,15 +466,6 @@ struct CodeScreen: View {
         state.diffInfo = nil
         let diff = DiffModel(shown.diff, name: shown.name, model: model)
         cardPath.append(.diff(diff))
-        switch shown.diff.source {
-        case .commit(let id):
-            UnseenCommits.shared.markSeen(id, in: projectID)
-        case .comparison(base: _, head: .branch(let name)):
-            // Wherever it was opened from: read, in the search too.
-            ProjectBranches.of(projectID).markRead([name])
-        case .comparison:
-            break
-        }
         Task {
             // A sheet presented while the page is pushed didn't show.
             try? await Task.sleep(for: .milliseconds(450))
@@ -495,7 +486,6 @@ struct CodeScreen: View {
         let place = await self.place(ofPath: path, line: shown.line, in: diff)
         guard cardPath == under else { return }  // something else was opened meanwhile
         guard let place else { return showDiff(shown) }
-        if case .commit(let id) = shown.diff.source { UnseenCommits.shared.markSeen(id, in: projectID) }
         openDiffFile(place.entry, anchor: place.anchor, in: diff)
     }
 
@@ -917,12 +907,7 @@ struct CodeScreen: View {
         [FanItem(id: "all", title: String(localized: "Full Timeline"), symbolImage: Self.timelineImage,
                  isTicked: isTimelineTicked, action: { isTimelineTicked.toggle() }),
          FanItem(id: "seen", title: String(localized: "Mark All as Seen"), symbolImage: "checkmark.circle",
-                 action: {
-                     FeedPlace.of(projectID).markAllSeen()
-                     UnseenCommits.shared.markAllSeen(in: projectID)
-                     let branches = ProjectBranches.of(projectID)
-                     branches.markRead(Array(branches.unread))
-                 })]
+                 action: { FeedPlace.of(projectID).markAllSeen() })]
     }
 
     /// For the whole project, whichever page shows.
