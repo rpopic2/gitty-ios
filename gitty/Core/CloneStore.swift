@@ -365,8 +365,10 @@ actor CloneStore {
             // A clone's own branch may be old: made again from the fetched one (it never has commits of
             // its own).
             if isClone { repository.forgetBranch(ref) }
-            let (branch, commit) = try repository.switchWorkingTree(
-                to: ref, progress: fetched ? Self.checkingOut(progress) : { _ in })
+            // Not `? :`, which the compiler fails on with a closure.
+            let report: @Sendable (Double) -> Void
+            if fetched { report = Self.checkingOut(progress) } else { report = { _ in } }
+            let (branch, commit) = try repository.switchWorkingTree(to: ref, progress: report)
             return (branch, commit, fetched)
         }
         record.ref = branch.map { .branch($0) } ?? ref
