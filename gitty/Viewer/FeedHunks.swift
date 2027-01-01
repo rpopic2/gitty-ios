@@ -183,7 +183,7 @@ struct FeedHunks: View {
                     .overlay(alignment: .topTrailing) {
                         if isPaged, let last = pages[page].last {
                             let hasNext = last.file < diff.files.count
-                            Button { nextFile = last.file + 1 } label: {
+                            Button { if hasNext { nextFile = last.file + 1 } } label: {
                                 HStack(spacing: 4) {
                                     Text("\(Image(systemName: "doc")) \(last.file)/\(diff.files.count)")
                                     if hasNext { Image(systemName: "chevron.right").imageScale(.small) }
@@ -197,7 +197,6 @@ struct FeedHunks: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .allowsHitTesting(hasNext)
                             .accessibilityLabel("File \(last.file) of \(diff.files.count)")
                             .accessibilityHint(hasNext ? "Shows the next file" : "")
                         }
