@@ -146,9 +146,13 @@ struct FindPage: View {
     private var results: some View {
         Section {
             ForEach(model.results) { item in
-                if case .branch(let name) = item {
+                switch item {
+                case .commit(let commit):
+                    Button { open(item) } label: { CommitRow(commit: commit) }
+                        .foregroundStyle(.primary)
+                case .branch(let name):
                     BranchRow(name: name, actions: actions) { open(item) }
-                } else {
+                case .issue:
                     PostRow(item, in: branches) { open(item) }
                 }
             }
