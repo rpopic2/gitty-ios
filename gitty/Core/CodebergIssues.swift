@@ -193,7 +193,7 @@ nonisolated struct CodebergIssues: IssueService {
             return Issue(id: number, isPullRequest: pullRequest != nil, state: state, title: title,
                          text: IssueText.styled(body ?? "", in: link, post: "issues"), author: user?.login ?? "Ghost",
                          avatar: user?.avatar, openedAt: createdAt, stateDate: closedAt ?? createdAt, date: updatedAt,
-                         likeCount: nil, commentCount: comments, url: htmlUrl)
+                         likeCount: nil, isLiked: false, commentCount: comments, url: htmlUrl)
         }
     }
 

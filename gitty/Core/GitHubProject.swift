@@ -581,8 +581,8 @@ actor ProjectStore {
     }
 
     /// Changes something on GitHub.
-    /// - Returns: its answer, and whether it's something new.
-    func send(_ method: String, _ path: String, body: [String: String]?) async throws -> (data: Data, isNew: Bool) {
+    /// - Returns: its answer.
+    func send(_ method: String, _ path: String, body: [String: String]?) async throws -> Data {
         var request = try gitHubRequest(path, query: nil, etag: nil)
         request.httpMethod = method
         request.httpBody = try body.map { try JSONEncoder().encode($0) }
@@ -591,7 +591,7 @@ actor ProjectStore {
         if status == 401 { throw ProjectError.signedOut }
         if let http = response as? HTTPURLResponse, [409, 422].contains(http.statusCode) { throw refusal(http, data) }
         try check(response, data)
-        return (data, status == 201)
+        return data
     }
 
     private func gitHubRequest(_ path: String, query: String?, etag: String?) throws -> URLRequest {

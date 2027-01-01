@@ -441,13 +441,13 @@ struct PostActions: View {
             if let issue {
                 if issue.likeCount != nil {
                     let likes = Likes.of(branches.projectID)
-                    let isLiked = likes.isLiked(issue)
-                    PopButton(isOn: isLiked, action: { likes.toggle(issue) }) {
-                        count(likes.count(of: issue), symbolImage: isLiked ? "heart.fill" : "heart")
-                            .foregroundStyle(isLiked ? Color.red : Color.primary)
+                    let like = likes.like(of: issue)
+                    PopButton(isOn: like.isOn, action: { likes.toggle(issue) }) {
+                        count(like.count, symbolImage: like.isOn ? "heart.fill" : "heart")
+                            .foregroundStyle(like.isOn ? Color.red : Color.primary)
                     }
-                    .accessibilityLabel(isLiked ? "Unlike" : "Like")
-                    .accessibilityValue("\(likes.count(of: issue)) reactions")
+                    .accessibilityLabel(like.isOn ? "Unlike" : "Like")
+                    .accessibilityValue("\(like.count) reactions")
                 }
                 Button { onComments() } label: { count(issue.commentCount, symbolImage: "bubble.right") }
                     .accessibilityLabel("\(issue.commentCount) comments")

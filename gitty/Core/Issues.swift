@@ -19,6 +19,8 @@ nonisolated struct Issue: Identifiable, Codable, Hashable, Sendable {
     let date: Date
     /// Of any reaction. `nil`: it can't be liked here.
     let likeCount: Int?
+    /// By you: a like is a ❤️ reaction.
+    let isLiked: Bool
     let commentCount: Int
     let url: URL
 }
@@ -142,9 +144,7 @@ nonisolated protocol IssueService: Sendable {
 /// One that gitty can sign in to.
 nonisolated protocol IssueWriter: IssueService {
     func comment(on id: Int, text: String) async throws -> IssueEvent
-    /// - Returns: the reaction, to take it back, and whether it wasn't there yet.
-    func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool)
-    func unlike(_ id: Int, reaction: Int) async throws
+    func like(_ id: Int, isOn: Bool) async throws
     func merge(_ id: Int, by method: MergeMethod) async throws
     /// A pull request, without merging it.
     func close(_ id: Int) async throws
@@ -164,11 +164,12 @@ nonisolated struct GitHubIssues: IssueWriter {
 
     func issues(page: Int, onlyOpen: Bool) async throws -> [Issue] {
         let query = "state=\(onlyOpen ? "open" : "all")&sort=updated&direction=desc&"
-        return try await get([Item].self, "issues", query: query + paging(page)).map { $0.issue(in: link) }
+        return await withLikes(try await get([Item].self, "issues", query: query + paging(page)))
     }
 
     func issue(_ id: Int) async throws -> Issue {
-        try await get(Item.self, "issues/\(id)", query: nil).issue(in: link)
+        let item = try await get(Item.self, "issues/\(id)", query: nil)
+        return await withLikes([item])[0]
     }
 
     func suggested(_ suggestion: IssueSuggestion) async throws -> [Issue] {
@@ -179,9 +180,27 @@ nonisolated struct GitHubIssues: IssueWriter {
         case .random: "state=open&per_page=100"
         case .forgotten: "state=open&assignee=\(login ?? "")&sort=updated&direction=asc&" + paging(1)
         }
-        let found = try await get([Item].self, "issues", query: query).map { $0.issue(in: link) }
+        let found = await withLikes(try await get([Item].self, "issues", query: query))
         let changed: Date = suggestion == .random ? .distantFuture : .now.addingTimeInterval(-30 * 24 * 60 * 60)
         return found.filter { $0.date < changed }.shuffled()
+    }
+
+    /// The lists don't say which you like: asked for all of them in one more request. Signed out, GitHub
+    /// doesn't answer it.
+    private func withLikes(_ items: [Item]) async -> [Issue] {
+        struct Liked: Decodable {
+            struct Hearts: Decodable { let viewerHasReacted: Bool }
+            let reactions: Hearts
+        }
+        if items.isEmpty { return [] }
+        let all = items.map {
+            "i\($0.number): issueOrPullRequest(number: \($0.number)) { ... on Reactable { reactions(content: HEART) { viewerHasReacted } } }"
+        }.joined(separator: " ")
+        let liked = (try? await graphQL([String: Liked?].self, repositoryQuery(all))) ?? [:]
+        return items.map { item in
+            let found = liked["i\(item.number)"] ?? nil
+            return item.issue(in: link, isLiked: found?.reactions.viewerHasReacted == true)
+        }
     }
 
     private struct Found: Decodable { let items: [Item] }
@@ -190,7 +209,7 @@ nonisolated struct GitHubIssues: IssueWriter {
         let query = GitHubHistory.queryValue(text + " repo:\(link.owner)/\(link.repo) (is:issue OR is:pr)")
         // Without `advanced_search`, no "or".
         let found = try await ProjectStore.shared.api("/search/issues", query: "q=\(query)&advanced_search=true&per_page=50")
-        return try decode(Found.self, from: found).items.map { $0.issue(in: link) }
+        return await withLikes(try decode(Found.self, from: found).items)
     }
 
     func toDo() async throws -> ToDoIssues {
@@ -200,10 +219,10 @@ nonisolated struct GitHubIssues: IssueWriter {
         // Only the search knows whose review is asked for.
         let query = GitHubHistory.queryValue("is:open is:pr repo:\(link.owner)/\(link.repo) (author:@me OR review-requested:@me)")
         async let found = ProjectStore.shared.api("/search/issues", query: "q=\(query)&advanced_search=true&order=asc" + order)
-        let pulls = try decode(Found.self, from: try await found).items.map { $0.issue(in: link) }
+        let pulls = await withLikes(try decode(Found.self, from: try await found).items)
         let ids = Set(pulls.map(\.id))
         return ToDoIssues(reviews: pulls.filter { $0.author != login }, pulls: pulls.filter { $0.author == login },
-                          assigned: try await assigned.map { $0.issue(in: link) }.filter { !ids.contains($0.id) })
+                          assigned: await withLikes(try await assigned).filter { !ids.contains($0.id) })
     }
 
     func events(of id: Int, page: Int) async throws -> [IssueEvent] {
@@ -318,7 +337,7 @@ nonisolated struct GitHubIssues: IssueWriter {
     }
 
     func comment(on id: Int, text: String) async throws -> IssueEvent {
-        let data = try await ProjectStore.shared.send("POST", path("issues/\(id)/comments"), body: ["body": text]).data
+        let data = try await ProjectStore.shared.send("POST", path("issues/\(id)/comments"), body: ["body": text])
         let event = try decode(Event.self, from: data)
         return IssueEvent(id: event.key, content: event.content(in: link, of: id))
     }
@@ -342,16 +361,13 @@ nonisolated struct GitHubIssues: IssueWriter {
         return try await ProjectStore.shared.data(at: address ?? url)
     }
 
-    func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool) {
+    func like(_ id: Int, isOn: Bool) async throws {
         struct Reaction: Decodable { let id: Int }
-        let (data, isNew) = try await ProjectStore.shared.send("POST", path("issues/\(id)/reactions"), body: ["content": "heart"])
-        return (try JSONDecoder().decode(Reaction.self, from: data).id, isNew)
-    }
-
-    func unlike(_ id: Int, reaction: Int) async throws {
-        do {
-            _ = try await ProjectStore.shared.send("DELETE", path("issues/\(id)/reactions/\(reaction)"), body: nil)
-        } catch ProjectError.notFound {}  // taken back on GitHub already
+        // One that's there already is answered as it is: its number is needed to take it back.
+        let data = try await ProjectStore.shared.send("POST", path("issues/\(id)/reactions"), body: ["content": "heart"])
+        if isOn { return }
+        let reaction = try decode(Reaction.self, from: data).id
+        _ = try await ProjectStore.shared.send("DELETE", path("issues/\(id)/reactions/\(reaction)"), body: nil)
     }
 
     func merge(_ id: Int, by method: MergeMethod) async throws {
@@ -531,7 +547,7 @@ nonisolated struct GitHubIssues: IssueWriter {
         let reactions: Reactions?
         let pullRequest: PullRequest?
 
-        func issue(in link: RepoLink) -> Issue {
+        func issue(in link: RepoLink, isLiked: Bool) -> Issue {
             let state: Issue.State = if pullRequest?.mergedAt != nil {
                 .merged
             } else if self.state != "open" {
@@ -542,7 +558,7 @@ nonisolated struct GitHubIssues: IssueWriter {
             return Issue(id: number, isPullRequest: pullRequest != nil, state: state, title: title,
                          text: IssueText.styled(body ?? "", in: link, post: "issues/\(number)"), author: user?.login ?? "ghost", avatar: user?.avatarUrl,
                          openedAt: createdAt, stateDate: closedAt ?? createdAt, date: updatedAt,
-                         likeCount: reactions?.totalCount ?? 0, commentCount: comments, url: htmlUrl)
+                         likeCount: reactions?.totalCount ?? 0, isLiked: isLiked, commentCount: comments, url: htmlUrl)
         }
     }
 
@@ -616,7 +632,7 @@ nonisolated struct GitHubIssues: IssueWriter {
 
     /// Only signed in.
     private func graphQL<Repository: Decodable>(_ type: Repository.Type, _ query: String) async throws -> Repository {
-        let data = try await ProjectStore.shared.send("POST", "/graphql", body: ["query": query]).data
+        let data = try await ProjectStore.shared.send("POST", "/graphql", body: ["query": query])
         return try decode(GraphQLAnswer<Repository>.self, from: data).data.repository
     }
 
