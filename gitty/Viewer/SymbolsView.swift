@@ -150,7 +150,8 @@ struct SymbolsView: View, Equatable {
             case .header:
                 sections.append(CodeTableSection(id: entry.id, hasHeader: false, hasRow: true))
             case .symbol(let symbol, _):
-                sections.append(CodeTableSection(id: entry.id, hasHeader: true, hasRow: hasCode(symbol)))
+                sections.append(CodeTableSection(id: entry.id, hasHeader: true,
+                                                 hasRow: symbol.kind != .file || isWholeFile(symbol)))
             }
         }
         let view = self
@@ -233,11 +234,6 @@ struct SymbolsView: View, Equatable {
         .ignoresSafeArea(.container, edges: .horizontal)
     }
 
-    /// A symbol's code, or a file's whole text (one without symbols).
-    private func hasCode(_ symbol: CodeSymbol) -> Bool {
-        symbol.kind != .file || isWholeFile(symbol)
-    }
-
     /// A file with no symbols (a README, say): otherwise unfolding it would show nothing. Only at the
     /// Code level: on a results page a file's title may come without its symbols.
     private func isWholeFile(_ symbol: CodeSymbol) -> Bool {
@@ -245,7 +241,7 @@ struct SymbolsView: View, Equatable {
             && codeBlocks.symbolCount(of: symbol) == 0
     }
 
-    /// Not collapsed or folded.
+    /// Not closed, for one in the table. A file's entry has nothing under its title, unless it's a whole file.
     private func isCodeShown(_ symbol: CodeSymbol) -> Bool {
         if symbol.kind == .file {
             return isWholeFile(symbol) && !collapsed.isFileCollapsed(symbol.fileURL, scope: collapseScope)
@@ -354,8 +350,8 @@ struct SymbolsView: View, Equatable {
     }
 
     private func code(for symbol: CodeSymbol) -> some View {
-        SymbolCode(symbol: symbol, isWholeFile: isWholeFile(symbol), store: codeBlocks, peek: peek, blames: blames,
-                   collapsed: collapsed, scope: collapseScope, onOpen: { onOpen(symbol, $0) })
+        SymbolCode(symbol: symbol, isShown: { isCodeShown(symbol) }, store: codeBlocks, peek: peek, blames: blames,
+                   onOpen: { onOpen(symbol, $0) })
     }
 
     /// - Parameter indent: one step in from its folder's header inside a group.
@@ -444,33 +440,29 @@ private struct CodeHeader: View {
     let onNeedsSymbols: (URL) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            if !collapsed.isHidden(symbol, scope: scope) {
-                let isCollapsed = symbol.kind == .file
-                    ? collapsed.isFileCollapsed(symbol.fileURL, scope: scope)
-                    : collapsed.isCollapsed(symbol)
-                Button {
-                    toggle(isCollapsed)
-                } label: {
-                    if symbol.kind == .file {
-                        FileTitle(symbol: symbol, count: symbolCount, isFolded: isCollapsed,
-                                  isDownloading: isDownloading, indent: indent)
-                            .onAppear {
-                                if !symbol.isIndexed { onNeedsSymbols(symbol.fileURL) }
-                            }
-                    } else {
-                        // Collapsed, the title has its line's number. Otherwise the code draws it,
-                        // above its first line, so it scrolls away with the code instead of staying
-                        // with the pinned title.
-                        SymbolTitle(symbol: symbol, isCollapsed: isCollapsed, canCollapse: canCollapse(isCollapsed))
-                            .overlay(alignment: .leading) {
-                                if isCollapsed { PeekLineNumber(peek: peek, line: symbol.line) }
-                            }
+        let isCollapsed = symbol.kind == .file
+            ? collapsed.isFileCollapsed(symbol.fileURL, scope: scope)
+            : collapsed.isCollapsed(symbol)
+        Button {
+            toggle(isCollapsed)
+        } label: {
+            if symbol.kind == .file {
+                FileTitle(symbol: symbol, count: symbolCount, isFolded: isCollapsed,
+                          isDownloading: isDownloading, indent: indent)
+                    .onAppear {
+                        if !symbol.isIndexed { onNeedsSymbols(symbol.fileURL) }
                     }
-                }
-                .buttonStyle(.plain)
+            } else {
+                // Collapsed, the title has its line's number. Otherwise the code draws it,
+                // above its first line, so it scrolls away with the code instead of staying
+                // with the pinned title.
+                SymbolTitle(symbol: symbol, isCollapsed: isCollapsed, canCollapse: canCollapse(isCollapsed))
+                    .overlay(alignment: .leading) {
+                        if isCollapsed { PeekLineNumber(peek: peek, line: symbol.line) }
+                    }
             }
         }
+        .buttonStyle(.plain)
     }
 
     /// A one-line symbol has nothing under its title.
@@ -1046,24 +1038,21 @@ private final class CodeBlockStore {
     }
 }
 
-/// A symbol's code, or a file's whole text (`isWholeFile`; otherwise a file's entry has nothing). Its
-/// block is made here, once it scrolls in.
+/// A symbol's code, or the whole text of a file without symbols. Its block is made here, once it scrolls in.
 private struct SymbolCode: View {
     let symbol: CodeSymbol
-    /// A file without symbols: its whole text shows while it's unfolded.
-    let isWholeFile: Bool
+    /// Asked here, so that closing it redraws only this.
+    let isShown: () -> Bool
     let store: CodeBlockStore
     let peek: CodePeek
     let blames: BlameStore
-    let collapsed: CollapsedCodeStore
-    let scope: String
     let onOpen: (PageAnchor?) -> Void
     /// Read so a new theme makes it take its new block.
     @Environment(\.codeTextStyle) private var codeTextStyle
 
     var body: some View {
         VStack(spacing: 0) {
-            if isShown {
+            if isShown() {
                 let block = store.block(for: symbol)
                 SymbolCodeText(block: block, peek: peek, blames: blames, layoutKey: store.layoutKey, onOpen: onOpen)
                     .onAppear { store.appeared(symbol) }
@@ -1075,16 +1064,6 @@ private struct SymbolCode: View {
                     }
             }
         }
-    }
-
-    /// A file's entry has nothing under its title, unless it's a whole file.
-    private var isShown: Bool {
-        if isWholeFile {
-            return !collapsed.isHidden(symbol, scope: scope)
-                && !collapsed.isFileCollapsed(symbol.fileURL, scope: scope)
-        }
-        return symbol.kind != .file && !collapsed.isHidden(symbol, scope: scope)
-            && !collapsed.isCollapsed(symbol)
     }
 }
 
