@@ -1,7 +1,7 @@
 #!/bin/bash
 # Pulls, builds gitty, and installs it on the devices listed in devices.local (yours alone, not in Git):
 # one name on each line, as `xcrun devicectl list devices` has it, and `mac` for this Mac.
-# Nothing new pulled, it stops there: -f builds anyway.
+# With -c, only if the pull changed something.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -81,9 +81,7 @@ old=$(git rev-parse HEAD)
 git pull --quiet --ff-only
 # What's new, the oldest first.
 git --no-pager log --reverse --format='- %s' "$old..HEAD"
-if [ "$old" = "$(git rev-parse HEAD)" ] && [ "${1:-}" != -f ]; then
-    echo "nothing new, not built: ./build.sh -f builds anyway"; exit
-fi
+if [ "${1:-}" = -c ] && [ "$old" = "$(git rev-parse HEAD)" ]; then echo "nothing new, not built"; exit; fi
 
 mkdir -p build
 echo "building…"
