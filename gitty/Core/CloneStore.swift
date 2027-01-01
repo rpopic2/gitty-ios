@@ -280,7 +280,7 @@ actor CloneStore {
         guard FileManager.default.fileExists(atPath: root.path) else {
             throw LocalFolderError.unreachable(record.localFolder?.name ?? "")
         }
-        try await serially(record.projectID) {
+        return try await serially(record.projectID) {
             var record = record
             let repository = try? GitRepository(at: root)
             let head = repository?.head()

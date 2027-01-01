@@ -651,7 +651,7 @@ struct FeedPage: View {
                 .onScrollVisibilityChange(threshold: 0.95) { isShown in
                     let items = self.items
                     guard isShown, let end = items.firstIndex(where: { $0.id == item.id }) else { return }
-                    _ = passed(items[..<end])
+                    passed(items[..<end])
                     place.isCelebrated = true
                 }
         case .olderCommits:
