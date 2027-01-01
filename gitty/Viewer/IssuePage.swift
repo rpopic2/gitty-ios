@@ -217,10 +217,7 @@ final class IssueModel: StackPageContent {
     }
 
     private func loadRest() async {
-        while events.hasMore {
-            await events.more(fromStart: false)
-            try? await Task.sleep(for: .milliseconds(20))  // `more` returns at once while the list loads them
-        }
+        while events.hasMore { await events.more(fromStart: false) }
     }
 
     private func loadBranch() async {

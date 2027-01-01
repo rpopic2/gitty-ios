@@ -24,7 +24,7 @@ final class PagedList<Item: Identifiable & Sendable> {
     /// Each item's.
     @ObservationIgnored private(set) var pages: [Item.ID: Int] = [:]
     @ObservationIgnored private var page = 0
-    @ObservationIgnored private var isLoading = false
+    @ObservationIgnored private var loading: Task<Void, Never>?
     private let pageSize: Int
     private let load: (Int) async throws -> [Item]
 
@@ -48,11 +48,22 @@ final class PagedList<Item: Identifiable & Sendable> {
         gapStart = gapStart ?? loaded.count
     }
 
-    /// The next page, or the first one again.
+    /// The next page, or the first one again. What's loading already is waited for, and nothing more.
     func more(fromStart: Bool) async {
-        guard !isLoading, hasMore || fromStart else { return }
-        isLoading = true
-        defer { isLoading = false }
+        guard loading != nil || hasMore || fromStart else { return }
+        await once { await self.loadNext(fromStart: fromStart) }
+    }
+
+    private func once(_ work: @escaping () async -> Void) async {
+        let task: Task<Void, Never> = loading ?? Task {
+            await work()
+            loading = nil
+        }
+        loading = task
+        await task.value
+    }
+
+    private func loadNext(fromStart: Bool) async {
         if fromStart { page = 0 }
         do {
             let new = try await load(page + 1)
@@ -86,9 +97,10 @@ extension PagedList<Issue> {
     /// The latest again. What was listed after them stays, or its unread posts would count as seen: up to
     /// three more pages are loaded to get there. With more than that missing in between, it goes.
     func refresh() async {
-        guard !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
+        await once { await self.loadLatest() }
+    }
+
+    private func loadLatest() async {
         let old = unbroken
         var new: [Issue] = []
         var after: ArraySlice<Issue>?
