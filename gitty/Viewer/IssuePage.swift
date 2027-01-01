@@ -27,7 +27,15 @@ struct IssuePage: View {
             .confirmationDialog("Merge #\(String(model.id)) into \(branch?.base ?? "")?", isPresented: $asksToMerge,
                                 titleVisibility: .visible) {
                 ForEach(MergeMethod.allCases, id: \.self) { method in
-                    Button(Self.name(of: method)) { model.merge(by: method) }
+                    Button(Self.name(of: method)) {
+                        model.merge(by: method) {
+                            if branches.deletesMerged, let name = deletableBranch { branches.delete(name) }
+                        }
+                    }
+                }
+            } message: {
+                if branches.deletesMerged, let name = deletableBranch {
+                    Text("Then “\(name)” is deleted on GitHub, for everyone.")
                 }
             }
             .confirmationDialog("Close #\(String(model.id)) without merging?", isPresented: $asksToClose,
@@ -132,8 +140,11 @@ struct IssuePage: View {
                             isDestructive: true, action: { asksToClose = true })
         switch issue.state {
         case .open:
-            return [[FanItem(id: "merge", title: String(localized: "Merge…"), symbolImage: "arrow.triangle.merge",
-                             action: { asksToMerge = true }), close]]
+            let merge = FanItem(id: "merge", title: String(localized: "Merge…"), symbolImage: "arrow.triangle.merge",
+                                action: { asksToMerge = true })
+            guard deletableBranch != nil else { return [[merge, close]] }
+            return [[merge, FanItem(id: "deletes", title: String(localized: "Delete Branch After Merging"), symbolImage: "trash",
+                                    isTicked: branches.deletesMerged, action: { branches.deletesMerged.toggle() }), close]]
         case .draft: return [[close]]
         case .merged, .closed:
             guard let name = deletableBranch else { return [] }
@@ -238,11 +249,13 @@ final class IssueModel: StackPageContent {
     /// `nil`: gitty can only read there.
     var writer: (any IssueWriter)? { link?.issues as? any IssueWriter }
 
-    func merge(by method: MergeMethod) {
+    /// - Parameter onMerged: only once it worked, and the branches are listed again.
+    func merge(by method: MergeMethod, onMerged: @escaping () -> Void) {
         change(title: String(localized: "Merging #\(String(id))…"), failure: String(localized: "Couldn’t Merge")) { [id] writer in
             try await writer.merge(id, by: method)
         } then: { [projectID] in
             try? await ProjectBranches.of(projectID).refresh()  // GitHub may have deleted it too
+            onMerged()
         }
     }
 

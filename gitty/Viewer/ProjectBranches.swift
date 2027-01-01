@@ -41,11 +41,16 @@ final class ProjectBranches {
     @ObservationIgnored private var askedMerged: (base: String, remote: Set<String>, here: Set<String>) = ("", [], [])
     /// In the list until its bookmark is taken off. The feed's other posts are here too, by their ids.
     private(set) var bookmarked: Set<String> = []
+    /// Once a pull request is merged here, its branch goes.
+    var deletesMerged = false {
+        didSet { UserDefaults.standard.set(deletesMerged, forKey: "deletesMerged:" + projectID) }
+    }
     @ObservationIgnored private var autoTask: Task<Bool, Never>?
     @ObservationIgnored private var lastAutoRefresh: (date: Date, worked: Bool)?
 
     private init(projectID: String) {
         self.projectID = projectID
+        deletesMerged = UserDefaults.standard.bool(forKey: "deletesMerged:" + projectID)
         readBookmarks()
     }
 
