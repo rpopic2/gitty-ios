@@ -50,7 +50,7 @@ final class BranchActions {
                 } else {
                     if needsDownload { try await branches.download(name) }
                     // That page marks it read (`CodeScreen.showDiff`).
-                    if opening == name { diffRequests?.showComparison(branches.comparison(for: name), showsInfo: false) }
+                    if opening == name { diffRequests?.showComparison(branches.comparison(for: name)) }
                 }
             } catch is CancellationError {
             } catch {
@@ -172,5 +172,26 @@ struct BranchDialogs: ViewModifier {
                                        : "Downloads it into the clone and shows its diff. The project stays on the branch checked out.")
             }
             .modifier(DeleteBranchDialog(deletion: $actions.toDelete, branches: branches))
+    }
+}
+
+extension View {
+    /// Like Mail's unread one, left of the row's content. Its row has `newDotInsets`.
+    func newDot(_ isNew: Bool) -> some View {
+        overlay(alignment: .leading) {
+            if isNew {
+                Image(systemName: "circle.fill")
+                    .resizable()
+                    .frame(width: 8, height: 8)
+                    .foregroundStyle(.blue)
+                    .offset(x: -18)
+                    .accessibilityLabel("New")
+            }
+        }
+    }
+
+    /// The dot, 8 wide, has 10 on both sides.
+    func newDotInsets() -> some View {
+        listRowInsets(EdgeInsets(top: 11, leading: 28, bottom: 11, trailing: 10))
     }
 }

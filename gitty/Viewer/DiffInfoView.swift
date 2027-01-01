@@ -2,8 +2,7 @@ import SwiftUI
 import UIKit
 
 /// A diff page's info. A commit's: its message, author and date, or Fetch when it isn't here. A
-/// comparison's: its two sides (tap one to change it, which changes the page under it), what's missing
-/// to show it (Download), and the commits in between.
+/// comparison's: its two sides, what's missing to show it (Download), and the commits in between.
 struct DiffInfoView: View {
     let diff: DiffModel
 
@@ -12,15 +11,9 @@ struct DiffInfoView: View {
     @State private var totals: (added: Int, removed: Int)?
     /// The commits in between.
     @State private var resolved: ResolvedComparison?
-    @State private var choosing: Which?
     @Environment(\.dismiss) private var dismiss
     /// Another diff, on top (this closes).
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
-
-    private enum Which: String, Identifiable {
-        case base, head
-        var id: String { rawValue }
-    }
 
     private var source: DiffSpec.Source { diff.spec.source }
 
@@ -50,18 +43,6 @@ struct DiffInfoView: View {
                 commitsRow
             }
         }
-        .sheet(item: $choosing) { which in
-            if let comparison {
-                BranchPicker(branches: ProjectBranches.of(diff.projectID),
-                             onChoose: { side in
-                                 var changed = comparison
-                                 if which == .base { changed.base = side } else { changed.head = side }
-                                 diff.compare(changed)
-                             })
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
-        }
         // Each time the diff's read.
         .task(id: diff.version) {
             await diff.loaded()
@@ -86,39 +67,27 @@ struct DiffInfoView: View {
             hasCopiedHash = true
         }
         InfoRow(title: "Compare with Checked Out", systemImage: "arrow.left.arrow.right", detail: nil) {
-            diffRequests?.showComparison(GitComparison(base: .commit(id), head: .checkedOut), showsInfo: true)
+            diffRequests?.showComparison(GitComparison(base: .commit(id), head: .checkedOut))
         }
     }
 
     // MARK: A comparison
 
-    /// Tap one to change it; and Swap.
     private func sides(_ comparison: GitComparison) -> some View {
         HStack(spacing: 8) {
-            sideButton(comparison.base, .base)
+            sideLabel(comparison.base)
             Image(systemName: "arrow.left")
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("compared with")
-            sideButton(comparison.head, .head)
-            Spacer(minLength: 4)
-            Button("Swap", systemImage: "arrow.left.arrow.right") {
-                diff.compare(GitComparison(base: comparison.head, head: comparison.base))
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
+            sideLabel(comparison.head)
         }
     }
 
-    private func sideButton(_ side: GitSide, _ which: Which) -> some View {
-        Button { choosing = which } label: {
-            Label(side.label, systemImage: side.systemImage)
-                .font(.body.monospaced())
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .accessibilityHint(which == .base ? Text("Changes the base") : Text("Changes what’s compared"))
+    private func sideLabel(_ side: GitSide) -> some View {
+        Label(side.label, systemImage: side.systemImage)
+            .font(.body.monospaced())
+            .lineLimit(1)
+            .truncationMode(.middle)
     }
 
     /// A side isn't downloaded, or where they split isn't; or the commit isn't.

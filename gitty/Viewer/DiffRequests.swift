@@ -19,7 +19,7 @@ final class DiffRequests {
         let path: String?
         /// 1-based, in the diff's newer version of that file.
         let line: Int?
-        /// With its info up, to change its sides.
+        /// With its info up.
         let showsInfo: Bool
     }
 
@@ -28,9 +28,9 @@ final class DiffRequests {
     }
 
     /// Its info comes up anyway when there's something to download.
-    func showComparison(_ comparison: GitComparison, showsInfo: Bool) {
+    func showComparison(_ comparison: GitComparison) {
         let diff = DiffSpec(source: .comparison(base: comparison.base, head: comparison.head))
-        showDiff(diff, name: diff.name, showsInfo: showsInfo)
+        showDiff(diff, name: diff.name, showsInfo: false)
     }
 
     func showCommit(_ commit: GitCommit, showsInfo: Bool) {

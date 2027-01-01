@@ -143,7 +143,7 @@ struct ToDoPage: View {
         PostRow(item, in: branches) {
             switch item {
             case .commit(let commit): diffRequests?.showCommit(commit, showsInfo: false)
-            case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name), showsInfo: false)
+            case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name))
             case .issue(let issue): onOpenIssue(issue)
             }
         }

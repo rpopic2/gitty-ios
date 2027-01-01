@@ -3,6 +3,7 @@ import Foundation
 /// A branch, a tag, a commit, or what's checked out.
 nonisolated enum GitSide: Hashable, Codable, Sendable {
     case branch(String)
+    /// Only in stacks kept from before: without it, none of them could be read.
     case tag(String)
     case commit(String)
     case checkedOut
@@ -21,13 +22,6 @@ nonisolated enum GitSide: Hashable, Codable, Sendable {
         case .tag: "tag"
         case .commit: "smallcircle.filled.circle"
         case .checkedOut: "checkmark.circle"
-        }
-    }
-
-    init(_ ref: GitRef) {
-        switch ref {
-        case .branch(let name): self = .branch(name)
-        case .tag(let name): self = .tag(name)
         }
     }
 

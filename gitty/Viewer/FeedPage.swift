@@ -635,7 +635,7 @@ struct FeedPage: View {
                     // The default one is what the others are compared with.
                     BranchLine(name: name, action: name == branches.defaultBranch ? nil : {
                         saw(item)
-                        diffRequests?.showComparison(branches.comparison(for: name), showsInfo: false)
+                        diffRequests?.showComparison(branches.comparison(for: name))
                     })
                 }
                 let details = commit.message.dropFirst(commit.summary.count)

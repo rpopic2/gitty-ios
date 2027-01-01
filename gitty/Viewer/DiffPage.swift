@@ -1,12 +1,12 @@
 import Foundation
 import Observation
 
-/// A diff's page: the files it changes, and each one's hunks once its title shows. A comparison changes
-/// in place (`compare`). It looks like a search's results, with the diff's name in the capsule.
+/// A diff's page: the files it changes, and each one's hunks once its title shows. It looks like a
+/// search's results, with the diff's name in the capsule.
 @MainActor @Observable
 final class DiffModel: ResultsPageSearch, StackPageContent {
-    private(set) var spec: DiffSpec
-    private(set) var query: String
+    let spec: DiffSpec
+    let query: String
     /// The files the filter lets through: each one's entry, then its hunks once read (`loadHunks`).
     private(set) var results: [CodeSymbol] = []
     private(set) var resultsQuery = ""
@@ -64,15 +64,15 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
 
     /// Settings says not to ask. Not again when it's cancelled or fails.
     var downloadsAtOnce: Bool {
-        needsDownload && !AutoUpdate.asksToDownload && spec.source != downloaded
+        needsDownload && !AutoUpdate.asksToDownload && !hasDownloaded
             && !GitDownloads.shared.active.contains(projectID)
     }
-    @ObservationIgnored private var downloaded: DiffSpec.Source?
+    @ObservationIgnored private var hasDownloaded = false
 
     /// Fetches what's missing (nothing is checked out), then reads the diff again.
     func download() {
         let source = spec.source, projectID = projectID
-        downloaded = source
+        hasDownloaded = true
         var comparison: GitComparison?
         if case .comparison(let base, let head) = source { comparison = GitComparison(base: base, head: head) }
         let title = comparison == nil ? String(localized: "Fetching…") : String(localized: "Downloading…")
@@ -102,17 +102,10 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
 
     var files: [CodeSymbol] { results.filter { $0.kind == .file } }
 
-    /// Another comparison on the same page.
-    func compare(_ comparison: GitComparison) {
-        spec = DiffSpec(source: .comparison(base: comparison.base, head: comparison.head))
-        query = spec.name
-        load()
-    }
-
     /// The files it changes, from the clone (or GitHub); each one's hunks when its title shows.
     func load() {
         task?.cancel()
-        for load in hunkLoads.values { load.cancel() }  // the sides' before
+        for load in hunkLoads.values { load.cancel() }
         hunkLoads = [:]
         contents = nil  // the files still showing don't read theirs
         isPending = true
@@ -146,7 +139,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
 
     /// Once its files are listed.
     func loaded() async {
-        while isPending, let task { await task.value }  // another one, if its sides changed meanwhile
+        while isPending, let task { await task.value }  // another one, if it was downloaded meanwhile
     }
 
     /// A file's title showed.

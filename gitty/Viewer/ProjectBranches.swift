@@ -230,7 +230,6 @@ final class ProjectBranches {
             } else {
                 try await ProjectStore.shared.setRef(name, for: id, tree: nil)
             }
-            RecentNamesStore.refs.add(name, for: id)
             self.current = await ProjectStore.shared.project(id: id)?.ref ?? self.current
         }
     }
