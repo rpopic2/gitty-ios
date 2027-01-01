@@ -159,10 +159,9 @@ final class GitDownloads {
         }
     }
 
-    func clone(_ projectID: String) {
-        start(projectID: projectID, title: String(localized: "Cloning…"), branch: nil,
+    func clone(_ project: ProjectInfo) {
+        start(projectID: project.id, title: String(localized: "Cloning \(project.title)…"), branch: nil,
               failure: String(localized: "Couldn’t Clone")) { progress in
-            guard let project = await ProjectStore.shared.project(id: projectID) else { return }
             try await CloneStore.shared.clone(project, progress: progress)
         }
     }

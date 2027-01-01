@@ -8,7 +8,7 @@ struct SideBarView: View {
     let onSelect: (String) -> Void
     /// Looking for the repository.
     let isAdding: Bool
-    let onAdd: (RepoLink) -> Void
+    let onAdd: (RepoLink) async -> ProjectInfo?
     let onDelete: (String) -> Void
     let onSettings: () -> Void
 
@@ -19,6 +19,8 @@ struct SideBarView: View {
     /// Yours on GitHub: the owner, if none is typed. `nil`: signed out.
     @State private var login: String?
     @State private var isPickingFolder = false
+    /// Asks first, on a mobile network.
+    @State private var toClone: ProjectInfo?
     /// Asks first.
     @State private var toDelete: ProjectInfo?
     @State private var folderError: String?
@@ -42,7 +44,7 @@ struct SideBarView: View {
                 }
                     .disabled(isAdding)
                     .confirmationDialog("Add Project", isPresented: $isChoosingSource) {
-                        Button("Link") {
+                        Button("Add Remote Repository") {
                             newProjectAddress = ""
                             Task {
                                 login = await GitHubAuth.shared.login
@@ -83,28 +85,39 @@ struct SideBarView: View {
                 Text("Its files, stacks, review and reading positions are deleted.")
             }
         }
+        .confirmationDialog("Clone on a Mobile Network?",
+                            isPresented: Binding(get: { toClone != nil }, set: { if !$0 { toClone = nil } }),
+                            titleVisibility: .visible, presenting: toClone) { project in
+            Button("Clone") { GitDownloads.shared.clone(project) }
+        } message: { _ in
+            Text("It downloads the whole project.")
+        }
         .alert("Couldn’t Add Folder", isPresented: Binding(get: { folderError != nil },
                                                            set: { if !$0 { folderError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(folderError ?? "")
         }
-        .alert("Add Project", isPresented: $isAddingProject) {
+        .alert("Add Remote Repository", isPresented: $isAddingProject) {
             TextField("owner/repository", text: $newProjectAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
+            let link = RepoLink.typed(newProjectAddress, owner: login)
+            Button("Clone") { add(link, clones: true) }
+                .keyboardShortcut(.defaultAction)
+                .disabled(link == nil)
+            Button("Add Without Cloning") { add(link, clones: false) }
+                .disabled(link?.forge.hasWebAPI != true)
             Button("Cancel", role: .cancel) {}
-            Button("Add") { addProject() }
-                .disabled(RepoLink.typed(newProjectAddress, owner: login) == nil)
         } message: {
-            Text("Enter a GitHub repository, like apple/swift, or a link to one (or to a folder of one), or to a repository on Codeberg.\(login == nil ? "" : " For one of yours, just its name.")")
+            Text("Enter a GitHub repository, like apple/swift, or a link to one (or to a folder of one), or to a repository on Codeberg.\(login == nil ? "" : " For one of yours, just its name.")\n\nA clone has every file, so search finds everything, and it works offline.")
         }
     }
 
     private func row(_ project: ProjectInfo) -> some View {
         Button { onSelect(project.id) } label: {
-            SideBarProjectRow(project: project)
+            SideBarProjectRow(project: project) { clone(project) }
                 .foregroundStyle(.primary)
                 .contentShape(Rectangle())
         }
@@ -148,8 +161,18 @@ struct SideBarView: View {
         Task { await ProjectStore.shared.setOrder(ids) }
     }
 
-    private func addProject() {
-        if let link = RepoLink.typed(newProjectAddress, owner: login) { onAdd(link) }
+    private func add(_ link: RepoLink?, clones: Bool) {
+        guard let link else { return }
+        Task {
+            if let project = await onAdd(link), clones { clone(project) }
+        }
+    }
+
+    private func clone(_ project: ProjectInfo) {
+        guard CloneIndex.shared.record(forProject: project.id) == nil else { return }  // added before
+        Task {
+            if await NetworkCost.shared.isKnownCheap() { GitDownloads.shared.clone(project) } else { toClone = project }
+        }
     }
 
     /// Read where it is, edits included.
@@ -228,9 +251,10 @@ struct NavigationChevron: View {
 }
 
 /// Its icon, its name over whose it is, and the space it takes on this device, measured again only once
-/// it's changed. Its own view, so only it redraws as they change.
+/// it's changed, or a button to clone it. Its own view, so only it redraws as they change.
 private struct SideBarProjectRow: View {
     let project: ProjectInfo
+    let onClone: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -256,6 +280,10 @@ private struct SideBarProjectRow: View {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityLabel("Downloading")
+            } else if ProjectBranches.of(project.id).clone == nil {
+                Button("Clone", systemImage: "icloud.and.arrow.down", action: onClone)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)  // only the button, not the whole row
             } else if let bytes = ProjectSizes.shared.bytes[project.id], bytes > 0 {
                 Text(bytes, format: .byteCount(style: .file))
                     .font(.footnote)

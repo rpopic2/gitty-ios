@@ -64,7 +64,7 @@ struct BrowserView: View {
                     levels = [.feed]
                 },
                 isAdding: isAdding,
-                onAdd: { link in Task { await add(link) } },
+                onAdd: add(_:),
                 onDelete: { if $0 == openProjectID { show("") } },
                 onSettings: { isShowingSettings = true }
             )
@@ -73,9 +73,8 @@ struct BrowserView: View {
             }
         }
         .overlay(alignment: .top) {
-            // Over the list of projects, no project's: only what's being deleted.
-            let projectID = screens.wrappedValue.isEmpty ? "" : openProjectID
-            StatusCapsule(projectID: projectID).id(projectID)
+            // Over the list of projects: a download, whichever project's, or what's being deleted.
+            StatusCapsule(projectID: screens.wrappedValue.isEmpty ? GitDownloads.shared.active.min() ?? "" : openProjectID)
         }
         .modifier(GitProblemAlert())
         .sheet(isPresented: $review.isComposing) { ReviewComposer(draft: review) }
