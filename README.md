@@ -20,7 +20,7 @@ Read and review code on iPhone and iPad: Safari's raw-text look, Photos-style br
 - `./build.sh` pulls, lists the new commits, builds, and installs gitty on the devices named in `devices.local` (not in Git): one on each line, as `xcrun devicectl list devices` names them, and `mac` for this Mac. With a branch's name, it switches to that one first. With `-c`, it builds only if something new came.
 - `gitty/` is a synchronized folder: new files join the target automatically. The default actor isolation is `MainActor`; code that runs off the main thread is `nonisolated`.
 - **Between devices**, how far each feed was read, the read branches and the bookmarks go through iCloud's key-value storage (`CloudSync`). It needs the iCloud capability with Key-value storage on, so a paid developer account; without it they stay on the device. Bookmarks are kept by repository, so a local folder has those of its `origin`.
-- **Private repositories** use gitty's GitHub App, signed in with the device flow. Its client ID and name are in `GitHubAppConfig` (`gitty/Core/GitHubAuth.swift`). For your own app, create a GitHub App with Device Flow on and read and write Contents (to merge pull requests and delete branches), Issues and Pull requests (for likes and comments), and put its values there.
+- **Private repositories** use gitty's GitHub App, signed in with the device flow. Its client ID and name are in `GitHubAppConfig` (`gitty/Core/GitHubAuth.swift`). For your own app, create a GitHub App with Device Flow on and read and write Contents (to merge pull requests and delete branches), Issues and Pull requests (for likes and comments, and to close pull requests), and put its values there.
 
 ## Adding a language
 

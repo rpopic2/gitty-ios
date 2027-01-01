@@ -13,6 +13,7 @@ struct IssuePage: View {
     /// To the end.
     @State private var jumps = 0
     @State private var asksToMerge = false
+    @State private var asksToClose = false
     @State private var toDelete: BranchDeletion?
 
     var body: some View {
@@ -29,6 +30,17 @@ struct IssuePage: View {
                                 titleVisibility: .visible) {
                 ForEach(MergeMethod.allCases, id: \.self) { method in
                     Button(Self.name(of: method)) { model.merge(by: method) }
+                }
+            }
+            .confirmationDialog("Close #\(String(model.id)) without merging?", isPresented: $asksToClose,
+                                titleVisibility: .visible) {
+                Button("Close", role: .destructive) { model.close {} }
+                if let name = deletableBranch {
+                    Button("Close and Delete Branch", role: .destructive) { model.close { branches.delete(name) } }
+                }
+            } message: {
+                if let name = deletableBranch {
+                    Text("Deleting “\(name)” removes it on GitHub, for everyone. It isn’t merged: its commits may be lost.")
                 }
             }
             .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))
@@ -108,18 +120,25 @@ struct IssuePage: View {
 
     private var branch: PullBranch? { PullBranches.of(branches.projectID).known[model.id] }
 
-    /// Whether it can be merged, GitHub says.
+    private var deletableBranch: String? {
+        guard let branch, !branch.isFork, let name = branches.listed(branch.name), branches.canDelete(name) else { return nil }
+        return name
+    }
+
+    /// Whether it can be merged or closed, GitHub says.
     private var viewItems: [[FanItem]] {
-        guard let issue = model.issue, let branch, model.writer != nil, !model.isChanging else { return [] }
+        guard let issue = model.issue, branch != nil, model.writer != nil, !model.isChanging else { return [] }
+        let close = FanItem(id: "close", title: String(localized: "Close…"), symbolImage: "xmark.circle",
+                            isDestructive: true, action: { asksToClose = true })
         switch issue.state {
         case .open:
             return [[FanItem(id: "merge", title: String(localized: "Merge…"), symbolImage: "arrow.triangle.merge",
-                             action: { asksToMerge = true })]]
+                             action: { asksToMerge = true }), close]]
+        case .draft: return [[close]]
         case .merged, .closed:
-            guard !branch.isFork, let name = branches.listed(branch.name), branches.canDelete(name) else { return [] }
+            guard let name = deletableBranch else { return [] }
             return [[FanItem(id: "deleteBranch", title: String(localized: "Delete Branch…"), symbolImage: "trash",
                              isDestructive: true, action: { Task { toDelete = await branches.deletion(of: name) } })]]
-        case .draft: return []
         }
     }
 
@@ -140,7 +159,7 @@ final class IssueModel: StackPageContent {
     private(set) var issue: Issue?
     private(set) var link: RepoLink?
     private(set) var errorMessage: String?
-    /// Being merged.
+    /// Being merged or closed.
     private(set) var isChanging = false
     /// For its comments, not its text: shown once they're all in, or its end would keep moving.
     private(set) var isGoingToEnd: Bool
@@ -222,16 +241,34 @@ final class IssueModel: StackPageContent {
     var writer: (any IssueWriter)? { link.flatMap { $0.forge.issues(of: $0) as? any IssueWriter } }
 
     func merge(by method: MergeMethod) {
+        change(failure: String(localized: "Couldn’t Merge")) { [id] writer in
+            try await writer.merge(id, by: method)
+        } then: { [projectID] in
+            try? await ProjectBranches.of(projectID).refresh()  // GitHub may have deleted it too
+        }
+    }
+
+    /// - Parameter onClosed: only once it worked.
+    func close(onClosed: @escaping () -> Void) {
+        change(failure: String(localized: "Couldn’t Close")) { [id] writer in
+            try await writer.close(id)
+        } then: {
+            onClosed()
+        }
+    }
+
+    private func change(failure: String, _ work: @escaping (any IssueWriter) async throws -> Void,
+                        then: @escaping () async -> Void) {
         guard let writer, !isChanging else { return }
         isChanging = true
         Task {
             defer { isChanging = false }
             do {
-                try await writer.merge(id, by: method)
+                try await work(writer)
                 await refresh()
-                try? await ProjectBranches.of(projectID).refresh()  // GitHub may have deleted it too
+                await then()
             } catch {
-                await GitDownloads.shared.failed(String(localized: "Couldn’t Merge"), error)
+                await GitDownloads.shared.failed(failure, error)
             }
         }
     }

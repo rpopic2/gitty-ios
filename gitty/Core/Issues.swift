@@ -146,6 +146,8 @@ nonisolated protocol IssueWriter: IssueService {
     func like(_ id: Int) async throws -> (reaction: Int, isNew: Bool)
     func unlike(_ id: Int, reaction: Int) async throws
     func merge(_ id: Int, by method: MergeMethod) async throws
+    /// A pull request, without merging it.
+    func close(_ id: Int) async throws
 }
 
 nonisolated extension Forge {
@@ -368,6 +370,10 @@ nonisolated struct GitHubIssues: IssueWriter {
 
     func merge(_ id: Int, by method: MergeMethod) async throws {
         _ = try await ProjectStore.shared.send("PUT", path("pulls/\(id)/merge"), body: ["merge_method": method.rawValue])
+    }
+
+    func close(_ id: Int) async throws {
+        _ = try await ProjectStore.shared.send("PATCH", path("pulls/\(id)"), body: ["state": "closed"])
     }
 
     /// Which of these it has depends on `event`.
