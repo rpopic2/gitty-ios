@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// One symbol at a time, full screen, like a photo in Photos: swipe left/right for the previous/next,
-/// pinch or swipe down to close (the zoom transition's gestures). A file's own page is the whole file:
-/// pull to refresh it, and it comes back where you left off.
+/// pinch or swipe down to close (the zoom transition's gestures). A file's own page is the whole file,
+/// and it comes back where you left off.
 struct SymbolPager: View {
     let symbols: [CodeSymbol]
     /// The pager opens on it.
@@ -179,9 +179,10 @@ struct SymbolPager: View {
         return String(localized: "\(index + 1) of \(symbols.count)")
     }
 
-    /// On a file's page only.
+    /// On a Web project's file only: a clone's or a folder's wouldn't change.
     private func refreshAction(for symbol: CodeSymbol) -> (() async -> Void)? {
-        guard symbol.kind == .file, symbol.diff == nil else { return nil }
+        guard symbol.kind == .file, symbol.diff == nil,
+              CloneIndex.shared.record(forProject: stackActions.projectID) == nil else { return nil }
         let refresh = onRefresh
         let file = symbol.fileURL
         return { await refresh(file) }
@@ -300,7 +301,7 @@ struct ReadOnlyTextView: UIViewRepresentable {
     let onHighlight: (IdentifierHighlight?) -> Void
     /// A file's page: the file whose reading position it keeps.
     let positionURL: URL?
-    /// A file's page: pull to refresh.
+    /// A Web project's file: pull to refresh.
     let onRefresh: (() async -> Void)?
     /// Scrolled down (`true`: hide what covers the text) or back up.
     let onScrollDown: (Bool) -> Void

@@ -91,21 +91,8 @@ final class CodeDocumentModel {
         listFiles()
     }
 
-    /// Pulling down on a file's page. A clone only looks for what's new, as elsewhere: its files change with
-    /// Pull. A folder's are read again, and a Web project's file is downloaded again.
+    /// Pulling down on a Web project's file downloads it again.
     func refresh(file: URL) async {
-        if let clone = CloneIndex.shared.location(of: file)?.record {
-            let id = clone.projectID
-            do {
-                if clone.isLocal, try await CloneStore.shared.refreshLocal(projectID: id) {
-                    CloneChanges.shared.didChange(id)  // the files are listed again (`projectChanged`)
-                }
-                if CloneIndex.shared.isRepository(clone) { try await ProjectBranches.of(id).refresh() }
-            } catch {
-                await GitDownloads.shared.refreshFailed(error, projectID: id)
-            }
-            return
-        }
         do {
             try await DocumentStore.shared.fetch(file)
             ProjectSizes.shared.invalidate(projectID)
