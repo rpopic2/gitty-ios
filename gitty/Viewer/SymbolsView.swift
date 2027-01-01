@@ -79,12 +79,11 @@ struct SymbolsView: View, Equatable {
     var body: some View {
         container { fullCode }
             .overlay(alignment: .leading) {
-                BlameStrip(peek: peek, blames: blames, onTap: openBlameCommit(at:),
-                           onClone: cloneForBlame)
+                BlameStrip(peek: peek, blames: blames, onTap: openBlameCommit(at:))
             }
-            // No blame for a plain folder: the peek stops at the line numbers.
-            .task(id: projectID) {
-                peek.isBlameAvailable = await BlameStore.isAvailable(in: projectID)
+            // No blame for a plain folder, or without a clone: the peek stops at the line numbers.
+            .task(id: CloneChanges.shared.changes[projectID]) {
+                peek.isBlameAvailable = BlameStore.isAvailable(in: projectID)
             }
     }
 
@@ -396,11 +395,6 @@ struct SymbolsView: View, Equatable {
     }
 
     // MARK: Gestures
-
-    private var cloneForBlame: (() -> Void)? {
-        guard let diffRequests else { return nil }
-        return { diffRequests.clone() }
-    }
 
     /// Left of the code, while it stays open.
     private func openBlameCommit(at point: CGPoint) {
@@ -1457,13 +1451,12 @@ nonisolated struct SymbolScrollRequest: Equatable, Sendable {
 }
 
 /// The blame's strip, left of the line numbers, over the list (it doesn't slide with it). Tap a line's
-/// blame for its commit; for a project that isn't cloned, it offers Clone. Observes the peek and the
+/// blame for its commit. Observes the peek and the
 /// blame itself, so the list doesn't redraw.
 private struct BlameStrip: View {
     let peek: CodePeek
     let blames: BlameStore
     let onTap: (CGPoint) -> Void
-    let onClone: (() -> Void)?
 
     var body: some View {
         if peek.isBlameShown {
@@ -1477,14 +1470,7 @@ private struct BlameStrip: View {
                             .onChanged { peek.follow($0.translation.width) }
                             .onEnded { _ in peek.end() })
                 }
-                if blames.needsClone, let onClone {
-                    Button(action: onClone) {
-                        Label("Clone for Blame", systemImage: "arrow.down.circle")
-                            .font(.footnote)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                } else if blames.isLoading {
+                if blames.isLoading {
                     // Until the blame comes, the strip isn't just empty.
                     ProgressView()
                         .allowsHitTesting(false)

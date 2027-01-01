@@ -4,7 +4,7 @@
 - Add a project from a GitHub or Codeberg link, or a folder on the device
 - Share a link from Safari to gitty
 - Read a GitHub project without cloning it
-- Clone a project, see how much space it takes, delete only the clone or the whole project
+- Clone a project as you add it or from the project list, see how much space it takes, delete only the clone or the whole project
 
 ## Feed
 - Commits, issues and pull requests as posts, unread ones first, then "You're All Caught Up"

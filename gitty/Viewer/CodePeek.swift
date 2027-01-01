@@ -71,8 +71,6 @@ final class BlameStore {
     enum State: Equatable {
         case loading
         case loaded(FileBlame)
-        /// Blame needs the clone.
-        case notCloned
         /// Not in a project, or it failed.
         case unavailable
     }
@@ -84,9 +82,6 @@ final class BlameStore {
     }
 
     private var states: [Key: State] = [:]
-    /// The blame offers Clone.
-    private(set) var needsClone = false
-
     /// A big file's takes a moment.
     var isLoading: Bool {
         states.values.contains(.loading)
@@ -97,12 +92,9 @@ final class BlameStore {
         if case .loaded(let blame) = states[Key(file: file, version: version)] { blame } else { nil }
     }
 
-    /// A repository, cloned or not (Clone for Blame clones it), not a plain folder.
-    static func isAvailable(in projectID: String) async -> Bool {
-        if let record = CloneIndex.shared.record(forProject: projectID) {
-            return CloneIndex.shared.isRepository(record)
-        }
-        return await ProjectStore.shared.project(id: projectID)?.link != nil
+    /// From a clone, or a folder's repository.
+    static func isAvailable(in projectID: String) -> Bool {
+        CloneIndex.shared.record(forProject: projectID).map { CloneIndex.shared.isRepository($0) } ?? false
     }
 
     /// For a block on screen; cancelled when it scrolls away. Files are blamed one at a time, so one
@@ -116,23 +108,15 @@ final class BlameStore {
         } catch {
             return
         }
-        // It may be cloned now.
-        if let state = states[key], state != .notCloned { return }
+        guard states[key] == nil else { return }
         states[key] = .loading
         let projects = await ProjectStore.shared.projects()
         guard let location = ProjectFileLocation.locate(file, in: projects) else {
             states[key] = .unavailable
             return
         }
-        let projectID = location.project.id
-        guard await CloneStore.shared.record(forProject: projectID) != nil else {
-            states[key] = .notCloned
-            needsClone = true
-            return
-        }
-        needsClone = false
         do {
-            let hunks = try await CloneStore.shared.blame(projectID: projectID, path: location.path)
+            let hunks = try await CloneStore.shared.blame(projectID: location.project.id, path: location.path)
             states[key] = .loaded(FileBlame(hunks: hunks, path: location.path))
         } catch is CancellationError {
             states[key] = nil

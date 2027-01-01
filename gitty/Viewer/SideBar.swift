@@ -281,9 +281,12 @@ private struct SideBarProjectRow: View {
                     .controlSize(.small)
                     .accessibilityLabel("Downloading")
             } else if ProjectBranches.of(project.id).clone == nil {
-                Button("Clone", systemImage: "icloud.and.arrow.down", action: onClone)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)  // only the button, not the whole row
+                Button(action: onClone) {
+                    Image(systemName: "icloud.and.arrow.down")
+                        .contentShape(Rectangle().inset(by: -10))  // easier to hit
+                }
+                .buttonStyle(.borderless)  // only the button, not the whole row
+                .accessibilityLabel("Clone")
             } else if let bytes = ProjectSizes.shared.bytes[project.id], bytes > 0 {
                 Text(bytes, format: .byteCount(style: .file))
                     .font(.footnote)

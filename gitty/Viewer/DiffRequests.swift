@@ -8,8 +8,6 @@ final class DiffRequests {
     private(set) var diffToShow: DiffToShow?
     /// A file's.
     private(set) var historyToShow: URL?
-    /// Up each time Clone is tapped, wherever that is.
-    private(set) var cloneCount = 0
 
     struct DiffToShow: Identifiable {
         let id = UUID()
@@ -51,11 +49,6 @@ final class DiffRequests {
 
     func showHistory(of file: URL) {
         historyToShow = file
-    }
-
-    /// The open project.
-    func clone() {
-        cloneCount += 1
     }
 
     func didShowDiff() {

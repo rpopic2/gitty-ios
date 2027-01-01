@@ -56,8 +56,6 @@ struct CodeScreen: View {
     @AppStorage("feedShowsAll") private var isTimelineTicked = false
     @State private var showsTimeline = UserDefaults.standard.bool(forKey: "feedShowsAll")
     @State private var isFilteringFiles = false
-    /// On a mobile network.
-    @State private var asksToClone = false
     let onOpen: (URL) -> Void
     private var projectID: String { model.projectID }
 
@@ -202,21 +200,11 @@ struct CodeScreen: View {
             showHistory(of: file)
             diffRequests?.didShowHistory()
         }
-        .onChange(of: diffRequests?.cloneCount) {
-            Task {
-                if await NetworkCost.shared.isKnownCheap() { GitDownloads.shared.clone(projectID) } else { asksToClone = true }
-            }
-        }
     }
 
     /// The sheets and alerts.
     private func dialogs<Content: View>(on screen: Content) -> some View {
         screen
-        .confirmationDialog("Clone on a Mobile Network?", isPresented: $asksToClone, titleVisibility: .visible) {
-            Button("Clone") { GitDownloads.shared.clone(projectID) }
-        } message: {
-            Text("It downloads the whole project.")
-        }
         .sheet(item: $state.diffInfo) { item in
             DiffInfoView(diff: item.diff)
                 .environment(\.openURL, followsReferences)
@@ -257,11 +245,7 @@ struct CodeScreen: View {
                     ContentUnavailableView {
                         Label("No Files", systemImage: "doc")
                     } description: {
-                        Text("The filter leaves them out, or the project isn’t cloned yet.")
-                    } actions: {
-                        if ProjectBranches.of(projectID).clone == nil {
-                            Button("Clone") { diffRequests?.clone() }
-                        }
+                        Text("The filter leaves them out, or the project isn’t cloned yet: tap the cloud in the list of projects.")
                     }
                 }
             } else {
@@ -924,15 +908,10 @@ struct CodeScreen: View {
     private var projectItems: [FanItem] {
         var items = [FanItem(id: "files", title: String(localized: "Filter Files…"), symbolImage: "line.3.horizontal.decrease.circle",
                              action: { isFilteringFiles = true })]
-        guard !GitDownloads.shared.active.contains(projectID) else { return items }
-        if let clone = ProjectBranches.of(projectID).clone {
-            if CloneIndex.shared.isRepository(clone) {
-                items.append(FanItem(id: "pull", title: String(localized: "Pull"), symbolImage: "arrow.down.circle",
-                                     action: { GitDownloads.shared.pull(projectID: projectID) }))
-            }
-        } else {
-            items.append(FanItem(id: "clone", title: String(localized: "Clone"), symbolImage: "arrow.down.circle",
-                                 action: { diffRequests?.clone() }))
+        if !GitDownloads.shared.active.contains(projectID), let clone = ProjectBranches.of(projectID).clone,
+           CloneIndex.shared.isRepository(clone) {
+            items.append(FanItem(id: "pull", title: String(localized: "Pull"), symbolImage: "arrow.down.circle",
+                                 action: { GitDownloads.shared.pull(projectID: projectID) }))
         }
         return items
     }

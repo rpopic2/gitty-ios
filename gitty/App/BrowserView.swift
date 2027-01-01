@@ -118,7 +118,6 @@ struct BrowserView: View {
     }
 
     /// `nil`: it couldn't be found, and an alert says so.
-    @discardableResult
     private func add(_ link: RepoLink) async -> ProjectInfo? {
         isAdding = true
         defer { isAdding = false }
