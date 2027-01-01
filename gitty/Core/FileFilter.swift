@@ -1,6 +1,7 @@
 import Foundation
 
-/// A project's file filter: space-separated words and globs, such as `src/*.swift !*Tests.cs`. A file
+/// A project's file filter: words and globs, such as `src/*.swift` and `!*Tests.cs`, on lines of their own
+/// or with spaces between them. A file
 /// passes if its path contains every word, matches any glob (or there are none), and nothing after a
 /// `!`. A glob without `/` matches the file name, one with it the path; ending in `/`, everything in
 /// that folder. `**` crosses folders. Case doesn't matter.
@@ -17,7 +18,7 @@ nonisolated struct FileFilter: Equatable, Sendable {
         self.text = text
         var words: [String] = [], includes: [Pattern] = []
         var excludedWords: [String] = [], excludes: [Pattern] = []
-        for token in text.split(whereSeparator: { $0.isWhitespace || $0 == "," }) {
+        for token in Self.patterns(in: text) {
             let excluded = token.hasPrefix("!")
             let body = excluded ? token.dropFirst() : token
             if Self.isWord(body) {
@@ -30,6 +31,10 @@ nonisolated struct FileFilter: Equatable, Sendable {
         self.includes = includes
         self.excludedWords = excludedWords
         self.excludes = excludes
+    }
+
+    static func patterns(in text: String) -> [Substring] {
+        text.split { $0.isWhitespace || $0 == "," }
     }
 
     /// Text to find in the path, not a glob.
@@ -135,11 +140,10 @@ nonisolated enum ProjectFilterStore {
     }
 
     static func save(_ text: String, for projectID: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty {
+        if text.isEmpty {
             UserDefaults.standard.removeObject(forKey: key(for: projectID))
         } else {
-            UserDefaults.standard.set(trimmed, forKey: key(for: projectID))
+            UserDefaults.standard.set(text, forKey: key(for: projectID))
         }
     }
 

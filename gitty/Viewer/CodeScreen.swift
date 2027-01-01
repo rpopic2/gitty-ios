@@ -56,7 +56,6 @@ struct CodeScreen: View {
     @AppStorage("feedShowsAll") private var isTimelineTicked = false
     @State private var showsTimeline = UserDefaults.standard.bool(forKey: "feedShowsAll")
     @State private var isFilteringFiles = false
-    @State private var fileFilter = ""
     @State private var downloads = DownloadGuard()
     let onOpen: (URL) -> Void
     private var projectID: String { model.projectID }
@@ -914,7 +913,7 @@ struct CodeScreen: View {
                             viewItems: viewItems, viewImage: isTimeline ? Self.timelineImage : "ellipsis",
                             isFiltered: isTimeline,
                             levels: levels.filter { $0.level != level }.map(\.item), isMenuOpen: isMenuOpen) {}
-        .modifier(FilterAlert(isPresented: $isFilteringFiles, text: $fileFilter, projectID: projectID))
+        .sheet(isPresented: $isFilteringFiles) { FilterSheet(projectID: projectID) }
     }
 
     private static let timelineImage = "calendar.day.timeline.left"
@@ -934,10 +933,7 @@ struct CodeScreen: View {
     /// For the whole project, whichever page shows.
     private var projectItems: [FanItem] {
         var items = [FanItem(id: "files", title: String(localized: "Filter Files…"), symbolImage: "line.3.horizontal.decrease.circle",
-                             action: {
-                                 fileFilter = ProjectFilterStore.text(for: projectID)
-                                 isFilteringFiles = true
-                             })]
+                             action: { isFilteringFiles = true })]
         guard !GitDownloads.shared.active.contains(projectID) else { return items }
         if let clone = ProjectBranches.of(projectID).clone {
             if CloneIndex.shared.isRepository(clone) {
