@@ -304,6 +304,7 @@ struct FeedPage: View {
             }
         }
         .listStyle(.plain)
+        .coordinateSpace(.named("feed"))  // for `TurnsIntoCheck`
         .scrollIndicators(.hidden)
         .background(StatusBarTap {
             if let first = items.first { withAnimation { list.scrollTo(first.id, anchor: .top) } }
