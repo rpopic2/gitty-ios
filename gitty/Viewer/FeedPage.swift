@@ -1,10 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's),
-/// branches, issues and pull requests as one feed. The new ones are on top, the
+/// EXPERIMENT: a project's first screen, under the Code level: its commits (the checked-out branch's, and the
+/// latest of the other downloaded ones), issues and pull requests as one feed. The new ones are on top, the
 /// oldest first; then those never seen, back in time from where you left off. Or all of them, the latest
-/// first. What was here last time shows at once; what loads comes in below what you've reached. Tap a commit or a branch for its diff, an issue for all of it.
+/// first. What was here last time shows at once; what loads comes in below what you've reached. Tap a commit for its diff, an issue for all of it.
 struct FeedPage: View {
     static let symbolName = "newspaper"
     static let margin: CGFloat = 12
@@ -75,7 +75,6 @@ struct FeedPage: View {
     }
 
     private struct Item: Identifiable {
-        /// A branch's name, or with a colon, which no branch's has.
         let id: String
         let date: Date
         let subject: Subject
@@ -131,12 +130,28 @@ struct FeedPage: View {
         history.commits.isEmpty ? kept.commits(on: project?.ref) : history.commits
     }
 
-    /// All that's known, in no order. Not what a pull request's post says already: its branch, and the commit
-    /// that merged it.
-    private var known: [Item] {
+    /// The latest commits of the downloaded branches, less the checked-out one. Not a pull request's, whose
+    /// post says it already.
+    private var latest: [(branch: String, commit: GitCommit)] {
         let pulled = PullBranches.of(branches.projectID).names
-        var posts = commits.filter { !$0.isMerge }.map(PostItem.commit)
-        posts += branches.names.filter { !pulled.contains($0) }.map(PostItem.branch)
+        let current = branches.clone?.ref.name ?? ""
+        return branches.names.compactMap { name in
+            guard name != current, name != "origin/" + current, !pulled.contains(name) else { return nil }
+            return branches.latest[name].map { (name, $0) }
+        }
+    }
+
+    /// Where a commit is, if it isn't on the checked-out branch.
+    private func branch(of commit: GitCommit) -> String? {
+        guard !commits.contains(where: { $0.id == commit.id }) else { return nil }
+        return latest.first { $0.commit.id == commit.id && !branches.merged.contains($0.branch) }?.branch
+    }
+
+    /// All that's known, in no order. A commit once, whichever branches it's on, and not one that merges: its
+    /// pull request's post says it.
+    private var known: [Item] {
+        var ids: Set<String> = []
+        var posts = (commits + latest.map(\.commit)).filter { !$0.isMerge && ids.insert($0.id).inserted }.map(PostItem.commit)
         posts += (issues?.items ?? []).map(PostItem.issue)
         return posts.map { Item(id: $0.id, date: $0.date(in: branches) ?? .distantPast, subject: .post($0)) }
     }
@@ -493,9 +508,9 @@ struct FeedPage: View {
         let loading = IssueSuggestion.allCases.map { suggestion in
             (suggestion, Task { (try? await service?.issues(suggestion)) ?? [] })
         }
-        // Not all: each issue is a request.
+        // Not branches, whose names have no colon, and not all: each issue is a request.
         let projectID = branches.projectID
-        let bookmarks = branches.bookmarked.shuffled().prefix(10).map { id in
+        let bookmarks = branches.bookmarked.filter { $0.contains(":") }.shuffled().prefix(10).map { id in
             Task { try? await PostItem.read(id, projectID: projectID) }
         }
         for (suggestion, task) in loading {
@@ -563,21 +578,22 @@ struct FeedPage: View {
         place.explore(item.post, page: page)
     }
 
-    /// In the lists of commits and branches. A pull request's post is its branch's too.
+    /// In the lists of commits and branches. A branch's latest commit is its post, or its pull request's.
     private func clearDot(of item: Item) {
-        var branch: String?
+        var names: [String] = []
         switch item.subject {
         case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
             UnseenCommits.shared.markSeen(commit.id, in: branches.projectID)
-        case .post(.branch(let name)), .suggestion(.branch(let name), _):
-            branch = name
+            // Listed elsewhere, it has newer ones. A folder's has no list.
+            names = branches.names.filter { (branches.refs?.commits?[$0] ?? branches.latest[$0]?.id) == commit.id }
         case .post(.issue(let issue)), .suggestion(.issue(let issue), _):
             let pull = PullBranches.of(branches.projectID).known[issue.id]
-            branch = pull.flatMap { $0.isFork ? nil : branches.listed($0.name) }
-        case .caughtUp, .olderCommits:
+            if let pull, !pull.isFork, let name = branches.listed(pull.name) { names = [name] }
+        case .post(.branch), .suggestion(.branch, _), .caughtUp, .olderCommits:
             break
         }
-        if let branch, branches.unread.contains(branch) { branches.markRead([branch]) }
+        names.removeAll { !branches.unread.contains($0) }
+        if !names.isEmpty { branches.markRead(names) }
     }
 
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there.
@@ -605,6 +621,13 @@ struct FeedPage: View {
                            detail: "\(commit.author) · \(commit.shortID)", date: commit.date, symbolImage: "plusminus",
                            avatar: link?.avatar(ofEmail: commit.email))
             } content: {
+                if let name = branch(of: commit) {
+                    // The default one is what the others are compared with.
+                    BranchLine(name: name, action: name == branches.defaultBranch ? nil : {
+                        saw(item)
+                        diffRequests?.showComparison(branches.comparison(for: name))
+                    })
+                }
                 let details = commit.message.dropFirst(commit.summary.count)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !details.isEmpty {
@@ -621,12 +644,8 @@ struct FeedPage: View {
                     }
                 }
             }
-        case .post(.branch(let name)), .suggestion(.branch(let name), _):
-            post(item, .branch(name), onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
-                PostHeader(title: AttributedString(name), isNew: hasDot(item), font: .headline.monospaced(),
-                           detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Branch"),
-                           date: branches.dates[name], symbolImage: "arrow.triangle.branch")
-            } content: {} media: {}
+        case .post(.branch), .suggestion(.branch, _):
+            EmptyView()  // not listed
         case .post(.issue(let issue)), .suggestion(.issue(let issue), _):
             issuePost(item, issue)
         case .caughtUp:

@@ -61,6 +61,38 @@ final class PullBranches {
     }
 }
 
+/// A post's branch. Tapped, it shows what's changed there.
+struct BranchLine: View {
+    let name: String
+    /// `nil`: nothing to show.
+    let action: (() -> Void)?
+
+    var body: some View {
+        if let action {
+            Button(action: action) {
+                HStack(spacing: 4) {
+                    label
+                    NavigationChevron()
+                }
+                .contentShape(Rectangle().inset(by: -8))
+            }
+            .buttonStyle(.borderless)  // only the button, not the whole post
+            .accessibilityHint("Shows its changes")
+        } else {
+            label
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var label: some View {
+        // Not a `Label`: a list gives its icon a wide column.
+        Text("\(Image(systemName: "arrow.triangle.branch")) \(Text(verbatim: name))")
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .font(.footnote.monospaced())
+    }
+}
+
 /// Over a pull request's text: its branch. Tapped, it shows what the pull request changes.
 struct PullBranchLine: View {
     let issue: Issue
@@ -69,32 +101,14 @@ struct PullBranchLine: View {
 
     var body: some View {
         if issue.isPullRequest, let branch = PullBranches.of(branches.projectID).known[issue.id] {
-            if let source = source(of: branch) {
-                Button {
-                    let name = if case .commit = source { issue.title } else { DiffSpec.name(for: source) }
-                    diffRequests?.showDiff(named: name, diff: DiffSpec(source: source))
-                } label: {
-                    HStack(spacing: 4) {
-                        label(branch)
-                        NavigationChevron()
-                    }
-                    .contentShape(Rectangle().inset(by: -8))
-                }
-                .buttonStyle(.borderless)  // only the button, not the whole post
-                .accessibilityHint("Shows its changes")
-            } else {
-                label(branch)
-                    .foregroundStyle(.secondary)
-            }
+            BranchLine(name: branch.name, action: action(for: branch))
         }
     }
 
-    private func label(_ branch: PullBranch) -> some View {
-        // Not a `Label`: a list gives its icon a wide column.
-        Text("\(Image(systemName: "arrow.triangle.branch")) \(Text(verbatim: branch.name))")
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .font(.footnote.monospaced())
+    private func action(for branch: PullBranch) -> (() -> Void)? {
+        guard let source = source(of: branch) else { return nil }
+        let name = if case .commit = source { issue.title } else { DiffSpec.name(for: source) }
+        return { diffRequests?.showDiff(named: name, diff: DiffSpec(source: source)) }
     }
 
     /// `nil`: nothing here to compare.

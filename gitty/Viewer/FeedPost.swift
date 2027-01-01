@@ -155,10 +155,8 @@ struct PostHeader: View {
     let title: AttributedString
     /// Unread.
     let isNew: Bool
-    var font = Font.headline
     let detail: String
-    /// `nil`: not known.
-    let date: Date?
+    let date: Date
     var dateSeparator = " · "
     let symbolImage: String
     var color = Color.accentColor
@@ -190,7 +188,7 @@ struct PostHeader: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 (isNew ? Text("\(Text.newDot) \(Text(title))") : Text(title))
-                    .font(font)
+                    .font(.headline)
                     .fixedSize(horizontal: false, vertical: true)
                 times
                     .font(.caption)
@@ -203,8 +201,7 @@ struct PostHeader: View {
 
     /// One text, so that it wraps as one.
     private var times: Text {
-        guard let date else { return Text(verbatim: detail) }
-        return Text("\(detail)\(dateSeparator)\(Text(date, format: .relative(presentation: .named)))")
+        Text("\(detail)\(dateSeparator)\(Text(date, format: .relative(presentation: .named)))")
     }
 }
 
@@ -370,9 +367,8 @@ struct PostMenu: ViewModifier {
         case .commit(let commit):
             actions = [copy(commit.summary, name: copyTitle), copy(commit.id, name: String(localized: "Copy Commit Hash"))]
             url = link?.webURL(ofCommit: commit.id)
-        case .branch(let name):
-            actions = [copy(name, name: copyTitle)]
-            url = link?.webURL(ofBranch: name)
+        case .branch:
+            return []  // it has no post
         case .issue(let issue):
             actions = [copy(issue.title, name: copyTitle), copy("#\(issue.id)", name: String(localized: "Copy Number"))]
             url = issue.url
@@ -425,7 +421,7 @@ private struct EditMenu: UIGestureRecognizerRepresentable {
 struct PostActions: View {
     let id: String
     let branches: ProjectBranches
-    /// `nil` for a commit or a branch: they have no likes or comments.
+    /// `nil` for a commit: it has no likes or comments.
     var issue: Issue? = nil
     var onComments: (() -> Void)? = nil
 

@@ -16,13 +16,12 @@ enum PostItem: Identifiable {
 
     /// In the order of those about the same issue.
     enum Kind: CaseIterable {
-        case issues, branches, commits, pullRequests
+        case issues, commits, pullRequests
     }
 
     var kind: Kind {
         switch self {
-        case .commit: .commits
-        case .branch: .branches
+        case .commit, .branch: .commits
         case .issue(let issue): issue.isPullRequest ? .pullRequests : .issues
         }
     }

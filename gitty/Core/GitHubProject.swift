@@ -100,8 +100,6 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
 
     func webURL(ofCommit id: String) -> URL? { page("commit/" + id) }
 
-    func webURL(ofBranch name: String) -> URL? { page((forge == .github ? "tree/" : "src/branch/") + name) }
-
     /// The picture of whoever commits with it: an image's address, not the API. GitHub has the address
     /// already, with the commit.
     func avatar(ofEmail email: String) -> URL? {
