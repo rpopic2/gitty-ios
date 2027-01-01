@@ -179,7 +179,7 @@ struct SymbolsView: View, Equatable {
             switch byID[id] {
             case .header?: 50
             case .symbol(let symbol, _)?:
-                CGFloat(blocks.estimatedLineCount(of: symbol)) * lineHeight + 16
+                CGFloat(blocks.estimatedLines(of: symbol)) * lineHeight + 16
             case nil: 0
             }
         }
@@ -796,9 +796,13 @@ private struct SymbolTitle: View {
     }
 }
 
-/// One symbol's code, read, colored and laid out in the background; `layouts` is `nil` until then,
-/// while the preview stands in. Observed by that symbol's view alone, so preparing it redraws nothing
-/// else.
+private extension CodeSymbol {
+    /// The title shows its declaration: the code leaves that line out.
+    var hasDeclaration: Bool { kind != .file && kind != .lines && kind != .hunk }
+}
+
+/// One symbol's code, read, colored and laid out in the background; `layouts` is `nil` until then.
+/// Observed by that symbol's view alone, so preparing it redraws nothing else.
 @Observable
 private final class CodeBlock {
     let symbol: CodeSymbol
@@ -814,10 +818,10 @@ private final class CodeBlock {
     @ObservationIgnored private(set) var layoutKey: CodeLayoutKey?
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    /// Roughly, before its text is read (`nil`: not known).
-    let estimatedLines: Int?
+    /// See `CodeBlockStore.estimatedLines(of:)`.
+    let estimatedLines: Int
 
-    init(symbol: CodeSymbol, range: NSRange, theme: SyntaxTheme, estimatedLines: Int?) {
+    init(symbol: CodeSymbol, range: NSRange, theme: SyntaxTheme, estimatedLines: Int) {
         self.symbol = symbol
         self.range = range
         self.estimatedLines = estimatedLines
@@ -836,8 +840,7 @@ private final class CodeBlock {
         let preview = symbol.preview
         let fileExtension = file.pathExtension
         let highlighted = theme != .none
-        // The title shows the declaration: the code leaves its line out.
-        let dropsDeclaration = symbol.kind != .file && symbol.kind != .lines && symbol.kind != .hunk
+        let hasDeclaration = symbol.hasDeclaration
         let declarationLine = symbol.line
         // From the diff, not from the file.
         let hunkLines = symbol.kind == .hunk ? symbol.diff?.lines : nil
@@ -855,7 +858,7 @@ private final class CodeBlock {
                 let plain = (loaded?.code ?? preview).trimmingTrailingWhitespace()
                 firstLine = loaded?.firstLine ?? declarationLine  // the preview starts there
                 // Its line in the code: after any comment above the definition.
-                let dropped = dropsDeclaration ? max(0, declarationLine - firstLine) : nil
+                let dropped = hasDeclaration ? max(0, declarationLine - firstLine) : nil
                 let made = await Task.detached(priority: priority) {
                     CodePieces.texts(plain, leavingOut: dropped, fileExtension: fileExtension, highlighted: highlighted)
                 }.value
@@ -884,15 +887,7 @@ private final class CodeBlock {
         }
     }
 
-    /// Stands in until the code is laid out: its first lines, without the declaration.
-    var placeholder: String {
-        let preview = symbol.preview
-        guard symbol.kind != .file, symbol.kind != .lines, symbol.kind != .hunk else { return preview }
-        return preview.split(separator: "\n", omittingEmptySubsequences: false).dropFirst().joined(separator: "\n")
-    }
-
-    /// Kept when its layout goes: its stand-in is that tall, so coming back into view doesn't push the
-    /// list.
+    /// Kept when its layout goes, so coming back into view doesn't push the list.
     private(set) var rememberedHeight: (key: CodeLayoutKey, height: CGFloat)?
 
     /// Off screen for a while: it's made again when it comes back.
@@ -962,23 +957,18 @@ private final class CodeBlockStore {
         return block
     }
 
-    /// Up to the next symbol of its file, less its own declaration and a blank line. `nil` for the last
-    /// in its file, which nothing bounds. A hunk has its lines.
-    private func estimatedLines(of symbol: CodeSymbol) -> Int? {
-        if symbol.kind == .hunk { return symbol.diff?.lines.count }
-        guard symbol.kind != .file, symbol.kind != .lines,
-              let position = positions[symbol.id], position + 1 < symbols.count else { return nil }
-        let next = symbols[position + 1]
-        guard next.kind != .file, next.kind != .lines, next.fileURL == symbol.fileURL, next.line > symbol.line
-        else { return nil }
-        return max(0, next.line - symbol.line - 2)
-    }
-
-    /// For the table's estimate: `estimatedLines`, or its preview's.
-    func estimatedLineCount(of symbol: CodeSymbol) -> Int {
+    /// Before it's laid out: up to the next symbol of its file, less its own declaration and a blank line.
+    /// Its preview's for the last in its file, which nothing bounds. A hunk has its lines. 0 if the
+    /// declaration is all there is.
+    func estimatedLines(of symbol: CodeSymbol) -> Int {
+        if symbol.kind == .hunk { return symbol.diff?.lines.count ?? 0 }
+        let previewed = symbol.preview.split(separator: "\n", omittingEmptySubsequences: false).count
+        guard symbol.hasDeclaration, previewed > 1 else { return symbol.hasDeclaration ? 0 : previewed }
         updatePositions()
-        if let lines = estimatedLines(of: symbol) { return lines }
-        return max(1, symbol.preview.split(separator: "\n", omittingEmptySubsequences: false).count - 1)
+        guard let position = positions[symbol.id], position + 1 < symbols.count else { return previewed - 1 }
+        let next = symbols[position + 1]
+        guard next.hasDeclaration, next.fileURL == symbol.fileURL, next.line > symbol.line else { return previewed - 1 }
+        return max(0, next.line - symbol.line - 2)
     }
 
     /// A type stops where its first member starts: the members follow as their own blocks. In search
@@ -1304,18 +1294,19 @@ private struct SymbolCodeText: View {
     let onOpen: (PageAnchor?) -> Void
     @Environment(\.codeTextStyle) private var codeTextStyle
 
-    /// A one-line symbol: its declaration is all of it.
-    private var isEmpty: Bool {
-        if let layouts = block.layouts { layouts.isEmpty } else { block.placeholder.isEmpty }
+    /// Before it's laid out, as tall as it was, or about as tall as it'll be: coming in shorter and growing,
+    /// rows above kept moving the list on scrolling up. 0 for a one-line symbol: its declaration is all of it.
+    private var height: CGFloat {
+        if let layouts = block.layouts { return layouts.reduce(0) { $0 + $1.height } }
+        if let remembered = block.rememberedHeight, remembered.key == layoutKey { return remembered.height }
+        return CGFloat(block.estimatedLines) * codeTextStyle.lineHeight
     }
 
     var body: some View {
         code
-            .font(codeTextStyle.swiftUIFont)
-            .foregroundStyle(Color(uiColor: RawTextStyle.textColor))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, RawTextStyle.insets.left)
-            .padding(.vertical, isEmpty ? 0 : 8)
+            .padding(.vertical, height == 0 ? 0 : 8)
             .background(Color(uiColor: RawTextStyle.backgroundColor))
             .contentShape(Rectangle())
             .onTapGesture { tapped(nil) }
@@ -1355,27 +1346,9 @@ private struct SymbolCodeText: View {
             }
         } else if let layout = block.layouts?.first {
             piece(layout)
-        } else if isEmpty {
-            Color.clear.frame(height: 0)
-        } else if let remembered = block.rememberedHeight, remembered.key == layoutKey {
-            // Laid out before: as tall as it was, so it doesn't grow once it's laid out again.
-            placeholder
-                .frame(height: remembered.height, alignment: .topLeading)
-                .clipped()
-        } else if let lines = block.estimatedLines, lines > 0, let layoutKey {
-            // About as tall as it'll be: coming in shorter and growing, rows above kept moving the list
-            // on scrolling up.
-            placeholder
-                .frame(height: CGFloat(lines) * layoutKey.style.lineHeight, alignment: .topLeading)
-                .clipped()
         } else {
-            placeholder
+            Color.clear.frame(height: height)
         }
-    }
-
-    private var placeholder: some View {
-        Text(verbatim: block.placeholder)
-            .modifier(CodeLines())
     }
 
     /// While peeking, slid right with its line numbers.
