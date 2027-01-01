@@ -108,11 +108,6 @@ final class CodeDocumentModel {
         listFiles()
     }
 
-    /// The code font changed.
-    func restyle() {
-        forgetPageTexts()
-    }
-
     /// Pull to refresh on a file's page: downloads it again (a clone's pulls instead).
     func refresh(file: URL) async {
         guard await pullIfCloned(file) == nil else { return }
@@ -525,7 +520,8 @@ final class CodeDocumentModel {
         return nil
     }
 
-    private func forgetPageTexts() {
+    /// The code font or the files changed.
+    func forgetPageTexts() {
         for load in pageLoads.values { load.cancel() }
         pageLoads = [:]
         pageOrder = []

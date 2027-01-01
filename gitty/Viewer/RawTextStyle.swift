@@ -14,7 +14,6 @@ nonisolated struct RenderedText: @unchecked Sendable {
 /// - Default CSS: body margin 8, `<pre>` margin 1em, collapsing to 13 top/bottom and 8 left/right;
 ///   `tab-size` 8.
 nonisolated enum RawTextStyle {
-    static var fontSize: CGFloat { CodeTextStyle.current.size }
     static let tabWidthInSpaces: CGFloat = 8
     static let insets = UIEdgeInsets(top: 13, left: 8, bottom: 13, right: 8)
 
@@ -62,10 +61,9 @@ nonisolated enum RawTextStyle {
     }
 
     /// Only Copy, Select All, Share and Search Web. Call it from
-    /// `textView(_:editMenuForTextIn:suggestedActions:)`.
+    /// `textView(_:editMenuForTextIn:suggestedActions:)`. `extra` goes first.
     @MainActor
-    /// `extra` goes first.
-    static func editMenu(from suggested: [UIMenuElement], adding extra: [UIMenuElement] = []) -> UIMenu {
+    static func editMenu(from suggested: [UIMenuElement], adding extra: [UIMenuElement]) -> UIMenu {
         UIMenu(children: extra + keptMenuElements(suggested))
     }
 

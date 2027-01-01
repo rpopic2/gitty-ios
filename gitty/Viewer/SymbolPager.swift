@@ -204,7 +204,7 @@ struct SymbolPager: View {
         let file = symbol.fileURL
         var items = [FanItem.info { infoFile = InfoFile(url: file, symbol: symbol.kind == .file ? nil : symbol) },
                      FanItem(id: "history", title: String(localized: "Show History"), symbolImage: "clock.arrow.circlepath",
-                             action: { diffRequests?.showHistory(.file(file)) })]
+                             action: { diffRequests?.showHistory(of: file) })]
         if let show = stackActions?.showInCodeLevel {
             items.append(FanItem(id: "codeLevel", title: String(localized: "Show in Code Level"),
                                  symbolImage: "list.bullet.indent", action: { show(symbol) }))

@@ -37,8 +37,6 @@ nonisolated struct FileFilter: Equatable, Sendable {
         !token.isEmpty && !token.contains(where: { "*?/".contains($0) })
     }
 
-    static let none = FileFilter("")
-
     var isEmpty: Bool { words.isEmpty && includes.isEmpty && excludedWords.isEmpty && excludes.isEmpty }
 
     /// - Parameter path: inside the project, without a leading `/`.

@@ -178,7 +178,7 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         task = Task { [weak self] in
             if let index = await model.index(), !Task.isCancelled {
                 let files = await Task.detached(priority: .userInitiated) {
-                    FileNameSearch.symbols(inFilesNamed: query, in: index.symbols, maxRank: 5)
+                    FileNameSearch.symbols(inFilesNamed: query, in: index.symbols)
                 }.value
                 var listed: [CodeSymbol] = []
                 var listedIDs: Set<Int> = []
@@ -468,9 +468,6 @@ private struct AddressRow: View {
 struct ResultsBar {
     let isHidden: () -> Bool
     let setHidden: (Bool) -> Void
-
-    /// For results with nothing to hide.
-    static let none = ResultsBar(isHidden: { false }, setHidden: { _ in })
 }
 
 /// A search's results so far: a spinner until the first, and No Results if there are none. Observes the
@@ -478,7 +475,7 @@ struct ResultsBar {
 struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
     let search: Search
     /// `false` when a row above says what was found.
-    var showsNoResults = true
+    let showsNoResults: Bool
     @ViewBuilder let list: (_ symbols: [CodeSymbol], _ query: String) -> Results
 
     var body: some View {

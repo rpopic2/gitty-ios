@@ -658,8 +658,7 @@ actor CloneStore {
             guard let split = repository.mergeBase(base, head) else { throw CloneError.historyTooShort }
             let (commits, hasMore) = try repository.commits(from: split, to: head, limit: 200)
             return ResolvedComparison(comparison: comparison, before: split, after: head,
-                                      afterCommit: try repository.commit(head), commits: commits,
-                                      hasMoreCommits: hasMore)
+                                      commits: commits, hasMoreCommits: hasMore)
         }
     }
 

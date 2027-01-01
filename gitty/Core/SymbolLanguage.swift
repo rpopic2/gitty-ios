@@ -226,13 +226,6 @@ nonisolated struct SymbolLanguage: Sendable {
     static let all: [SymbolLanguage] = [.c, .cSharp, .swift, .proto, .rust, .python, .zig,
                                         .javaScript, .typeScript, .tsx, .html, .css]
 
-    /// For the project tree's code icon.
-    static let symbolFileExtensions: Set<String> = Set(all.flatMap(\.fileExtensions))
-
-    static func extensionHasSymbols(_ fileExtension: String) -> Bool {
-        symbolFileExtensions.contains(fileExtension.lowercased())
-    }
-
     static func forExtension(_ fileExtension: String) -> SymbolLanguage? {
         let ext = fileExtension.lowercased()
         return all.first { $0.fileExtensions.contains(ext) }

@@ -98,7 +98,7 @@ actor GitHubHistory {
         let before = response.merge_base_commit.sha
         files[Self.key(projectID, before, after.id)] = (response.files ?? []).map(Self.changedFile)
         let listed = response.commits.reversed().map(\.commit)  // GitHub's are oldest first
-        return ResolvedComparison(comparison: comparison, before: before, after: after.id, afterCommit: after,
+        return ResolvedComparison(comparison: comparison, before: before, after: after.id,
                                   commits: listed, hasMoreCommits: response.total_commits > listed.count)
     }
 

@@ -2,7 +2,9 @@ import Foundation
 
 /// Tabs as spaces up to the next tab stop: SwiftUI's `Text` has none.
 nonisolated enum TabExpansion {
-    static func expand(_ text: String, tabWidth: Int = 8) -> String {
+    private static let tabWidth = 8
+
+    static func expand(_ text: String) -> String {
         guard text.utf8.contains(UInt8(ascii: "\t")) else { return text }
         // Much faster than Characters, and columns only matter for ASCII code.
         var result = String.UnicodeScalarView()

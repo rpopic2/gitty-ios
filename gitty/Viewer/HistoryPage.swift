@@ -6,8 +6,7 @@ enum HistoryScope: Hashable {
     case file(URL)
 }
 
-/// A file's commits, newest first, from the project's clone (or GitHub). Tap
-/// one for its diff, on top.
+/// A file's commits, newest first, from the project's clone (or GitHub). Tap one for its diff, on top.
 struct HistoryPage: View {
     static let symbolName = "clock.arrow.circlepath"
 
@@ -277,7 +276,6 @@ final class HistoryModel: StackPageContent {
     }
 }
 
-/// Its new commits, then those here, `limit` at most.
 /// A commit in a list. Hold it for its hash, its info, or what's changed since it.
 struct CommitButton: View {
     let commit: GitCommit

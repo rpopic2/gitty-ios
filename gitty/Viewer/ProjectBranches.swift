@@ -145,11 +145,11 @@ final class ProjectBranches {
 
     /// Lists the branches and tags, from the clone or the remote, with their dates, one load at a time.
     /// Then, not waited for, the remote is asked for what's merged.
-    func load(refresh: Bool = false) async {
+    func load() async {
         let last = listing
         let task = Task {
             await last?.value
-            await list(refresh: refresh)
+            await list()
         }
         listing = task
         await task.value
@@ -163,14 +163,14 @@ final class ProjectBranches {
     @ObservationIgnored private var listing: Task<Void, Never>?
     @ObservationIgnored private var asking: Task<Void, Never>?
 
-    private func list(refresh: Bool) async {
+    private func list() async {
         if let clone, !clone.isLocal {
             if let listed = clone.remoteRefs {
                 refs = listed
             } else if let listed = try? await CloneStore.shared.refreshRefs(projectID: projectID) {
                 refs = listed
             }
-        } else if let listed = try? await ProjectStore.shared.refs(for: projectID, refresh: refresh) {
+        } else if let listed = try? await ProjectStore.shared.refs(for: projectID) {
             refs = listed
         }
         // A clone without the remote's list still knows what it has.

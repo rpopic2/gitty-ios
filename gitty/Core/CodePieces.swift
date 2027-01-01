@@ -5,7 +5,7 @@ nonisolated enum CodePieces {
     static let linesPerPiece = 100
 
     /// Without the newline between two pieces. One piece even for empty text.
-    static func ranges(in text: NSString, linesPerPiece: Int = linesPerPiece) -> [NSRange] {
+    static func ranges(in text: NSString) -> [NSRange] {
         var ranges: [NSRange] = []
         var start = 0
         var lines = 0

@@ -320,9 +320,9 @@ nonisolated final class GitRepository {
                 var type = GIT_OBJECT_ANY
                 if git_odb_read_header(&length, &type, odb, &id) == 0 { size = length }
             }
-            return ProjectTree.Entry(path: item.path, kind: item.kind, sha: Git.string(&id), size: size)
+            return ProjectTree.Entry(path: item.path, kind: item.kind, size: size)
         }
-        return ProjectTree(entries: entries, truncated: false, etag: nil, fetchedAt: .now)
+        return ProjectTree(entries: entries, etag: nil, fetchedAt: .now)
     }
 
     /// Where `origin`'s `ref` was when last fetched.

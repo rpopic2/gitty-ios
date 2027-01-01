@@ -107,12 +107,12 @@ nonisolated enum LocalFiles {
             while !parts.isEmpty {
                 let folder = parts.joined(separator: "/")
                 guard folders.insert(folder).inserted else { break }
-                entries.append(ProjectTree.Entry(path: folder, kind: .folder, sha: "", size: nil))
+                entries.append(ProjectTree.Entry(path: folder, kind: .folder, size: nil))
                 parts = parts.dropLast()
             }
-            entries.append(ProjectTree.Entry(path: item.path, kind: .file, sha: stamp(of: item), size: item.size))
+            entries.append(ProjectTree.Entry(path: item.path, kind: .file, size: item.size))
         }
-        return ProjectTree(entries: entries, truncated: false, etag: nil, fetchedAt: .now)
+        return ProjectTree(entries: entries, etag: nil, fetchedAt: .now)
     }
 
     /// Changes whenever the file does.

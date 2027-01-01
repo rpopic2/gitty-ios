@@ -4,23 +4,13 @@ import SwiftUI
 /// it's the files', before compression.
 @MainActor @Observable
 final class DownloadGuard {
-    struct Pending: Identifiable {
-        let id = UUID()
+    struct Pending {
+        let project: ProjectInfo
         /// `nil`: couldn't be told.
         let bytes: Int64?
-        let action: (_ estimate: Int64?) -> Void
     }
 
     var pending: Pending?
-
-    /// Passes `action` the estimate.
-    func run(estimate: Int64?, action: @escaping (_ estimate: Int64?) -> Void) {
-        if AutoUpdate.asksToDownload {
-            pending = Pending(bytes: estimate, action: action)
-        } else {
-            action(estimate)
-        }
-    }
 
     /// The whole project, with Git. The estimate is its files' size: compressed, it's less.
     func clone(_ projectID: String) {
@@ -28,12 +18,15 @@ final class DownloadGuard {
             guard let project = await ProjectStore.shared.project(id: projectID) else { return }
             let files = (try? await ProjectStore.shared.tree(for: projectID))?.1.entries ?? []
             let bytes = files.reduce(0) { $0 + Int64($1.size ?? 0) }
-            run(estimate: bytes > 0 ? bytes : nil) { estimate in
-                GitDownloads.shared.start(projectID: projectID, title: String(localized: "Cloning…"), estimate: estimate,
-                                          failure: String(localized: "Couldn’t Clone")) { progress in
-                    try await CloneStore.shared.clone(project, progress: progress)
-                }
-            }
+            let clone = Pending(project: project, bytes: bytes > 0 ? bytes : nil)
+            if AutoUpdate.asksToDownload { pending = clone } else { start(clone) }
+        }
+    }
+
+    fileprivate func start(_ clone: Pending) {
+        GitDownloads.shared.start(projectID: clone.project.id, title: String(localized: "Cloning…"), estimate: clone.bytes,
+                                  failure: String(localized: "Couldn’t Clone")) { progress in
+            try await CloneStore.shared.clone(clone.project, progress: progress)
         }
     }
 
@@ -68,7 +61,7 @@ private struct DownloadConfirmation: ViewModifier {
             isPresented: Binding(get: { downloads.pending != nil }, set: { if !$0 { downloads.pending = nil } }),
             titleVisibility: .visible, presenting: downloads.pending
         ) { pending in
-            Button("Download") { pending.action(pending.bytes) }
+            Button("Download") { downloads.start(pending) }
             Button("Cancel", role: .cancel) {}
         } message: { pending in
             if let bytes = pending.bytes {

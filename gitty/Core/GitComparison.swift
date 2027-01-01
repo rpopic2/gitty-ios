@@ -61,7 +61,6 @@ nonisolated struct ResolvedComparison: Hashable, Sendable {
     let comparison: GitComparison
     let before: String
     let after: String
-    let afterCommit: GitCommit
     let commits: [GitCommit]
     let hasMoreCommits: Bool
 

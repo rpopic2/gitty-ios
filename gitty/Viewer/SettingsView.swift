@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// From the bottom of the sidebar.
 struct SettingsView: View {

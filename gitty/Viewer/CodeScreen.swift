@@ -188,7 +188,7 @@ struct CodeScreen: View {
             state.pendingReopen = nil
             reopen(stack)
         }
-        .onChange(of: codeTextStyle) { model.restyle() }
+        .onChange(of: codeTextStyle) { model.forgetPageTexts() }
         // From the feed, a list or a diff's info.
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
@@ -200,9 +200,9 @@ struct CodeScreen: View {
             diffRequests?.didShowDiff()
         }
         // From a file's info.
-        .onChange(of: diffRequests?.historyToShow?.id) {
-            guard let shown = diffRequests?.historyToShow else { return }
-            showHistory(shown.scope)
+        .onChange(of: diffRequests?.historyToShow) {
+            guard let file = diffRequests?.historyToShow else { return }
+            showHistory(of: file)
             diffRequests?.didShowHistory()
         }
         .onChange(of: diffRequests?.cloneCount) { downloads.clone(projectID) }
@@ -281,7 +281,7 @@ struct CodeScreen: View {
             onOpen: { openPager(at: $0, anchor: nil) },
             onOpenAt: { openPager(at: $0, anchor: $1) },
             onBarCollapsedChange: { isBarHidden = $0 },
-            onShowHistory: { showHistory(.file($0)) },
+            onShowHistory: { showHistory(of: $0) },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
             folders: model.folderGroups,
@@ -420,7 +420,7 @@ struct CodeScreen: View {
             onOpen: { open($0, nil) },
             onOpenAt: { open($0, $1) },
             onBarCollapsedChange: bar.setHidden,
-            onShowHistory: { showHistory(.file($0)) },
+            onShowHistory: { showHistory(of: $0) },
             onDownloadFile: { model.download(file: $0) },
             downloadingFiles: model.downloadingFiles,
             folders: nil,
@@ -556,8 +556,8 @@ struct CodeScreen: View {
     }
 
     /// On top of the stack.
-    private func showHistory(_ scope: HistoryScope) {
-        let history = HistoryModel(scope: scope, source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)
+    private func showHistory(of file: URL) {
+        let history = HistoryModel(scope: .file(file), source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)
         cardPath.append(.history(history))
     }
 

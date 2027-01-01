@@ -244,14 +244,13 @@ nonisolated enum SymbolSearch {
     }
 
     /// Names that match, best first, ranked as symbols are. An empty query keeps them all.
-    /// - Parameter separator: what a name's last part follows, which counts most (`parser` finds
-    ///   `feature/parser` before `parser-old/main`).
-    static func matchingNames(_ query: String, in names: [String], separator: Character = "/") -> [String] {
+    /// What follows the last slash counts most (`parser` finds `feature/parser` before `parser-old/main`).
+    static func matchingNames(_ query: String, in names: [String]) -> [String] {
         let query = Query(query)
         guard !query.text.isEmpty else { return names }
         var ranked: [(name: String, rank: Int, index: Int)] = []
         for (index, name) in names.enumerated() {
-            guard let score = rank(query, Index.Entry(name, separator: separator)) else { continue }
+            guard let score = rank(query, Index.Entry(name, separator: "/")) else { continue }
             ranked.append((name: name, rank: score, index: index))
         }
         ranked.sort { a, b in a.rank != b.rank ? a.rank < b.rank : a.index < b.index }

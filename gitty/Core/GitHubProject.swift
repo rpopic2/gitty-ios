@@ -313,70 +313,20 @@ nonisolated struct ProjectTree: Codable, Sendable {
         }
         let path: String
         let kind: Kind
-        /// Git's hash of the file.
-        let sha: String
         let size: Int?
-
-        var name: String { path.split(separator: "/").last.map(String.init) ?? path }
     }
 
     let entries: [Entry]
-    /// GitHub cuts very large trees short (about 100k entries).
-    let truncated: Bool
     let etag: String?
     let fetchedAt: Date
 
-    nonisolated struct Directory: Sendable, Identifiable {
-        /// Relative to the project's folder.
-        let path: String
-        let files: [Entry]
-
-        var id: String { path }
-    }
-
-    /// The files inside `folder` that the filter lets through, by directory: the top first, then in
-    /// path order. In each, files with symbols come first, then the others, A–Z.
-    func directories(under folder: String, matching filter: FileFilter = .none) -> [Directory] {
-        let prefix = folder.isEmpty ? "" : folder + "/"
-        var groups: [String: [Entry]] = [:]
-        for entry in entries where entry.kind == .file && entry.path.hasPrefix(prefix) {
-            let relative = entry.path.dropFirst(prefix.count)
-            guard filter.matches(String(relative)) else { continue }
-            let directory = relative.lastIndex(of: "/").map { String(relative[..<$0]) } ?? ""
-            groups[directory, default: []].append(entry)
-        }
-        return groups.keys.sorted(by: Self.isDirectoryBefore).map { path in
-            Directory(path: path, files: (groups[path] ?? []).sorted(by: Self.isFileBefore))
-        }
-    }
-
     /// At any depth.
-    func files(under folder: String, matching filter: FileFilter = .none) -> [Entry] {
+    func files(under folder: String, matching filter: FileFilter) -> [Entry] {
         let prefix = folder.isEmpty ? "" : folder + "/"
         return entries.filter {
             $0.kind == .file && $0.path.hasPrefix(prefix)
                 && filter.matches(String($0.path.dropFirst(prefix.count)))
         }
-    }
-
-    static func isCode(_ entry: Entry) -> Bool {
-        let ext = (entry.name as NSString).pathExtension
-        return SymbolLanguage.extensionHasSymbols(ext)
-    }
-
-    /// By path components, so subdirectories follow their directory directly.
-    private static func isDirectoryBefore(_ lhs: String, _ rhs: String) -> Bool {
-        let left = lhs.split(separator: "/"), right = rhs.split(separator: "/")
-        for (a, b) in zip(left, right) where a != b {
-            return a.localizedStandardCompare(b) == .orderedAscending
-        }
-        return left.count < right.count
-    }
-
-    private static func isFileBefore(_ lhs: Entry, _ rhs: Entry) -> Bool {
-        let left = isCode(lhs), right = isCode(rhs)
-        if left != right { return left }
-        return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
     }
 }
 
@@ -495,7 +445,7 @@ actor ProjectStore {
             if !refresh, let tree = trees[id] { return (project, tree) }
             // Not cloned yet: no files until it is.
             if project.link != nil, await CloneStore.shared.record(forProject: id) == nil {
-                return (project, ProjectTree(entries: [], truncated: false, etag: nil, fetchedAt: .now))
+                return (project, ProjectTree(entries: [], etag: nil, fetchedAt: .now))
             }
             let tree = try await CloneStore.shared.tree(projectID: id)
             // `nil` for a plain folder, or HEAD detached.
@@ -603,9 +553,8 @@ actor ProjectStore {
     /// `nil`: unchanged (HTTP 304).
     private func fetchTree(_ link: RepoLink, ref: String, etag: String?) async throws -> ProjectTree? {
         nonisolated struct Response: Decodable {
-            nonisolated struct Item: Decodable { let path: String; let type: String; let sha: String; let size: Int? }
+            nonisolated struct Item: Decodable { let path: String; let type: String; let size: Int? }
             let tree: [Item]
-            let truncated: Bool
         }
         let encodedRef = ref.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ref
         let (data, response) = try await get(
@@ -615,11 +564,10 @@ actor ProjectStore {
         let decoded = try JSONDecoder().decode(Response.self, from: data)
         let entries = decoded.tree.compactMap { item in
             ProjectTree.Entry.Kind(rawValue: item.type).map {
-                ProjectTree.Entry(path: item.path, kind: $0, sha: item.sha, size: item.size)
+                ProjectTree.Entry(path: item.path, kind: $0, size: item.size)
             }
         }
-        return ProjectTree(entries: entries, truncated: decoded.truncated,
-                           etag: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag"),
+        return ProjectTree(entries: entries, etag: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag"),
                            fetchedAt: .now)
     }
 
@@ -726,8 +674,6 @@ actor ProjectStore {
     // MARK: Disk
 
     private var indexURL: URL { directory.appending(path: "project-list.json") }
-    /// From before projects could be reordered: oldest first.
-    private var oldIndexURL: URL { directory.appending(path: "projects.json") }
 
     private func treeURL(for id: String) -> URL {
         let digest = SHA256.hash(data: Data(id.utf8))
@@ -735,13 +681,8 @@ actor ProjectStore {
     }
 
     private func loadIndex() -> [ProjectInfo] {
-        if let data = try? Data(contentsOf: indexURL) {
-            return (try? JSONDecoder().decode([ProjectInfo].self, from: data)) ?? []
-        }
-        guard let data = try? Data(contentsOf: oldIndexURL),
-              let old = try? JSONDecoder().decode([ProjectInfo].self, from: data)
-        else { return [] }
-        return old.sorted { $0.addedAt > $1.addedAt }
+        guard let data = try? Data(contentsOf: indexURL) else { return [] }
+        return (try? JSONDecoder().decode([ProjectInfo].self, from: data)) ?? []
     }
 
     private func saveIndex(_ index: [ProjectInfo]) {
@@ -749,7 +690,6 @@ actor ProjectStore {
         guard let data = try? JSONEncoder().encode(index),
               (try? data.write(to: indexURL, options: .atomic)) != nil
         else { return }
-        try? FileManager.default.removeItem(at: oldIndexURL)
         Task { @MainActor in ProjectListVersion.shared.bump() }
     }
 

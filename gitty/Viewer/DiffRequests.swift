@@ -6,7 +6,8 @@ import Observation
 @MainActor @Observable
 final class DiffRequests {
     private(set) var diffToShow: DiffToShow?
-    private(set) var historyToShow: HistoryToShow?
+    /// A file's.
+    private(set) var historyToShow: URL?
     /// Up each time Clone is tapped, wherever that is.
     private(set) var cloneCount = 0
 
@@ -20,11 +21,6 @@ final class DiffRequests {
         var line: Int? = nil
         /// With its info up, to change its sides.
         var showsInfo = false
-    }
-
-    struct HistoryToShow: Identifiable {
-        let id = UUID()
-        let scope: HistoryScope
     }
 
     func showDiff(named name: String, diff: DiffSpec, path: String? = nil, line: Int? = nil,
@@ -45,8 +41,8 @@ final class DiffRequests {
                  diff: DiffSpec(source: source), path: path, line: line, showsInfo: showsInfo)
     }
 
-    func showHistory(_ scope: HistoryScope) {
-        historyToShow = HistoryToShow(scope: scope)
+    func showHistory(of file: URL) {
+        historyToShow = file
     }
 
     /// The open project.
