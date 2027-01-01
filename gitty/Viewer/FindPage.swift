@@ -33,7 +33,7 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
     /// Those the project has.
     static func kinds(for projectID: String) -> [FindKind] {
         let record = CloneIndex.shared.record(forProject: projectID)
-        let link = projectID.hasPrefix("local/") ? record?.origin : RepoLink.typed(projectID)
+        let link = RepoLink.ofProject(projectID)
         return allCases.filter { kind in
             switch kind {
             case .issue: link.flatMap { $0.forge.issues(of: $0) } != nil

@@ -52,11 +52,49 @@ final class ProjectBranches {
     private init(projectID: String) {
         self.projectID = projectID
         justRead = Set(UserDefaults.standard.stringArray(forKey: "justReadBranches:" + projectID) ?? [])
+        // From before they had their times: older than any change since.
+        if let old = UserDefaults.standard.stringArray(forKey: "flaggedBranches:" + projectID) {
+            bookmarks = Dictionary(uniqueKeysWithValues: Set(old).map { (sharedName($0), 1) }).merging(bookmarks) { $1 }
+            UserDefaults.standard.removeObject(forKey: "flaggedBranches:" + projectID)
+        }
         readBookmarks()
     }
 
+    // MARK: Bookmarks
+
+    /// By repository, not by project: a local folder has those of the same project from its forge.
+    static func bookmarksKey(of projectID: String) -> String {
+        let link = RepoLink.ofProject(projectID)
+        return "bookmarks:" + (link.map { "\($0.forge.host)/\($0.owner)/\($0.repo)".lowercased() } ?? projectID)
+    }
+
+    /// When each was last put on, in milliseconds, or taken off (negative): devices can then combine theirs.
+    private var bookmarks: [String: Int] {
+        get { UserDefaults.standard.dictionary(forKey: Self.bookmarksKey(of: projectID)) as? [String: Int] ?? [:] }
+        set { CloudSync.save(newValue, forKey: Self.bookmarksKey(of: projectID)) }
+    }
+
+    /// A local folder calls the remote's branch `x` `origin/x`. Its own branches are only for folders.
+    private func sharedName(_ name: String) -> String {
+        guard projectID.hasPrefix("local/"), !name.contains(":") else { return name }
+        return name.hasPrefix("origin/") ? String(name.dropFirst(7)) : "local:" + name
+    }
+
+    private func ownName(_ shared: String) -> String? {
+        let isFolder = projectID.hasPrefix("local/")
+        if shared.hasPrefix("local:") { return isFolder ? String(shared.dropFirst(6)) : nil }
+        return isFolder && !shared.contains(":") ? "origin/" + shared : shared
+    }
+
     private func readBookmarks() {
-        bookmarked = Set(UserDefaults.standard.stringArray(forKey: "flaggedBranches:" + projectID) ?? [])
+        bookmarked = Set(bookmarks.filter { $0.value > 0 }.keys.compactMap(ownName))
+    }
+
+    func toggleBookmark(_ name: String) {
+        let now = Int(Date.now.timeIntervalSince1970 * 1000)
+        bookmarks[sharedName(name)] = bookmarked.contains(name) ? -now : now
+        // Another project may be of the same repository.
+        for branches in Self.all.values { branches.readBookmarks() }
     }
 
     /// Another device's came.
@@ -110,11 +148,6 @@ final class ProjectBranches {
     func markUnread(_ name: String) {
         readCommits[name] = "unread"  // not taken out: another device's would come back
         update()
-    }
-
-    func toggleBookmark(_ name: String) {
-        bookmarked.formSymmetricDifference([name])
-        CloudSync.save(Array(bookmarked), forKey: "flaggedBranches:" + projectID)
     }
 
     func forgetJustRead() {

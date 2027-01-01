@@ -11,11 +11,11 @@ enum CloudSync {
         NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
                                                object: cloud, queue: .main) { note in
             let keys = note.userInfo?[NSUbiquitousKeyValueStoreChangedKeysKey] as? [String] ?? []
-            // Later, what comes is newer than what's here.
-            let isFirst = note.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int != NSUbiquitousKeyValueStoreServerChange
-            MainActor.assumeIsolated { take(keys, isFirst: isFirst) }
+            MainActor.assumeIsolated { take(keys) }
         }
         cloud.synchronize()
+        // What came while the app was closed, or before it knew a key.
+        take(Array(cloud.dictionaryRepresentation.keys))
         for (key, value) in UserDefaults.standard.dictionaryRepresentation()
         where isSynced(key) && cloud.object(forKey: cloudKey(key)) == nil {
             send(value, for: key)
@@ -23,8 +23,9 @@ enum CloudSync {
     }
 
     static func save(_ value: Any?, forKey key: String) {
+        guard let value else { return remove(key) }
         UserDefaults.standard.set(value, forKey: key)
-        if let value, isSynced(key) { send(value, for: key) }
+        if isSynced(key) { send(value, for: key) }
     }
 
     static func remove(_ key: String) {
@@ -36,7 +37,7 @@ enum CloudSync {
     private static func isSynced(_ key: String) -> Bool {
         let parts = key.split(separator: ":", maxSplits: 1)
         return parts.count == 2 && !parts[1].hasPrefix("local/")
-            && ["feedPlace", "feedSeen", "feedExplored", "readRefs", "flaggedBranches"]
+            && ["feedPlace", "feedSeen", "feedExplored", "readRefs", "bookmarks"]
                 .contains(parts[0])
     }
 
@@ -50,10 +51,10 @@ enum CloudSync {
     }
 
     /// The screens open now keep what they show, but for the bookmarks and the read branches.
-    private static func take(_ cloudKeys: [String], isFirst: Bool) {
+    private static func take(_ cloudKeys: [String]) {
         for cloudKey in cloudKeys {
             guard let (key, theirs) = cloud.dictionary(forKey: cloudKey)?.first, isSynced(key) else { continue }
-            let both = merged(UserDefaults.standard.object(forKey: key), theirs, key: key, isFirst: isFirst)
+            let both = merged(UserDefaults.standard.object(forKey: key), theirs)
             UserDefaults.standard.set(both, forKey: key)
             // What only this device had.
             if !isSame(both, theirs) { send(both, for: key) }
@@ -61,14 +62,15 @@ enum CloudSync {
         ProjectBranches.reloadSaved()
     }
 
-    /// The furthest read on either; one's latest bookmarks.
-    private static func merged(_ ours: Any?, _ theirs: Any, key: String, isFirst: Bool) -> Any {
+    /// The furthest read on either, and the last change to each bookmark.
+    private static func merged(_ ours: Any?, _ theirs: Any) -> Any {
         switch (ours, theirs) {
         case (let ours as Date, let theirs as Date):
             return max(ours, theirs)
         case (let ours as [String], let theirs as [String]):
-            if key.hasPrefix("flaggedBranches:"), !isFirst { return theirs }
             return Array(Set(ours).union(theirs))
+        case (let ours as [String: Int], let theirs as [String: Int]):
+            return ours.merging(theirs) { (abs($0), $0) > (abs($1), $1) ? $0 : $1 }
         case (let ours as [String: String], let theirs as [String: String]):
             return ours.merging(theirs) { $1 }
         default:

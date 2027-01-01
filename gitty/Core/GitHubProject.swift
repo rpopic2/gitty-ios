@@ -114,6 +114,11 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         URL(string: "https://\(forge.host)/\(owner)/\(repo)")?.appending(path: path)
     }
 
+    /// A local folder's is its `origin`'s.
+    static func ofProject(_ id: String) -> RepoLink? {
+        id.hasPrefix("local/") ? CloneIndex.shared.record(forProject: id)?.origin : typed(id)
+    }
+
     /// `owner/repo`, `github.com/owner/repo`, or a whole link. `nil` for anything else.
     /// - Parameter owner: of just `repo`.
     static func typed(_ text: String, owner: String? = nil) -> RepoLink? {
