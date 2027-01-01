@@ -168,7 +168,7 @@ nonisolated struct GitHubIssues: IssueWriter {
     }
 
     func issue(_ id: Int) async throws -> Issue {
-        try await get(Item.self, "issues/\(id)").issue(in: link)
+        try await get(Item.self, "issues/\(id)", query: nil).issue(in: link)
     }
 
     func suggested(_ suggestion: IssueSuggestion) async throws -> [Issue] {
@@ -349,7 +349,7 @@ nonisolated struct GitHubIssues: IssueWriter {
             guard let file = URL(string: "https://raw.githubusercontent.com/" + path) else { throw ProjectError.notFound }
             return try await ProjectStore.shared.data(at: file)
         }
-        let page = try decode(Page.self, from: try await ProjectStore.shared.api(path(post), accept: "application/vnd.github.full+json"))
+        let page = try decode(Page.self, from: try await ProjectStore.shared.fullPost(path(post)))
         let found = page.bodyHtml.components(separatedBy: "src=\"").dropFirst()
             .compactMap { $0.components(separatedBy: "\"").first }.first { $0.contains(id) }
         let address = found.flatMap { URL(string: $0.replacingOccurrences(of: "&amp;", with: "&")) }
@@ -364,7 +364,7 @@ nonisolated struct GitHubIssues: IssueWriter {
 
     func unlike(_ id: Int, reaction: Int) async throws {
         do {
-            _ = try await ProjectStore.shared.send("DELETE", path("issues/\(id)/reactions/\(reaction)"))
+            _ = try await ProjectStore.shared.send("DELETE", path("issues/\(id)/reactions/\(reaction)"), body: nil)
         } catch ProjectError.notFound {}  // taken back on GitHub already
     }
 
@@ -612,7 +612,7 @@ nonisolated struct GitHubIssues: IssueWriter {
     }
 
     func pullBranch(of id: Int) async throws -> PullBranch {
-        try await get(Pull.self, "pulls/\(id)").branch
+        try await get(Pull.self, "pulls/\(id)", query: nil).branch
     }
 
     /// `nil` for a deleted account, which GitHub shows as "ghost".
@@ -625,7 +625,7 @@ nonisolated struct GitHubIssues: IssueWriter {
     private func path(_ path: String) -> String { "/repos/\(link.owner)/\(link.repo)/\(path)" }
     private func paging(_ page: Int) -> String { "per_page=\(issuePageSize)&page=\(page)" }
 
-    private func get<Answer: Decodable>(_ type: Answer.Type, _ path: String, query: String? = nil) async throws -> Answer {
+    private func get<Answer: Decodable>(_ type: Answer.Type, _ path: String, query: String?) async throws -> Answer {
         try decode(type, from: try await ProjectStore.shared.api(self.path(path), query: query))
     }
 

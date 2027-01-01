@@ -32,7 +32,7 @@ actor GitHubHistory {
     // MARK: Commits
 
     /// Newest first; with `path`, those that changed it.
-    func log(projectID: String, path: String? = nil, limit: Int) async throws -> GitFileHistory {
+    func log(projectID: String, path: String?, limit: Int) async throws -> GitFileHistory {
         let (link, ref) = try await repository(projectID)
         let key = projectID + "|" + ref + "|" + (path ?? "")
         var listed = lists[key] ?? []
@@ -57,7 +57,8 @@ actor GitHubHistory {
         let key = projectID + "|" + id
         if let commit = commits[key], let files = files[key] { return (commit, files) }
         let (link, _) = try await repository(projectID)
-        let item = try await decode(Item.self, path: "/repos/\(link.owner)/\(link.repo)/commits/\(Self.pathSegment(id))")
+        let item = try await decode(Item.self, path: "/repos/\(link.owner)/\(link.repo)/commits/\(Self.pathSegment(id))",
+                                    query: nil)
         let changed = (item.files ?? []).map(Self.changedFile)
         // By its hash too: a branch's name moves on.
         for name in [key, projectID + "|" + item.sha] {
@@ -85,7 +86,7 @@ actor GitHubHistory {
             }
         }
         let basehead = Self.pathSegment(name(comparison.base)) + "..." + Self.pathSegment(name(comparison.head))
-        let response = try await decode(Response.self, path: "/repos/\(link.owner)/\(link.repo)/compare/\(basehead)")
+        let response = try await decode(Response.self, path: "/repos/\(link.owner)/\(link.repo)/compare/\(basehead)", query: nil)
         let after = try await commit(projectID: projectID, id: name(comparison.head))
         let before = response.merge_base_commit.sha
         files[Self.key(projectID, before, after.id)] = (response.files ?? []).map(Self.changedFile)
@@ -112,7 +113,7 @@ actor GitHubHistory {
         nonisolated struct Response: Decodable { let files: [Item.File]? }
         let (link, _) = try await repository(projectID)
         let basehead = Self.pathSegment(sides.before) + "..." + Self.pathSegment(sides.after)
-        let changed = (try await decode(Response.self, path: "/repos/\(link.owner)/\(link.repo)/compare/\(basehead)")
+        let changed = (try await decode(Response.self, path: "/repos/\(link.owner)/\(link.repo)/compare/\(basehead)", query: nil)
             .files ?? []).map(Self.changedFile)
         files[key] = changed
         return changed
@@ -160,7 +161,7 @@ actor GitHubHistory {
         return (link, project.ref ?? "HEAD")
     }
 
-    private func decode<Value: Decodable>(_ type: Value.Type, path: String, query: String? = nil) async throws -> Value {
+    private func decode<Value: Decodable>(_ type: Value.Type, path: String, query: String?) async throws -> Value {
         let data = try await ProjectStore.shared.api(path, query: query)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601

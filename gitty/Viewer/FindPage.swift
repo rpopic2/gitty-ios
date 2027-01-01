@@ -367,7 +367,7 @@ final class FindModel: StackPageContent {
         let task: Task<Void, any Error> = reading ?? Task {
             defer { reading = nil }
             let count = max(Self.step, isCloned ? commits.count * 4 : commits.count + Self.step)
-            let log = try await CloneStore.shared.log(projectID: projectID, limit: count)
+            let log = try await CloneStore.shared.log(projectID: projectID, path: nil, limit: count)
             commits = log.commits
             hasMoreCommits = log.hasMoreHere && count < Self.maxCommits
         }

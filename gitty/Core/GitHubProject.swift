@@ -28,25 +28,6 @@ nonisolated enum Forge: String, Codable, Sendable, CaseIterable {
         let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         return allCases.first { $0.host == bare }
     }
-
-    func cloneURL(owner: String, repo: String) -> URL? {
-        URL(string: "https://\(host)/\(owner)/\(repo).git")
-    }
-
-    /// A file's address in gitty, and for a Web project where it downloads from.
-    func rawURL(owner: String, repo: String, ref: String, path: String) -> URL? {
-        var components = URLComponents()
-        components.scheme = "https"
-        switch self {
-        case .github:
-            components.host = "raw.githubusercontent.com"
-            components.path = "/" + [owner, repo, ref, path].joined(separator: "/")
-        case .codeberg:
-            components.host = host
-            components.path = "/" + [owner, repo, "raw", ref, path].joined(separator: "/")
-        }
-        return components.url
-    }
 }
 
 /// A repository link that opens as a project: `github.com/owner/repo`, optionally with
@@ -78,7 +59,24 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         return components.url
     }
 
-    init(forge: Forge = .github, owner: String, repo: String, treePath: [String] = []) {
+    var cloneURL: URL? { URL(string: "https://\(forge.host)/\(owner)/\(repo).git") }
+
+    /// A file's address in gitty, and for a Web project where it downloads from.
+    func rawURL(ref: String, path: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "https"
+        switch forge {
+        case .github:
+            components.host = "raw.githubusercontent.com"
+            components.path = "/" + [owner, repo, ref, path].joined(separator: "/")
+        case .codeberg:
+            components.host = forge.host
+            components.path = "/" + [owner, repo, "raw", ref, path].joined(separator: "/")
+        }
+        return components.url
+    }
+
+    init(forge: Forge, owner: String, repo: String, treePath: [String]) {
         self.forge = forge
         self.owner = owner
         self.repo = repo
@@ -114,12 +112,12 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
 
     /// A local folder's is its `origin`'s.
     static func ofProject(_ id: String) -> RepoLink? {
-        id.hasPrefix("local/") ? CloneIndex.shared.record(forProject: id)?.origin : typed(id)
+        id.hasPrefix("local/") ? CloneIndex.shared.record(forProject: id)?.origin : typed(id, owner: nil)
     }
 
     /// `owner/repo`, `github.com/owner/repo`, or a whole link. `nil` for anything else.
     /// - Parameter owner: of just `repo`.
-    static func typed(_ text: String, owner: String? = nil) -> RepoLink? {
+    static func typed(_ text: String, owner: String?) -> RepoLink? {
         var address = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let owner, !address.isEmpty, !address.contains("/") { address = owner + "/" + address }
         let lowered = address.lowercased()
@@ -156,7 +154,7 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         guard url.host()?.lowercased() == "raw.githubusercontent.com" else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }  // owner, repo, ref…, path…
         guard parts.count >= 4 else { return nil }
-        self.init(owner: parts[0], repo: parts[1])
+        self.init(forge: .github, owner: parts[0], repo: parts[1], treePath: [])
     }
 
     init?(_ url: URL) {
@@ -166,16 +164,12 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         var repo = parts[1]
         if repo.hasSuffix(".git") { repo.removeLast(4) }
         guard !repo.isEmpty else { return nil }
-        switch parts.count {
-        case 2:
-            self.init(forge: forge, owner: parts[0], repo: repo)
-        case _ where !forge.hasWebAPI:
-            self.init(forge: forge, owner: parts[0], repo: repo)  // any page of it: the repository
-        case 3... where parts[2] == "tree" && parts.count >= 4:
-            self.init(owner: parts[0], repo: repo, treePath: Array(parts[3...]))
-        default:
-            return nil  // a file, an issue, a pull request…
+        var treePath: [String] = []
+        if forge.hasWebAPI, parts.count > 2 {  // another's: any page of it is the repository
+            guard parts[2] == "tree", parts.count > 3 else { return nil }  // a file, an issue, a pull request…
+            treePath = Array(parts[3...])
         }
+        self.init(forge: forge, owner: parts[0], repo: repo, treePath: treePath)
     }
 }
 
@@ -211,7 +205,7 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
     }
 
     /// Where its issues are: a local folder's `origin` too.
-    var forgeLink: RepoLink? { link ?? CloneIndex.shared.record(forProject: id)?.origin }
+    var forgeLink: RepoLink? { RepoLink.ofProject(id) }
 
     /// `nil` when it can only be read from a clone.
     var webLink: RepoLink? {
@@ -263,14 +257,14 @@ nonisolated struct ProjectInfo: Hashable, Codable, Sendable, Identifiable {
             return components.url
         case .repository(let link):
             guard let ref else { return nil }
-            return link.forge.rawURL(owner: link.owner, repo: link.repo, ref: ref, path: path)
+            return link.rawURL(ref: ref, path: path)
         }
     }
 
     /// How its files' addresses start, on every branch.
     var filesPrefix: String? {
         guard let link else { return rawURL(for: "")?.absoluteString }
-        return link.forge.rawURL(owner: link.owner, repo: link.repo, ref: "", path: "")
+        return link.rawURL(ref: "", path: "")
             .map { String($0.absoluteString.dropLast()) }  // the empty ref's slash
     }
 
@@ -316,7 +310,6 @@ nonisolated struct ProjectTree: Codable, Sendable {
 
     let entries: [Entry]
     let etag: String?
-    let fetchedAt: Date
 
     /// At any depth.
     func files(under folder: String, matching filter: FileFilter) -> [Entry] {
@@ -392,7 +385,7 @@ actor ProjectStore {
             project.ref = ref
             project.folder = folder
             saveTree(tree, for: link.id)
-        } else if let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo) {
+        } else if let remote = link.cloneURL {
             let refs = remote.appending(path: "info/refs")
                 .appending(queryItems: [URLQueryItem(name: "service", value: "git-upload-pack")])
             let (data, response) = try await session.data(from: refs)
@@ -420,14 +413,14 @@ actor ProjectStore {
     // MARK: Trees
 
     /// Fetched only if there's none saved (or `refresh`).
-    func tree(for id: String, refresh: Bool = false) async throws -> (ProjectInfo, ProjectTree) {
+    func tree(for id: String, refresh: Bool) async throws -> (ProjectInfo, ProjectTree) {
         guard var project = project(id: id) else { throw ProjectError.unknownProject }
         // A local folder, or no Web API: listed as it is now, not saved.
         guard let link = project.webLink else {
             if !refresh, let tree = trees[id] { return (project, tree) }
             // Not cloned yet: no files until it is.
             if project.link != nil, await CloneStore.shared.record(forProject: id) == nil {
-                return (project, ProjectTree(entries: [], etag: nil, fetchedAt: .now))
+                return (project, ProjectTree(entries: [], etag: nil))
             }
             let tree = try await CloneStore.shared.tree(projectID: id)
             // `nil` for a plain folder, or HEAD detached.
@@ -478,11 +471,11 @@ actor ProjectStore {
     // MARK: Branches and tags
 
     /// Fetched once per run (or on `refresh`).
-    func refs(for id: String, refresh: Bool = false) async throws -> ProjectRefs {
+    func refs(for id: String, refresh: Bool) async throws -> ProjectRefs {
         guard let project = project(id: id) else { throw ProjectError.unknownProject }
         if !refresh, let known = refsCache[id] { return known }
         // A local folder's own, read again; a clone's as Git listed them.
-        guard let link = project.webLink, let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo) else {
+        guard let link = project.webLink, let remote = link.cloneURL else {
             try await CloneStore.shared.refreshLocal(projectID: id)
             return await CloneStore.shared.record(forProject: id)?.remoteRefs ?? ProjectRefs(branches: [], tags: [])
         }
@@ -495,23 +488,15 @@ actor ProjectStore {
     private var refsCache: [String: ProjectRefs] = [:]
 
     /// Moves the project to another branch or tag: its files' addresses change with it.
-    func setRef(_ ref: String, for id: String) async throws -> (ProjectInfo, ProjectTree) {
+    /// - Parameter tree: its file list from the clone. `nil`: asked for.
+    func setRef(_ ref: String, for id: String, tree: ProjectTree?) async throws {
         guard var project = project(id: id) else { throw ProjectError.unknownProject }
-        guard let link = project.webLink else { throw ProjectError.notFound }  // a clone checks out instead
-        guard let tree = try await fetchTree(link, ref: ref, etag: nil) else { throw ProjectError.notFound }
+        var tree = tree
+        if tree == nil, let link = project.webLink { tree = try await fetchTree(link, ref: ref, etag: nil) }
+        guard let files = tree else { throw ProjectError.notFound }
         project.ref = ref
         update(project)
-        saveTree(tree, for: id)
-        return (project, tree)
-    }
-
-    /// With its file list from the clone: no network.
-    func setRef(_ ref: String, for id: String, tree: ProjectTree) throws -> (ProjectInfo, ProjectTree) {
-        guard var project = project(id: id) else { throw ProjectError.unknownProject }
-        project.ref = ref
-        update(project)
-        if project.webLink == nil { trees[id] = tree } else { saveTree(tree, for: id) }
-        return (project, tree)
+        if project.webLink == nil { trees[id] = files } else { saveTree(files, for: id) }
     }
 
     /// (ref, folder) pairs, most likely first.
@@ -527,8 +512,7 @@ actor ProjectStore {
 
     private func defaultBranch(of link: RepoLink) async throws -> String {
         nonisolated struct Repository: Decodable { let default_branch: String }
-        let (data, response) = try await get(path: "/repos/\(link.owner)/\(link.repo)", etag: nil)
-        try check(response, data)
+        let data = try await api("/repos/\(link.owner)/\(link.repo)", query: nil)
         return try JSONDecoder().decode(Repository.self, from: data).default_branch
     }
 
@@ -539,8 +523,8 @@ actor ProjectStore {
             let tree: [Item]
         }
         let encodedRef = ref.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ref
-        let (data, response) = try await get(
-            path: "/repos/\(link.owner)/\(link.repo)/git/trees/\(encodedRef)", query: "recursive=1", etag: etag)
+        let (data, response) = try await fetch(try gitHubRequest(
+            "/repos/\(link.owner)/\(link.repo)/git/trees/\(encodedRef)", query: "recursive=1", etag: etag))
         if (response as? HTTPURLResponse)?.statusCode == 304 { return nil }
         try check(response, data)
         let decoded = try JSONDecoder().decode(Response.self, from: data)
@@ -549,22 +533,29 @@ actor ProjectStore {
                 ProjectTree.Entry(path: item.path, kind: $0, size: item.size)
             }
         }
-        return ProjectTree(entries: entries, etag: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag"),
-                           fetchedAt: .now)
+        return ProjectTree(entries: entries, etag: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag"))
     }
 
-    /// For `GitHubHistory`.
-    func api(_ path: String, query: String? = nil, accept: String = jsonType) async throws -> Data {
-        // Not another type's: an image's address in it expires.
-        let key = accept == Self.jsonType ? "\(path)?\(query ?? "")" as NSString : nil
-        let last = key.flatMap { answers.object(forKey: $0) }
-        let (data, response) = try await get(path: path, query: query, accept: accept, etag: last?.etag)
+    /// GitHub's answer.
+    func api(_ path: String, query: String?) async throws -> Data {
+        let key = "\(path)?\(query ?? "")" as NSString
+        let last = answers.object(forKey: key)
+        let (data, response) = try await fetch(try gitHubRequest(path, query: query, etag: last?.etag))
         let http = response as? HTTPURLResponse
         if let last, http?.statusCode == 304 { return last.data }
         try check(response, data)
-        if let key, let etag = http?.value(forHTTPHeaderField: "ETag") {
+        if let etag = http?.value(forHTTPHeaderField: "ETag") {
             answers.setObject(Answer(etag: etag, data: data), forKey: key)
         }
+        return data
+    }
+
+    /// A post of GitHub's, as its web page has it too. Not kept: an image's address in it expires.
+    func fullPost(_ path: String) async throws -> Data {
+        var request = try gitHubRequest(path, query: nil, etag: nil)
+        request.setValue("application/vnd.github.full+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await fetch(request)
+        try check(response, data)
         return data
     }
 
@@ -583,18 +574,18 @@ actor ProjectStore {
 
     /// Any address. Signed in only for GitHub's own.
     func data(at url: URL) async throws -> Data {
-        let (data, response) = try await fetch(URLRequest(url: url), url: url)
+        let (data, response) = try await fetch(URLRequest(url: url))
         try check(response, data)
         return data
     }
 
-    nonisolated static let jsonType = "application/vnd.github+json"
-
     /// Changes something on GitHub.
     /// - Returns: its answer, and whether it's something new.
-    func send(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> (data: Data, isNew: Bool) {
-        let (data, response) = try await get(path: path, etag: nil, method: method,
-                                             body: try body.map { try JSONEncoder().encode($0) })
+    func send(_ method: String, _ path: String, body: [String: String]?) async throws -> (data: Data, isNew: Bool) {
+        var request = try gitHubRequest(path, query: nil, etag: nil)
+        request.httpMethod = method
+        request.httpBody = try body.map { try JSONEncoder().encode($0) }
+        let (data, response) = try await fetch(request)
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 401 { throw ProjectError.signedOut }
         if let http = response as? HTTPURLResponse, [409, 422].contains(http.statusCode) { throw refusal(http, data) }
@@ -602,8 +593,7 @@ actor ProjectStore {
         return (data, status == 201)
     }
 
-    private func get(path: String, query: String? = nil, accept: String = jsonType, etag: String?, method: String = "GET",
-                     body: Data? = nil) async throws -> (Data, URLResponse) {
+    private func gitHubRequest(_ path: String, query: String?, etag: String?) throws -> URLRequest {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "api.github.com"
@@ -611,17 +601,15 @@ actor ProjectStore {
         components.percentEncodedQuery = query
         guard let url = components.url else { throw ProjectError.notFound }
         var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.httpBody = body
-        request.setValue(accept, forHTTPHeaderField: "Accept")
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
-        return try await fetch(request, url: url)
+        return request
     }
 
     /// With the token, for private repositories and a higher request limit.
-    private func fetch(_ request: URLRequest, url: URL) async throws -> (Data, URLResponse) {
-        guard let authorization = await GitHubAuth.shared.authorization(for: url) else {
+    private func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url, let authorization = await GitHubAuth.shared.authorization(for: url) else {
             return try await session.data(for: request)
         }
         var signedIn = request

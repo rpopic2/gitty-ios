@@ -254,7 +254,7 @@ actor CloneStore {
     /// Clones the project's branch or tag (or the default branch), the latest commit only. Its files
     /// downloaded one by one are deleted.
     func clone(_ project: ProjectInfo, progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
-        guard let link = project.link, let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo) else {
+        guard let link = project.link, let remote = link.cloneURL else {
             throw CloneError.notABranchOrTag(project.ref ?? "")
         }
         let token = await GitHubAuth.shared.token()  // sent to GitHub only (`GitRepository.fetch`)
@@ -590,23 +590,16 @@ actor CloneStore {
     // MARK: History
     // A Web project's history is `GitHubHistory`'s.
 
-    func history(projectID: String, path: String, limit: Int) async throws -> GitFileHistory {
+    /// Newest first; with `path`, those that changed it.
+    func log(projectID: String, path: String?, limit: Int) async throws -> GitFileHistory {
         guard let record = index.record(forProject: projectID) else {
             return try await GitHubHistory.shared.log(projectID: projectID, path: path, limit: limit)
         }
         let folder = index.folder(of: record)
         return try await serially(projectID) {
-            try GitRepository(at: folder).history(of: path, limit: limit)
-        }
-    }
-
-    func log(projectID: String, limit: Int) async throws -> GitFileHistory {
-        guard let record = index.record(forProject: projectID) else {
-            return try await GitHubHistory.shared.log(projectID: projectID, limit: limit)
-        }
-        let folder = index.folder(of: record)
-        return try await serially(projectID) {
-            try GitRepository(at: folder).log(limit: limit)
+            let repository = try GitRepository(at: folder)
+            if let path { return try repository.history(of: path, limit: limit) }
+            return try repository.log(limit: limit)
         }
     }
 

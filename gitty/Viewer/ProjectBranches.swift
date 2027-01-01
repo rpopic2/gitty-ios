@@ -173,7 +173,7 @@ final class ProjectBranches {
             } else if let listed = try? await CloneStore.shared.refreshRefs(projectID: projectID) {
                 refs = listed
             }
-        } else if let listed = try? await ProjectStore.shared.refs(for: projectID) {
+        } else if let listed = try? await ProjectStore.shared.refs(for: projectID, refresh: false) {
             refs = listed
         }
         // A clone without the remote's list still knows what it has.
@@ -219,9 +219,9 @@ final class ProjectBranches {
                                                                 pulling: !isHere, progress: progress)
                 // A folder's `origin/x` checks out as `x`.
                 let ref = await CloneStore.shared.record(forProject: id)?.ref.name ?? ""
-                _ = try await ProjectStore.shared.setRef(ref.isEmpty ? name : ref, for: id, tree: tree)
+                try await ProjectStore.shared.setRef(ref.isEmpty ? name : ref, for: id, tree: tree)
             } else {
-                _ = try await ProjectStore.shared.setRef(name, for: id)
+                try await ProjectStore.shared.setRef(name, for: id, tree: nil)
             }
             RecentNamesStore.refs.add(name, for: id)
             self.current = await ProjectStore.shared.project(id: id)?.ref ?? self.current
@@ -264,8 +264,7 @@ final class ProjectBranches {
         GitDownloads.shared.start(projectID: id, title: String(localized: "Deleting \(name)…"),
                                   failure: String(localized: "Couldn’t Delete the Branch")) { _ in
             if let remote {
-                guard let link = RepoLink.ofProject(id), let address = link.forge.cloneURL(owner: link.owner, repo: link.repo)
-                else { return }
+                guard let address = RepoLink.ofProject(id)?.cloneURL else { return }
                 try await RemoteCommits.deleteBranch(remote, on: address, token: GitHubAuth.shared.token())
                 try? await self.refresh()
             } else {
@@ -277,10 +276,7 @@ final class ProjectBranches {
     }
 
     /// For `RemoteCommits`; `nil` for a folder.
-    private func gitAddress() async -> URL? {
-        guard clone?.isLocal != true, let link = await ProjectStore.shared.project(id: projectID)?.link else { return nil }
-        return link.forge.cloneURL(owner: link.owner, repo: link.repo)
-    }
+    private var gitAddress: URL? { clone?.isLocal == true ? nil : RepoLink.ofProject(projectID)?.cloneURL }
 
     // MARK: Merged
 
@@ -310,7 +306,7 @@ final class ProjectBranches {
 
         let ids = Set(names.compactMap { listed[$0] }).subtracting(found).subtracting(askedMerged.remote)
             .subtracting([baseCommit])  // just made: nothing of its own yet
-        if !ids.isEmpty, let remote = await gitAddress(),
+        if !ids.isEmpty, let remote = gitAddress,
            let unmerged = try? await RemoteCommits.unmerged(Array(ids), into: baseCommit, from: remote,
                                                             token: GitHubAuth.shared.token()) {
             guard askedMerged.base == baseCommit else { return }  // it moved meanwhile: asked again
@@ -344,7 +340,7 @@ final class ProjectBranches {
         let listed = Set((refs?.commits ?? [:]).values).subtracting(latest.values.map(\.id))
         let saved = savedDates.filter { listed.contains($0.key) }
         let missing = listed.subtracting(saved.keys)
-        guard !missing.isEmpty, let remote = await gitAddress(),
+        guard !missing.isEmpty, let remote = gitAddress,
               let fetched = try? await RemoteCommits.dates(of: Array(missing), from: remote, token: GitHubAuth.shared.token())
         else { return }
         savedDates = saved.merging(fetched) { $1 }

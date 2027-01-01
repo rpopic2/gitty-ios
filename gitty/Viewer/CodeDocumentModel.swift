@@ -136,7 +136,7 @@ final class CodeDocumentModel {
             var failure: String?
             if !isCloned || ProjectSymbolIndex.prefix(of: project) == nil {
                 do {
-                    let found = try await ProjectStore.shared.tree(for: projectID)
+                    let found = try await ProjectStore.shared.tree(for: projectID, refresh: false)
                     project = found.0
                     if !isCloned { tree = found.1 }
                 } catch {

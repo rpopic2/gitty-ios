@@ -186,7 +186,7 @@ final class HistoryModel: StackPageContent {
     private func findNewCommits() async {
         guard case .branch = scope, let projectID, let clone, clone.hasNewCommits,
               case .branch(let name) = clone.ref, let latest = clone.remoteRefs?.commits?[name],
-              let link = project?.link, let remote = link.forge.cloneURL(owner: link.owner, repo: link.repo)
+              let remote = project?.link?.cloneURL
         else { return newCommits = [] }
         newCommits = (try? await GitDownloads.shared.refreshing(String(localized: "Commits"), projectID: projectID) {
             try await RemoteCommits.new(upTo: latest, since: clone.commit, from: remote, token: GitHubAuth.shared.token())
@@ -219,10 +219,7 @@ final class HistoryModel: StackPageContent {
         defer { isLoading = false }
         do {
             func read() async throws -> GitFileHistory {
-                if let filePath {
-                    return try await CloneStore.shared.history(projectID: projectID, path: filePath, limit: limit)
-                }
-                return try await CloneStore.shared.log(projectID: projectID, limit: limit)
+                try await CloneStore.shared.log(projectID: projectID, path: filePath, limit: limit)
             }
             // The first ones, the page waits for itself.
             let result = try await clone != nil || commits.isEmpty ? read()
