@@ -14,8 +14,8 @@ struct FeedPage: View {
     private static let maxLines = 12
 
     let branches: ProjectBranches
-    /// Seen or not, the latest first.
-    let showsAll: Bool
+    /// Seen or not, the latest first. A binding: a task that outlasts a change of it reads the new one.
+    @Binding var showsAll: Bool
     /// The one at the bottom. The capsule at the top hides with it.
     let isBarHidden: Bool
     let onOpenIssue: (Issue, _ atEnd: Bool) -> Void
@@ -31,8 +31,9 @@ struct FeedPage: View {
     @State private var isUpdating = false
     /// By a pull.
     @State private var isRefreshing = false
+    /// Made by `makeList`.
+    @State private var items: [Item] = []
     @State private var reached = Reached()
-    @State private var issueNumbers = IssueNumbers()
     /// The posts listed while more is asked for (`FeedPlace.Post.key`): other new ones come in together,
     /// once all is known.
     @State private var listedBefore: Set<String>?
@@ -52,10 +53,10 @@ struct FeedPage: View {
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(branches: ProjectBranches, showsAll: Bool, isBarHidden: Bool,
+    init(branches: ProjectBranches, showsAll: Binding<Bool>, isBarHidden: Bool,
          onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void) {
         self.branches = branches
-        self.showsAll = showsAll
+        _showsAll = showsAll
         self.isBarHidden = isBarHidden
         self.onOpenIssue = onOpenIssue
         _history = State(initialValue: HistoryModel(projectID: branches.projectID))
@@ -92,25 +93,17 @@ struct FeedPage: View {
         }
     }
 
-    /// The items down to the last one on screen: they stay in place, whatever loads.
     private final class Reached {
-        var items: [Item] = []
         /// On screen now. As the list opens, it's more for a moment: the rows start out short.
         var shown: Set<String> = []
-        var showsAll: Bool?
-        var arrangement = 0
+        /// `reachedCount` as the last one came on screen.
+        var count = 0
     }
 
-    /// `PostItem.issueNumbers`, by `FeedPlace.Post.key`: found once, as the order is made often.
-    private final class IssueNumbers {
-        var known: [String: [Int]] = [:]
-    }
-
-    private var reachedItems: [Item] {
-        guard reached.showsAll == showsAll, reached.arrangement == place.arrangement else { return [] }
+    /// The items down to the last one on screen: they stay in place, whatever loads.
+    private var reachedCount: Int {
         // None are while a page covers them.
-        guard let last = reached.items.lastIndex(where: { reached.shown.contains($0.id) }) else { return reached.items }
-        return Array(reached.items[...last])
+        items.lastIndex { reached.shown.contains($0.id) }.map { $0 + 1 } ?? reached.count
     }
 
     /// `nil` for a folder that isn't on a forge.
@@ -156,12 +149,12 @@ struct FeedPage: View {
         return posts.map { Item(id: $0.id, date: $0.date(in: branches) ?? .distantPast, subject: .post($0)) }
     }
 
-    /// What you've reached, then the rest in order.
-    private var items: [Item] {
-        guard isReady else { return [] }
-        let all = known, top = reachedItems
+    /// What you've reached, then the rest in order. Only as something in it changes, not each time the page
+    /// is drawn.
+    private func makeList() {
+        guard isReady else { return }
+        let all = known, top = Array(items.prefix(reachedCount))
         let inOrder = ordered(all, under: top)
-        guard !top.isEmpty else { return inOrder }
         let current = Dictionary((inOrder + all).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let stay = top.compactMap { item -> Item? in
             switch item.subject {
@@ -170,7 +163,8 @@ struct FeedPage: View {
             }
         }
         let ids = Set(stay.map(\.id))
-        return stay + inOrder.filter { !ids.contains($0.id) }
+        items = stay + inOrder.filter { !ids.contains($0.id) }
+        place.listedNew = Set(items.filter { $0.kind != nil && place.isNew($0.post) }.map(\.post.key))
     }
 
     /// Down to where every list with more to come has got: past it, more would be put in over what's read.
@@ -219,11 +213,7 @@ struct FeedPage: View {
     }
 
     private func numbers(of item: Item) -> [Int] {
-        guard case .post(let post) = item.subject else { return [] }
-        if let known = issueNumbers.known[item.post.key] { return known }
-        let found = post.issueNumbers
-        issueNumbers.known[item.post.key] = found
-        return found
+        if case .post(let post) = item.subject { post.issueNumbers } else { [] }
     }
 
     /// With the suggestions: each time, a post is next in 30 of 100. The rest of them follow once there are
@@ -267,6 +257,7 @@ struct FeedPage: View {
     }
 
     private func feed(_ list: ScrollViewProxy) -> some View {
+        // The rows' places are in this one, also once there's a newer one.
         let items = self.items, notPulled = self.notPulled
         let isBusy = GitDownloads.shared.status(of: branches.projectID) != nil
         return List {
@@ -284,7 +275,7 @@ struct FeedPage: View {
                     })
                     .onAppear { appeared(index, in: items) }
                     .onScrollVisibilityChange(threshold: 0.01) { isShown in
-                        if isShown { reach(index, in: items) } else { reached.shown.remove(item.id) }
+                        if isShown { reach(item) } else { reached.shown.remove(item.id) }
                     }
                     .onDisappear { reached.shown.remove(item.id) }
                     .postRow()
@@ -311,7 +302,12 @@ struct FeedPage: View {
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .refreshable { await Task { await load(isPulled: true) }.value }  // not cancelled as the list changes
-        .onChange(of: CloneChanges.shared.changes[branches.projectID]) { Task { await history.reload() } }
+        .onChange(of: CloneChanges.shared.changes[branches.projectID]) {
+            Task {
+                await history.reload()
+                makeList()  // the same commits may have no older ones now
+            }
+        }
         // Not each time it's come back to from another screen.
         .task {
             Task { await history.loadOnce() }
@@ -324,9 +320,15 @@ struct FeedPage: View {
         .onChange(of: isHere, initial: true) { _, isHere in
             guard isHere, !isReady, place.isStarted else { return }
             arrange()
+            makeList()
         }
-        .onChange(of: Set(items.filter { $0.kind != nil && place.isNew($0.post) }.map(\.post.key)), initial: true) {
-            place.listedNew = $1
+        // Unchanged arrays are compared at once.
+        .onChange(of: [AnyHashable(commits), AnyHashable(issues?.items), AnyHashable(others.map { branches.latest[$0] })]) {
+            makeList()
+        }
+        .onChange(of: [AnyHashable(place.arrangement), AnyHashable(showsAll)]) {
+            items = []  // nothing stays in place
+            makeList()
         }
         // The posts don't show behind the status bar.
         .overlay(alignment: .top) {
@@ -398,13 +400,9 @@ struct FeedPage: View {
     }
 
     /// Not as it appears: the list makes it before it's on screen, and new posts would come in under it.
-    private func reach(_ index: Int, in items: [Item]) {
-        let count = reachedItems.count
-        reached.shown.insert(items[index].id)
-        guard index >= count else { return }
-        reached.items = Array(items[...index])
-        reached.showsAll = showsAll
-        reached.arrangement = place.arrangement
+    private func reach(_ item: Item) {
+        reached.shown.insert(item.id)
+        reached.count = reachedCount
     }
 
     /// Reads the next posts' changes, and lists more before the end comes on screen.
@@ -465,6 +463,7 @@ struct FeedPage: View {
             kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref,
                       readTo: place.savedDate ?? .now)
         }
+        makeList()
         await tell(issues?.error ?? history.error)
         if isPulled, !showsAll, suggestions != nil { await loadSuggestions() }
     }
@@ -537,6 +536,7 @@ struct FeedPage: View {
             if listed.insert(item.post.key).inserted { found.append(item) }
         }
         suggestions = found
+        makeList()
     }
 
     private func loadMore() {
@@ -553,6 +553,7 @@ struct FeedPage: View {
                 await history.showMore()
                 await tell(history.error)
             }
+            makeList()
             // Not while it's still getting back to where you left off.
             foundNothing = items.count == count && (showsAll || end < place.explored)
             isLoadingMore = false
@@ -578,7 +579,7 @@ struct FeedPage: View {
               issues.map({ $0.hasLoaded && $0.errorMessage == nil }) ?? true,
               item.kind != nil, place.isToExplore(item.post) else { return }
         // One that came in later is still under it.
-        guard !items.dropFirst(reachedItems.count).contains(where: {
+        guard !items.dropFirst(reachedCount).contains(where: {
             $0.kind != nil && $0.date > item.date && place.isToExplore($0.post)
         }) else { return }
         var page: Int?
