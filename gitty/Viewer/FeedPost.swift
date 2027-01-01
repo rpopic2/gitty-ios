@@ -527,7 +527,7 @@ private struct DrawnOn: ViewModifier {
     }
 }
 
-/// As its end gets near the top of the screen, a new post turns green and shrinks to where `ReadCheck` comes up.
+/// As its end gets near the top of the screen, a new post turns into a green circle where `ReadCheck` comes up.
 /// Scrolled back, it grows again.
 struct TurnsIntoCheck: ViewModifier {
     /// Asked as it's passed, before `onPassed` reads it: only the first time.
@@ -539,12 +539,23 @@ struct TurnsIntoCheck: ViewModifier {
     func body(content: Content) -> some View {
         let isGone = isChecked && !reducesMotion
         content
-            .overlay { RoundedRectangle(cornerRadius: 20).fill(.green).opacity(isGone ? 1 : 0) }
-            .animation(.easeOut(duration: 0.15), value: isGone)  // green before it's small and faded
-            .scaleEffect(isGone ? 0.05 : 1, anchor: .bottom)
             .opacity(isGone ? 0 : 1)
-            .offset(y: isGone ? -48 : 0)  // from there to the check, under the status bar
+            .animation(.easeOut(duration: 0.15), value: isGone)  // only the green is left as it gets small
+            .scaleEffect(isGone ? 0.05 : 1, anchor: .bottom)
+            .overlay(alignment: .bottom) {
+                RoundedRectangle(cornerRadius: 20)  // a circle once it's small
+                    .fill(.green)
+                    .opacity(isGone ? 1 : 0)
+                    .animation(.easeOut(duration: 0.15), value: isGone)
+                    .frame(maxWidth: isGone ? ReadCheck.size : .infinity, maxHeight: isGone ? ReadCheck.size : .infinity)
+            }
+            // To the check, which stays in place as the post scrolls on.
+            .visualEffect { post, place in
+                post.offset(y: isGone ? ReadCheck.size - place.frame(in: .named("feed")).maxY : 0)
+            }
             .animation(.easeIn(duration: 0.3), value: isGone)
+            .opacity(isGone ? 0 : 1)
+            .animation(.linear(duration: 0.1).delay(isGone ? 0.4 : 0), value: isGone)  // once the check covers it
             .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 110 } action: { was, isNow in
                 isChecked = isNow && isOn()
                 if isNow, !was { onPassed() }
@@ -554,11 +565,13 @@ struct TurnsIntoCheck: ViewModifier {
 
 /// Pops up out of a new post that was scrolled past (`TurnsIntoCheck`). Its own view, so the feed isn't drawn again for it.
 struct ReadCheck: View {
+    nonisolated static let size: CGFloat = 34
     let place: FeedPlace
 
     var body: some View {
         Image(systemName: "checkmark.circle.fill")
-            .font(.title)
+            .resizable()
+            .frame(width: Self.size, height: Self.size)
             .symbolRenderingMode(.palette)
             .foregroundStyle(.white, .green)
             .phaseAnimator([false, true], trigger: place.checks) { check, isShown in
