@@ -26,6 +26,11 @@ nonisolated final class NetworkCost: @unchecked Sendable {
         return false
     }
 
+    /// No network at all.
+    var isOffline: Bool {
+        lock.withLock { path.map { $0.status != .satisfied } ?? false }
+    }
+
     /// `false` until it's known, a moment after launch.
     var isExpensive: Bool {
         lock.withLock { path.map { $0.isExpensive || $0.isConstrained } ?? false }

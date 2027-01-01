@@ -108,7 +108,8 @@ final class HistoryModel: StackPageContent {
     private(set) var isLoading = false
     private(set) var hasLoaded = false
     @ObservationIgnored private var firstLoad: Task<Void, Never>?
-    private(set) var errorMessage: String?
+    private(set) var error: (any Error)?
+    var errorMessage: String? { error?.localizedDescription }
 
     /// A local folder's may have no Git.
     var isRepository: Bool { clone.map { CloneIndex.shared.isRepository($0) } ?? false }
@@ -158,17 +159,17 @@ final class HistoryModel: StackPageContent {
     @discardableResult
     func refresh() async -> Bool {
         guard let projectID else { return false }
-        var worked = true
+        var failure: (any Error)?
         if clone == nil || isRepository {
             do {
                 try await ProjectBranches.of(projectID).refresh()
             } catch {
-                worked = false
-                await GitDownloads.shared.failed(String(localized: "Couldn’t Refresh"), error)
+                failure = error
             }
         }
         await reload()
-        return worked
+        if let failure { await GitDownloads.shared.refreshFailed(failure, projectID: projectID) }
+        return failure == nil
     }
 
     func reload() async {
@@ -214,7 +215,7 @@ final class HistoryModel: StackPageContent {
     private func loadLog() async {
         guard let projectID else { return }
         isLoading = true
-        errorMessage = nil
+        error = nil
         defer { isLoading = false }
         do {
             func read() async throws -> GitFileHistory {
@@ -230,7 +231,7 @@ final class HistoryModel: StackPageContent {
             hasMoreHere = result.hasMoreHere
             canFetchOlder = result.reachedDownloadedStart
         } catch {
-            errorMessage = error.localizedDescription
+            self.error = error
         }
     }
 }

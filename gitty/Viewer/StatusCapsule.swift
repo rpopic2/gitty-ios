@@ -1,27 +1,57 @@
 import SwiftUI
 
 /// What's going on behind the open project's pages, at the top of each: the Git operation, or else what's
-/// being refreshed. What a page waits for itself shows in the page.
+/// being refreshed, or why that failed. What a page waits for itself shows in the page.
 struct StatusCapsule: View {
     let projectID: String
 
     var body: some View {
         let download = GitDownloads.shared.download(for: projectID)
         let title = download?.title ?? refreshing
+        let failure = title == nil ? GitDownloads.shared.failures[projectID] : nil
         ZStack {
             // It gets what it shows from here, so it still has it as it goes.
             if let title {
                 Status(projectID: projectID, title: title, download: download)
                     .transition(.opacity)
             }
+            if let failure {
+                Failure(projectID: projectID, problem: failure)
+                    .transition(.opacity)
+            }
         }
-        .animation(.floating, value: title != nil)
+        .animation(.floating, value: [title != nil, failure != nil])
     }
 
     /// "Refreshing Branches and Issues…"
     private var refreshing: String? {
         guard let refreshes = GitDownloads.shared.refreshes[projectID], !refreshes.isEmpty else { return nil }
         return String(localized: "Refreshing \(Set(refreshes).sorted().formatted(.list(type: .and)))…")
+    }
+
+    /// Tap it for the whole message.
+    private struct Failure: View {
+        let projectID: String
+        let problem: GitDownloads.Problem
+
+        var body: some View {
+            Button { GitDownloads.shared.problem = problem } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text(problem.title)
+                    NavigationChevron()
+                }
+                .padding(.horizontal, 16)
+                .modifier(Floating())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows the whole message")
+            .task(id: problem.id) {
+                // Cancelled as something else shows instead: it's still to be seen.
+                guard (try? await Task.sleep(for: .seconds(5))) != nil else { return }
+                GitDownloads.shared.forgetFailure(problem.id, projectID: projectID)
+            }
+        }
     }
 
     private struct Status: View {
