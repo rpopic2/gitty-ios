@@ -475,19 +475,12 @@ struct CodeScreen: View {
                         onCommentOnDiff: { commentOnDiff(model.diffSelection(forHunk: $0)) })
     }
 
-    /// The commit's diff, with the blamed file's card on top at the line.
+    /// The blamed file's card, at the line.
     private func showBlameCommit(projectID: String, id: String, focus: BlameFocus?) {
         Task {
             guard let commit = try? await CloneStore.shared.commit(projectID: projectID, id: id) else { return }
-            showCommit(commit, path: focus?.path, line: focus?.line)
+            diffRequests?.showCommit(commit, path: focus?.path, line: focus?.line)
         }
-    }
-
-    /// With `path`, that file's card on top.
-    private func showCommit(_ commit: GitCommit, path: String? = nil, line: Int? = nil) {
-        let source = DiffSpec.Source.commit(commit.id)
-        showDiff(DiffRequests.DiffToShow(name: DiffSpec.name(for: source, commitSummary: commit.summary),
-                                        diff: DiffSpec(source: source), path: path, line: line))
     }
 
     /// Back, or forward to one gone back from.
@@ -498,7 +491,7 @@ struct CodeScreen: View {
         cardPath = Array(pages.prefix(through: index))
     }
 
-    /// A diff, on top of the stack. With a file: its card on top, once the diff's files are listed.
+    /// A diff, on top of the stack.
     private func showDiff(_ shown: DiffRequests.DiffToShow) {
         // The sheet it was chosen in closes.
         state.diffInfo = nil
@@ -513,9 +506,6 @@ struct CodeScreen: View {
             ProjectBranches.of(projectID).markRead([name])
         case .comparison:
             break
-        }
-        if let path = shown.path {
-            Task { await openDiffCard(path: path, line: shown.line, in: diff) }
         }
         Task {
             // A sheet presented while the page is pushed didn't show.
@@ -538,7 +528,7 @@ struct CodeScreen: View {
         guard cardPath == under else { return }  // something else was opened meanwhile
         guard let place else { return showDiff(shown) }
         if case .commit(let id) = shown.diff.source { UnseenCommits.shared.markSeen(id, in: projectID) }
-        openDiffCard(of: place.entry, anchor: place.anchor, in: diff)
+        openDiffFile(place.entry, anchor: place.anchor, in: diff)
     }
 
     /// With its info up, to change the sides there.
@@ -590,7 +580,7 @@ struct CodeScreen: View {
         case .commit(let hash):
             Task {
                 if let commit = try? await CloneStore.shared.commit(projectID: projectID, id: hash) {
-                    showCommit(commit)
+                    diffRequests?.showCommit(commit)
                 } else {
                     // Its page says why, and offers Fetch.
                     let source = DiffSpec.Source.commit(hash)
@@ -610,13 +600,6 @@ struct CodeScreen: View {
             .navigationTransition(.zoom(sourceID: history.source, in: pagerNamespace))
     }
 
-    /// On top of its diff's page, at a line of its newer version.
-    private func openDiffCard(path: String, line: Int?, in diff: DiffModel) async {
-        // Not if it was left meanwhile.
-        guard let place = await self.place(ofPath: path, line: line, in: diff), cardPath.last == .diff(diff) else { return }
-        openDiffCard(of: place.entry, anchor: place.anchor, in: diff)
-    }
-
     /// The line in the middle of the screen. `nil`: the diff couldn't be read, or the filter leaves the file out.
     private func place(ofPath path: String, line: Int?, in diff: DiffModel) async -> (entry: CodeSymbol, anchor: PageAnchor)? {
         await diff.loaded()
@@ -634,10 +617,10 @@ struct CodeScreen: View {
     private func openDiffCard(at symbol: CodeSymbol, anchor: PageAnchor?, in diff: DiffModel) {
         guard let part = symbol.diff, let entry = diff.files.first(where: { $0.diff?.path == part.path }) else { return }
         let line = symbol.kind == .hunk ? part.wholeDiffLine(of: anchor?.line ?? part.firstChange) : 0
-        openDiffCard(of: entry, anchor: PageAnchor(line: line, screenY: anchor?.screenY ?? 160), in: diff)
+        openDiffFile(entry, anchor: PageAnchor(line: line, screenY: anchor?.screenY ?? 160), in: diff)
     }
 
-    private func openDiffCard(of entry: CodeSymbol, anchor: PageAnchor, in diff: DiffModel) {
+    private func openDiffFile(_ entry: CodeSymbol, anchor: PageAnchor, in diff: DiffModel) {
         cardPath.append(.card(StackedCard(symbols: diff.files, initialID: entry.id, anchor: anchor,
                                           zoomSource: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)))
     }
