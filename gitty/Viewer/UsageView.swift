@@ -18,10 +18,14 @@ struct UsageView: View {
             }
             if !kinds.isEmpty {
                 Section {
-                    ForEach(sorted, id: \.self) { row(Self.name(of: $0), kinds[$0]!) }
-                    row("Total", Usage.Count(requests: kinds.values.reduce(0) { $0 + $1.requests },
-                                             bytes: kinds.values.reduce(0) { $0 + $1.bytes }))
+                    ForEach(sorted, id: \.self) { kind in
+                        row(kinds[kind]!) { Self.label(of: kind) }
+                    }
+                    row(Usage.Count(requests: kinds.values.reduce(0) { $0 + $1.requests },
+                                    bytes: kinds.values.reduce(0) { $0 + $1.bytes })) { Text("Total") }
                         .fontWeight(.semibold)
+                } footer: {
+                    Text("Profile pictures aren’t counted.")
                 }
             }
             Button("Reset", role: .destructive) {
@@ -34,20 +38,36 @@ struct UsageView: View {
         .onChange(of: isOn) { Usage.shared.isOn = isOn }
     }
 
-    private func row(_ title: LocalizedStringKey, _ count: Usage.Count) -> some View {
-        LabeledContent(title) {
+    private func row(_ count: Usage.Count, @ViewBuilder label: () -> some View) -> some View {
+        LabeledContent {
             Text("^[\(count.requests) request](inflect: true) · \(count.bytes.formatted(.byteCount(style: .file)))")
                 .monospacedDigit()
+        } label: {
+            label()
         }
     }
 
-    private static func name(of kind: Usage.Kind) -> LocalizedStringKey {
+    @ViewBuilder
+    private static func label(of kind: Usage.Kind) -> some View {
         switch kind {
-        case .issues: "Issues & PRs"
-        case .git: "Git"
-        case .files: "Files"
-        case .commits: "Commits"
-        case .other: "Other"
+        case .issues:
+            Text("Issues & PRs")
+            Text("Their lists, comments and changes")
+        case .git:
+            Text("Git")
+            Text("Clone, pull and fetch")
+        case .files:
+            Text("Files")
+            Text("Projects that aren’t cloned")
+        case .commits:
+            Text("Commits")
+            Text("History and diffs of projects that aren’t cloned")
+        case .images:
+            Text("Images")
+            Text("Opened from posts")
+        case .signIn:
+            Text("Sign-In")
+            Text("Signing in to GitHub, and staying signed in")
         }
     }
 

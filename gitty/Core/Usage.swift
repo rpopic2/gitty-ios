@@ -5,7 +5,7 @@ import Foundation
 nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     static let shared = Usage()
 
-    enum Kind: String, Codable, Sendable { case issues, git, files, commits, other }
+    enum Kind: String, Codable, Sendable { case issues, git, files, commits, images, signIn }
 
     struct Count: Codable, Sendable {
         var requests = 0
@@ -76,20 +76,22 @@ nonisolated final class Usage: NSObject, URLSessionTaskDelegate, @unchecked Send
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         for sent in metrics.transactionMetrics where sent.resourceFetchType == .networkLoad {
-            add(Self.kind(of: sent.request.url),
+            guard let url = sent.request.url else { continue }
+            add(Self.kind(of: url),
                 bytes: sent.countOfRequestHeaderBytesSent + sent.countOfRequestBodyBytesSent
                     + sent.countOfResponseHeaderBytesReceived + sent.countOfResponseBodyBytesReceived)
         }
     }
 
-    private static func kind(of url: URL?) -> Kind {
-        guard let url else { return .other }
+    private static func kind(of url: URL) -> Kind {
         if url.host() == "raw.githubusercontent.com" { return .files }
         let parts = Set(url.pathComponents)
         if !parts.isDisjoint(with: ["git-upload-pack", "refs"]) { return .git }
-        if !parts.isDisjoint(with: ["issues", "pulls", "graphql"]) { return .issues }
-        if parts.contains("trees") { return .files }
-        return parts.isDisjoint(with: ["commits", "compare"]) ? .other : .commits
+        if !parts.isDisjoint(with: ["issues", "pulls", "graphql", "activities"]) { return .issues }
+        if !parts.isDisjoint(with: ["commits", "compare"]) { return .commits }
+        if parts.contains("login") || url.path() == "/user" { return .signIn }
+        // A project's default branch or its file list. Images are on many hosts.
+        return url.host() == "api.github.com" ? .files : .images
     }
 
     // MARK: Time (with the lock)
