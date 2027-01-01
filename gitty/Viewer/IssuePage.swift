@@ -60,7 +60,7 @@ struct IssuePage: View {
 
     private var rows: [PostTableRow] {
         guard let issue = model.issue, !model.isGoingToEnd else {
-            return [row(.note, vertical: 12) {
+            return [row(.note, showing: [model.errorMessage], vertical: 12) {
                 if let message = model.errorMessage {
                     Text(message).foregroundStyle(.red)
                 } else {
@@ -70,7 +70,7 @@ struct IssuePage: View {
         }
         let events = model.events
         let listed = events.items.filter { if case .other = $0.content { false } else { true } }
-        var rows = [row(.post, vertical: 12) {
+        var rows = [row(.post, showing: [issue], vertical: 12) {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
                     IssueHeader(issue: issue, isNew: { false })
@@ -85,24 +85,24 @@ struct IssuePage: View {
             .overlay(alignment: .bottom) { Divider().offset(y: 12) }
         }]
         rows += listed.map { event in
-            row(.event(event.id), vertical: 2) {
-                EventRow(event: event, isNew: !events.hasMore && event.id == listed.last?.id,
-                         lineLimit: nil, onExpand: nil)
+            let isNew = !events.hasMore && event.id == listed.last?.id
+            return row(.event(event.id), showing: [event, isNew], vertical: 2) {
+                EventRow(event: event, isNew: isNew, lineLimit: nil, onExpand: nil)
             }
         }
         if let message = events.errorMessage {
-            rows.append(row(.note, vertical: 12) { Text(message).foregroundStyle(.red) })
+            rows.append(row(.note, showing: [message], vertical: 12) { Text(message).foregroundStyle(.red) })
         } else if events.hasMore {
-            rows.append(row(.more(events.items.count), vertical: 12) {
+            rows.append(row(.more(events.items.count), showing: [], vertical: 12) {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .onAppear { Task { await events.more(fromStart: false) } }
             })
         } else if listed.isEmpty {
-            rows.append(row(.note, vertical: 12) { ContentUnavailableView("No Comments", systemImage: "bubble.right") })
+            rows.append(row(.note, showing: ["empty"], vertical: 12) { ContentUnavailableView("No Comments", systemImage: "bubble.right") })
         }
         if let service = model.writer {
-            rows.append(row(.field, vertical: 12) {
+            rows.append(row(.field, showing: [], vertical: 12) {
                 CommentField(issue: model.id, projectID: branches.projectID, service: service) { sent in
                     model.add(sent)
                     jumps += 1
@@ -112,8 +112,10 @@ struct IssuePage: View {
         return rows
     }
 
-    private func row(_ id: PostTableRow.ID, vertical: CGFloat, @ViewBuilder content: () -> some View) -> PostTableRow {
-        PostTableRow(id: id, content: AnyView(content()
+    /// - Parameter value: all that `content` shows, but for what its views watch by themselves.
+    private func row(_ id: PostTableRow.ID, showing value: [AnyHashable], vertical: CGFloat,
+                     @ViewBuilder content: () -> some View) -> PostTableRow {
+        PostTableRow(id: id, value: value + [codeTextStyle], content: AnyView(content()
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, vertical)
             .padding(.horizontal, FeedPage.margin)

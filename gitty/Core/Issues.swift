@@ -1,7 +1,7 @@
 import Foundation
 
 /// An issue or a pull request.
-nonisolated struct Issue: Identifiable, Codable, Sendable {
+nonisolated struct Issue: Identifiable, Codable, Hashable, Sendable {
     enum State: Codable, Sendable { case open, draft, merged, closed }
 
     /// Its number, unique in the repository.
@@ -23,7 +23,7 @@ nonisolated struct Issue: Identifiable, Codable, Sendable {
     let url: URL
 }
 
-nonisolated struct IssueComment: Codable, Sendable {
+nonisolated struct IssueComment: Codable, Hashable, Sendable {
     /// What a review came to.
     let title: String?
     let author: String
@@ -35,8 +35,8 @@ nonisolated struct IssueComment: Codable, Sendable {
 }
 
 /// Something that happened to an issue or a pull request.
-nonisolated struct IssueEvent: Identifiable, Codable, Sendable {
-    enum Content: Codable, Sendable {
+nonisolated struct IssueEvent: Identifiable, Codable, Hashable, Sendable {
+    enum Content: Codable, Hashable, Sendable {
         case comment(IssueComment)
         /// Closed, merged, mentioned somewhere (a link)…
         case action(AttributedString, symbolImage: String, date: Date?)

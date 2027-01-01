@@ -9,6 +9,8 @@ struct PostTableRow {
     }
 
     let id: ID
+    /// Its row is made and measured again only when this changes, not each time the page is drawn.
+    let value: [AnyHashable]
     /// With what it needs from the environment, which cells don't get.
     let content: AnyView
 }
@@ -100,6 +102,7 @@ struct PostTable: UIViewRepresentable {
 
         func update() {
             guard let source else { return }
+            let old = rows
             rows = Dictionary(parent.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             var known = Set<PostTableRow.ID>()
             let ids = parent.rows.map(\.id).filter { known.insert($0).inserted }  // one listed twice crashes
@@ -107,8 +110,11 @@ struct PostTable: UIViewRepresentable {
             snapshot.appendSections([0])
             snapshot.appendItems(ids)
             let isChanged = ids != source.snapshot().itemIdentifiers
-            snapshot.reconfigureItems(source.snapshot().itemIdentifiers.filter(known.contains))
-            source.apply(snapshot, animatingDifferences: false)
+            let changed = ids.filter { id in old[id].map { $0.value != rows[id]?.value } ?? false }
+            if isChanged || !changed.isEmpty {
+                snapshot.reconfigureItems(changed)
+                source.apply(snapshot, animatingDifferences: false)
+            }
             if jumps != parent.jumps {
                 jumps = parent.jumps
                 isAtEnd = true
