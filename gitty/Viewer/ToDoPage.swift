@@ -27,7 +27,7 @@ struct ToDoPage: View {
             }
             let reviews = issues?.reviews ?? []
             if !reviews.isEmpty || draft?.hasDraft == true || draft?.shared != nil {
-                Section {
+                Section("Review") {
                     ForEach(reviews) { row(.issue($0)) }
                     if let draft, draft.hasDraft {
                         PostRow(title: String(localized: "In Progress"), detail: comments(draft.commentCount),
@@ -44,14 +44,12 @@ struct ToDoPage: View {
                                 Button("Delete", systemImage: "trash", role: .destructive) { review?.deleteShared(projectID: projectID) }
                             }
                     }
-                } header: {
-                    header("Review")
                 }
             }
             section("Pull Requests", issues?.pulls ?? [])
             section("Assigned to You", issues?.assigned ?? [])
             if !shownBookmarks.isEmpty {
-                Section {
+                Section("Bookmarks") {
                     ForEach(shownBookmarks, id: \.id) { id, bookmark, _ in
                         row(bookmark)
                             .swipeActions {
@@ -59,8 +57,6 @@ struct ToDoPage: View {
                                     .tint(.orange)
                             }
                     }
-                } header: {
-                    header("Bookmarks")
                 }
             }
             if issues == nil, toDo.errorMessage == nil {
@@ -122,21 +118,14 @@ struct ToDoPage: View {
     @ViewBuilder
     private func section(_ title: LocalizedStringKey, _ issues: [Issue]) -> some View {
         if !issues.isEmpty {
-            Section {
+            Section(title) {
                 ForEach(issues) { row(.issue($0)) }
-            } header: {
-                header(title)
             }
         }
     }
 
     private func comments(_ count: Int) -> String {
         count == 1 ? String(localized: "1 comment") : String(localized: "\(count) comments")
-    }
-
-    /// Not in capitals.
-    private func header(_ title: LocalizedStringKey) -> some View {
-        Text(title).textCase(nil)
     }
 
     private func row(_ item: PostItem) -> some View {
