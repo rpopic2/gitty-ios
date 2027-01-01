@@ -106,7 +106,6 @@ struct CodeScreen: View {
                 }
         }
         .environment(\.openURL, followsReferences)
-        .gesture(RightEdgeSwipe { go(to: .code) })
         .levelBack { levels = [] }
         .id(ObjectIdentifier(state))
     }

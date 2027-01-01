@@ -215,32 +215,6 @@ struct SideBarView: View {
     }
 }
 
-/// As Safari's forward, from the feed to Code: `action` runs as it starts (it doesn't follow the
-/// finger). The list's scrolling and its rows' swipes wait for it, and it fails at once anywhere else.
-struct RightEdgeSwipe: UIGestureRecognizerRepresentable {
-    let action: (() -> Void)?
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
-        let swipe = UIScreenEdgePanGestureRecognizer()
-        swipe.edges = .right
-        swipe.delegate = context.coordinator
-        return swipe
-    }
-
-    func handleUIGestureRecognizerAction(_ swipe: UIScreenEdgePanGestureRecognizer, context: Context) {
-        if swipe.state == .began { action?() }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            other is UIPanGestureRecognizer
-        }
-    }
-}
-
 /// At the end of a button's row that goes to another screen, as a navigation link has.
 struct NavigationChevron: View {
     var body: some View {
