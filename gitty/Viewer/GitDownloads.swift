@@ -21,12 +21,16 @@ final class GitDownloads {
     private(set) var active: Set<String> = []
     /// What the remote is being asked about, by project.
     private(set) var refreshes: [String: [String]] = [:]
+    /// An alert shows it (`GitProblemAlert`).
     var problem: Problem?
+    /// Why the last refresh failed, by project, until `StatusCapsule` has shown it.
+    private(set) var failures: [String: Problem] = [:]
     /// Being downloaded for its diff, or checked out, by project.
     private(set) var branches: [String: String] = [:]
     @ObservationIgnored private var tasks: [String: Task<Void, any Error>] = [:]
 
     struct Problem {
+        let id = UUID()
         let title: String
         let message: String
         /// GitHub turned it away.
@@ -34,18 +38,33 @@ final class GitDownloads {
     }
 
     func isShowing(_ projectID: String) -> Bool {
-        active.contains(projectID) || refreshes[projectID]?.isEmpty == false
+        active.contains(projectID) || refreshes[projectID]?.isEmpty == false || failures[projectID] != nil
     }
 
     func failed(_ title: String, _ error: any Error) async {
-        var needsSignIn = false
-        if (error as? GitError)?.isAuthentication == true { needsSignIn = await !GitHubAuth.shared.isSignedIn }
-        problem = Problem(title: title, message: error.localizedDescription, needsSignIn: needsSignIn)
+        problem = await makeProblem(title, error)
     }
 
-    /// Shows that `name` is being refreshed while `work` runs.
+    /// Most start by themselves, so it's no alert until it's tapped.
+    func refreshFailed(_ error: any Error, projectID: String) async {
+        let title = NetworkCost.shared.isOffline ? String(localized: "No Internet Connection") : String(localized: "Couldn’t Refresh")
+        failures[projectID] = await makeProblem(title, error)
+    }
+
+    func forgetFailure(_ id: UUID, projectID: String) {
+        if failures[projectID]?.id == id { failures[projectID] = nil }
+    }
+
+    private func makeProblem(_ title: String, _ error: any Error) async -> Problem {
+        var needsSignIn = false
+        if (error as? GitError)?.isAuthentication == true { needsSignIn = await !GitHubAuth.shared.isSignedIn }
+        return Problem(title: title, message: error.localizedDescription, needsSignIn: needsSignIn)
+    }
+
+    /// Shows that `name` is being refreshed while `work` runs. The first of them is another try.
     func refreshing<Value>(_ name: String, projectID: String,
                            _ work: @MainActor () async throws -> Value) async rethrows -> Value {
+        if refreshes[projectID]?.isEmpty != false { failures[projectID] = nil }
         refreshes[projectID, default: []].append(name)
         defer {
             if let index = refreshes[projectID]?.firstIndex(of: name) { refreshes[projectID]?.remove(at: index) }

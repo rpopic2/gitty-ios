@@ -14,7 +14,8 @@ final class PagedList<Item: Identifiable & Sendable> {
         return loaded + added.filter { !known.contains($0.id) }
     }
     private(set) var hasMore = true
-    private(set) var errorMessage: String?
+    private(set) var error: (any Error)?
+    var errorMessage: String? { error?.localizedDescription }
     /// Some pages were skipped after this many.
     private var gapStart: Int?
     var hasGap: Bool { gapStart != nil }
@@ -65,10 +66,10 @@ final class PagedList<Item: Identifiable & Sendable> {
             loaded += new.filter { !known.contains($0.id) }
             for item in new { pages[item.id] = page }
             hasMore = new.count == pageSize
-            errorMessage = nil
+            error = nil
         } catch {
             hasMore = false
-            errorMessage = error.localizedDescription
+            self.error = error
         }
     }
 }
@@ -107,7 +108,7 @@ extension PagedList<Issue> {
         } catch {
             page = 0
             hasMore = false
-            errorMessage = error.localizedDescription
+            self.error = error
             return
         }
         let listed = Set(new.map(\.id))
@@ -115,7 +116,7 @@ extension PagedList<Issue> {
         page = max(count, loaded.count / pageSize)
         gapStart = nil
         hasMore = isFull
-        errorMessage = nil
+        error = nil
     }
 }
 

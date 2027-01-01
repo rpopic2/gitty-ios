@@ -274,9 +274,6 @@ struct FeedPage: View {
         let items = self.items, notPulled = self.notPulled
         let isBusy = GitDownloads.shared.isShowing(branches.projectID)
         return List {
-            ForEach([history.errorMessage, issues?.errorMessage].compactMap { $0 }, id: \.self) {
-                Text($0).foregroundStyle(.red)
-            }
             ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, item in
                 // Always one view: the list makes only the rows near the screen.
                 VStack(alignment: .leading, spacing: 10) {
@@ -477,7 +474,13 @@ struct FeedPage: View {
             kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref,
                       readTo: place.savedDate ?? .now)
         }
+        await tell(issues?.error ?? history.error)
         if isPulled, !showsAll, suggestions != nil { await loadSuggestions() }
+    }
+
+    /// Not in the list: it would move.
+    private func tell(_ error: (any Error)?) async {
+        if let error { await GitDownloads.shared.refreshFailed(error, projectID: branches.projectID) }
     }
 
     /// The branches too. The new ones are pulled meanwhile.
@@ -553,8 +556,10 @@ struct FeedPage: View {
             if hasMoreIssues, issuesEnd >= commitsEnd {
                 if !showsAll { issues?.skip(to: place.page) }
                 await issues?.more(fromStart: false)
+                await tell(issues?.error)
             } else {
                 await history.showMore()
+                await tell(history.error)
             }
             // Not while it's still getting back to where you left off.
             foundNothing = items.count == count && (showsAll || end < place.explored)
