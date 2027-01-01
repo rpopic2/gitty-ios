@@ -592,11 +592,11 @@ struct FeedPage: View {
 
     /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
     /// stay seen when you scroll back.
-    /// - Returns: whether there were any.
+    /// - Returns: whether one won't be listed again: a new one, which the full timeline still has.
     private func passed(_ items: ArraySlice<Item>) -> Bool {
         let new = items.filter(\.isPost).reversed().prefix { place.passed.insert("\(showsAll) \($0.post.key)").inserted }
         for item in new.reversed() { saw(item) }
-        return !new.isEmpty
+        return !showsAll && new.contains { $0.kind != nil && place.isNew($0.post) }
     }
 
     private func saw(_ item: Item) {

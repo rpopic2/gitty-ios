@@ -545,7 +545,7 @@ private struct DrawnOn: ViewModifier {
     }
 }
 
-/// Pops up where a post went off the screen, the first time. Its own view, so the feed isn't drawn again for it.
+/// Pops up where a new post went off the screen: it won't be back. Its own view, so the feed isn't drawn again for it.
 struct ReadCheck: View {
     let place: FeedPlace
 
