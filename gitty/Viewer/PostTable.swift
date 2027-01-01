@@ -28,14 +28,17 @@ struct PostTable: UIViewRepresentable {
     func makeUIView(context: Context) -> CodeTableView {
         let coordinator = context.coordinator
         let table = CodeTableView(frame: .zero, style: .plain)
-        table.contentInsetAdjustmentBehavior = .always
-        table.contentInset.bottom = Coordinator.barRoom
+        // The screen's edges aren't in its safe area, as it ignores that in SwiftUI: see `makeRoom`.
+        table.contentInsetAdjustmentBehavior = .never
         table.separatorStyle = .none
         table.allowsSelection = false
         table.estimatedRowHeight = 120
         table.selfSizingInvalidation = .enabledIncludingConstraints
         table.keyboardDismissMode = .interactive
-        table.onLayout = { [weak coordinator] in coordinator?.stayAtEnd() }
+        table.onLayout = { [weak coordinator] in
+            coordinator?.makeRoom()
+            coordinator?.stayAtEnd()
+        }
         let refreshControl = UIRefreshControl()
         refreshControl.addTarget(coordinator, action: #selector(Coordinator.refresh(_:)), for: .valueChanged)
         table.refreshControl = refreshControl
@@ -63,8 +66,10 @@ struct PostTable: UIViewRepresentable {
         /// Where the end was as it was last moved there.
         private var lastEnd: CGFloat?
         private var jumps = 0
-        /// How much of the table the keyboard covers, above the safe area.
+        /// How much of the table the keyboard covers.
         private var keyboard: CGFloat = 0
+        /// The status bar's room.
+        private var top: CGFloat = 0
         private var tracker = BarCollapseTracker()
 
         init(_ parent: PostTable) {
@@ -114,6 +119,21 @@ struct PostTable: UIViewRepresentable {
             }
         }
 
+        // MARK: Room
+
+        /// For the status bar, and the bar or the keyboard.
+        func makeRoom() {
+            guard let table, let safe = table.window?.safeAreaInsets else { return }
+            if safe.top != top {
+                let isAtTop = table.contentOffset.y <= -table.contentInset.top
+                table.contentInset.top += safe.top - top  // a refresh has its own in there
+                top = safe.top
+                if isAtTop { table.contentOffset.y = -table.contentInset.top }
+            }
+            let bottom = max(Self.barRoom + safe.bottom, keyboard)
+            if table.contentInset.bottom != bottom { table.contentInset.bottom = bottom }
+        }
+
         // MARK: The end
 
         private func endOffset(of table: UITableView) -> CGFloat {
@@ -148,9 +168,9 @@ struct PostTable: UIViewRepresentable {
             // Not a sheet's.
             guard let table, let window = table.window, table.hasFirstResponder,
                   let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            let top = table.convert(frame, from: window.screen.coordinateSpace).minY
+            let keyboardTop = table.convert(frame, from: window.screen.coordinateSpace).minY
             if keyboard == 0 { place = .atEnd }
-            keyboard = max(0, table.bounds.maxY - table.safeAreaInsets.bottom - top)
+            keyboard = max(0, table.bounds.maxY - keyboardTop)
             follow(notification)
         }
 
@@ -163,10 +183,9 @@ struct PostTable: UIViewRepresentable {
         /// The page moves in the keyboard's own animation.
         private func follow(_ notification: Notification) {
             guard let table else { return }
-            let room = max(Self.barRoom, keyboard)
             var leaving: UIView?
-            if room > table.contentInset.bottom {
-                table.contentInset.bottom = room  // more of it moves nothing
+            if keyboard > table.contentInset.bottom {
+                makeRoom()  // more of it moves nothing
                 // The table drops the rows that go off the top as the animation starts: a picture of them stays.
                 let start = table.contentOffset.y
                 let strip = CGRect(x: 0, y: start, width: table.bounds.width, height: endOffset(of: table) - start)
@@ -179,7 +198,7 @@ struct PostTable: UIViewRepresentable {
             let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
             let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 0
             UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: curve << 16)) {
-                table.contentInset.bottom = room
+                self.makeRoom()
                 let end = self.endOffset(of: table)
                 if self.place == .atEnd || table.contentOffset.y > end {
                     self.lastEnd = end
