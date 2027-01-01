@@ -613,8 +613,7 @@ struct FeedPage: View {
     private func row(_ item: Item) -> some View {
         switch item.subject {
         case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
-            post(item, title: commit.summary, url: link?.webURL(ofCommit: commit.id),
-                 onTap: { history.open(commit, in: diffRequests) }) {
+            post(item, .commit(commit), onTap: { history.open(commit, in: diffRequests) }) {
                 PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: hasDot(item),
                            detail: "\(commit.author) · \(commit.shortID)", date: commit.date, symbolImage: "plusminus",
                            avatar: link?.avatar(ofEmail: commit.email))
@@ -636,8 +635,7 @@ struct FeedPage: View {
                 }
             }
         case .post(.branch(let name)), .suggestion(.branch(let name), _):
-            post(item, title: name, url: link?.webURL(ofBranch: name),
-                 onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
+            post(item, .branch(name), onTap: { diffRequests?.showComparison(branches.comparison(for: name)) }) {
                 PostHeader(title: AttributedString(name), isNew: hasDot(item), font: .headline.monospaced(),
                            detail: branches.merged.contains(name) ? String(localized: "Merged") : String(localized: "Branch"),
                            date: branches.dates[name], symbolImage: "arrow.triangle.branch")
@@ -685,7 +683,7 @@ struct FeedPage: View {
         let isLast = (updates.last?.content.date ?? issue.stateDate).timeIntervalSince(issue.stateDate) < 5  // not to the second
         let limit = isClosed && isLast ? 0 : issue.isUpdated ? 12 : nil
         return HeightLimit(height: maxPostHeight + parts.reduce(0) { $0 + (expanded[$1] ?? 0) }) {
-            post(item, title: issue.title, url: issue.url, issue: issue, onTap: { onOpenIssue(issue, false) }) {
+            post(item, .issue(issue), onTap: { onOpenIssue(issue, false) }) {
                 IssueHeader(issue: issue, isNew: hasDot(item))
             } content: {
                 IssueContent(issue: issue, branches: branches, lineLimit: expanded[item.postID] == nil ? limit : nil) {
@@ -696,13 +694,14 @@ struct FeedPage: View {
     }
 
     /// Too tall, the content gives way first, then the comments.
-    private func post(_ item: Item, title: String, url: URL?, issue: Issue? = nil, onTap: @escaping () -> Void,
+    private func post(_ item: Item, _ post: PostItem, onTap: @escaping () -> Void,
                       @ViewBuilder header: () -> some View, @ViewBuilder content: () -> some View,
                       @ViewBuilder media: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let issue: Issue? = if case .issue(let issue) = post { issue } else { nil }
+        return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 header()
-                    .modifier(PostMenu(title: title, number: issue?.id, link: link, url: url))
+                    .modifier(PostMenu(post: post, link: link))
                     .layoutPriority(1)
                 content()
             }

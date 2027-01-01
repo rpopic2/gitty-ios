@@ -375,12 +375,8 @@ struct IssueHeader: View {
 
 /// What tapping or holding a post's title brings up: the menu a held text has.
 struct PostMenu: ViewModifier {
-    let title: String
-    /// An issue's or a pull request's.
-    let number: Int?
+    let post: PostItem
     let link: RepoLink?
-    /// Its page on the forge's site.
-    let url: URL?
     @Environment(\.openURL) private var openURL
 
     func body(content: Content) -> some View {
@@ -391,14 +387,28 @@ struct PostMenu: ViewModifier {
     }
 
     private var actions: [UIAction] {
-        var actions = [UIAction(title: String(localized: "Copy Title")) { _ in UIPasteboard.general.string = title }]
-        if let number {
-            actions.append(UIAction(title: String(localized: "Copy Number")) { _ in UIPasteboard.general.string = "#\(number)" })
+        let copyTitle = String(localized: "Copy Title")
+        var actions: [UIAction]
+        let url: URL?
+        switch post {
+        case .commit(let commit):
+            actions = [copy(commit.summary, name: copyTitle), copy(commit.id, name: String(localized: "Copy Commit Hash"))]
+            url = link?.webURL(ofCommit: commit.id)
+        case .branch(let name):
+            actions = [copy(name, name: copyTitle)]
+            url = link?.webURL(ofBranch: name)
+        case .issue(let issue):
+            actions = [copy(issue.title, name: copyTitle), copy("#\(issue.id)", name: String(localized: "Copy Number"))]
+            url = issue.url
         }
         if let link, let url {
             actions.append(UIAction(title: String(localized: "Open on \(link.forge.name)")) { _ in openURL(url) })
         }
         return actions
+    }
+
+    private func copy(_ text: String, name: String) -> UIAction {
+        UIAction(title: name) { _ in UIPasteboard.general.string = text }
     }
 }
 

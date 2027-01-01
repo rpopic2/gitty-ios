@@ -23,7 +23,7 @@ struct IssuePage: View {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 10) {
                             IssueHeader(issue: issue, isNew: false)
-                                .modifier(PostMenu(title: issue.title, number: issue.id, link: model.link, url: issue.url))
+                                .modifier(PostMenu(post: .issue(issue), link: model.link))
                             IssueContent(issue: issue, branches: branches)
                         }
                         PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
