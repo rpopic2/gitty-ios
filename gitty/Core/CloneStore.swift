@@ -690,9 +690,16 @@ final class CloneChanges {
     private(set) var changes: [String: Int] = [:]
     /// The filter changed (editing it ended with other patterns): the Code level indexes again.
     private(set) var filters: [String: Int] = [:]
+    /// A Web project's files were listed again.
+    private(set) var fileLists: [String: Int] = [:]
+
     func didChange(_ projectID: String) {
         ProjectSizes.shared.invalidate(projectID)
         changes[projectID, default: 0] += 1
+    }
+
+    func didListFiles(_ projectID: String) {
+        fileLists[projectID, default: 0] += 1
     }
 
     func didChangeFilter(_ projectID: String) {

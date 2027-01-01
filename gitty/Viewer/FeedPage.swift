@@ -490,7 +490,9 @@ struct FeedPage: View {
     private func readFiles() async {
         let projectID = branches.projectID
         guard let clone = branches.clone else {
-            _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true)
+            if (try? await ProjectStore.shared.tree(for: projectID, refresh: true)) != nil {
+                CloneChanges.shared.didListFiles(projectID)
+            }
             return
         }
         guard !CloneIndex.shared.isRepository(clone) else { return }

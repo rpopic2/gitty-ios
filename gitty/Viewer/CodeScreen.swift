@@ -162,6 +162,7 @@ struct CodeScreen: View {
             // A diff's page follows the filter too.
             for case .diff(let diff) in stackPages { diff.refilter() }
         }
+        .onChange(of: CloneChanges.shared.fileLists[projectID]) { model.listFiles() }
         // Pulled, cloned, another branch checked out…
         .onChange(of: CloneChanges.shared.changes[projectID]) {
             Task { await model.projectChanged() }
