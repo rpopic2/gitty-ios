@@ -324,6 +324,8 @@ private struct SidewaysDrag: UIGestureRecognizerRepresentable {
         case .began:
             context.coordinator.startX = x
             steps = 0
+            // Not as a swipe starts.
+            if drag is UILongPressGestureRecognizer { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         case .changed:
             steps = Int((x - context.coordinator.startX) / 12)
         default:
