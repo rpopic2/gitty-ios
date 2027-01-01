@@ -28,7 +28,7 @@ struct IssuePage: View {
                             IssueContent(issue: issue, branches: branches)
                         }
                         PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue,
-                                    onComments: { jump(to: Self.end, in: list) })
+                                    onComments: { jumpToEnd(of: list) })
                     }
                     .postRow()
                     EventRows(events: model.events)
@@ -39,8 +39,6 @@ struct IssuePage: View {
                     }
                     .postRow()
                     .listRowSeparator(.hidden)
-                    .opacity(isWriting ? 0 : 1)  // the field on the keyboard covers its place
-                    .id(Self.comment)
                     // The bar's room. A row, as scrolling to one may not count the list's margins.
                     Color.clear
                         .frame(height: StackCaption<EmptyView>.height + 12)
@@ -92,17 +90,13 @@ struct IssuePage: View {
                                      onClose: { isWriting = false }) { sent in
                             isWriting = false
                             model.add(sent)
-                            jump(to: Self.end, in: list)
+                            jumpToEnd(of: list)
                         }
                         .frame(width: place.size.width)  // or it's only as high as one line
                     }
                 }
                 .ignoresSafeArea(.keyboard)
             }
-        }
-        // As it starts to come up, the list has its room already. By itself a list doesn't move up with it.
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            if isWriting { jump(to: Self.comment, in: list) }
         }
         .task {
             let loading = Task { await model.loadOnce() }
@@ -146,7 +140,7 @@ struct IssuePage: View {
 
     // MARK: Scrolling
 
-    private static let comment = "comment", end = "end"
+    private static let end = "end"
 
     /// With what the feed knew, then with all of it, unless you've scrolled.
     private func startAtEnd(of list: ScrollViewProxy) async {
@@ -173,12 +167,12 @@ struct IssuePage: View {
         }
     }
 
-    /// Where the latest comments are.
-    private func jump(to row: String, in list: ScrollViewProxy) {
+    /// Where the latest comments and the field to add one are.
+    private func jumpToEnd(of list: ScrollViewProxy) {
         Task {
             await loadEvents()
             try? await Task.sleep(for: .milliseconds(100))  // until they're in the list
-            withAnimation { list.scrollTo(row, anchor: .bottom) }
+            withAnimation { list.scrollTo(Self.end, anchor: .bottom) }
         }
     }
 }
