@@ -523,10 +523,10 @@ struct ShrinksIntoCheck: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     func body(content: Content) -> some View {
-        let isOn = isOn() && !reducesMotion
+        let shrinks = isOn() && !reducesMotion
         content.visualEffect { post, geometry in
             // Of the last 80 points before the feed counts it as passed.
-            let left = isOn ? min(max((geometry.frame(in: .global).maxY - 40) / 80, 0), 1) : 1
+            let left = shrinks ? min(max((geometry.frame(in: .global).maxY - 40) / 80, 0), 1) : 1
             return post
                 .scaleEffect(left, anchor: .bottom)
                 .opacity(left)
