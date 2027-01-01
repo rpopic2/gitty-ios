@@ -45,7 +45,8 @@ struct FeedPage: View {
     /// Once it's near the screen.
     @State private var isLoadingSuggestions = false
     @State private var isLoadingMore = false
-    /// The last page had nothing to list: the next waits for a tap, or it'd go through them all.
+    /// The next page waits for a tap: the last one had nothing to list, or it'd go through them all, or
+    /// older commits have to be fetched.
     @State private var foundNothing = false
     /// How many commits there were when older ones were last fetched by themselves: not again if none came.
     @State private var fetchedAt = 0
@@ -67,8 +68,6 @@ struct FeedPage: View {
         /// `nil`: it's a bookmark.
         case suggestion(PostItem, IssueSuggestion?)
         case caughtUp
-        /// Where the downloaded commits end.
-        case olderCommits
     }
 
     private struct Item: Identifiable {
@@ -109,7 +108,10 @@ struct FeedPage: View {
     /// `nil` for a folder that isn't on a forge.
     private var link: RepoLink? { project?.forgeLink }
 
-    private var hasMoreCommits: Bool { history.hasMoreHere }
+    private var hasMoreCommits: Bool { history.hasMoreHere || history.canFetchOlder }
+    /// What comes next has to be downloaded.
+    private var isFetchNext: Bool { !history.hasMoreHere && history.canFetchOlder && !isIssuesNext }
+    private var isIssuesNext: Bool { hasMoreIssues && issuesEnd >= commitsEnd }
     private var hasMoreIssues: Bool {
         guard let issues else { return false }
         return issues.hasMore && !issues.items.isEmpty
@@ -156,12 +158,7 @@ struct FeedPage: View {
         let all = known, top = Array(items.prefix(reachedCount))
         let inOrder = ordered(all, under: top)
         let current = Dictionary((inOrder + all).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let stay = top.compactMap { item -> Item? in
-            switch item.subject {
-            case .olderCommits: current[item.id]  // it goes once it's done
-            default: current[item.id] ?? item
-            }
-        }
+        let stay = top.map { current[$0.id] ?? $0 }
         let ids = Set(stay.map(\.id))
         items = stay + inOrder.filter { !ids.contains($0.id) }
         place.listedNew = Set(items.filter { $0.kind != nil && place.isNew($0.post) }.map(\.post.key))
@@ -169,13 +166,11 @@ struct FeedPage: View {
 
     /// Down to where every list with more to come has got: past it, more would be put in over what's read.
     private func ordered(_ known: [Item], under top: [Item]) -> [Item] {
-        // The latest first.
-        let listed = known.filter { $0.date >= end && !isWaiting($0) }.sorted { $0.date > $1.date }
+        // New ones show even if commits as old aren't downloaded. The latest first.
+        let end = self.end, newEnd = listedEnd
+        let listed = known.filter { $0.date >= (place.isNew($0.post) ? newEnd : end) && !isWaiting($0) }
+            .sorted { $0.date > $1.date }
         var past = showsAll ? listed : listed.filter { place.isToExplore($0.post) }
-        if history.canFetchOlder, !history.hasMoreHere, let last = history.commits.last {
-            past.insert(Item(id: "older:", date: last.date, subject: .olderCommits),
-                        at: past.firstIndex { $0.date < last.date } ?? past.endIndex)
-        }
         guard !showsAll else {
             // After the last new one. Another id: made again when `showsAll` changes, its suggestions load.
             let seen = past.lastIndex { $0.kind != nil && place.isNew($0.post) }.map { $0 + 1 } ?? 0
@@ -297,15 +292,13 @@ struct FeedPage: View {
         return List {
             ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, _ in listRow(index, in: items) }
             if foundNothing, hasMoreCommits || hasMoreIssues {
-                Button("Look Further Back", systemImage: "arrow.down.circle") { loadMore() }
-                    .frame(maxWidth: .infinity)
-                    .listRowSeparator(.hidden)
+                moreButton
             } else if !isReady || hasMoreCommits || hasMoreIssues || (!showsAll && suggestions == nil) {
                 // Seen only when what was loaded ahead had nothing to list yet, or is slow.
                 spinner
                     .onAppear { loadMore() }
                     // A new one each time: the same one went on loading.
-                    .id(history.commits.count + (issues?.items.count ?? 0) + (suggestions == nil ? 0 : 1))
+                    .id("\(history.commits.count) \(issues?.items.count ?? 0) \(suggestions == nil) \(isFetchNext)")
             }
         }
         .listStyle(.plain)
@@ -322,6 +315,8 @@ struct FeedPage: View {
             Task {
                 await history.reload()
                 makeList()  // the same commits may have no older ones now
+                // Goes on, but not if none came.
+                if fetchedAt != history.commits.count { foundNothing = false }
             }
         }
         // Not each time it's come back to from another screen.
@@ -367,6 +362,16 @@ struct FeedPage: View {
         .onChange(of: CloneChanges.shared.filters[branches.projectID]) { diffs = FeedDiffs() }
         // The pages skipped are needed now.
         .onChange(of: showsAll) { if issues?.hasGap == true { Task { await load(isPulled: true) } } }
+    }
+
+    private var moreButton: some View {
+        let title: LocalizedStringKey = isFetchNext ? "Fetch Older Commits" : "Look Further Back"
+        return Button(title, systemImage: "arrow.down.circle") {
+            if isFetchNext { GitDownloads.shared.fetchOlder(projectID: branches.projectID) } else { loadMore() }
+        }
+        .frame(maxWidth: .infinity)
+        .disabled(GitDownloads.shared.downloads[branches.projectID] != nil)
+        .listRowSeparator(.hidden)
     }
 
     private var spinner: some View {
@@ -553,7 +558,13 @@ struct FeedPage: View {
         foundNothing = false
         let count = items.count
         Task {
-            if hasMoreIssues, issuesEnd >= commitsEnd {
+            if isFetchNext {
+                await fetchOlder()
+                foundNothing = true  // until they're here
+                isLoadingMore = false
+                return
+            }
+            if isIssuesNext {
                 if !showsAll { issues?.skip(to: place.page) }
                 await issues?.more(fromStart: false)
                 await tell(issues?.error)
@@ -563,9 +574,18 @@ struct FeedPage: View {
             }
             makeList()
             // Not while it's still getting back to where you left off.
-            foundNothing = items.count == count && (showsAll || end < place.explored)
+            foundNothing = items.count == count && !isFetchNext && (showsAll || end < place.explored)
             isLoadingMore = false
         }
+    }
+
+    /// By themselves only if Settings allows it.
+    private func fetchOlder() async {
+        let projectID = branches.projectID
+        guard await AutoUpdate.download.isAllowed(), GitDownloads.shared.downloads[projectID] == nil,
+              fetchedAt != history.commits.count else { return }
+        fetchedAt = history.commits.count
+        GitDownloads.shared.fetchOlder(projectID: projectID)
     }
 
     /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
@@ -661,8 +681,6 @@ struct FeedPage: View {
                     passed(items[..<end])
                     place.isCelebrated = true
                 }
-        case .olderCommits:
-            olderRow
         }
     }
 
@@ -674,7 +692,7 @@ struct FeedPage: View {
                                        : Label("Open Issue", systemImage: "smallcircle.filled.circle")
         case .suggestion(_, .forgotten?): Label("Forgotten", systemImage: "moon.zzz")
         case .suggestion(_, nil): Label("Bookmarked", systemImage: "bookmark")
-        case .post, .caughtUp, .olderCommits: nil
+        case .post, .caughtUp: nil
         }
     }
 
@@ -727,24 +745,6 @@ struct FeedPage: View {
                 }
             }
         }
-    }
-
-    /// Fetched by themselves only if Settings allows it.
-    private var olderRow: some View {
-        let isBusy = GitDownloads.shared.downloads[branches.projectID] != nil
-        return Button("Fetch Older Commits", systemImage: "arrow.down.circle") {
-            GitDownloads.shared.fetchOlder(projectID: branches.projectID)
-        }
-            .frame(maxWidth: .infinity)
-            .disabled(isBusy)
-            .onAppear {
-                Task {
-                    guard !isBusy, await AutoUpdate.download.isAllowed(), fetchedAt != history.commits.count else { return }
-                    fetchedAt = history.commits.count
-                    GitDownloads.shared.fetchOlder(projectID: branches.projectID)
-                }
-            }
-            .id(isBusy ? -1 : history.commits.count)  // appears again once something else is done, and for the next ones
     }
 }
 
