@@ -502,13 +502,9 @@ private struct CodeHeader: View {
         collapsed.toggle(symbol)
     }
 
-    /// Whether there's code under the title besides its declaration, so it has a chevron. Known once
-    /// its code is laid out; until then, guessed from its first lines.
+    /// So it has a chevron: a closed one always, an open one unless nothing is under its title.
     private func canCollapse(_ isCollapsed: Bool) -> Bool {
-        if symbol.kind == .lines || symbol.kind == .hunk { return true }
-        if !isCollapsed, let layouts = blocks.block(for: symbol).layouts { return !layouts.isEmpty }
-        let lines = symbol.preview.split(separator: "\n", omittingEmptySubsequences: false).dropFirst()
-        return lines.contains { !$0.allSatisfy(\.isWhitespace) }
+        isCollapsed || blocks.block(for: symbol).layouts?.isEmpty != true
     }
 
     /// The preview's first line (it starts after any comment); the name if there's none.
