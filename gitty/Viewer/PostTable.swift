@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-struct PostRow {
+struct PostTableRow {
     nonisolated enum ID: Hashable, Sendable {
         case post, event(String), note, field
         /// Loads what follows, after this many.
@@ -16,7 +16,7 @@ struct PostRow {
 /// An issue's page as a UIKit table of SwiftUI rows: the page moves with the keyboard, and stays at its end
 /// as rows load, which a `List` can't.
 struct PostTable: UIViewRepresentable {
-    let rows: [PostRow]
+    let rows: [PostTableRow]
     let startsAtEnd: Bool
     /// Raised to scroll to the end.
     let jumps: Int
@@ -57,8 +57,8 @@ struct PostTable: UIViewRepresentable {
 
         var parent: PostTable
         private weak var table: CodeTableView?
-        private var source: UITableViewDiffableDataSource<Int, PostRow.ID>?
-        private var rows: [PostRow.ID: PostRow] = [:]
+        private var source: UITableViewDiffableDataSource<Int, PostTableRow.ID>?
+        private var rows: [PostTableRow.ID: PostTableRow] = [:]
         private var place: Place
         /// Where the end was as it was last moved there.
         private var lastEnd: CGFloat?
@@ -74,11 +74,10 @@ struct PostTable: UIViewRepresentable {
 
         func attach(to table: CodeTableView) {
             self.table = table
-            source = UITableViewDiffableDataSource(tableView: table) { [weak self] table, _, id in
+            for cellID in ["field", "row"] { table.register(UITableViewCell.self, forCellReuseIdentifier: cellID) }
+            source = UITableViewDiffableDataSource(tableView: table) { [weak self] table, indexPath, id in
                 // The field has a cell of its own: another row's would take its place, and what it's sending.
-                let cellID = id == .field ? "field" : "row"
-                table.register(UITableViewCell.self, forCellReuseIdentifier: cellID)
-                let cell = table.dequeueReusableCell(withIdentifier: cellID) ?? UITableViewCell()
+                let cell = table.dequeueReusableCell(withIdentifier: id == .field ? "field" : "row", for: indexPath)
                 cell.contentConfiguration = UIHostingConfiguration {
                     self?.rows[id]?.content
                         .fixedSize(horizontal: false, vertical: true)
@@ -96,9 +95,9 @@ struct PostTable: UIViewRepresentable {
         func update() {
             guard let source else { return }
             rows = Dictionary(parent.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            var known = Set<PostRow.ID>()
+            var known = Set<PostTableRow.ID>()
             let ids = parent.rows.map(\.id).filter { known.insert($0).inserted }  // one listed twice crashes
-            var snapshot = NSDiffableDataSourceSnapshot<Int, PostRow.ID>()
+            var snapshot = NSDiffableDataSourceSnapshot<Int, PostTableRow.ID>()
             snapshot.appendSections([0])
             snapshot.appendItems(ids)
             snapshot.reconfigureItems(source.snapshot().itemIdentifiers.filter(known.contains))

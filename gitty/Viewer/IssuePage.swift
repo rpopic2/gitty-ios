@@ -51,7 +51,7 @@ struct IssuePage: View {
 
     // MARK: Its rows
 
-    private var rows: [PostRow] {
+    private var rows: [PostTableRow] {
         guard let issue = model.issue else {
             return [row(.note, vertical: 12) {
                 if let message = model.errorMessage {
@@ -101,8 +101,8 @@ struct IssuePage: View {
         return rows
     }
 
-    private func row(_ id: PostRow.ID, vertical: CGFloat, @ViewBuilder content: () -> some View) -> PostRow {
-        PostRow(id: id, content: AnyView(content()
+    private func row(_ id: PostTableRow.ID, vertical: CGFloat, @ViewBuilder content: () -> some View) -> PostTableRow {
+        PostTableRow(id: id, content: AnyView(content()
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, vertical)
             .padding(.horizontal, FeedPage.margin)
