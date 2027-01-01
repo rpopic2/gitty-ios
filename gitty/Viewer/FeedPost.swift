@@ -527,35 +527,18 @@ private struct DrawnOn: ViewModifier {
     }
 }
 
-/// As its end gets near the top of the screen, a new post turns into a green circle where `ReadCheck` comes up.
-/// Scrolled back, it grows again.
+/// As its end gets near the top of the screen, a new post goes, and `ReadCheck` comes up in its place.
+/// Scrolled back, it's just there again.
 struct TurnsIntoCheck: ViewModifier {
     /// Asked as it's passed, before `onPassed` reads it: only the first time.
     let isOn: () -> Bool
     let onPassed: () -> Void
     @State private var isChecked = false
-    @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     func body(content: Content) -> some View {
-        let isGone = isChecked && !reducesMotion
         content
-            .opacity(isGone ? 0 : 1)
-            .animation(.easeOut(duration: 0.15), value: isGone)  // only the green is left as it gets small
-            .scaleEffect(isGone ? 0.05 : 1, anchor: .bottom)
-            .overlay(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: 20)  // a circle once it's small
-                    .fill(.green)
-                    .opacity(isGone ? 1 : 0)
-                    .animation(.easeOut(duration: 0.15), value: isGone)
-                    .frame(maxWidth: isGone ? ReadCheck.size : .infinity, maxHeight: isGone ? ReadCheck.size : .infinity)
-            }
-            // To the check, which stays in place as the post scrolls on.
-            .visualEffect { post, place in
-                post.offset(y: isGone ? ReadCheck.size - place.frame(in: .named("feed")).maxY : 0)
-            }
-            .animation(.easeIn(duration: 0.3), value: isGone)
-            .opacity(isGone ? 0 : 1)
-            .animation(.linear(duration: 0.1).delay(isGone ? 0.4 : 0), value: isGone)  // once the check covers it
+            .opacity(isChecked ? 0 : 1)
+            .animation(isChecked ? .linear(duration: 0.1) : nil, value: isChecked)
             .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 110 } action: { was, isNow in
                 isChecked = isNow && isOn()
                 if isNow, !was { onPassed() }
@@ -563,28 +546,54 @@ struct TurnsIntoCheck: ViewModifier {
     }
 }
 
-/// Pops up out of a new post that was scrolled past (`TurnsIntoCheck`). Its own view, so the feed isn't drawn again for it.
+/// What's left of a new post that was scrolled past (`TurnsIntoCheck`) turns green, then into a check. Over
+/// the feed, so it stays in place as the posts scroll on. Its own view, so the feed isn't drawn again for it.
 struct ReadCheck: View {
-    nonisolated static let size: CGFloat = 34
     let place: FeedPlace
+    let postWidth: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
+
+    private struct Look {
+        /// From 1, as the post, to 0, a circle.
+        var stretch: CGFloat = 0
+        var tick: CGFloat = 0
+        var opacity = 0.0
+    }
 
     var body: some View {
-        Image(systemName: "checkmark.circle.fill")
-            .resizable()
-            .frame(width: Self.size, height: Self.size)
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(.white, .green)
-            .phaseAnimator([false, true], trigger: place.checks) { check, isShown in
-                check
-                    .scaleEffect(isShown ? 1 : 0.3)
-                    .opacity(isShown ? 1 : 0)
-            } animation: { isShown in
-                // Out of the post as it gets small.
-                isShown ? .bouncy(duration: 0.35).delay(0.15) : .easeOut(duration: 0.25).delay(0.4)
+        KeyframeAnimator(initialValue: Look(), trigger: place.checks) { look in
+            let stretch = reducesMotion ? 0 : look.stretch
+            RoundedRectangle(cornerRadius: 17)
+                .fill(.green)
+                .frame(width: 34 + (postWidth - 34) * stretch, height: 34 + 17 * stretch)
+                .overlay {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                        .scaleEffect(look.tick)
+                }
+                .opacity(look.opacity)
+        } keyframes: { _ in
+            KeyframeTrack(\.stretch) {
+                MoveKeyframe(1)
+                LinearKeyframe(1, duration: 0.1)
+                LinearKeyframe(0, duration: 0.3, timingCurve: .easeInOut)
             }
-            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: place.checks)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            KeyframeTrack(\.tick) {
+                MoveKeyframe(0)
+                LinearKeyframe(0, duration: 0.25)
+                SpringKeyframe(1, duration: 0.35, spring: .bouncy)
+            }
+            KeyframeTrack(\.opacity) {
+                MoveKeyframe(0)
+                LinearKeyframe(1, duration: 0.1)
+                LinearKeyframe(1, duration: 0.7)
+                LinearKeyframe(0, duration: 0.25)
+            }
+        }
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: place.checks)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

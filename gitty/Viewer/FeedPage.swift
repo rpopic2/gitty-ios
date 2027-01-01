@@ -304,7 +304,6 @@ struct FeedPage: View {
             }
         }
         .listStyle(.plain)
-        .coordinateSpace(.named("feed"))  // for `TurnsIntoCheck`
         .scrollIndicators(.hidden)
         .background(StatusBarTap {
             if let first = items.first { withAnimation { list.scrollTo(first.id, anchor: .top) } }
@@ -348,7 +347,7 @@ struct FeedPage: View {
             }
             .animation(.floating, value: hasPull)
         }
-        .overlay(alignment: .top) { ReadCheck(place: place) }
+        .overlay(alignment: .top) { ReadCheck(place: place, postWidth: size.width - 2 * Self.margin) }
         // A local folder's files are yours: only the button moves them.
         .onChange(of: notPulled, initial: true) { old, new in
             // Not as they come in: only the first time, when both are the same, and for more.
