@@ -515,6 +515,26 @@ private struct DrawnOn: ViewModifier {
     }
 }
 
+/// Over its last bit on screen, a new post gets smaller, to where `ReadCheck` comes up. Scrolled
+/// back, it grows again.
+struct ShrinksIntoCheck: ViewModifier {
+    /// Asked here, as `PostHeader.isNew`.
+    let isOn: () -> Bool
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
+
+    func body(content: Content) -> some View {
+        let isOn = isOn() && !reducesMotion
+        content.visualEffect { post, geometry in
+            // Of the last 80 points before the feed counts it as passed.
+            let left = isOn ? min(max((geometry.frame(in: .global).maxY - 40) / 80, 0), 1) : 1
+            return post
+                .scaleEffect(left, anchor: .bottom)
+                .opacity(left)
+                .offset(y: (1 - left) * 24)  // the check is under the status bar
+        }
+    }
+}
+
 /// Pops up where a new post went off the screen: it won't be back. Its own view, so the feed isn't drawn again for it.
 struct ReadCheck: View {
     let place: FeedPlace

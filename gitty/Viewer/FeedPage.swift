@@ -280,6 +280,7 @@ struct FeedPage: View {
                         .foregroundStyle(.secondary)
                     row(item)
                 }
+                    .modifier(ShrinksIntoCheck(isOn: { getsCheck(item) }))
                     .onAppear { appeared(index, in: items) }
                     .onScrollVisibilityChange(threshold: 0.01) { isShown in
                         if isShown { reach(index, in: items) } else { reached.shown.remove(item.id) }
@@ -561,7 +562,12 @@ struct FeedPage: View {
     private func passed(_ items: ArraySlice<Item>) -> Bool {
         let new = items.filter(\.isPost).reversed().prefix { place.passed.insert("\(showsAll) \($0.post.key)").inserted }
         for item in new.reversed() { saw(item) }
-        return !showsAll && new.contains { $0.kind != nil && place.isNew($0.post) }
+        return new.contains(where: getsCheck)
+    }
+
+    /// The first time it's scrolled past.
+    private func getsCheck(_ item: Item) -> Bool {
+        !showsAll && item.kind != nil && place.isNew(item.post)
     }
 
     private func saw(_ item: Item) {
