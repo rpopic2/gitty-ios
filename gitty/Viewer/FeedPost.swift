@@ -512,6 +512,44 @@ private struct PopButton<Label: View>: View {
     }
 }
 
+/// Turns green as you get to it, its check drawn over the gray one. Its own view, as `ReadCheck`.
+struct CaughtUpLabel: View {
+    let place: FeedPlace
+
+    var body: some View {
+        let isGreen = place.isCelebrated
+        Label {
+            Text("You’re All Caught Up")
+                .foregroundStyle(isGreen ? .green : .primary)
+                .animation(.smooth(duration: 0.8), value: isGreen)
+        } icon: {
+            let check = Image(systemName: "checkmark.circle")
+            check.overlay {
+                check
+                    .foregroundStyle(.green)
+                    .modifier(DrawnOn(isHidden: !isGreen))
+            }
+        }
+        // Not if there was nothing to read.
+        .sensoryFeedback(.success, trigger: isGreen) { _, isGreen in isGreen && !place.read.isEmpty }
+    }
+}
+
+/// Drawn like with a pen, or faded in on iOS 18.
+private struct DrawnOn: ViewModifier {
+    let isHidden: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.symbolEffect(.drawOn, isActive: isHidden)
+        } else {
+            content
+                .opacity(isHidden ? 0 : 1)
+                .animation(.smooth(duration: 0.8), value: isHidden)
+        }
+    }
+}
+
 /// Pops up where a post went off the screen, the first time. Its own view, so the feed isn't drawn again for it.
 struct ReadCheck: View {
     let place: FeedPlace
