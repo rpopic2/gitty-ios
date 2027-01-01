@@ -246,8 +246,9 @@ struct CommitButton: View {
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     var body: some View {
-        let isUnseen = UnseenCommits.shared.contains(commit.id, in: projectID)
-        Button(action: onTap) { CommitRow(commit: commit).newDot(isUnseen) }
+        Button(action: onTap) {
+            CommitRow(commit: commit).newDot(UnseenCommits.shared.contains(commit.id, in: projectID))
+        }
             .foregroundStyle(.primary)
             .newDotInsets()
             .contextMenu {
@@ -259,11 +260,6 @@ struct CommitButton: View {
                 }
                 Button("Show Info", systemImage: "info.circle") {
                     diffRequests?.showCommit(commit, showsInfo: true)
-                }
-                if isUnseen {
-                    Button("Mark All as Seen", systemImage: "checkmark.circle") {
-                        UnseenCommits.shared.markAllSeen(in: projectID)
-                    }
                 }
             }
     }

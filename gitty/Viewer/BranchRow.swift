@@ -109,11 +109,6 @@ struct BranchRow: View {
                     .disabled(GitDownloads.shared.active.contains(branches.projectID))
                 }
                 Button("Copy Branch Name", systemImage: "doc.on.doc") { UIPasteboard.general.string = name }
-                if !branches.unread.isEmpty {
-                    Button("Mark All as Read", systemImage: "envelope.open") {
-                        branches.markRead(Array(branches.unread))
-                    }
-                }
             }
     }
 
