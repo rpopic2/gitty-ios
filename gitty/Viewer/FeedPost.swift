@@ -208,27 +208,6 @@ struct PostHeader: View {
     }
 }
 
-/// Its content, cut to a height only if it's taller: a list asks for no height, and a `frame` with a
-/// maximum would then pass on none.
-nonisolated struct HeightLimit: Layout {
-    let height: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let view = subviews.first else { return .zero }
-        return view.sizeThatFits(proposed(to: view, width: proposal.width))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let view = subviews.first else { return }
-        view.place(at: bounds.origin, proposal: proposed(to: view, width: bounds.width))
-    }
-
-    private func proposed(to view: LayoutSubview, width: CGFloat?) -> ProposedViewSize {
-        let whole = ProposedViewSize(width: width, height: nil)
-        return view.sizeThatFits(whole).height > height ? ProposedViewSize(width: width, height: height) : whole
-    }
-}
-
 /// On the last line, after the last letter that leaves it room, up to the line's end.
 private nonisolated struct AfterLetter: Layout {
     /// Where each letter of the line ends.
@@ -250,14 +229,13 @@ private nonisolated struct AfterLetter: Layout {
 /// With "… read more" where its last line ends, when there's more.
 struct CutText: View {
     let text: AttributedString
-    /// `nil`: cut only by the height it's given.
+    /// `nil`: all of it.
     let lineLimit: Int?
     var background = Color(uiColor: .systemBackground)
-    /// "read more" was tapped: with how much taller all of it is.
-    let onExpand: (CGFloat) -> Void
+    /// "read more" was tapped.
+    let onExpand: () -> Void
     /// Not cut.
     @State private var fullLayout: Text.Layout?
-    @State private var fullHeight: CGFloat = 0
 
     var body: some View {
         Text(text)
@@ -276,7 +254,7 @@ struct CutText: View {
                                 .fixedSize()
                                 .padding(.leading, 4)
                                 .contentShape(Rectangle().inset(by: -12))
-                                .onTapGesture { onExpand(fullHeight - place.size.height + 1) }  // for rounding
+                                .onTapGesture(perform: onExpand)
                                 // Over the rest of the line, with the "…" the system puts there.
                                 .frame(maxWidth: .infinity, minHeight: line.typographicBounds.rect.height, alignment: .bottomLeading)
                                 .background(background)
@@ -288,7 +266,6 @@ struct CutText: View {
             .background {
                 Text(text)
                     .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                     .onPreferenceChange(Text.LayoutKey.self) { [$fullLayout] texts in
                         $fullLayout.wrappedValue = texts.first?.layout
                     }
@@ -303,14 +280,14 @@ struct IssueContent: View {
     let branches: ProjectBranches
     /// 0: only "read more".
     var lineLimit: Int? = nil
-    /// In the feed: cut to the height it's given. `nil`: all of it, to select from.
-    var onExpand: ((CGFloat) -> Void)? = nil
+    /// In the feed. `nil`: all of it, to select from.
+    var onExpand: (() -> Void)? = nil
 
     var body: some View {
         PullBranchLine(issue: issue, branches: branches)
         if !issue.text.characters.isEmpty {
             if let onExpand, lineLimit == 0 {
-                Button { onExpand(.infinity) } label: {  // however tall it is
+                Button(action: onExpand) {
                     Text("… read more")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -638,8 +615,8 @@ struct EventRow: View {
     /// The last thing: highlighted.
     let isNew: Bool
     var lineLimit: Int? = nil
-    /// In the feed: cut to the height it's given. `nil`: all of it, to select from.
-    var onExpand: ((CGFloat) -> Void)? = nil
+    /// In the feed. `nil`: all of it, to select from.
+    var onExpand: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {

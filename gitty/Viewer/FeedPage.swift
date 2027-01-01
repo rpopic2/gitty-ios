@@ -10,6 +10,8 @@ struct FeedPage: View {
     static let margin: CGFloat = 12
     /// Posts made ready below the one showing.
     private static let lookahead = 5
+    /// Of an issue's text, and of its last comment.
+    private static let maxLines = 12
 
     let branches: ProjectBranches
     /// Seen or not, the latest first.
@@ -35,8 +37,8 @@ struct FeedPage: View {
     /// The posts listed while more is asked for (`FeedPlace.Post.key`): other new ones come in together,
     /// once all is known.
     @State private var listedBefore: Set<String>?
-    /// The issues' texts and comments that show whole, and how much taller that makes their posts.
-    @State private var expanded: [String: CGFloat] = [:]
+    /// The issues' texts and comments that show whole.
+    @State private var expanded: Set<String> = []
     @State private var diffs = FeedDiffs()
     /// Under You're All Caught Up, among the old posts. Both wait for them, as one may be on top.
     @State private var suggestions: [Item]?
@@ -595,9 +597,6 @@ struct FeedPage: View {
 
     // MARK: Posts
 
-    /// The screen's, without the bar and the space around a post.
-    private var maxPostHeight: CGFloat { max(200, size.height - StackCaption<EmptyView>.height - 48) }
-
     @ViewBuilder
     private func row(_ item: Item) -> some View {
         switch item.subject {
@@ -611,7 +610,7 @@ struct FeedPage: View {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !details.isEmpty {
                     CutText(text: Reference.linked(AttributedString(details), in: link),
-                            lineLimit: expanded[item.id] == nil ? 4 : nil) { expanded[item.id] = $0 }
+                            lineLimit: expanded.contains(item.id) ? nil : 4) { expanded.insert(item.id) }
                         .font(.subheadline)
                 }
             } media: {
@@ -666,23 +665,19 @@ struct FeedPage: View {
 
     private func issuePost(_ item: Item, _ issue: Issue) -> some View {
         let updates = kept.updates(of: issue)
-        let parts = [item.postID] + updates.map(\.id)
-        // Just closed, its text rarely matters anymore. Updated, you've likely read it: about half of what fits.
+        // Just closed, its text rarely matters anymore.
         let isClosed = issue.state == .closed || issue.state == .merged
         let isLast = (updates.last?.content.date ?? issue.stateDate).timeIntervalSince(issue.stateDate) < 5  // not to the second
-        let limit = isClosed && isLast ? 0 : issue.isUpdated ? 12 : nil
-        return HeightLimit(height: maxPostHeight + parts.reduce(0) { $0 + (expanded[$1] ?? 0) }) {
-            post(item, .issue(issue), onTap: { onOpenIssue(issue, false) }) {
-                IssueHeader(issue: issue, isNew: hasDot(item))
-            } content: {
-                IssueContent(issue: issue, branches: branches, lineLimit: expanded[item.postID] == nil ? limit : nil) {
-                    expanded[item.postID, default: 0] += $0
-                }
-            } media: {}
-        }
+        let limit = isClosed && isLast ? 0 : Self.maxLines
+        return post(item, .issue(issue), onTap: { onOpenIssue(issue, false) }) {
+            IssueHeader(issue: issue, isNew: hasDot(item))
+        } content: {
+            IssueContent(issue: issue, branches: branches, lineLimit: expanded.contains(item.postID) ? nil : limit) {
+                expanded.insert(item.postID)
+            }
+        } media: {}
     }
 
-    /// Too tall, the content gives way first, then the comments.
     private func post(_ item: Item, _ post: PostItem, onTap: @escaping () -> Void,
                       @ViewBuilder header: () -> some View, @ViewBuilder content: () -> some View,
                       @ViewBuilder media: () -> some View) -> some View {
@@ -691,7 +686,6 @@ struct FeedPage: View {
             VStack(alignment: .leading, spacing: 10) {
                 header()
                     .modifier(PostMenu(post: post, link: link))
-                    .layoutPriority(1)
                 content()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -701,21 +695,19 @@ struct FeedPage: View {
                 onTap()
             }
             .accessibilityAddTraits(.isButton)
-            .layoutPriority(-1)
             media()
             PostActions(id: item.postID, branches: branches, issue: issue) {
                 saw(item)
                 if let issue { onOpenIssue(issue, true) }
             }
-            .layoutPriority(1)
             // A new one's labels aren't news.
             if let issue, case let updates = kept.updates(of: issue), !updates.isEmpty {
                 let lastComment = updates.last { if case .comment = $0.content { true } else { false } }
                 VStack(spacing: 2) {
                     ForEach(updates) { event in
-                        let isWhole = event.id == lastComment?.id || expanded[event.id] != nil
+                        let limit = event.id == lastComment?.id ? Self.maxLines : 3
                         EventRow(event: event, isNew: event.id == updates.last?.id,
-                                 lineLimit: isWhole ? nil : 3) { expanded[event.id, default: 0] += $0 }
+                                 lineLimit: expanded.contains(event.id) ? nil : limit) { expanded.insert(event.id) }
                     }
                 }
             }
