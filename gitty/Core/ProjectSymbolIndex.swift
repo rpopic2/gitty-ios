@@ -128,12 +128,9 @@ actor ProjectSymbolIndex {
             if byFolder[folder] == nil { order.append(folder) }
             byFolder[folder, default: []].append(url)
         }
+        var toParse: [URL: String] = [:]
         for folder in order {
-            guard !Task.isCancelled else { break }
-            let shardURL = Self.shardURL(projectID: project.id, folder: folder)
-            var shard = openShard(shardURL)
-            var changed = 0
-            var toParse: [(url: URL, key: String)] = []
+            let shard = openShard(Self.shardURL(projectID: project.id, folder: folder))
             for url in byFolder[folder] ?? [] {
                 guard let meta = metadata[url] else { continue }  // deleted meanwhile
                 let key = Self.freshnessKey(meta)
@@ -142,22 +139,23 @@ actor ProjectSymbolIndex {
                     cache[url] = Entry(fetchedAt: meta.fetchedAt, result: result)
                     results.append(result)
                 } else {
-                    toParse.append((url, key))
+                    toParse[url] = key
                 }
             }
-            let parsed = await parse(toParse.map(\.url))
-            for (item, result) in zip(toParse, parsed) {
-                guard var result, let meta = metadata[item.url] else { continue }
-                if case .indexed(var file) = result {
-                    file.version = item.key.hashValue
-                    result = .indexed(file)
-                }
-                cache[item.url] = Entry(fetchedAt: meta.fetchedAt, result: result)
-                shard[path(item.url)] = SavedFile(key: item.key, result: result)
-                changed += 1
+        }
+        let parsed = await parse(toParse)
+        for folder in order {
+            let changed = (byFolder[folder] ?? []).filter { parsed[$0] != nil }
+            guard !changed.isEmpty else { continue }
+            let shardURL = Self.shardURL(projectID: project.id, folder: folder)
+            var shard = openShard(shardURL)
+            for url in changed {
+                guard let result = parsed[url], let key = toParse[url], let meta = metadata[url] else { continue }
+                cache[url] = Entry(fetchedAt: meta.fetchedAt, result: result)
+                shard[path(url)] = SavedFile(key: key, result: result)
                 results.append(result)
             }
-            if changed > 0 { keep(shard, at: shardURL, changed: changed) }
+            keep(shard, at: shardURL, changed: changed.count)
         }
         return results
     }
@@ -200,36 +198,30 @@ actor ProjectSymbolIndex {
         unsavedFiles = [:]
     }
 
-    /// Side by side, off this actor.
-    private func parse(_ urls: [URL]) async -> [Result?] {
-        guard !urls.isEmpty else { return [] }
-        let width = max(2, ProcessInfo.processInfo.activeProcessorCount)
-        var results = [Result?](repeating: nil, count: urls.count)
-        var start = 0
-        while start < urls.count, !Task.isCancelled {
-            let end = min(start + width, urls.count)
-            var documents: [(Int, StoredDocument)] = []
-            for index in start..<end {
-                if let document = await store.cached(urls[index]) { documents.append((index, document)) }
-            }
-            await withTaskGroup(of: (Int, Result).self) { group in
-                for (index, document) in documents {
-                    group.addTask(priority: .utility) { (index, Self.result(of: document)) }
+    /// All at once: Swift runs as many as there are cores. Each with its `freshnessKey`; those gone aren't
+    /// in the result, nor the rest once it's cancelled.
+    private func parse(_ files: [URL: String]) async -> [URL: Result] {
+        let store = store
+        return await withTaskGroup(of: (URL, Result)?.self) { group in
+            for (url, key) in files {
+                group.addTask(priority: .utility) {
+                    guard !Task.isCancelled, let document = await store.cached(url) else { return nil }
+                    return (url, Self.result(of: document, key: key))
                 }
-                for await (index, result) in group { results[index] = result }
             }
-            start = end
+            return await group.reduce(into: [:]) { found, parsed in
+                if let (url, result) = parsed { found[url] = result }
+            }
         }
-        return results
     }
 
-    nonisolated private static func result(of document: StoredDocument) -> Result {
+    nonisolated private static func result(of document: StoredDocument, key: String) -> Result {
         let url = document.metadata.url
         guard isText(document.data) else { return .notText(url) }
         let text = document.data.text
         // Listed even without symbols.
         return .indexed(FileSymbols(file: SymbolIndexer.fileEntry(of: url, text: text),
-                                    symbols: SymbolIndexer.index(text, of: url)))
+                                    symbols: SymbolIndexer.index(text, of: url), version: key.hashValue))
     }
 
     /// Tells whether a file changed: a cloned one's date and size (a checkout rewrites only the files
