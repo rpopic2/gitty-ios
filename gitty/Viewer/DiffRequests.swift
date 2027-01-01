@@ -7,8 +7,8 @@ import Observation
 final class DiffRequests {
     private(set) var diffToShow: DiffToShow?
     private(set) var historyToShow: HistoryToShow?
-    /// Up each time the project's page is asked for (Clone for Blame).
-    private(set) var projectCount = 0
+    /// Up each time Clone is tapped, wherever that is.
+    private(set) var cloneCount = 0
 
     struct DiffToShow: Identifiable {
         let id = UUID()
@@ -49,8 +49,9 @@ final class DiffRequests {
         historyToShow = HistoryToShow(scope: scope)
     }
 
-    func showProject() {
-        projectCount += 1
+    /// The open project.
+    func clone() {
+        cloneCount += 1
     }
 
     func didShowDiff() {

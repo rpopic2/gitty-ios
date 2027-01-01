@@ -178,7 +178,12 @@ private struct FollowsProject: ViewModifier {
 
     private func reload() {
         guard !projectID.isEmpty else { return }
-        Task { await ProjectBranches.of(projectID).load() }
+        Task {
+            let branches = ProjectBranches.of(projectID)
+            // Just cloned, a Codeberg project learns its branch.
+            if let project = await ProjectStore.shared.project(id: projectID) { branches.current = project.ref }
+            await branches.load()
+        }
     }
 
     private func update() async {

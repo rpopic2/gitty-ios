@@ -199,7 +199,7 @@ struct SideBarView: View {
             }
             ProjectSymbolIndex.deleteSaved(projectID: project.id)
             SetAsideStore.shared.removeAll(at: "project:" + project.id)
-            UnseenCommits.shared.forget(project.id)
+            UnseenCommits.shared.markAllSeen(in: project.id)
             review.delete(projectID: project.id)
             review.deleteShared(projectID: project.id)
             ProjectBranches.forget(project.id)

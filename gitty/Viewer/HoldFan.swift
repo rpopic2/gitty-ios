@@ -6,8 +6,6 @@ struct FanItem: Identifiable {
     let symbolImage: String
     /// Cards, after the title (a stack's).
     var count: Int? = nil
-    /// A blue dot after the title.
-    var isNew = false
     var isDestructive = false
     /// A flick up on the capsule chooses it (one item of a fan).
     var isFlicked = false
@@ -155,7 +153,7 @@ struct HoldFan<Base: View>: View {
     private func chip(_ item: FanItem, place: Int) -> some View {
         let y: CGFloat = isOpen ? -(baseFrame.height + 8 + height(of: place)) : 0
         let isClosing = item.id == closing
-        return FanChip(title: item.title, symbolImage: item.symbolImage, count: item.count, isNew: item.isNew,
+        return FanChip(title: item.title, symbolImage: item.symbolImage, count: item.count,
                        isDestructive: item.isDestructive || isClosing, isTicked: item.isTicked,
                        isCurrent: item.isCurrent, isFaded: item.isFaded, isHighlighted: item.id == highlighted)
             // Its own width, before the frame (which spans the fan).
@@ -255,22 +253,11 @@ struct HoldFan<Base: View>: View {
     }
 }
 
-struct NewDot: View {
-    var body: some View {
-        Circle()
-            .fill(.blue)
-            .frame(width: 8, height: 8)
-            .accessibilityElement()
-            .accessibilityLabel("New")
-    }
-}
-
-/// An icon, a title, and a count or a blue dot.
+/// An icon, a title, and a count.
 struct FanChip: View {
     let title: String
     let symbolImage: String
     var count: Int? = nil
-    var isNew = false
     var isDestructive = false
     var isTicked: Bool? = nil
     var isCurrent = false
@@ -296,7 +283,6 @@ struct FanChip: View {
                 }
                 .foregroundStyle(.secondary)
             }
-            if isNew { NewDot() }
             if let isTicked {
                 Image(systemName: isTicked ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(isTicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))

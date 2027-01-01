@@ -6,7 +6,7 @@ nonisolated struct ProjectReview: Codable, Equatable, Sendable {
     var text = ""
     /// Shown in the docked bar.
     var commentCount = 0
-    /// Closed with the composer's X: not docked, but still in the project's section.
+    /// Closed with the composer's X: not docked, but still in To Do.
     var isPutAway = false
     var shared: SharedReview?
 
@@ -68,7 +68,7 @@ final class ReviewDraft {
 
     var hasDraft: Bool { reviews[projectID]?.hasDraft ?? false }
 
-    /// Not put away: Review shows in the fan. A new comment, or opening it from the project's page, shows it
+    /// Not put away: Review shows in the fan. A new comment, or opening it from To Do, shows it
     /// again.
     var isShown: Bool { hasDraft && !(reviews[projectID]?.isPutAway ?? false) }
 
@@ -116,7 +116,7 @@ final class ReviewDraft {
         resume()
     }
 
-    /// The composer's X. The review stays in its project's section.
+    /// The composer's X. The review stays in To Do.
     func putAway() {
         reviews[projectID, default: ProjectReview()].isPutAway = true
         isComposing = false
@@ -159,7 +159,7 @@ final class ReviewDraft {
 }
 
 /// The review, as a sheet like Mail's compose window: Share when done, swipe down to set it aside, or X
-/// to put it away in its project's section.
+/// to put it away in To Do.
 struct ReviewComposer: View {
     let draft: ReviewDraft
 
@@ -172,7 +172,7 @@ struct ReviewComposer: View {
                 .navigationTitle("Review")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    // The review stays in its project's section.
+                    // The review stays in To Do.
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close", systemImage: "xmark") { draft.putAway() }
                     }

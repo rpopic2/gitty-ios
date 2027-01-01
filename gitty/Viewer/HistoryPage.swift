@@ -6,7 +6,7 @@ enum HistoryScope: Hashable {
     case file(URL)
 }
 
-/// The checked-out branch's commits or a file's, newest first, from the project's clone (or GitHub). Tap
+/// A file's commits, newest first, from the project's clone (or GitHub). Tap
 /// one for its diff, on top.
 struct HistoryPage: View {
     static let symbolName = "clock.arrow.circlepath"
@@ -14,6 +14,7 @@ struct HistoryPage: View {
     let model: HistoryModel
     let stackActions: StackActions?
     @State private var isBarHidden = false
+    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     var body: some View {
         BarPage(isHidden: $isBarHidden) {
@@ -29,7 +30,7 @@ struct HistoryPage: View {
                 if model.isLoading && model.commits.isEmpty {
                     ProgressView().controlSize(.small)
                 } else {
-                    Text(verbatim: "· \(model.newCommits.count + model.commits.count)")
+                    Text(verbatim: "· \(model.commits.count)")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
@@ -82,7 +83,11 @@ struct HistoryPage: View {
                     .foregroundStyle(.secondary)
             }
             pullRow
-            CommitRows(model: model)
+            ForEach(model.commits) { commit in
+                CommitButton(commit: commit, projectID: model.projectID ?? "") {
+                    diffRequests?.showCommit(commit, path: model.filePath)
+                }
+            }
             if model.hasMoreHere {
                 // In the clone already: no download.
                 Button("Show More") { Task { await model.showMore() } }
@@ -93,11 +98,7 @@ struct HistoryPage: View {
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 if model.canFetchOlder, !model.hasMoreHere {
-                    if model.filePath != nil {
-                        Text("The oldest commit here is where the downloaded history starts: the file may have changed in it or before. Fetch Older downloads \(CloneStore.historyStep) older commits from GitHub.")
-                    } else {
-                        Text("The oldest commit here is where the downloaded history starts: Fetch Older downloads \(CloneStore.historyStep) older ones from GitHub.")
-                    }
+                    Text("The oldest commit here is where the downloaded history starts: the file may have changed in it or before. Fetch Older downloads \(CloneStore.historyStep) older commits from GitHub.")
                 }
                 if let error = model.errorMessage { Text(error).foregroundStyle(.red) }
             }
@@ -277,36 +278,17 @@ final class HistoryModel: StackPageContent {
 }
 
 /// Its new commits, then those here, `limit` at most.
-struct CommitRows: View {
-    let model: HistoryModel
-    var limit = Int.max
-    /// A commit's diff shows by `CodeScreen.showDiff`.
+/// A commit in a list. Hold it for its hash, its info, or what's changed since it.
+struct CommitButton: View {
+    let commit: GitCommit
+    let projectID: String
+    let onTap: () -> Void
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     var body: some View {
-        let new = model.newCommits.prefix(limit)
-        ForEach(new) { commit in
-            Button { model.open(commit, in: diffRequests) } label: {
-                HStack {
-                    CommitRow(commit: commit)
-                        .newDot(true)  // not read: it isn't here
-                    Spacer(minLength: 8)
-                    Image(systemName: "icloud.and.arrow.down")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Not downloaded")
-                }
-            }
+        let isUnseen = UnseenCommits.shared.contains(commit.id, in: projectID)
+        Button(action: onTap) { CommitRow(commit: commit).newDot(isUnseen) }
             .foregroundStyle(.primary)
-        }
-        let unseen = model.projectID.map { UnseenCommits.shared.ids(for: $0) } ?? []
-        ForEach(model.commits.prefix(limit - new.count)) { commit in
-            Button { diffRequests?.showCommit(commit, path: model.filePath) } label: {
-                CommitRow(commit: commit)
-                    .newDot(unseen.contains(commit.id))
-            }
-            .foregroundStyle(.primary)
-            // Its hash, its info, or what's changed since it.
             .contextMenu {
                 Button("Copy Commit Hash", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = commit.id
@@ -321,17 +303,16 @@ struct CommitRows: View {
                     diffRequests?.showComparison(GitComparison(base: .commit(commit.id), head: .checkedOut),
                                                  showsInfo: true)
                 }
-                if let projectID = model.projectID, unseen.contains(commit.id) {
+                if isUnseen {
                     Button("Mark All as Seen", systemImage: "checkmark.circle") {
                         UnseenCommits.shared.markAllSeen(in: projectID)
                     }
                 }
             }
-        }
     }
 }
 
-/// What goes with `CommitRows`: loading them, and pulling a new one for its diff.
+/// What goes with a list of commits: loading them, and pulling a new one for its diff.
 struct HistoryEvents: ViewModifier {
     let model: HistoryModel
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?

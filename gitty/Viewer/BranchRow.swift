@@ -62,7 +62,7 @@ final class BranchActions {
 }
 
 /// In a list of branches, like a mail in an inbox: swipe left to bookmark or delete it, right to mark it
-/// read or unread, hold it to check it out.
+/// read, hold it to check it out.
 struct BranchRow: View {
     let name: String
     let actions: BranchActions
@@ -95,10 +95,10 @@ struct BranchRow: View {
                 }
             }
             .swipeActions(edge: .leading) {
-                Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") {
-                    if isUnread { branches.markRead([name]) } else { branches.markUnread(name) }
+                if isUnread {
+                    Button("Read", systemImage: "envelope.open") { branches.markRead([name]) }
+                        .tint(.blue)
                 }
-                .tint(.blue)
             }
             .contextMenu {
                 if branches.current == name {

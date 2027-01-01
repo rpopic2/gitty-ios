@@ -144,13 +144,11 @@ struct FindPage: View {
     }
 
     private var results: some View {
-        let unseen = UnseenCommits.shared.ids(for: branches.projectID)
-        return Section {
+        Section {
             ForEach(model.results) { item in
                 switch item {
                 case .commit(let commit):
-                    Button { open(item) } label: { CommitRow(commit: commit).newDot(unseen.contains(commit.id)) }
-                        .foregroundStyle(.primary)
+                    CommitButton(commit: commit, projectID: branches.projectID) { open(item) }
                 case .branch(let name):
                     BranchRow(name: name, actions: actions) { open(item) }
                 case .issue:

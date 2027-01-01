@@ -30,11 +30,14 @@ struct ToDoPage: View {
                 Section {
                     ForEach(reviews) { row(.issue($0)) }
                     if let draft, draft.hasDraft {
-                        PostRow(title: String(localized: "In Progress"), detail: ReviewSection.comments(draft.commentCount),
+                        PostRow(title: String(localized: "In Progress"), detail: comments(draft.commentCount),
                                 symbolImage: "text.bubble", color: .accentColor) { review?.open(projectID: projectID) }
+                            .swipeActions {
+                                Button("Delete", systemImage: "trash", role: .destructive) { review?.delete(projectID: projectID) }
+                            }
                     }
                     if let shared = draft?.shared {
-                        PostRow(title: String(localized: "Last Shared"), detail: ReviewSection.comments(shared.commentCount)
+                        PostRow(title: String(localized: "Last Shared"), detail: comments(shared.commentCount)
                                     + " · " + shared.date.formatted(.relative(presentation: .named)),
                                 symbolImage: "checkmark.bubble") { shownReview = shared }
                             .swipeActions {
@@ -125,6 +128,10 @@ struct ToDoPage: View {
                 header(title)
             }
         }
+    }
+
+    private func comments(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 comment") : String(localized: "\(count) comments")
     }
 
     /// Not in capitals.

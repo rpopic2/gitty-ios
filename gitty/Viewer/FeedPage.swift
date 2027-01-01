@@ -508,10 +508,28 @@ struct FeedPage: View {
     /// The branches too. The new ones are pulled meanwhile.
     /// - Returns: whether they're the latest.
     private func loadCommits(isPulled: Bool) async -> Bool {
+        if isPulled { Task { await readFiles() } }
         let isListed = await isPulled ? history.refresh() : branches.updateAutomatically()
         await history.loadOnce()
         if isListed, !isPulled { await history.reload() }
         return isListed
+    }
+
+    /// What isn't from Git: a Web project's file list, and a folder's files, edits included.
+    private func readFiles() async {
+        let projectID = branches.projectID
+        guard let clone = branches.clone else {
+            _ = try? await ProjectStore.shared.tree(for: projectID, refresh: true)
+            return
+        }
+        guard !CloneIndex.shared.isRepository(clone) else { return }
+        do {
+            try await CloneStore.shared.refreshLocal(projectID: projectID)
+            _ = try await ProjectStore.shared.tree(for: projectID, refresh: true)
+            CloneChanges.shared.didChange(projectID)
+        } catch {
+            await GitDownloads.shared.failed(String(localized: "Couldn’t Read the Folder"), error)
+        }
     }
 
     /// In random order, by how likely each kind is, however many it has. Without a connection, or the

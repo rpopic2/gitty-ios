@@ -560,7 +560,8 @@ actor CloneStore {
                 try repository.switchWorkingTree(to: ref)  // a clone from before checked out no branch of its own
                 let commit = try repository.fastForward(progress: Self.checkingOut(progress))
                 guard let old, old != commit else { return (commit, depth, []) }
-                return (commit, depth, try repository.commits(from: old, to: commit, limit: 500).commits.map(\.id))
+                return (commit, depth, try repository.commits(from: old, to: commit, limit: 500).commits
+                    .filter { !$0.isMerge }.map(\.id))  // those have no posts
             }
         } catch {
             // Read again all the same (its edits).

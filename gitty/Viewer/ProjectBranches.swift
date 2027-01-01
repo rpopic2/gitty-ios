@@ -32,18 +32,12 @@ final class ProjectBranches {
     var current: String? {
         didSet { if current != oldValue { update() } }
     }
-    /// The oldest commit first, to catch up in the order they were made.
     private(set) var names: [String] = []
     /// Since they last changed.
     private(set) var unread: Set<String> = []
     private(set) var merged: Set<String> = []
     /// What `findMerged` has asked about, for which commit of the default branch: not again.
     @ObservationIgnored private var askedMerged: (base: String, remote: Set<String>, here: Set<String>) = ("", [], [])
-    /// Since the list was last pulled down or filtered: they stay in it until then. Saved, for opening
-    /// the app again.
-    private var justRead: Set<String> = [] {
-        didSet { UserDefaults.standard.set(Array(justRead), forKey: "justReadBranches:" + projectID) }
-    }
     /// In the list until its bookmark is taken off. The feed's other posts are here too, by their ids.
     private(set) var bookmarked: Set<String> = []
     @ObservationIgnored private var autoTask: Task<Bool, Never>?
@@ -51,7 +45,6 @@ final class ProjectBranches {
 
     private init(projectID: String) {
         self.projectID = projectID
-        justRead = Set(UserDefaults.standard.stringArray(forKey: "justReadBranches:" + projectID) ?? [])
         // From before they had their times: older than any change since.
         if let old = UserDefaults.standard.stringArray(forKey: "flaggedBranches:" + projectID) {
             bookmarks = Dictionary(uniqueKeysWithValues: Set(old).map { (sharedName($0), 1) }).merging(bookmarks) { $1 }
@@ -105,11 +98,6 @@ final class ProjectBranches {
         }
     }
 
-    /// All, or the unread, just read and bookmarked ones.
-    func diffs(unreadOnly: Bool) -> [String] {
-        names.filter { !unreadOnly || unread.contains($0) || justRead.contains($0) || bookmarked.contains($0) }
-    }
-
     /// The remote's `name`, if it was there when last listed.
     func listed(_ name: String) -> String? {
         let own = clone?.isLocal == true ? "origin/" + name : name
@@ -142,24 +130,14 @@ final class ProjectBranches {
 
     func markRead(_ names: [String]) {
         readCommits.merge(names.map { ($0, refs?.commits?[$0] ?? "") }) { $1 }
-        justRead.formUnion(names)
         update()
-    }
-
-    func markUnread(_ name: String) {
-        readCommits[name] = "unread"  // not taken out: another device's would come back
-        update()
-    }
-
-    func forgetJustRead() {
-        justRead = []
     }
 
     func update() {
         guard let refs else { return }
         let saved = savedDates, read = readCommits
         dates = (refs.commits ?? [:]).compactMapValues { saved[$0] }.merging(clonedDates) { $1 }
-        names = refs.branches.sorted { dates[$0] ?? .distantPast < dates[$1] ?? .distantPast }
+        names = refs.branches
         unread = Set(names.filter { read[$0] != refs.commits?[$0] ?? "" })
     }
 

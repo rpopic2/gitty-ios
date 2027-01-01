@@ -6,7 +6,6 @@ enum Screen: Hashable {
     case feed
     case code
     case toDo
-    case project
     case page(CardRoute)
 }
 
@@ -75,7 +74,6 @@ struct CodeScreen: View {
         case .feed: feedLevel
         case .code: codeLevel
         case .toDo: toDoLevel
-        case .project: projectLevel
         case .page(let route):
             Group {
                 switch route {
@@ -140,20 +138,8 @@ struct CodeScreen: View {
         .id(ObjectIdentifier(state))
     }
 
-    private var projectLevel: some View {
-        BarPage(isHidden: $isBarHidden) {
-            ProjectPage(branches: ProjectBranches.of(projectID), title: model.title)
-        } bar: { isMenuOpen in
-            levelBar(from: .project, isMenuOpen: isMenuOpen)
-        }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .levelBack { go(to: .feed) }
-        .id(ObjectIdentifier(state))
-    }
-
     /// The feed is under the others.
     private func go(to level: Screen) {
-        if level == .project { UnseenCommits.shared.openedProject(projectID) }
         levels = level == .feed ? [.feed] : [.feed, level]
     }
 
@@ -203,7 +189,7 @@ struct CodeScreen: View {
             reopen(stack)
         }
         .onChange(of: codeTextStyle) { model.restyle() }
-        // From History, the project's page or a diff's info.
+        // From the feed, a list or a diff's info.
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
             if let path = shown.path {
@@ -219,15 +205,13 @@ struct CodeScreen: View {
             showHistory(shown.scope)
             diffRequests?.didShowHistory()
         }
-        .onChange(of: diffRequests?.projectCount) {
-            setAsideStack()
-            go(to: .project)
-        }
+        .onChange(of: diffRequests?.cloneCount) { downloads.clone(projectID) }
     }
 
     /// The sheets and alerts.
     private func dialogs<Content: View>(on screen: Content) -> some View {
         screen
+        .downloadConfirmation(downloads)
         .sheet(item: $state.diffInfo) { item in
             DiffInfoView(diff: item.diff)
                 .environment(\.openURL, followsReferences)
@@ -270,7 +254,9 @@ struct CodeScreen: View {
                     } description: {
                         Text("The filter leaves them out, or the project isn’t cloned yet.")
                     } actions: {
-                        Button("Show Project") { go(to: .project) }
+                        if ProjectBranches.of(projectID).clone == nil {
+                            Button("Clone") { diffRequests?.clone() }
+                        }
                     }
                 }
             } else {
@@ -530,7 +516,7 @@ struct CodeScreen: View {
         case .commit(let id):
             UnseenCommits.shared.markSeen(id, in: projectID)
         case .comparison(base: _, head: .branch(let name)):
-            // Wherever it was opened from: read, on the project's page too.
+            // Wherever it was opened from: read, in the search too.
             ProjectBranches.of(projectID).markRead([name])
         case .comparison:
             break
@@ -569,7 +555,7 @@ struct CodeScreen: View {
                                         showsInfo: true))
     }
 
-    /// The checked-out branch's or a file's commits, on top of the stack.
+    /// On top of the stack.
     private func showHistory(_ scope: HistoryScope) {
         let history = HistoryModel(scope: scope, source: cardPath.last.map { AnyHashable($0) } ?? Self.screenSourceID)
         cardPath.append(.history(history))
@@ -861,13 +847,8 @@ struct CodeScreen: View {
                 route = .occurrences(occurrenceSearch(for: OccurrenceTerm(text: query, identifier: nil), source: source,
                                                        over: path))
             case .history:
-                let scope: HistoryScope
-                if let file = page.path.flatMap({ URL(string: model.collapseScope + $0) }) {
-                    scope = .file(file)
-                } else {
-                    scope = .branch(projectID: projectID)
-                }
-                route = .history(HistoryModel(scope: scope, source: source))
+                guard let file = page.path.flatMap({ URL(string: model.collapseScope + $0) }) else { continue }
+                route = .history(HistoryModel(scope: .file(file), source: source))
             case .project: continue
             case .issue:
                 guard let id = page.query.flatMap({ Int($0) }) else { continue }
@@ -1012,7 +993,6 @@ struct CodeScreen: View {
     /// - Parameter level: its menu has the others.
     private func levelBar(from level: Screen, filter: Binding<FeedFilter>? = nil,
                           isMenuOpen: Binding<Bool>) -> some View {
-        let isNew = !ProjectBranches.of(projectID).unread.isEmpty || UnseenCommits.shared.hasNew(in: projectID)
         let symbolImage = ProjectInfo.symbolImage(forID: projectID)
         let levels: [(level: Screen, item: FanItem)] = [
             (.feed, FanItem(id: "feed", title: String(localized: "Feed"), symbolImage: FeedPage.symbolName,
@@ -1021,8 +1001,6 @@ struct CodeScreen: View {
                             action: { go(to: .code) })),
             (.toDo, FanItem(id: "toDo", title: String(localized: "To Do"), symbolImage: ToDoPage.symbolName,
                             action: { go(to: .toDo) })),
-            (.project, FanItem(id: "project", title: String(localized: "Project"), symbolImage: symbolImage, isNew: isNew,
-                               action: { go(to: .project) })),
         ]
         var viewItems = filter.map { FeedFilter.menu($0, projectID: projectID) } ?? [[]]
         if level == .feed || level == .code { viewItems[0] += projectItems }
@@ -1031,12 +1009,8 @@ struct CodeScreen: View {
                             viewItems: viewItems.filter { !$0.isEmpty },
                             viewImage: filter?.wrappedValue.symbolImage ?? "ellipsis",
                             isFiltered: filter?.wrappedValue.isOn == true,
-                            levels: levels.filter { $0.level != level }.map(\.item), isMenuOpen: isMenuOpen) {
-            // They're posts in the feed.
-            if isNew, level != .project, level != .feed { NewDot() }
-        }
+                            levels: levels.filter { $0.level != level }.map(\.item), isMenuOpen: isMenuOpen) {}
         .modifier(FilterAlert(isPresented: $isFilteringFiles, text: $fileFilter, projectID: projectID))
-        .downloadConfirmation(downloads)
     }
 
     /// For the whole project, whichever page shows.
@@ -1046,9 +1020,15 @@ struct CodeScreen: View {
                                  fileFilter = ProjectFilterStore.standard.text(for: projectID)
                                  isFilteringFiles = true
                              })]
-        if ProjectBranches.of(projectID).clone == nil, !GitDownloads.shared.active.contains(projectID) {
+        guard !GitDownloads.shared.active.contains(projectID) else { return items }
+        if let clone = ProjectBranches.of(projectID).clone {
+            if CloneIndex.shared.isRepository(clone) {
+                items.append(FanItem(id: "pull", title: String(localized: "Pull"), symbolImage: "arrow.down.circle",
+                                     action: { GitDownloads.shared.pull(projectID: projectID) }))
+            }
+        } else {
             items.append(FanItem(id: "clone", title: String(localized: "Clone…"), symbolImage: "arrow.down.circle",
-                                 action: { downloads.clone(projectID) }))
+                                 action: { diffRequests?.clone() }))
         }
         return items
     }
