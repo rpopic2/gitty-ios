@@ -177,14 +177,16 @@ nonisolated private struct SymbolBuilder {
         }
         let body = trimmingTrailingWhitespace(node.range)
         let start = leadingComment(of: node)?.range.location ?? body.location
+        let range = NSRange(location: start, length: NSMaxRange(body) - start)
         return CodeSymbol(
             id: id,
             name: name,
             kind: definition.kind ?? .global,
-            range: NSRange(location: start, length: NSMaxRange(body) - start),
+            range: range,
             line: Int(node.pointRange.lowerBound.row) + 1,
             preview: preview(of: body),
-            fileURL: file
+            fileURL: file,
+            isOneLine: text.rangeOfCharacter(from: .newlines, options: [], range: range).location == NSNotFound
         )
     }
 

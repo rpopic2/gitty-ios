@@ -198,7 +198,7 @@ actor ProjectSymbolIndex {
     // MARK: Saved index
 
     /// Up when the indexer or the format changes, so older saved indexes aren't used.
-    private static let version = 5
+    private static let version = 6
 
     nonisolated static let directory = URL.applicationSupportDirectory
         .appending(path: "SymbolIndex/v\(version)", directoryHint: .isDirectory)
@@ -285,6 +285,7 @@ nonisolated private struct SavedSymbol: Codable {
     let length: Int
     let line: Int
     let preview: String
+    let isOneLine: Bool
 
     init(_ symbol: CodeSymbol) {
         name = symbol.name
@@ -293,11 +294,12 @@ nonisolated private struct SavedSymbol: Codable {
         length = symbol.range.length
         line = symbol.line
         preview = symbol.preview
+        isOneLine = symbol.isOneLine
     }
 
     func symbol(id: Int, in file: URL) -> CodeSymbol {
         CodeSymbol(id: id, name: name, kind: CodeSymbol.Kind(rawValue: kind) ?? .global,
                    range: NSRange(location: location, length: length), line: line, preview: preview,
-                   fileURL: file)
+                   fileURL: file, isOneLine: isOneLine)
     }
 }

@@ -429,7 +429,7 @@ private struct CodeHeader: View {
     var body: some View {
         let isCollapsed = !collapsed.isOpen(symbol.fold, scope: scope)
         Button {
-            toggle(isCollapsed)
+            toggle()
         } label: {
             if symbol.kind == .file {
                 fileTitle(isCollapsed)
@@ -440,7 +440,7 @@ private struct CodeHeader: View {
                 // Collapsed, the title has its line's number. Otherwise the code draws it,
                 // above its first line, so it scrolls away with the code instead of staying
                 // with the pinned title.
-                SymbolTitle(symbol: symbol, isCollapsed: isCollapsed, canCollapse: canCollapse(isCollapsed))
+                SymbolTitle(symbol: symbol, isCollapsed: isCollapsed, canCollapse: canCollapse)
                     .overlay(alignment: .leading) {
                         if isCollapsed { PeekLineNumber(peek: peek, line: symbol.line) }
                     }
@@ -467,19 +467,19 @@ private struct CodeHeader: View {
             : isFolded ? Text("Shows the file’s symbols") : Text("Hides the file’s symbols"))
     }
 
-    /// A one-line symbol has nothing under its title.
-    private func toggle(_ isCollapsed: Bool) {
+    private func toggle() {
         if !symbol.isDownloaded {
             onDownload(symbol.fileURL)
             return
         }
-        guard symbol.kind == .file || canCollapse(isCollapsed) else { return }
+        guard symbol.kind == .file || canCollapse else { return }
         collapsed.toggle(symbol.fold, scope: scope)
     }
 
-    /// So it has a chevron: a closed one always, an open one unless nothing is under its title.
-    private func canCollapse(_ isCollapsed: Bool) -> Bool {
-        isCollapsed || blocks.block(for: symbol).layouts?.isEmpty != true
+    /// Something is under its title, so it has a chevron. Under a type's there may be nothing before its
+    /// first member, which shows once its code is laid out.
+    private var canCollapse: Bool {
+        !symbol.isOneLine && blocks.block(for: symbol).layouts?.isEmpty != true
     }
 
     /// The preview's first line (it starts after any comment); the name if there's none.

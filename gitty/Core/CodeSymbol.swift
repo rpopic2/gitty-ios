@@ -66,6 +66,8 @@ nonisolated struct CodeSymbol: Identifiable, Hashable, Sendable {
     let preview: String
     let fileURL: URL
     var endLine: Int? = nil
+    /// With no comment above: its title is all of it.
+    var isOneLine = false
     /// `false`: just a title, which downloads the file.
     var isDownloaded = true
     /// `false`: its symbols aren't read yet.
