@@ -1,8 +1,8 @@
 import Foundation
 
 /// The symbols of a project's files, for the Code level and search. `listing` gives every file at once,
-/// and `index` reads and parses a batch at a time (`CodeDocumentModel` drives it). Kept in memory and
-/// saved on the device, a file per folder, so only changed files are parsed again.
+/// and `read` parses a few at a time (`CodeDocumentModel` drives it). Kept in memory and saved on the
+/// device, a file per folder (`load` and `save`), so only changed files are parsed again.
 actor ProjectSymbolIndex {
     static let shared = ProjectSymbolIndex()
 
@@ -23,9 +23,12 @@ actor ProjectSymbolIndex {
         case notText(URL)
     }
 
-    private struct Entry {
-        let fetchedAt: Date
+    nonisolated private struct Entry {
+        var fetchedAt: Date
+        /// Its `freshnessKey` when parsed.
+        let key: String
         let result: Result
+        var isSaved: Bool
     }
 
     private let store = DocumentStore.shared
@@ -107,108 +110,69 @@ actor ProjectSymbolIndex {
         return FileSymbols(file: entry, symbols: [])
     }
 
-    /// Reads and parses these files, or takes them from the saved index if they haven't changed. Stops
-    /// early when cancelled.
-    func index(_ urls: [URL], in project: ProjectInfo) async -> [Result] {
-        guard let prefix = Self.prefix(of: project) else { return [] }
-        let listed = listed
-        // By path: the same file on another branch is known by it.
-        func path(_ url: URL) -> String { String(url.absoluteString.dropFirst(prefix.count)) }
-        var results: [Result] = []
-        // A folder at a time, with its saved index.
-        var byFolder: [String: [URL]] = [:]
-        var order: [String] = []
-        for url in urls {
-            let folder = FolderGroup.path(of: url, scope: prefix)
-            if byFolder[folder] == nil { order.append(folder) }
-            byFolder[folder, default: []].append(url)
+    /// Takes what's saved of whole folders, each with all its files left to read.
+    func load(_ folders: [[URL]], in project: ProjectInfo) {
+        for files in folders {
+            let unknown = files.filter { known($0) == nil }
+            guard let place = Self.place(of: unknown, in: project) else { continue }
+            let saved = Self.loadFolder(place.file)
+            for url in unknown {
+                guard let meta = listed[url], let file = saved[place.path(url)], file.key == Self.freshnessKey(meta) else { continue }
+                cache[url] = Entry(fetchedAt: meta.fetchedAt, key: file.key, result: file.result(for: url), isSaved: true)
+            }
         }
-        var toParse: [URL: String] = [:]
-        for folder in order {
-            let shard = openShard(Self.shardURL(projectID: project.id, folder: folder))
-            for url in byFolder[folder] ?? [] {
-                guard let meta = listed[url] else { continue }  // deleted meanwhile
-                let key = Self.freshnessKey(meta)
-                if let cached = shard[path(url)], cached.key == key {
-                    let result = cached.result(for: url)
-                    cache[url] = Entry(fetchedAt: meta.fetchedAt, result: result)
+    }
+
+    /// Saves what was parsed of whole folders.
+    func save(_ folders: [[URL]], in project: ProjectInfo) {
+        for files in folders {
+            let parsed = files.filter { cache[$0]?.isSaved == false }
+            guard let place = Self.place(of: parsed, in: project) else { continue }
+            var saved = Self.loadFolder(place.file)
+            for url in parsed {
+                guard let entry = cache[url] else { continue }
+                saved[place.path(url)] = SavedFile(key: entry.key, result: entry.result)
+                cache[url]?.isSaved = true
+            }
+            Self.saveFolder(saved, to: place.file)
+        }
+    }
+
+    /// Parses these files at once, with the caller's priority (Swift runs as many as there are cores),
+    /// but for those known. Those gone aren't in the result, nor the rest once it's cancelled.
+    func read(_ files: [URL]) async -> [Result] {
+        let store = store
+        var results: [Result] = []
+        await withTaskGroup(of: (DocumentMetadata, Entry)?.self) { group in
+            for url in files {
+                if let result = known(url) {
                     results.append(result)
-                } else {
-                    toParse[url] = key
+                } else if let meta = listed[url] {
+                    group.addTask {
+                        let key = Self.freshnessKey(meta)
+                        guard !Task.isCancelled, let document = await store.cached(url) else { return nil }
+                        let result = Usage.shared.readingSymbols { Self.result(of: document, key: key) }
+                        return (meta, Entry(fetchedAt: meta.fetchedAt, key: key, result: result, isSaved: false))
+                    }
                 }
             }
-        }
-        let parsed = await parse(toParse)
-        for folder in order {
-            let changed = (byFolder[folder] ?? []).filter { parsed[$0] != nil }
-            guard !changed.isEmpty else { continue }
-            let shardURL = Self.shardURL(projectID: project.id, folder: folder)
-            var shard = openShard(shardURL)
-            for url in changed {
-                guard let result = parsed[url], let key = toParse[url], let meta = listed[url] else { continue }
+            for await case let (meta, entry)? in group {
                 // Not if they were listed again meanwhile.
-                if self.listed[url] == meta { cache[url] = Entry(fetchedAt: meta.fetchedAt, result: result) }
-                shard[path(url)] = SavedFile(key: key, result: result)
-                results.append(result)
+                if listed[meta.url] == meta { cache[meta.url] = entry }
+                results.append(entry.result)
             }
-            keep(shard, at: shardURL, changed: changed.count)
         }
         return results
     }
 
-    // A big folder is read in many batches: its saved index stays open between them, as it's rewritten
-    // whole.
-    private var openShards: [URL: [String: SavedFile]] = [:]
-    private var shardOrder: [URL] = []
-    private var unsavedFiles: [URL: Int] = [:]
-
-    private func openShard(_ url: URL) -> [String: SavedFile] {
-        if let shard = openShards[url] { return shard }
-        let shard = Self.loadShard(url)
-        openShards[url] = shard
-        shardOrder.append(url)
-        while shardOrder.count > 6 {
-            let oldest = shardOrder.removeFirst()
-            if unsavedFiles[oldest] != nil, let old = openShards[oldest] { Self.saveShard(old, to: oldest) }
-            unsavedFiles[oldest] = nil
-            openShards[oldest] = nil
+    /// `nil` if it isn't, or is from an older text.
+    private func known(_ url: URL) -> Result? {
+        guard let entry = cache[url], let meta = listed[url] else { return nil }
+        if entry.fetchedAt != meta.fetchedAt {
+            guard entry.key == Self.freshnessKey(meta) else { return nil }
+            cache[url]?.fetchedAt = meta.fetchedAt
         }
-        return shard
-    }
-
-    private func keep(_ shard: [String: SavedFile], at url: URL, changed: Int) {
-        openShards[url] = shard
-        let unsaved = unsavedFiles[url, default: 0] + changed
-        if unsaved >= 400 {
-            Self.saveShard(shard, to: url)
-            unsavedFiles[url] = nil
-        } else {
-            unsavedFiles[url] = unsaved
-        }
-    }
-
-    func saveIndex() {
-        for (url, _) in unsavedFiles {
-            if let shard = openShards[url] { Self.saveShard(shard, to: url) }
-        }
-        unsavedFiles = [:]
-    }
-
-    /// All at once, with the caller's priority: Swift runs as many as there are cores. Each with its `freshnessKey`; those gone aren't
-    /// in the result, nor the rest once it's cancelled.
-    private func parse(_ files: [URL: String]) async -> [URL: Result] {
-        let store = store
-        return await withTaskGroup(of: (URL, Result)?.self) { group in
-            for (url, key) in files {
-                group.addTask {
-                    guard !Task.isCancelled, let document = await store.cached(url) else { return nil }
-                    return (url, Usage.shared.readingSymbols { Self.result(of: document, key: key) })
-                }
-            }
-            return await group.reduce(into: [:]) { found, parsed in
-                if let (url, result) = parsed { found[url] = result }
-            }
-        }
+        return entry.result
     }
 
     nonisolated private static func result(of document: StoredDocument, key: String) -> Result {
@@ -244,8 +208,12 @@ actor ProjectSymbolIndex {
         directory.appending(path: projectID.hash(bytes: 16), directoryHint: .isDirectory)
     }
 
-    nonisolated private static func shardURL(projectID: String, folder: String) -> URL {
-        Self.folder(projectID: projectID).appending(path: folder.hash(bytes: 16) + ".plist")
+    /// Where these files' folder is saved, and how each is known there: by its path, as the same file on
+    /// another branch has the same one.
+    nonisolated private static func place(of files: [URL], in project: ProjectInfo) -> (file: URL, path: (URL) -> String)? {
+        guard let first = files.first, let prefix = prefix(of: project) else { return nil }
+        let name = FolderGroup.path(of: first, scope: prefix).hash(bytes: 16) + ".plist"
+        return (folder(projectID: project.id).appending(path: name), { String($0.absoluteString.dropFirst(prefix.count)) })
     }
 
     nonisolated static func savedBytes(projectID: String) -> Int64 {
@@ -259,7 +227,7 @@ actor ProjectSymbolIndex {
         try? FileManager.default.removeItem(at: folder(projectID: projectID))
     }
 
-    nonisolated private static func loadShard(_ url: URL) -> [String: SavedFile] {
+    nonisolated private static func loadFolder(_ url: URL) -> [String: SavedFile] {
         guard let data = try? Data(contentsOf: url) else { return [:] }
         return (try? PropertyListDecoder().decode([String: SavedFile].self, from: data)) ?? [:]
     }
@@ -274,12 +242,12 @@ actor ProjectSymbolIndex {
         }
     }()
 
-    nonisolated private static func saveShard(_ shard: [String: SavedFile], to url: URL) {
+    nonisolated private static func saveFolder(_ files: [String: SavedFile], to url: URL) {
         _ = removeOlderVersions
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        guard let data = try? encoder.encode(shard) else { return }
+        guard let data = try? encoder.encode(files) else { return }
         try? data.write(to: url, options: .atomic)
     }
 }

@@ -54,13 +54,12 @@ final class CodeDocumentModel {
     @ObservationIgnored private var listingTask: Task<Void, Never>?
     /// The files whose symbols aren't known, or are from an older text.
     @ObservationIgnored private var unread: Set<URL> = []
-    /// Those left to read, the next one last. The ones read since because they showed are still in it.
-    @ObservationIgnored private var waiting: [URL] = []
+    /// The same by folder, the next one last. Those read since because they showed are still in it.
+    @ObservationIgnored private var waiting: [[URL]] = []
     /// Their titles came on screen: read at once, beside the others.
     @ObservationIgnored private var askedFiles: Set<URL> = []
     @ObservationIgnored private var askedTask: Task<Void, Never>?
     @ObservationIgnored private var indexingTask: Task<Void, Never>?
-    @ObservationIgnored private var indexingProject: ProjectInfo?
     /// Past it, only the files that show are read: a project as big as Linux has millions.
     static let backgroundSymbolLimit = 400_000
 
@@ -115,11 +114,14 @@ final class CodeDocumentModel {
                     failure = error.localizedDescription
                 }
             }
-            let checkout = Checkout(project)
+            let checkout = Checkout(project), scope = checkout.prefix ?? ""
             let filter = ProjectFilterStore.filter(for: projectID)
             let (saved, stale) = await ProjectSymbolIndex.shared.listing(in: project, matching: filter)
-            let listed = await Task.detached(priority: .userInitiated) { [tree] in
-                Self.merging(saved, notDownloadedFrom: tree, of: project, matching: filter)
+            let (listed, unread, folders) = await Task.detached(priority: .userInitiated) { [tree] in
+                let listed = Self.merging(saved, notDownloadedFrom: tree, of: project, matching: filter)
+                let unread = listed.map(\.file).filter { !$0.isIndexed || stale.contains($0.fileURL) }.map(\.fileURL)
+                let folders = Dictionary(grouping: unread) { FolderGroup.path(of: $0, scope: scope) }
+                return (listed, Set(unread), folders.sorted { $0.key > $1.key }.map(\.value))
             }.value
             guard !Task.isCancelled else { return }
             stopReading()  // it's for the old list
@@ -128,18 +130,17 @@ final class CodeDocumentModel {
             files = listed
             filePlaces = Dictionary(files.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
             notTextFiles = []
-            waiting = files.reversed().filter { !$0.file.isIndexed || stale.contains($0.url) }.map(\.url)
-            unread = Set(waiting)
-            indexingProject = project
+            self.unread = unread
+            waiting = folders
             await publishSymbols().value  // the list first
             guard !Task.isCancelled else { return }
-            startIndexing()
+            startIndexing(project)
             readAsked()
         }
     }
 
     /// What reading them found.
-    private func take(_ results: [ProjectSymbolIndex.Result], of batch: [URL]) {
+    private func take(_ results: [ProjectSymbolIndex.Result], of batch: some Sequence<URL>) {
         for result in results {
             switch result {
             case .indexed(let file):
@@ -173,8 +174,8 @@ final class CodeDocumentModel {
     /// These files' symbols are in the list once it returns.
     func read(_ urls: [URL]) async {
         let urls = urls.filter(unread.contains)
-        guard !urls.isEmpty, let project = indexingProject else { return }
-        let results = await ProjectSymbolIndex.shared.index(urls, in: project)
+        guard !urls.isEmpty else { return }
+        let results = await ProjectSymbolIndex.shared.read(urls)
         guard !Task.isCancelled else { return }
         take(results, of: urls)
         await publishSymbols().value
@@ -196,46 +197,51 @@ final class CodeDocumentModel {
 
     /// Reads the files whose symbols aren't known, so that a search is ready. The list is published only
     /// now and then: each time builds it whole.
-    private func startIndexing() {
-        guard let project = indexingProject else { return }
+    private func startIndexing(_ project: ProjectInfo) {
         // Lower than what's read because it shows, so that goes first.
         indexingTask = Task(priority: .utility) {
+            let index = ProjectSymbolIndex.shared
             var lastPublish = ContinuousClock.now
             var symbolCount = files.reduce(0) { $0 + (unread.contains($1.url) ? 0 : $1.symbols.count) }
             let hadUnread = !unread.isEmpty
             while !Task.isCancelled, symbolCount < Self.backgroundSymbolLimit {
-                let batch = nextBatch()
-                guard !batch.isEmpty else { break }
-                let results = await ProjectSymbolIndex.shared.index(batch, in: project)
-                guard !Task.isCancelled else { return }
-                take(results, of: batch)
-                for case .indexed(let file) in results { symbolCount += file.symbols.count }
-                if ContinuousClock.now - lastPublish > .seconds(3) {
-                    // With the list, so what's quickly read from the saved index doesn't show.
-                    GitDownloads.shared.symbols(of: projectID, read: 1 - Double(unread.count) / Double(files.count))
-                    await publishSymbols().value
-                    lastPublish = .now
+                let folders = nextFolders(), files = folders.flatMap { $0 }
+                guard !files.isEmpty else { break }
+                await index.load(folders, in: project)
+                // A big folder in steps.
+                for start in stride(from: 0, to: files.count, by: 48) where symbolCount < Self.backgroundSymbolLimit {
+                    let batch = files[start..<min(start + 48, files.count)]
+                    let results = await index.read(Array(batch))
+                    guard !Task.isCancelled else { break }
+                    take(results, of: batch)
+                    for case .indexed(let file) in results { symbolCount += file.symbols.count }
+                    if ContinuousClock.now - lastPublish > .seconds(3) {
+                        // With the list, so what's quickly read from the saved index doesn't show.
+                        GitDownloads.shared.symbols(of: projectID, read: 1 - Double(unread.count) / Double(self.files.count))
+                        await publishSymbols().value
+                        lastPublish = .now
+                    }
                 }
+                await index.save(folders, in: project)
             }
-            if hadUnread { await publishSymbols().value }
+            if hadUnread, !Task.isCancelled { await publishSymbols().value }
             guard !Task.isCancelled else { return }
             indexingTask = nil
             GitDownloads.shared.symbols(of: projectID, read: nil)
             skippedFiles = unread.count
             prepareSearch()
-            if hadUnread {
-                await ProjectSymbolIndex.shared.saveIndex()
-                ProjectSizes.shared.invalidate(project.id)
-            }
+            if hadUnread { ProjectSizes.shared.invalidate(project.id) }
         }
     }
 
-    private func nextBatch() -> [URL] {
-        var batch: [URL] = []
-        while batch.count < 48, let file = waiting.popLast() {
-            if unread.contains(file) { batch.append(file) }
+    /// Small ones together, so that no core waits. Empty: that's all.
+    private func nextFolders() -> [[URL]] {
+        var folders: [[URL]] = [], count = 0
+        while count < 48, let folder = waiting.popLast() {
+            folders.append(folder)
+            count += folder.count
         }
-        return batch
+        return folders
     }
 
     /// The project's other files, from `tree`, added as titles only, all in path order.

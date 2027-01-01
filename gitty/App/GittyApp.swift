@@ -13,10 +13,8 @@ struct GittyApp: App {
     var body: some Scene {
         WindowGroup {
             BrowserView()  // has its own NavigationStack (project folders, symbol pages)
-                // Saved before the app may be closed.
                 .onChange(of: scenePhase) { _, phase in
                     if phase != .inactive { Usage.shared.setOnScreen(phase == .active) }
-                    if phase == .background { Task { await ProjectSymbolIndex.shared.saveIndex() } }
                 }
         }
     }
