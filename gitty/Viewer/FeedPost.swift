@@ -154,8 +154,8 @@ extension Text {
 /// What a post is about; under it who, which and when.
 struct PostHeader: View {
     let title: AttributedString
-    /// Unread.
-    let isNew: Bool
+    /// Unread. Asked here: as it changes, only this is drawn again, not the feed.
+    let isNew: () -> Bool
     /// What's before the date.
     let detail: String
     let date: Date
@@ -188,7 +188,7 @@ struct PostHeader: View {
             .frame(width: 36, height: 36)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                (isNew ? Text("\(Text.newDot) \(Text(title))") : Text(title))
+                (isNew() ? Text("\(Text.newDot) \(Text(title))") : Text(title))
                     .font(.headline)
                     .fixedSize(horizontal: false, vertical: true)
                 times
@@ -327,7 +327,7 @@ extension Issue {
 
 struct IssueHeader: View {
     let issue: Issue
-    let isNew: Bool
+    let isNew: () -> Bool
 
     var body: some View {
         PostHeader(title: AttributedString(issue.title), isNew: isNew,
@@ -534,6 +534,29 @@ struct ReadCheck: View {
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: place.checks)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+/// "12 Unread". Its own view, as `ReadCheck`.
+struct UnreadCapsule: View {
+    let place: FeedPlace
+    let isShown: Bool
+
+    var body: some View {
+        let count = place.unreadCount
+        ZStack {
+            if isShown, count > 0 {
+                Text("\(Text.newDot) \(count) Unread")
+                    .modifier(BlurIn())
+                    .id(count)
+                    .padding(.horizontal, 16)
+                    .modifier(Floating())
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.floating, value: isShown && count > 0)
+        .onChange(of: count > 0, initial: true) { if $1 { place.isCelebrated = false } }
     }
 }
 

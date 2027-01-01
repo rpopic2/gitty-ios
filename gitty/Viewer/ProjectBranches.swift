@@ -132,7 +132,7 @@ final class ProjectBranches {
 
     func markRead(_ names: [String]) {
         readCommits.merge(names.map { ($0, refs?.commits?[$0] ?? "") }) { $1 }
-        update()
+        unread.subtract(names)  // not `update()`: the feed would be drawn again
     }
 
     func update() {

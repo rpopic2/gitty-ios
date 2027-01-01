@@ -67,7 +67,7 @@ struct IssuePage: View {
         var rows = [row(.post, vertical: 12) {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    IssueHeader(issue: issue, isNew: false)
+                    IssueHeader(issue: issue, isNew: { false })
                         .modifier(PostMenu(post: .issue(issue), link: model.link))
                     IssueContent(issue: issue, branches: branches, lineLimit: nil, onExpand: nil)
                 }

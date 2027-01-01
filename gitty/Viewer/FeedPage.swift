@@ -338,23 +338,13 @@ struct FeedPage: View {
             // With the bar at the bottom, where the status shows.
             let isShown = !isBarHidden && !isBusy
             let hasPull = isShown && !notPulled.isEmpty
-            let hasCount = isShown && !hasPull && isReady && place.unreadCount > 0
             ZStack {
                 if hasPull { pullCapsule(notPulled.count).transition(.opacity) }
-                if hasCount {
-                    Text("\(Text.newDot) \(place.unreadCount) Unread")
-                        .modifier(BlurIn())
-                        .id(place.unreadCount)
-                        .padding(.horizontal, 16)
-                        .modifier(Floating())
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
+                UnreadCapsule(place: place, isShown: isShown && !hasPull && isReady)
             }
-            .animation(.floating, value: [hasPull, hasCount])
+            .animation(.floating, value: hasPull)
         }
         .overlay(alignment: .top) { ReadCheck(place: place) }
-        .onChange(of: place.unreadCount > 0, initial: true) { if $1 { place.isCelebrated = false } }
         // A local folder's files are yours: only the button moves them.
         .onChange(of: notPulled, initial: true) { old, new in
             // Not as they come in: only the first time, when both are the same, and for more.
@@ -629,7 +619,7 @@ struct FeedPage: View {
         switch item.subject {
         case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
             post(item, .commit(commit), onTap: { diffRequests?.showCommit(commit, showsInfo: false) }) {
-                PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: hasDot(item),
+                PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: { hasDot(item) },
                            detail: "\(commit.author) · \(commit.shortID) ·", date: commit.date, symbolImage: "plusminus",
                            color: .accentColor, avatar: link?.avatar(ofEmail: commit.email))
             } content: {
@@ -698,7 +688,7 @@ struct FeedPage: View {
         let isLast = (updates.last?.content.date ?? issue.stateDate).timeIntervalSince(issue.stateDate) < 5  // not to the second
         let limit = isClosed && isLast ? 0 : Self.maxLines
         return post(item, .issue(issue), onTap: { onOpenIssue(issue, false) }) {
-            IssueHeader(issue: issue, isNew: hasDot(item))
+            IssueHeader(issue: issue, isNew: { hasDot(item) })
         } content: {
             IssueContent(issue: issue, branches: branches, lineLimit: expanded.contains(item.postID) ? nil : limit) {
                 expanded.insert(item.postID)
