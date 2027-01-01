@@ -17,18 +17,21 @@ nonisolated enum SymbolSearch {
         }
 
         nonisolated struct Entry: Sendable {
+            let name: String
+            let separator: Character
             let full: String
             let member: String
-            let fullWords: [String]
-            let memberWords: [String]
+            /// See `SymbolSearch.letters`.
+            let letters: UInt64
 
             /// - Parameter separator: what the name's last part follows, which counts most (a branch's
             ///   `/`).
             init(_ name: String, separator: Character) {
+                self.name = name
+                self.separator = separator
                 full = name.lowercased()
                 member = SymbolSearch.memberName(full, separator: separator)
-                fullWords = SymbolSearch.words(of: name)
-                memberWords = SymbolSearch.words(of: SymbolSearch.memberName(name, separator: separator))
+                letters = SymbolSearch.letters(in: full)
             }
         }
     }
@@ -52,7 +55,9 @@ nonisolated enum SymbolSearch {
                     return
                 }
                 let count = index.entries.count
-                var found: [Ranked] = []
+                // Places in the list, by rank: never sorted.
+                var found = [[Int]](repeating: [], count: 8)
+                func snapshot() -> [CodeSymbol] { found.joined().map { index.symbols[$0] } }
                 var start = 0
                 var hasYielded = false
                 var hasNew = false
@@ -63,19 +68,20 @@ nonisolated enum SymbolSearch {
                         return
                     }
                     let end = min(start + chunkSize, count)
-                    let before = found.count
-                    collect(query, in: index, start..<end, into: &found)
-                    hasNew = hasNew || found.count > before
+                    for position in start..<end {
+                        guard let rank = rank(query, index.entries[position]) else { continue }
+                        found[rank].append(position)
+                        hasNew = true
+                    }
                     start = end
-                    let now = ContinuousClock.now
-                    if start < count, now - lastYield >= snapshotInterval, !hasYielded || hasNew {
-                        continuation.yield(snapshot(found))
+                    if start < count, .now - lastYield >= snapshotInterval, !hasYielded || hasNew {
+                        continuation.yield(snapshot())
                         hasYielded = true
                         hasNew = false
-                        lastYield = now
+                        lastYield = .now
                     }
                 } while start < count
-                if !Task.isCancelled { continuation.yield(snapshot(found)) }
+                if !Task.isCancelled { continuation.yield(snapshot()) }
                 continuation.finish()
             }
             continuation.onTermination = { _ in producer.cancel() }
@@ -91,6 +97,7 @@ nonisolated enum SymbolSearch {
         /// When there are spaces.
         let typed: [String]
         let joined: String
+        let letters: UInt64
 
         init(_ raw: String) {
             text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -98,33 +105,13 @@ nonisolated enum SymbolSearch {
             typed = text.split(whereSeparator: \.isWhitespace).map(String.init)
             words = typed.flatMap { SymbolSearch.words(of: $0) }
             joined = typed.joined()
+            letters = SymbolSearch.letters(in: text)
         }
-    }
 
-    /// Ranks the names at `positions`, adding the matches to `found`.
-    private static func collect(_ query: Query, in index: Index, _ positions: Range<Int>,
-                                into found: inout [Ranked]) {
-        for position in positions {
-            if let rank = rank(query, index.entries[position]) {
-                found.append(Ranked(symbol: index.symbols[position], rank: rank, position: position))
-            }
-        }
-    }
-
-    private static func snapshot(_ found: [Ranked]) -> [CodeSymbol] {
-        found.sorted(by: Ranked.isBetter).map { (match: Ranked) -> CodeSymbol in match.symbol }
-    }
-
-    /// Not a tuple: closures over tuples were too slow for the type checker.
-    nonisolated private struct Ranked: Sendable {
-        let symbol: CodeSymbol
-        let rank: Int
-        /// In the list (ids don't follow it).
-        let position: Int
-
-        static func isBetter(_ lhs: Ranked, _ rhs: Ranked) -> Bool {
-            if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
-            return lhs.position < rhs.position
+        /// Quick, and `false` for most names: each typed word's letters are in the name, in order.
+        func mayMatch(_ entry: Index.Entry) -> Bool {
+            letters & ~entry.letters == 0
+                && (hasSpaces ? words : [text]).allSatisfy { SymbolSearch.isSubsequence($0, of: entry.full) }
         }
     }
 
@@ -135,6 +122,7 @@ nonisolated enum SymbolSearch {
     /// With spaces: 0 its words are the search's, 2 the search's start its words in order, 4 in any
     /// order; then 6 every word appears in the name, 7 all the letters do in order.
     static func rank(_ query: Query, _ entry: Index.Entry) -> Int? {
+        guard query.mayMatch(entry) else { return nil }
         guard query.hasSpaces else {
             let text = query.text
             if entry.member == text { return 0 }
@@ -143,17 +131,18 @@ nonisolated enum SymbolSearch {
             if entry.full.hasPrefix(text) { return 3 }
             if entry.member.contains(text) { return 4 }
             if entry.full.contains(text) { return 5 }
-            if isSubsequence(text, of: entry.member) { return 6 }
-            if isSubsequence(text, of: entry.full) { return 7 }
-            return nil
+            return isSubsequence(text, of: entry.member) ? 6 : 7
         }
         guard !query.words.isEmpty else { return nil }
-        if entry.memberWords == query.words { return 0 }
-        if entry.fullWords == query.words { return 1 }
-        if startsWordsInOrder(query.words, entry.memberWords) { return 2 }
-        if startsWordsInOrder(query.words, entry.fullWords) { return 3 }
-        if startsWordsInAnyOrder(query.words, entry.memberWords) { return 4 }
-        if startsWordsInAnyOrder(query.words, entry.fullWords) { return 5 }
+        // Slow, so not kept for every name.
+        let fullWords = words(of: entry.name)
+        let memberWords = words(of: memberName(entry.name, separator: entry.separator))
+        if memberWords == query.words { return 0 }
+        if fullWords == query.words { return 1 }
+        if startsWordsInOrder(query.words, memberWords) { return 2 }
+        if startsWordsInOrder(query.words, fullWords) { return 3 }
+        if startsWordsInAnyOrder(query.words, memberWords) { return 4 }
+        if startsWordsInAnyOrder(query.words, fullWords) { return 5 }
         if query.typed.allSatisfy({ entry.full.contains($0) }) { return 6 }
         if isSubsequence(query.joined, of: entry.full) { return 7 }
         return nil
@@ -249,9 +238,21 @@ nonisolated enum SymbolSearch {
         return ranked.map { $0.name }
     }
 
+    /// A bit for each of a–z and 0–9 that it has.
+    static func letters(in text: String) -> UInt64 {
+        text.utf8.reduce(0) { bits, byte in
+            switch byte {
+            case 97...122: bits | 1 << UInt64(byte - 97)
+            case 48...57: bits | 1 << UInt64(byte - 48 + 26)
+            default: bits
+            }
+        }
+    }
+
+    /// By bytes: comparing characters is much slower.
     static func isSubsequence(_ query: String, of text: String) -> Bool {
-        var remaining = query[...]
-        for character in text where character == remaining.first {
+        var remaining = query.utf8[...]
+        for byte in text.utf8 where byte == remaining.first {
             remaining = remaining.dropFirst()
             if remaining.isEmpty { return true }
         }

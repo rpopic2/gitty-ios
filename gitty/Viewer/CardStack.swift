@@ -181,16 +181,11 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
         task = Task { [weak self] in
             if let index = await model.index(), !Task.isCancelled {
                 let files = await FileNameSearch.symbols(inFilesNamed: query, in: index)
-                var listed: [CodeSymbol] = []
-                var listedIDs: Set<Int> = []
+                let fileIDs = Set(files.map(\.id))
                 for await matches in SymbolSearch.stream(query, in: index) {
                     guard !Task.isCancelled, let self else { return }
-                    // Rows already showing keep their places, new ones go after them, best first.
-                    for symbol in files + matches where listedIDs.insert(symbol.id).inserted {
-                        listed.append(symbol)
-                    }
                     self.lines = nil
-                    self.results = listed
+                    self.results = files + matches.filter { !fileIDs.contains($0.id) }
                     self.resultsQuery = query
                     self.version += 1
                 }
