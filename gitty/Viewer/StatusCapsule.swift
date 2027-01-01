@@ -57,7 +57,6 @@ struct StatusCapsule: View {
         @State private var isGrown = false
 
         var body: some View {
-            let progress = download?.progress.text ?? ""
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                     .animation(.floating, value: isGrown ? title : "")  // slides to its place
@@ -66,8 +65,8 @@ struct StatusCapsule: View {
                         .truncationMode(.middle)
                         .modifier(BlurIn())
                         .id(title)
-                    if download != nil {
-                        Text(progress)
+                    if let download, !download.isCanceling {
+                        Text(download.progress.text)
                             .font(.footnote)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)

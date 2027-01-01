@@ -10,8 +10,9 @@ final class GitDownloads {
 
     struct Download {
         let id = UUID()
-        let title: String
+        var title: String
         var progress = FetchProgress.start
+        var isCanceling = false
     }
 
     /// Changes ten times a second: read it only where its progress shows.
@@ -182,7 +183,10 @@ final class GitDownloads {
         }
     }
 
+    /// Connecting, it takes a while to stop.
     func cancel(projectID: String) {
+        downloads[projectID]?.title = String(localized: "Canceling…")
+        downloads[projectID]?.isCanceling = true
         tasks[projectID]?.cancel()
     }
 }
