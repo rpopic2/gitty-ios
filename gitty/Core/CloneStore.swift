@@ -310,11 +310,11 @@ actor CloneStore {
     /// `CloneError.notFetched` if it isn't here.
     func switchTo(_ ref: GitRef, projectID: String, rawPrefix: String, pulling: Bool,
                   progress: @escaping @Sendable (FetchProgress) -> Void) async throws {
-        guard var record = index.record(forProject: projectID) else { throw CloneError.notCloned }
-        let folder = index.folder(of: record)
+        guard let before = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        let folder = index.folder(of: before)
         let token = pulling ? await GitHubAuth.shared.token() : nil
-        let current = record.ref
-        let isLocal = record.isLocal
+        let current = before.ref
+        let isLocal = before.isLocal
         // Refused when an uncommitted change would be overwritten.
         let (branch, commit, fetched) = try await serially(projectID) { () throws -> (String?, String, Bool) in
             let repository = try GitRepository(at: folder)
@@ -332,6 +332,7 @@ actor CloneStore {
             let (branch, commit) = try repository.switchWorkingTree(to: ref, progress: report)
             return (branch, commit, fetched)
         }
+        guard var record = index.record(forProject: projectID) else { return }  // its branches may be listed again
         record.ref = branch.map { .branch($0) } ?? ref
         record.commit = commit
         record.rawPrefix = rawPrefix
@@ -396,35 +397,26 @@ actor CloneStore {
     /// (except the one checked out). Nothing is downloaded.
     @discardableResult
     func refreshRefs(projectID: String) async throws -> ProjectRefs {
-        let refs = try await listRemote(projectID: projectID)
-        try await keepRefs(refs, projectID: projectID)
-        return index.record(forProject: projectID)?.remoteRefs ?? refs
-    }
-
-    private func listRemote(projectID: String) async throws -> ProjectRefs {
+        guard let before = index.record(forProject: projectID) else { throw CloneError.notCloned }
+        let folder = index.folder(of: before)
         let token = await GitHubAuth.shared.token()
-        return try await inClone(projectID) { repository, record in
-            let refs = try repository.remoteRefs(token: token)
-            repository.pruneRefs(notIn: refs, keeping: record.ref)
-            return refs
+        // Not `serially`: nothing should wait for the network.
+        let refs = try await Task.detached { try GitRepository(at: folder).remoteRefs(token: token) }.value
+        try await inClone(projectID) { repository, record in repository.pruneRefs(notIn: refs, keeping: record.ref) }
+        if before.isLocal {  // its list is its own branches (`git branch -a`)
+            try await refreshLocal(projectID: projectID)
+        } else if var latest = index.record(forProject: projectID), latest.remoteRefs == before.remoteRefs {
+            // Something fetched or listed meanwhile is newer than this.
+            latest.remoteRefs = refs
+            index.save(latest)
         }
+        return refs
     }
 
     /// A local folder's own, not one of its `origin`.
     func deleteBranch(_ name: String, projectID: String) async throws {
         try await inClone(projectID) { repository, _ in try repository.deleteBranch(name) }
         try await refreshLocal(projectID: projectID)
-    }
-
-    /// A clone's list is the remote's; a local folder's, its own branches (`git branch -a`).
-    private func keepRefs(_ refs: ProjectRefs?, projectID: String) async throws {
-        guard var latest = index.record(forProject: projectID) else { return }
-        if latest.isLocal {
-            try await refreshLocal(projectID: projectID)
-        } else if let refs {
-            latest.remoteRefs = refs
-            index.save(latest)
-        }
     }
 
     /// `git pull --prune --ff-only`. In a local folder, refused over an uncommitted change it would overwrite, or
@@ -442,9 +434,8 @@ actor CloneStore {
         let commit: String
         do {
             // Listed first: offline or refused, the fetch below fails, and nothing is pruned.
-            let refs = try? await listRemote(projectID: projectID)
+            let refs = try? await refreshRefs(projectID: projectID)
             if let refs {
-                try await keepRefs(refs, projectID: projectID)
                 let names = if case .tag = ref { refs.tags } else { refs.branches }
                 if !names.contains(ref.name) { throw CloneError.deletedOnRemote(ref.name) }
             }

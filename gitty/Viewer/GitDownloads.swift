@@ -128,7 +128,6 @@ final class GitDownloads {
              _ work: @escaping Work) async throws {
         guard canStart(branch: branch, in: projectID) else { throw CancellationError() }
         downloads[projectID]?.task.cancel()
-        ProjectBranches.of(projectID).stopUpdating()
         let (updates, continuation) = AsyncStream.makeStream(of: FetchProgress.self, bufferingPolicy: .bufferingNewest(1))
         let task = Task { try await work { continuation.yield($0) } }
         downloads[projectID] = Download(title: title, branch: branch, task: task)

@@ -41,7 +41,6 @@ final class ProjectBranches {
     var deletesMerged = false {
         didSet { UserDefaults.standard.set(deletesMerged, forKey: "deletesMerged:" + projectID) }
     }
-    @ObservationIgnored private var autoTask: Task<Void, any Error>?
 
     private init(projectID: String) {
         self.projectID = projectID
@@ -309,21 +308,5 @@ final class ProjectBranches {
         else { return }
         savedDates = saved.merging(fetched) { $1 }
         update()
-    }
-
-    // MARK: By itself
-
-    /// Failing says nothing.
-    /// - Returns: whether they're the latest.
-    func updateAutomatically() async -> Bool {
-        guard GitDownloads.shared.downloads[projectID] == nil else { return false }
-        let task = Task { try await refresh() }
-        autoTask = task
-        return (try? await task.value) != nil
-    }
-
-    /// What was asked for goes first.
-    func stopUpdating() {
-        autoTask?.cancel()
     }
 }

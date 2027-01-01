@@ -500,8 +500,10 @@ struct FeedPage: View {
             isListed = await history.refresh()
         } else if branches.clone?.isLocal == true {
             isListed = true  // only a pull asks its remote
+        } else if isAsked {
+            isListed = (try? await branches.refresh()) != nil  // failing says nothing
         } else {
-            isListed = isAsked ? await branches.updateAutomatically() : kept.hasLatestBranches
+            isListed = kept.hasLatestBranches
         }
         await history.loadOnce()
         if isListed, !isPulled { await history.reload() }
