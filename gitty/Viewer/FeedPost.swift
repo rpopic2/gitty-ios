@@ -527,7 +527,7 @@ private struct DrawnOn: ViewModifier {
     }
 }
 
-/// As its end gets near the top of the screen, a new post shrinks to where `ReadCheck` comes up, in one go.
+/// As its end gets near the top of the screen, a new post turns green and shrinks to where `ReadCheck` comes up.
 /// Scrolled back, it grows again.
 struct TurnsIntoCheck: ViewModifier {
     /// Asked here, as `PostHeader.isNew`.
@@ -539,6 +539,8 @@ struct TurnsIntoCheck: ViewModifier {
     func body(content: Content) -> some View {
         let isGone = isPassed && isOn() && !reducesMotion
         content
+            .overlay { RoundedRectangle(cornerRadius: 20).fill(.green).opacity(isGone ? 1 : 0) }
+            .animation(.easeOut(duration: 0.15), value: isGone)  // green before it's small and faded
             .scaleEffect(isGone ? 0.05 : 1, anchor: .bottom)
             .opacity(isGone ? 0 : 1)
             .offset(y: isGone ? -48 : 0)  // from there to the check, under the status bar
