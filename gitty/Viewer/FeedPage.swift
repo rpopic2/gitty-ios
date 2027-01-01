@@ -456,12 +456,11 @@ struct FeedPage: View {
         await kept.readSaved()
         project = await ProjectStore.shared.project(id: branches.projectID)
         listedBefore = Set(allPosts.map(\.key))
-        async let isListed = loadCommits(isPulled: isPulled)
-        if isAsked {
-            if link != nil { await kept.refresh() }
-            kept.askedAt = .now
-        }
-        let isUpToDate = await isListed && isAllowed
+        async let isListed = loadCommits(isPulled: isPulled, isAsked: isAsked)
+        if isAsked, link != nil { await kept.refresh() }
+        kept.hasLatestBranches = await isListed
+        if isAsked { kept.askedAt = .now }
+        let isUpToDate = kept.hasLatestBranches && isAllowed
         if isPulled || !isReady { arrange() }
         listedBefore = nil
         isComplete = true
@@ -488,9 +487,18 @@ struct FeedPage: View {
 
     /// The branches too. The new ones are pulled meanwhile.
     /// - Returns: whether they're the latest.
-    private func loadCommits(isPulled: Bool) async -> Bool {
+    private func loadCommits(isPulled: Bool, isAsked: Bool) async -> Bool {
         if isPulled { Task { await readFiles() } }
-        let isListed = await isPulled ? history.refresh() : branches.updateAutomatically()
+        // What's known shows until the remote answers.
+        if branches.refs == nil { await branches.load() }
+        let isListed: Bool
+        if isPulled {
+            isListed = await history.refresh()
+        } else if branches.clone?.isLocal == true {
+            isListed = true  // only a pull asks its remote
+        } else {
+            isListed = isAsked ? await branches.updateAutomatically() : kept.hasLatestBranches
+        }
         await history.loadOnce()
         if isListed, !isPulled { await history.reload() }
         return isListed

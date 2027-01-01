@@ -41,8 +41,7 @@ final class ProjectBranches {
     var deletesMerged = false {
         didSet { UserDefaults.standard.set(deletesMerged, forKey: "deletesMerged:" + projectID) }
     }
-    @ObservationIgnored private var autoTask: Task<Bool, Never>?
-    @ObservationIgnored private var lastAutoRefresh: (date: Date, worked: Bool)?
+    @ObservationIgnored private var autoTask: Task<Void, any Error>?
 
     private init(projectID: String) {
         self.projectID = projectID
@@ -314,29 +313,13 @@ final class ProjectBranches {
 
     // MARK: By itself
 
-    /// At most once a minute, if Settings says so on this network. Not a local folder's. Failing says
-    /// nothing.
+    /// Failing says nothing.
     /// - Returns: whether they're the latest.
     func updateAutomatically() async -> Bool {
-        if let autoTask { return await autoTask.value }
-        guard clone?.isLocal != true else {
-            if refs == nil { await load() }
-            return true
-        }
         guard GitDownloads.shared.downloads[projectID] == nil else { return false }
-        if let lastAutoRefresh, lastAutoRefresh.date.timeIntervalSinceNow > -60 { return lastAutoRefresh.worked }
-        let task = Task {
-            defer { autoTask = nil }
-            let isAllowed = await AutoUpdate.refresh.isAllowed()
-            // What the clone knows shows until the remote answers.
-            if refs == nil, clone?.remoteRefs != nil || !isAllowed { await load() }
-            guard isAllowed else { return false }
-            let worked = (try? await refresh()) != nil
-            lastAutoRefresh = (.now, worked)
-            return worked
-        }
+        let task = Task { try await refresh() }
         autoTask = task
-        return await task.value
+        return (try? await task.value) != nil
     }
 
     /// What was asked for goes first.

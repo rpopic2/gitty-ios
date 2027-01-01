@@ -28,10 +28,12 @@ final class FeedIssues {
     private var ref: String?
     /// When all of the feed was asked for last, issues or not.
     @ObservationIgnored var askedAt = Date.distantPast
+    /// The branches were listed then.
+    @ObservationIgnored var hasLatestBranches = false
     private let projectID: String
 
-    /// By itself, it's asked for once a minute at most, unless it failed.
-    var isDue: Bool { askedAt.timeIntervalSinceNow < -60 || list?.errorMessage != nil }
+    /// By itself, it's asked for once a minute at most.
+    var isDue: Bool { askedAt.timeIntervalSinceNow < -60 }
 
     private init(projectID: String) {
         self.projectID = projectID
