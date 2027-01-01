@@ -67,3 +67,6 @@ fastlane/test_output
 DerivedData/
 build/
 *.xcuserstate
+
+# Whose devices build.sh installs on
+/devices.txt
