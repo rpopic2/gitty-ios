@@ -538,7 +538,7 @@ struct TurnsIntoCheck: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(isChecked ? 0 : 1)
-            .animation(isChecked ? .linear(duration: 0.1) : nil, value: isChecked)
+            .animation(isChecked ? .linear(duration: 0.2) : nil, value: isChecked)
             .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 110 } action: { was, isNow in
                 isChecked = isNow && isOn()
                 if isNow, !was { onPassed() }
@@ -588,8 +588,8 @@ struct ReadCheck: View {
             }
             KeyframeTrack(\.opacity) {
                 MoveKeyframe(0)
-                LinearKeyframe(1, duration: 0.1)
-                LinearKeyframe(1, duration: 0.7)
+                LinearKeyframe(1, duration: 0.4)  // all green only once it's a circle
+                LinearKeyframe(1, duration: 0.4)
                 LinearKeyframe(0, duration: 0.25)
             }
         }
