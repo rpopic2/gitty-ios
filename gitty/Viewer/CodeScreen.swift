@@ -656,7 +656,8 @@ struct CodeScreen: View {
 
     /// Keeps the open stack, as it is and as what makes it again.
     private func keepStack() -> SetAsideStack? {
-        guard let top = cardPath.last.map(label(of:)) else { return nil }
+        // Where it started says what it's for.
+        guard let bottom = cardPath.first.map(label(of:)) else { return nil }
         var pages: [SetAsidePage] = []
         for route in cardPath {
             switch route {
@@ -677,7 +678,7 @@ struct CodeScreen: View {
                 pages.append(SetAsidePage(kind: .find, path: find.file, query: find.text, find: find.kind))
             }
         }
-        let stack = SetAsideStack(id: UUID(), pages: pages, title: top.title, symbolImage: top.image)
+        let stack = SetAsideStack(id: UUID(), pages: pages, title: bottom.title, symbolImage: bottom.image)
         state.liveStacks[stack.id] = cardPath
         setAside.add(stack)
         return stack
