@@ -305,6 +305,9 @@ struct FeedPage: View {
             if let first = items.first { withAnimation { list.scrollTo(first.id, anchor: .top) } }
             if loading == nil { Task { await load(isPulled: true) } }
         }.ignoresSafeArea())
+        // The list's own showed gray over the first post for a moment as a menu's blur went.
+        .scrollContentBackground(.hidden)
+        .background(Color(uiColor: .systemBackground))
         .contentMargins(.top, 36, for: .scrollContent)  // the capsule's: it doesn't cover the first title
         .contentMargins(.bottom, StackCaption<EmptyView>.height + 24, for: .scrollContent)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
