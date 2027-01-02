@@ -46,7 +46,7 @@
 - See which branches are merged, downloaded or bookmarked
 
 ## Issues and pull requests
-- Read them with their comments and events, and see images in the app
+- Read them with their comments, events and tables, and see images in the app
 - Write a comment
 - Merge or close a pull request, and delete its branch by itself after merging
 

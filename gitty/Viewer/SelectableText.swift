@@ -91,8 +91,47 @@ private struct SelectableTextView: UIViewRepresentable {
                 result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
             }
         }
+        makeTables(in: result, font: font)
         return result
     }
+
+    /// The system draws Markdown's tables: a line of dashes and bars, the one above it, and those with bars below.
+    private func makeTables(in text: NSMutableAttributedString, font: UIFont) {
+        let string = text.string as NSString
+        for table in Self.tables.matches(in: text.string, range: NSRange(location: 0, length: string.length)).reversed() {
+            var rows: [[NSRange]] = []
+            string.enumerateSubstrings(in: table.range, options: .byLines) { _, line, _, _ in
+                rows.append(Self.cells.matches(in: text.string, range: line).map { $0.range(at: 1) })
+            }
+            // A bar at the end of a line makes an empty cell after it, which isn't one.
+            let columns = rows.remove(at: 1).count { $0.length > 0 }
+            let block = NSTextTable()
+            block.numberOfColumns = columns
+            block.collapsesBorders = true
+            let result = NSMutableAttributedString()
+            for (row, cells) in rows.enumerated() {
+                for column in 0..<columns {
+                    let cell = NSTextTableBlock(table: block, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
+                    cell.setWidth(1, type: .absolute, for: .border)
+                    cell.setWidth(4, type: .absolute, for: .padding)
+                    cell.setBorderColor(.separator)
+                    if row == 0 { cell.backgroundColor = .secondarySystemFill }
+                    let style = NSMutableParagraphStyle()
+                    style.textBlocks = [cell]
+                    let start = result.length
+                    if column < cells.count { result.append(text.attributedSubstring(from: cells[column])) }
+                    result.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                    result.addAttribute(.paragraphStyle, value: style,
+                                        range: NSRange(location: start, length: result.length - start))
+                }
+            }
+            text.replaceCharacters(in: table.range, with: result)
+        }
+    }
+
+    private static let tables = try! NSRegularExpression(
+        pattern: #"(?m)^[^|\n]*\|.*\n(?=.*-)[ \t:-]*\|[ \t:|-]*$(?:\n[^|\n]*\|.*$)*\n?"#)
+    private static let cells = try! NSRegularExpression(pattern: #"(?:^\s*\|?|\|)\s*((?:\\.|[^|\\])*?)\s*(?=\||$)"#)
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var text: AttributedString?
