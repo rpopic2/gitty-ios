@@ -221,9 +221,6 @@ struct PostTable: UIViewRepresentable {
         // MARK: Scrolling
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            if keyboard > 0, scrollView.isTracking {
-                KeyboardTest.note(scrollView, keyboardTop: scrollView.convert(scrollView.bounds, to: nil).maxY - keyboard)
-            }
             tracker.isCollapsed = parent.isBarHidden
             let change = tracker.scrolled(scrollView)
             // Later: this may be in a view update.

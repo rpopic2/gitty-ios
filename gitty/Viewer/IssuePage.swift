@@ -27,12 +27,6 @@ struct IssuePage: View {
                     .ignoresSafeArea(edges: .bottom)  // the keyboard's too: the table makes room for it
                 if let service = model.writer { field(service) }
             }
-            .overlay(alignment: .topTrailing) {
-                Button("Copy") { UIPasteboard.general.string = KeyboardTest.report }
-                    .foregroundStyle(.black)
-                    .padding(8)
-                    .background(.yellow)
-            }
         } bar: { isMenuOpen in
             StackCaption(symbolImage: model.symbolImage,
                          title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {}
@@ -81,6 +75,11 @@ struct IssuePage: View {
                     .modifier(PostTextSize())
                     .environment(\.codeTextStyle, codeTextStyle)
                     .frame(width: page.size.width)  // or it's measured as if on one line
+                    .background {
+                        Color(uiColor: .systemBackground)
+                            .overlay(alignment: .top) { Divider() }
+                            .padding(.bottom, -200)  // behind the capsules too, to the screen's bottom
+                    }
                     .gesture(SwipeDown {})
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { fieldHeight = $0 }
                     // As `BarPage`'s bar. In here: outside, it'd stay docked to the screen's bottom and only fade.
