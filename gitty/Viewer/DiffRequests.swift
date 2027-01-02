@@ -17,28 +17,24 @@ final class DiffRequests {
         let path: String?
         /// 1-based, in the diff's newer version of that file.
         let line: Int?
-        /// With its info up.
-        let showsInfo: Bool
     }
 
-    func showDiff(_ diff: DiffSpec, name: String, showsInfo: Bool) {
-        diffToShow = DiffToShow(name: name, diff: diff, path: nil, line: nil, showsInfo: showsInfo)
+    func showDiff(_ diff: DiffSpec, name: String) {
+        diffToShow = DiffToShow(name: name, diff: diff, path: nil, line: nil)
     }
 
-    /// Its info comes up anyway when there's something to download.
     func showComparison(_ comparison: GitComparison) {
         let diff = DiffSpec(source: .comparison(base: comparison.base, head: comparison.head))
-        showDiff(diff, name: diff.name, showsInfo: false)
+        showDiff(diff, name: diff.name)
     }
 
-    func showCommit(_ commit: GitCommit, showsInfo: Bool) {
-        showDiff(DiffSpec(source: .commit(commit.id)), name: name(of: commit), showsInfo: showsInfo)
+    func showCommit(_ commit: GitCommit) {
+        showDiff(DiffSpec(source: .commit(commit.id)), name: name(of: commit))
     }
 
     /// Only that file's card, at `line`.
     func showFile(_ path: String, line: Int?, of commit: GitCommit) {
-        diffToShow = DiffToShow(name: name(of: commit), diff: DiffSpec(source: .commit(commit.id)), path: path, line: line,
-                                showsInfo: false)
+        diffToShow = DiffToShow(name: name(of: commit), diff: DiffSpec(source: .commit(commit.id)), path: path, line: line)
     }
 
     /// Its message.

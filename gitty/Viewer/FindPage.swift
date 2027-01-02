@@ -216,7 +216,7 @@ struct FindPage: View {
             if let file = model.file {
                 diffRequests?.showFile(file, line: nil, of: commit)
             } else {
-                diffRequests?.showCommit(commit, showsInfo: false)
+                diffRequests?.showCommit(commit)
             }
         case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name))
         case .issue(let issue): onOpenIssue(issue.id, issue)

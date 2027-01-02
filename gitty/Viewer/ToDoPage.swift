@@ -131,7 +131,7 @@ struct ToDoPage: View {
     private func row(_ item: PostItem) -> some View {
         PostRow(item, in: branches) {
             switch item {
-            case .commit(let commit): diffRequests?.showCommit(commit, showsInfo: false)
+            case .commit(let commit): diffRequests?.showCommit(commit)
             case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name))
             case .issue(let issue): onOpenIssue(issue)
             }

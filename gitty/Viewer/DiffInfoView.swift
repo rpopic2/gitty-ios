@@ -93,7 +93,7 @@ struct DiffInfoView: View {
         if let resolved, !resolved.commits.isEmpty {
             DisclosureGroup {
                 ForEach(resolved.commits) { commit in
-                    Button { diffRequests?.showCommit(commit, showsInfo: false) } label: {
+                    Button { diffRequests?.showCommit(commit) } label: {
                         CommitRow(commit: commit)
                     }
                     .foregroundStyle(.primary)

@@ -504,11 +504,11 @@ struct CodeScreen: View {
         case .commit(let hash):
             Task {
                 if let commit = try? await CloneStore.shared.commit(projectID: projectID, id: hash) {
-                    diffRequests?.showCommit(commit, showsInfo: false)
+                    diffRequests?.showCommit(commit)
                 } else {
                     // Its page says why, and offers Fetch.
                     let diff = DiffSpec(source: .commit(hash))
-                    diffRequests?.showDiff(diff, name: diff.name, showsInfo: false)
+                    diffRequests?.showDiff(diff, name: diff.name)
                 }
             }
         case .image(let image, let post):

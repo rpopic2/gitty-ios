@@ -649,7 +649,7 @@ struct FeedPage: View {
     private func row(_ item: Item) -> some View {
         switch item.subject {
         case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
-            post(item, .commit(commit), onTap: { diffRequests?.showCommit(commit, showsInfo: false) }) {
+            post(item, .commit(commit), onTap: { diffRequests?.showCommit(commit) }) {
                 PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: { hasDot(item) },
                            detail: "\(commit.author) · \(commit.shortID) ·", date: commit.date, symbolImage: "plusminus",
                            color: .accentColor, avatar: link?.avatar(ofEmail: commit.email))

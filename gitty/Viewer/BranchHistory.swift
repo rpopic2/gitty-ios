@@ -90,11 +90,10 @@ final class HistoryModel {
     }
 }
 
-/// A commit in a list. Hold it for its hash or its info.
+/// A commit in a list. Hold it for its hash.
 struct CommitButton: View {
     let commit: GitCommit
     let onTap: () -> Void
-    @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     var body: some View {
         Button(action: onTap) { CommitRow(commit: commit) }
@@ -105,9 +104,6 @@ struct CommitButton: View {
                 }
                 Button("Copy Short Hash", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = commit.shortID
-                }
-                Button("Show Info", systemImage: "info.circle") {
-                    diffRequests?.showCommit(commit, showsInfo: true)
                 }
             }
     }
