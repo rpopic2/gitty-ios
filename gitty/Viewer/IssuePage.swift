@@ -73,7 +73,8 @@ struct IssuePage: View {
                     .environment(\.codeTextStyle, codeTextStyle)
                     .frame(width: page.size.width)  // or it's measured as if on one line
                     .background {
-                        Color(uiColor: .systemBackground)
+                        Rectangle()
+                            .fill(.bar)
                             .overlay(alignment: .top) { Divider() }
                             .padding(.bottom, -200)  // behind the capsules too, to the screen's bottom
                     }
