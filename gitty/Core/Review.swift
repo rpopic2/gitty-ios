@@ -13,18 +13,6 @@ nonisolated struct ReviewSelection: Equatable, Sendable {
     var isSelected: Bool
 }
 
-nonisolated struct ReviewDiffSelection: Equatable, Sendable {
-    /// After the change.
-    var path: String
-    /// Where the lines start before the change, and after it. `nil` for a side with none.
-    var oldLine: Int?
-    var newLine: Int?
-    /// As a unified diff.
-    var diff: String
-    /// As above.
-    var isSelected: Bool
-}
-
 /// The review's Markdown: a heading with the file and lines, the lines in a fenced block, then the
 /// comment.
 nonisolated enum ReviewText {
@@ -46,30 +34,15 @@ nonisolated enum ReviewText {
         return preview.isEmpty ? heading + "\n" : heading + "```\(language ?? "")\n\(preview)\n```\n\n"
     }
 
-    /// In a `diff` fence: all of it, or the line of its first change. Numbered as after the change, but
-    /// removed lines by themselves as before it.
-    static func diffBlock(for selection: ReviewDiffSelection) -> String {
-        let lines = selection.diff.components(separatedBy: "\n").filter { !$0.isEmpty }
-        if selection.isSelected {
-            let isRemoved = selection.newLine == nil
-            let start = selection.newLine ?? selection.oldLine ?? 1
-            let count = lines.filter { $0.hasPrefix(" ") || $0.hasPrefix(isRemoved ? "-" : "+") }.count
-            return block(path: selection.path, start: start, end: start + count - 1,
-                         preview: lines.joined(separator: "\n"), language: "diff")
-        }
-        let index = lines.firstIndex { $0.hasPrefix("+") || $0.hasPrefix("-") } ?? 0
-        guard lines.indices.contains(index) else {
-            return "### \(selection.path):\(selection.newLine ?? selection.oldLine ?? 1)\n\n"
-        }
-        let before = lines[..<index]
-        let line: Int
-        if lines[index].hasPrefix("-") {
-            // Its number before the change: added lines don't count.
-            line = (selection.oldLine ?? 1) + before.filter { !$0.hasPrefix("+") }.count
-        } else {
-            line = (selection.newLine ?? 1) + before.filter { !$0.hasPrefix("-") }.count
-        }
-        return block(path: selection.path, start: line, end: line, preview: lines[index], language: "diff")
+    /// In a `diff` fence: all of them when they were selected, or only the first changed one. Numbered as
+    /// after the change, but removed lines by themselves as before it.
+    static func diffBlock(for lines: [UnifiedDiff.Line], of path: String, isSelected: Bool) -> String {
+        let first = lines.firstIndex { $0.kind == .added || $0.kind == .removed } ?? 0
+        let quoted = isSelected ? lines : Array(lines[first...].prefix(1))
+        let after = quoted.compactMap(\.newNumber)
+        let numbers = after.isEmpty ? quoted.compactMap(\.oldNumber) : after
+        return block(path: path, start: numbers.first ?? 1, end: numbers.last ?? 1,
+                     preview: quoted.map(\.marked).joined(separator: "\n"), language: "diff")
     }
 
     /// After a blank line.

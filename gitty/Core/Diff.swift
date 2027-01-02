@@ -57,13 +57,6 @@ nonisolated struct DiffPart: Codable, Hashable, Sendable {
         return before + 1  // after the hunk's header
     }
 
-    /// A comment on the whole hunk.
-    var reviewSelection: ReviewDiffSelection {
-        ReviewDiffSelection(path: path, oldLine: lines.lazy.compactMap(\.oldNumber).first,
-                            newLine: lines.lazy.compactMap(\.newNumber).first,
-                            diff: lines.map(\.marked).joined(separator: "\n"), isSelected: false)
-    }
-
     /// A hunk's first changed line (0-based, in `lines`), where its page opens.
     var firstChange: Int {
         lines.firstIndex { $0.kind == .added || $0.kind == .removed } ?? 0

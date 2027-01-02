@@ -80,15 +80,6 @@ nonisolated struct UnifiedDiff: Equatable, Sendable {
         self.lines = lines
     }
 
-    /// Some lines, for a comment: where they start before and after the change, and as a unified diff
-    /// again.
-    func selection(_ indices: ClosedRange<Int>) -> (old: Int?, new: Int?, text: String) {
-        guard !lines.isEmpty else { return (nil, nil, "") }
-        let picked = lines[max(0, indices.lowerBound)...min(lines.count - 1, indices.upperBound)]
-        return (picked.lazy.compactMap(\.oldNumber).first, picked.lazy.compactMap(\.newNumber).first,
-                picked.map(\.marked).joined(separator: "\n"))
-    }
-
     /// The first old and new line numbers in `@@ -12,5 +12,7 @@`.
     private static func starts(of header: Substring) -> (Int, Int) {
         func number(after marker: Character) -> Int {

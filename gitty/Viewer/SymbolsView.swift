@@ -1014,7 +1014,7 @@ struct CodeTextActions {
     /// A range of a file, and the file's text the range is in.
     let onComment: (NSRange, URL, NSString) -> Void
     /// A diff's hunk: a comment on its change.
-    let onCommentOnDiff: (CodeSymbol) -> Void
+    let onCommentOnDiff: (DiffPart) -> Void
 }
 
 /// The long-press menu of a symbol's title or code: a small preview (tap it to open the card), Show in
@@ -1106,7 +1106,7 @@ private struct CodeMenu {
         let text = diff.lines.isEmpty ? diff.path : DiffContents.unified(diff.lines, header: symbol.name)
         var items: [UIMenuElement] = []
         if !diff.lines.isEmpty {
-            items.append(action("Comment", "text.bubble") { textActions.onCommentOnDiff(symbol) })
+            items.append(action("Comment", "text.bubble") { textActions.onCommentOnDiff(diff) })
         }
         items.append(action("Copy", "doc.on.doc") { UIPasteboard.general.string = text })
         items.append(action("Share", "square.and.arrow.up") { TextSharer.share(text) { _ in } })

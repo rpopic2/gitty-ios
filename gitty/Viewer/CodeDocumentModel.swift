@@ -358,21 +358,12 @@ final class CodeDocumentModel {
         return diffCards.filter { card in card.fileURL.path(under: scope).map { filter.matches($0) } ?? true }
     }
 
-    /// On a diff page, whose text has one line per diff line.
-    func diffSelection(for symbol: CodeSymbol, range: NSRange) -> ReviewDiffSelection? {
-        guard let part = symbol.diff, let sides = part.sides,
-              let shown = pageTexts[.diff(part.path, sides)], let diff = shown.diff,
-              range.length > 0, NSMaxRange(range) <= shown.text.length else { return nil }
+    /// The lines selected on a diff's page, whose text has one for each of the diff's.
+    func diffLines(in range: NSRange, of part: DiffPart) -> [UnifiedDiff.Line] {
+        guard let sides = part.sides, let shown = pageTexts[.diff(part.path, sides)], let diff = shown.diff,
+              range.length > 0, NSMaxRange(range) <= shown.text.length else { return [] }
         let lines = ReviewText.lines(of: range, in: shown.text.string as NSString)
-        let picked = diff.selection((lines.start - 1)...(lines.end - 1))
-        return ReviewDiffSelection(path: part.path, oldLine: picked.old, newLine: picked.new, diff: picked.text,
-                                   isSelected: true)
-    }
-
-    /// On a whole hunk.
-    func hunkSelection(of symbol: CodeSymbol) -> ReviewDiffSelection? {
-        guard let part = symbol.diff, !part.lines.isEmpty else { return nil }
-        return part.reviewSelection
+        return Array(diff.lines[(lines.start - 1)..<min(lines.end, diff.lines.count)])
     }
 
     /// Its file's whole diff (`nil` until it's loaded).

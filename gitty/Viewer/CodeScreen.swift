@@ -310,8 +310,8 @@ struct CodeScreen: View {
             // The page's text starts where the symbol does.
             onComment: { symbol, range in
                 // A diff page's text is the diff: the comment is on its lines.
-                if symbol.diff != nil {
-                    commentOnDiff(model.diffSelection(for: symbol, range: range))
+                if let part = symbol.diff {
+                    commentOnDiff(model.diffLines(in: range, of: part), of: part.path, isSelected: true)
                     return
                 }
                 commentOnSelection(NSRange(location: symbol.range.location + range.location, length: range.length),
@@ -435,7 +435,7 @@ struct CodeScreen: View {
     private var codeTextActions: CodeTextActions {
         CodeTextActions(onFindOccurrences: { findOccurrences(of: $0) },
                         onComment: { range, file, text in commentOnCode(range, in: file, text: text, isSelected: false) },
-                        onCommentOnDiff: { commentOnDiff(model.hunkSelection(of: $0)) })
+                        onCommentOnDiff: { commentOnDiff($0.lines, of: $0.path, isSelected: false) })
     }
 
     /// The blamed file's card, at the line.
@@ -912,9 +912,9 @@ struct CodeScreen: View {
     }
 
     /// On lines of a diff. Added at the end of the review, which opens.
-    private func commentOnDiff(_ selection: ReviewDiffSelection?) {
-        guard let selection else { return }
-        review.add(ReviewText.diffBlock(for: selection), projectID: projectID)
+    private func commentOnDiff(_ lines: [UnifiedDiff.Line], of path: String, isSelected: Bool) {
+        guard !lines.isEmpty else { return }
+        review.add(ReviewText.diffBlock(for: lines, of: path, isSelected: isSelected), projectID: projectID)
     }
 
     /// On what's selected on a page.
