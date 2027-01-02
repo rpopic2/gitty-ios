@@ -61,33 +61,21 @@ struct FeedPage: View {
         _history = State(initialValue: HistoryModel(projectID: branches.projectID))
     }
 
-    private enum Subject {
-        case post(PostItem)
-        /// `nil`: it's a bookmark.
-        case suggestion(PostItem, IssueSuggestion?)
-        case caughtUp
-    }
-
     private struct Item: Identifiable {
         let id: String
         let date: Date
-        let subject: Subject
+        /// `nil`: You're All Caught Up.
+        let content: PostItem?
+        /// Why it's suggested. `nil`: it isn't.
+        let reason: Label<Text, Image>?
 
         var post: FeedPlace.Post { FeedPlace.Post(id: postID, date: date) }
 
         /// What it's bookmarked by (`ProjectBranches.bookmarked`).
-        var postID: String {
-            if case .suggestion(let post, _) = subject { post.id } else { id }
-        }
-
-        var isPost: Bool {
-            if case .suggestion = subject { true } else { kind != nil }
-        }
+        var postID: String { content?.id ?? id }
 
         /// `nil`: not a post, or one shown again.
-        var kind: PostItem.Kind? {
-            if case .post(let post) = subject { post.kind } else { nil }
-        }
+        var kind: PostItem.Kind? { reason == nil ? content?.kind : nil }
     }
 
     private final class Reached {
@@ -146,7 +134,7 @@ struct FeedPage: View {
         var posts = (commits + others.compactMap { branches.latest[$0] })
             .filter { !$0.isMerge && ids.insert($0.id).inserted }.map(PostItem.commit)
         posts += (issues?.items ?? []).map(PostItem.issue)
-        return posts.map { Item(id: $0.id, date: $0.date(in: branches) ?? .distantPast, subject: .post($0)) }
+        return posts.map { Item(id: $0.id, date: $0.date(in: branches) ?? .distantPast, content: $0, reason: nil) }
     }
 
     /// What you've reached, then the rest in order. Only as something in it changes, not each time the page
@@ -172,12 +160,12 @@ struct FeedPage: View {
         guard !showsAll else {
             // After the last new one. Another id: made again when `showsAll` changes, its suggestions load.
             let seen = past.lastIndex { $0.kind != nil && place.isNew($0.post) }.map { $0 + 1 } ?? 0
-            if isComplete { past.insert(Item(id: "caughtUp:all", date: .now, subject: .caughtUp), at: seen) }
+            if isComplete { past.insert(Item(id: "caughtUp:all", date: .now, content: nil, reason: nil), at: seen) }
             return past
         }
         var items = grouped(listed.filter { place.isNew($0.post) }.reversed())
         guard isComplete else { return items + past }
-        items.append(Item(id: "caughtUp:", date: .now, subject: .caughtUp))
+        items.append(Item(id: "caughtUp:", date: .now, content: nil, reason: nil))
         return suggestions == nil ? items : items + mixed(past, under: items + top)
     }
 
@@ -206,17 +194,14 @@ struct FeedPage: View {
     }
 
     private func numbers(of item: Item) -> [Int] {
-        if case .post(let post) = item.subject { post.issueNumbers } else { [] }
+        item.content?.issueNumbers ?? []
     }
 
     /// With the suggestions: each time, a post is next in 30 of 100. The rest of them follow once there are
     /// no more posts.
     private func mixed(_ posts: [Item], under new: [Item]) -> [Item] {
         let listed = Set(new.map(\.id))
-        var left = (suggestions ?? []).filter { item in
-            guard case .suggestion = item.subject else { return true }
-            return !listed.contains(item.postID)
-        }[...]
+        var left = (suggestions ?? []).filter { !listed.contains($0.postID) }[...]
         // Not a post as well: once older posts came, its suggestion would go, and move the others.
         let suggested = Set(left.map(\.postID))
         var past = posts.filter { !suggested.contains($0.id) }[...]
@@ -266,7 +251,7 @@ struct FeedPage: View {
     private func listRow(_ index: Int, in items: [Item]) -> some View {
         let item = items[index]
         return VStack(alignment: .leading, spacing: 10) {
-            label(of: item)
+            item.reason
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             row(item)
@@ -393,12 +378,8 @@ struct FeedPage: View {
     /// Reads the next posts' changes, and lists more before the end comes on screen.
     private func appeared(_ index: Int, in items: [Item]) {
         for item in items.dropFirst(index + 1).prefix(Self.lookahead) {
-            switch item.subject {
-            case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
-                guard let project = hunksProject(commit) else { continue }
-                Task { await diffs.of(commit.id).load(project: project, theme: codeTextStyle.theme) }
-            default: continue
-            }
+            guard case .commit(let commit)? = item.content, let project = hunksProject(commit) else { continue }
+            Task { await diffs.of(commit.id).load(project: project, theme: codeTextStyle.theme) }
         }
         // You may not be caught up. Once a minute at most, and only if Settings says so.
         if items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id.hasPrefix("caughtUp:") }) {
@@ -519,14 +500,15 @@ struct FeedPage: View {
         }
         for (suggestion, task) in loading {
             lists.append(await task.value.map { issue in
-                Item(id: "suggested:issue:\(issue.id)", date: issue.date, subject: .suggestion(.issue(issue), suggestion))
+                Item(id: "suggested:issue:\(issue.id)", date: issue.date, content: .issue(issue),
+                     reason: reason(suggestion, for: issue))
             })
         }
         var bookmarked: [Item] = []
         for task in bookmarks {
             guard let post = await task.value else { continue }
             bookmarked.append(Item(id: "suggested:" + post.id, date: post.date(in: branches) ?? .distantPast,
-                                   subject: .suggestion(post, nil)))
+                                   content: post, reason: Label("Bookmarked", systemImage: "bookmark")))
         }
         lists.append(bookmarked)
         var listed: Set<String> = []
@@ -579,7 +561,7 @@ struct FeedPage: View {
     /// Scrolled past: a fast scroll skips some, so it's all those before the last too, once each. They
     /// stay seen when you scroll back.
     private func passed(_ items: ArraySlice<Item>) {
-        let new = items.filter(\.isPost).reversed().prefix { place.passed.insert("\(showsAll) \($0.post.key)").inserted }
+        let new = items.filter { $0.content != nil }.reversed().prefix { place.passed.insert("\(showsAll) \($0.post.key)").inserted }
         for item in new.reversed() { saw(item) }
     }
 
@@ -594,7 +576,7 @@ struct FeedPage: View {
             $0.kind != nil && $0.date > item.date && place.isToExplore($0.post)
         }) else { return }
         var page: Int?
-        if case .post(.issue(let issue)) = item.subject { page = issues?.pages[issue.id] }
+        if case .issue(let issue)? = item.content { page = issues?.pages[issue.id] }
         place.explore(item.post, page: page)
     }
 
@@ -616,8 +598,8 @@ struct FeedPage: View {
 
     @ViewBuilder
     private func row(_ item: Item) -> some View {
-        switch item.subject {
-        case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
+        switch item.content {
+        case .commit(let commit)?:
             post(item, .commit(commit), onTap: { diffRequests?.showCommit(commit) }) {
                 PostHeader(title: Reference.linked(AttributedString(commit.summary), in: link), isNew: { hasDot(item) },
                            detail: "\(commit.author) · \(commit.shortID) ·", date: commit.date, symbolImage: "plusminus",
@@ -647,11 +629,11 @@ struct FeedPage: View {
                     }
                 }
             }
-        case .post(.branch), .suggestion(.branch, _):
+        case .branch?:
             EmptyView()  // not listed
-        case .post(.issue(let issue)), .suggestion(.issue(let issue), _):
+        case .issue(let issue)?:
             issuePost(item, issue)
-        case .caughtUp:
+        case nil:
             ContentUnavailableView {
                 CaughtUpLabel(place: place)
             } description: {
@@ -667,15 +649,12 @@ struct FeedPage: View {
         }
     }
 
-    /// Why a suggestion is there.
-    private func label(of item: Item) -> Label<Text, Image>? {
-        switch item.subject {
-        case .suggestion(let post, .random?):
-            post.kind == .pullRequests ? Label("Open PR", systemImage: "arrow.triangle.pull")
-                                       : Label("Open Issue", systemImage: "smallcircle.filled.circle")
-        case .suggestion(_, .forgotten?): Label("Forgotten", systemImage: "moon.zzz")
-        case .suggestion(_, nil): Label("Bookmarked", systemImage: "bookmark")
-        case .post, .caughtUp: nil
+    private func reason(_ suggestion: IssueSuggestion, for issue: Issue) -> Label<Text, Image> {
+        switch suggestion {
+        case .random:
+            issue.isPullRequest ? Label("Open PR", systemImage: "arrow.triangle.pull")
+                                : Label("Open Issue", systemImage: "smallcircle.filled.circle")
+        case .forgotten: Label("Forgotten", systemImage: "moon.zzz")
         }
     }
 
