@@ -348,7 +348,7 @@ struct FeedPage: View {
             }
             .animation(.floating, value: hasPull)
         }
-        .overlay(alignment: .top) { ReadCheck(place: place, postWidth: size.width - 2 * Self.margin) }
+        .overlay(alignment: .top) { ReadCheck(place: place, feedWidth: size.width) }
         // A local folder's files are yours: only the button moves them.
         .onChange(of: notPulled, initial: true) { old, new in
             // Not as they come in: only the first time, when both are the same, and for more.

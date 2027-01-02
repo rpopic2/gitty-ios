@@ -550,7 +550,7 @@ struct TurnsIntoCheck: ViewModifier {
 /// the feed, so it stays in place as the posts scroll on. Its own view, so the feed isn't drawn again for it.
 struct ReadCheck: View {
     let place: FeedPlace
-    let postWidth: CGFloat
+    let feedWidth: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     private struct Look {
@@ -563,11 +563,9 @@ struct ReadCheck: View {
     var body: some View {
         KeyframeAnimator(initialValue: Look(), trigger: place.checks) { look in
             let stretch = reducesMotion ? 0 : look.stretch
-            let top = 17 * (1 - stretch)  // square at first: the post goes on above the screen
-            UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: 17,
-                                   bottomTrailingRadius: 17, topTrailingRadius: top)
+            RoundedRectangle(cornerRadius: 17 * (1 - stretch))
                 .fill(.green)
-                .frame(width: 34 + (postWidth - 34) * stretch, height: 34 + 17 * stretch)
+                .frame(width: 34 + (feedWidth - 34) * stretch, height: 34 + 17 * stretch)
                 .overlay {
                     Image(systemName: "checkmark")
                         .font(.system(size: 16, weight: .bold))
