@@ -4,6 +4,8 @@ import UIKit
 /// A text whose parts can be selected: SwiftUI's own copies only all of it, and in a list not even that.
 struct SelectableText: View {
     let text: AttributedString
+    /// In the menu of what's selected. `nil`: not there.
+    let onEdit: (() -> Void)?
 
     private enum Part {
         case text(AttributedString)
@@ -15,8 +17,8 @@ struct SelectableText: View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(parts.indices, id: \.self) { index in
                 switch parts[index] {
-                case .text(let text): MeasuredOnce { SelectableTextView(text: text) }
-                case .table(let rows): MarkdownTable(rows: rows)
+                case .text(let text): MeasuredOnce { SelectableTextView(text: text, onEdit: onEdit) }
+                case .table(let rows): MarkdownTable(rows: rows, onEdit: onEdit)
                 }
             }
         }
@@ -58,13 +60,14 @@ struct SelectableText: View {
 /// high as its row.)
 private struct MarkdownTable: View {
     let rows: [[AttributedString]]
+    let onEdit: (() -> Void)?
 
     var body: some View {
         Grid(horizontalSpacing: 0, verticalSpacing: 0) {
             ForEach(rows.indices, id: \.self) { row in
                 GridRow {
                     ForEach(rows[row].indices, id: \.self) { column in
-                        MeasuredOnce { SelectableTextView(text: rows[row][column]) }
+                        MeasuredOnce { SelectableTextView(text: rows[row][column], onEdit: onEdit) }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             // From 0: a long text would make its column wider.
@@ -107,6 +110,7 @@ private nonisolated struct MeasuredOnce: Layout {
 
 private struct SelectableTextView: UIViewRepresentable {
     let text: AttributedString
+    let onEdit: (() -> Void)?
     @Environment(\.openURL) private var openURL
     /// Made again when it changes.
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -127,6 +131,7 @@ private struct SelectableTextView: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         let coordinator = context.coordinator
         coordinator.open = { openURL($0) }
+        coordinator.onEdit = onEdit
         // Setting it again would drop the selection.
         guard coordinator.text != text || coordinator.typeSize != typeSize else { return }
         coordinator.text = text
@@ -167,6 +172,12 @@ private struct SelectableTextView: UIViewRepresentable {
         var text: AttributedString?
         var typeSize: DynamicTypeSize?
         var open: (URL) -> Void = { _ in }
+        var onEdit: (() -> Void)?
+
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard let onEdit else { return nil }  // the system's own
+            return UIMenu(children: [UIAction(title: String(localized: "Edit")) { _ in onEdit() }] + suggestedActions)
+        }
 
         func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
             guard case .link(let url) = textItem.content else { return defaultAction }

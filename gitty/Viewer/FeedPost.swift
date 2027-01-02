@@ -314,7 +314,7 @@ struct IssueContent: View {
                 CutText(text: issue.text, lineLimit: lineLimit, background: Color(uiColor: .systemBackground), onExpand: onExpand)
                     .font(.subheadline)
             } else {
-                SelectableText(text: issue.text)
+                SelectableText(text: issue.text, onEdit: nil)
             }
         }
     }
@@ -399,20 +399,6 @@ struct PostMenu: ViewModifier {
 
     private func copy(_ text: String, name: String) -> UIAction {
         UIAction(title: name) { _ in UIPasteboard.general.string = text }
-    }
-}
-
-private struct CommentMenu: ViewModifier {
-    let onEdit: (() -> Void)?
-
-    func body(content: Content) -> some View {
-        if let onEdit {
-            content
-                .contentShape(Rectangle().inset(by: -8))  // the empty space around it too
-                .gesture(EditMenu(actions: [UIAction(title: String(localized: "Edit")) { _ in onEdit() }]))
-        } else {
-            content
-        }
     }
 }
 
@@ -756,7 +742,7 @@ struct EventRow: View {
     let lineLimit: Int?
     /// In the feed. `nil`: all of it, to select from.
     let onExpand: (() -> Void)?
-    /// In the menu that holding a comment's header opens. `nil`: no menu.
+    /// In the menu of a comment's text. `nil`: not there.
     let onEdit: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
 
@@ -781,12 +767,11 @@ struct EventRow: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .modifier(CommentMenu(onEdit: onEdit))
                 if let onExpand {
                     CutText(text: comment.text, lineLimit: lineLimit, background: background, onExpand: onExpand)
                         .font(.subheadline)
                 } else {
-                    SelectableText(text: comment.text)
+                    SelectableText(text: comment.text, onEdit: onEdit)
                 }
             case .action(let text, let symbolImage, let date):
                 header(Text(text), date: date) { Image(systemName: symbolImage) }
