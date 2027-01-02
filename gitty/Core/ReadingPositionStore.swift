@@ -26,16 +26,17 @@ nonisolated struct SymbolsPosition: Codable, Equatable, Sendable {
     }
 }
 
-/// A file page's reading position per file, the Code list's per project.
+/// A file page's reading position per file, the Code list's per project. Files are known by their path, the
+/// same on another branch.
 nonisolated enum ReadingPositionStore {
-    static func position(for url: URL) -> PageAnchor? {
-        guard let data = UserDefaults.standard.data(forKey: key(for: url)) else { return nil }
+    static func position(of path: String, in projectID: String) -> PageAnchor? {
+        guard let data = UserDefaults.standard.data(forKey: key(of: path, in: projectID)) else { return nil }
         return try? JSONDecoder().decode(PageAnchor.self, from: data)
     }
 
-    static func save(_ position: PageAnchor, for url: URL) {
+    static func save(_ position: PageAnchor, of path: String, in projectID: String) {
         guard let data = try? JSONEncoder().encode(position) else { return }
-        UserDefaults.standard.set(data, forKey: key(for: url))
+        UserDefaults.standard.set(data, forKey: key(of: path, in: projectID))
     }
 
     static func symbolsPosition(for projectID: String) -> SymbolsPosition? {
@@ -48,8 +49,8 @@ nonisolated enum ReadingPositionStore {
         UserDefaults.standard.set(data, forKey: symbolsKey(for: projectID))
     }
 
-    private static func key(for url: URL) -> String {
-        "readingPosition:" + url.absoluteString
+    private static func key(of path: String, in projectID: String) -> String {
+        "readingPosition:\(path):" + projectID
     }
 
     private static func symbolsKey(for projectID: String) -> String {

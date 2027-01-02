@@ -8,9 +8,9 @@ struct SymbolPager: View {
     let symbols: [CodeSymbol]
     /// The pager opens on it.
     let initialID: Int
-    /// Its page opens with the line tapped where it was on screen (`nil`: at the top, or where a file's
-    /// page was left).
-    let initialAnchor: PageAnchor?
+    /// Where a page opens: the line tapped where it was on screen, an occurrence's line, or where it was
+    /// left (`nil`: at the top).
+    let startAnchor: (CodeSymbol) -> PageAnchor?
     /// Reported only after the pager has opened on `initialID`.
     @Binding var currentID: Int?
     let text: (CodeSymbol) -> NSAttributedString?
@@ -23,10 +23,8 @@ struct SymbolPager: View {
     let onFindOccurrences: (OccurrenceTerm) -> Void
     /// The symbol's file, stacked, at the symbol.
     let onOpenWholeFile: (CodeSymbol) -> Void
-    /// Where pages other than the first open, by symbol id: an occurrence's line.
-    let pageAnchors: [Int: PageAnchor]
     /// A page's place, each time its scrolling stops.
-    let onLeave: (Int, PageAnchor) -> Void
+    let onLeave: (CodeSymbol, PageAnchor) -> Void
     /// With the range in the symbol's text; on a diff page, on the diff's lines.
     let onComment: (CodeSymbol, NSRange) -> Void
     /// In the caption's fan.
@@ -72,7 +70,6 @@ struct SymbolPager: View {
                                 // Another file's text may still be loading: a different id makes the
                                 // view take it once it's there.
                                 let pageText = text(symbol)
-                                let isFilePage = symbol.kind == .file
                                 // Its file's whole diff, numbered from it.
                                 let isDiffPage = symbol.diff != nil
                                 ReadOnlyTextView(
@@ -88,14 +85,13 @@ struct SymbolPager: View {
                                     growsSelectionBySyntax: !isDiffPage,
                                     highlight: highlight,
                                     onHighlight: { highlights?.current = $0 },
-                                    positionURL: isFilePage && !isDiffPage ? symbol.fileURL : nil,
                                     onRefresh: refreshAction(for: symbol),
                                     onScrollDown: { isCaptionHidden = $0 },
                                     onPlace: { place in
-                                        onLeave(symbol.id, PageAnchor(line: place.line, screenY: place.screenY + safeArea.top))
+                                        onLeave(symbol, PageAnchor(line: place.line, screenY: place.screenY + safeArea.top))
                                     },
                                     // The page's text view starts below the status bar.
-                                    startAnchor: (symbol.id == initialID ? initialAnchor : pageAnchors[symbol.id])
+                                    startAnchor: startAnchor(symbol)
                                         .map { PageAnchor(line: $0.line, screenY: $0.screenY - safeArea.top) }
                                 )
                                 // The text never scrolls under the status bar.
@@ -299,8 +295,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
     let highlight: IdentifierHighlight?
     /// …and choosing it (`nil`: remove the highlight).
     let onHighlight: (IdentifierHighlight?) -> Void
-    /// A file's page: the file whose reading position it keeps.
-    let positionURL: URL?
     /// A Web project's file: pull to refresh.
     let onRefresh: (() async -> Void)?
     /// Scrolled down (`true`: hide what covers the text) or back up.
@@ -386,10 +380,8 @@ struct ReadOnlyTextView: UIViewRepresentable {
             coordinator.updateHighlight(in: textView)
             return
         }
-        // Refreshed text keeps the place on screen. First text goes to the place to open at, or a
-        // file's saved one.
+        // Refreshed text keeps the place on screen. First text goes to the place to open at.
         let place = coordinator.currentAnchor(in: textView) ?? startAnchor
-            ?? positionURL.flatMap { ReadingPositionStore.position(for: $0) }
         coordinator.textID = textID
         textView.attributedText = text
         page.lineWidth = context.environment.codeTextStyle.wrapsLines ? nil : ceil(text.size().width) + page.shift + 1
@@ -740,7 +732,6 @@ struct ReadOnlyTextView: UIViewRepresentable {
         func save(_ textView: UITextView) {
             guard let anchor = currentAnchor(in: textView) else { return }
             parent.onPlace(anchor)
-            if let positionURL = parent.positionURL { ReadingPositionStore.save(anchor, for: positionURL) }
         }
 
         /// The line at the top of the page, and where it starts on screen.

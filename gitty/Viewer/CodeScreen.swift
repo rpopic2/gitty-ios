@@ -274,7 +274,7 @@ struct CodeScreen: View {
             folders: model.folderGroups,
             onNeedsSymbols: { model.needsSymbols(of: $0) },
             onOpenURL: { onOpen($0) },
-            collapsed: .shared,
+            collapsed: .of(projectID),
             onShowCommit: { showBlameCommit($0, focus: $1) },
             textActions: codeTextActions,
             // New lists wait until it stops.
@@ -297,7 +297,7 @@ struct CodeScreen: View {
         SymbolPager(
             symbols: card.symbols,
             initialID: card.initialID,
-            initialAnchor: card.anchor,
+            startAnchor: { card.startAnchor(of: $0) ?? savedPlace(of: $0) },
             currentID: Binding(get: { card.currentID }, set: { card.currentID = $0 }),
             text: model.text(of:),
             onRefresh: { await model.refresh(file: $0) },
@@ -305,8 +305,10 @@ struct CodeScreen: View {
             onSearchSymbols: { searchInStack(for: $0, startsEditing: false) },
             onFindOccurrences: { findOccurrences(of: $0) },
             onOpenWholeFile: { openWholeFile(from: $0) },
-            pageAnchors: card.pageAnchors,
-            onLeave: { card.leftAnchors[$0] = $1 },
+            onLeave: { symbol, place in
+                card.leftAnchors[symbol.id] = place
+                if let path = wholeFilePath(of: symbol) { ReadingPositionStore.save(place, of: path, in: projectID) }
+            },
             // The page's text starts where the symbol does.
             onComment: { symbol, range in
                 // A diff page's text is the diff: the comment is on its lines.
@@ -319,6 +321,15 @@ struct CodeScreen: View {
             },
             stackActions: stackActions
         )
+    }
+
+    private func savedPlace(of symbol: CodeSymbol) -> PageAnchor? {
+        wholeFilePath(of: symbol).flatMap { ReadingPositionStore.position(of: $0, in: projectID) }
+    }
+
+    /// A whole file's page comes back where it was left. `nil` for any other page.
+    private func wholeFilePath(of symbol: CodeSymbol) -> String? {
+        symbol.kind == .file && symbol.diff == nil ? symbol.fileURL.path(under: model.collapseScope) : nil
     }
 
     /// Each keeps its own search and results, so coming back to it is instant.
@@ -604,7 +615,7 @@ struct CodeScreen: View {
     private func scrollList(to entry: CodeSymbol) {
         // Not on screen, it starts there; on screen, it scrolls there.
         saveListPosition(entry)
-        CollapsedCodeStore.shared.reveal(entry, scope: model.collapseScope)
+        CollapsedCodeStore.of(projectID).reveal(entry, scope: model.collapseScope)
         state.listScrollRequest = SymbolScrollRequest(entry.id)
     }
 

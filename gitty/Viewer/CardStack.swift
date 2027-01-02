@@ -29,7 +29,7 @@ final class StackedCard: StackPageContent {
     /// The page it opens on, not the one on screen (`currentID`).
     private(set) var initialID: Int
     private(set) var anchor: PageAnchor?
-    /// See `SymbolPager.pageAnchors`.
+    /// Where pages other than the first open, by symbol: an occurrence's line.
     private(set) var pageAnchors: [Int: PageAnchor]
     /// The symbol on screen, once it has opened.
     var currentID: Int?
@@ -54,6 +54,10 @@ final class StackedCard: StackPageContent {
     var symbol: CodeSymbol {
         let id = currentID ?? initialID
         return symbols.first { $0.id == id } ?? symbols[0]
+    }
+
+    func startAnchor(of symbol: CodeSymbol) -> PageAnchor? {
+        symbol.id == initialID ? anchor : pageAnchors[symbol.id]
     }
 
     /// Where that symbol's page was left, or tapped.

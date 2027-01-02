@@ -179,19 +179,17 @@ nonisolated extension CodeSymbol {
 }
 
 /// What's folded in a list. In a project, groups, folders and files start folded, and symbols open;
-/// only what differs is kept. `scope` is the project's address (it ends with `/`).
+/// only what differs is kept, the same on every branch. `scope` is the project's address (it ends with `/`).
 @MainActor @Observable
-final class CollapsedCodeStore {
-    static let shared = CollapsedCodeStore(defaults: .standard)
-
+final class CollapsedCodeStore: PerProject {
     /// Starts with nothing folded and isn't saved, for a results page: the Code level's folds don't
     /// hide its results.
-    static func temporary() -> CollapsedCodeStore { CollapsedCodeStore(defaults: nil) }
+    static func temporary() -> CollapsedCodeStore { CollapsedCodeStore(savedKey: nil) }
 
     /// What isn't as it starts.
     private(set) var changed: Set<String> {
         didSet {
-            defaults?.set(Array(changed), forKey: Self.changedKey)
+            if let savedKey { UserDefaults.standard.set(Array(changed), forKey: savedKey) }
             hasClosedSymbols = Self.hasSymbols(changed)
         }
     }
@@ -199,41 +197,44 @@ final class CollapsedCodeStore {
     /// needed.
     private var hasClosedSymbols: Bool
     /// `nil`: not saved.
-    @ObservationIgnored private let defaults: UserDefaults?
+    private let savedKey: String?
 
-    private static let changedKey = "collapsedCode.changed"
+    convenience init(projectID: String) {
+        self.init(savedKey: "folds:" + projectID)
+    }
 
-    init(defaults: UserDefaults?) {
-        self.defaults = defaults
-        let saved = Set(defaults?.stringArray(forKey: Self.changedKey) ?? [])
+    private init(savedKey: String?) {
+        self.savedKey = savedKey
+        let saved = Set(savedKey.flatMap { UserDefaults.standard.stringArray(forKey: $0) } ?? [])
         changed = saved
         hasClosedSymbols = Self.hasSymbols(saved)
     }
 
     private static func hasSymbols(_ keys: Set<String>) -> Bool { keys.contains { $0.hasPrefix("symbol#") } }
 
-    /// The project's gone.
-    func forget(under prefix: String) {
-        changed = changed.filter { !$0.contains(prefix) }
-    }
-
     /// At the Code level, not on a results page.
     private func startsOpen(_ fold: Fold, _ scope: String) -> Bool {
-        if case .symbol = fold { true } else { defaults == nil || !scope.hasSuffix("/") }
+        if case .symbol = fold { true } else { savedKey == nil || !scope.hasSuffix("/") }
     }
 
     private static func key(for fold: Fold, _ scope: String) -> String {
         switch fold {
-        case .group(let path): "group#" + scope + path
-        case .folder(let path): "folder#" + scope + path
-        case .file(let file): "file#" + file.absoluteString
+        case .group(let path): "group#" + path
+        case .folder(let path): "folder#" + path
+        case .file(let file): "file#" + path(of: file, scope)
         // Overloads share their name: their declaration tells them apart, not their line, which moves.
         // Hunks often share their title: theirs is their line.
         case .symbol(let symbol):
-            ["symbol", symbol.fileURL.absoluteString, symbol.kind.rawValue, symbol.name,
+            ["symbol", path(of: symbol.fileURL, scope), symbol.kind.rawValue, symbol.name,
              symbol.kind == .hunk || symbol.kind == .lines ? String(symbol.line) : signature(of: symbol)]
                 .joined(separator: "#")
         }
+    }
+
+    /// By bytes: it's asked for each symbol listed.
+    private static func path(of file: URL, _ scope: String) -> String {
+        let address = file.absoluteString
+        return address.hasPrefix(scope) ? String(decoding: address.utf8.dropFirst(scope.utf8.count), as: UTF8.self) : address
     }
 
     /// The declaration, up to `{` or `;`, runs of spaces made one.
