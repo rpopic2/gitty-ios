@@ -6,11 +6,7 @@ import UIKit
 struct BrowserView: View {
     /// The open project; "" for none yet.
     @AppStorage("openProjectID") private var openProjectID = ""
-    /// Neither one of your projects' files nor a repository.
-    @State private var refusedAddress: String?
     @State private var isAdding = false
-    @State private var addError: String?
-    @Environment(\.openURL) private var openURL
     /// Those of the open project under the stack's pages: the feed, then the Code level.
     @State private var levels: [Screen] = [.feed]
     @State private var code: CodeScreenState?
@@ -36,23 +32,8 @@ struct BrowserView: View {
             .modifier(FollowsProject(projectID: openProjectID))
             .environment(\.codeTextStyle, codeTextStyle)
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
-            .alert("Couldn’t Add Project", isPresented: Binding(get: { addError != nil }, set: { if !$0 { addError = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(addError ?? "")
-            }
             .onOpenURL(perform: openShared)
             .onAppear { if code == nil { show(openProjectID) } }  // the one left open last time
-            .alert("gitty Opens Repositories", isPresented: Binding(get: { refusedAddress != nil },
-                                                                    set: { if !$0 { refusedAddress = nil } }),
-                   presenting: refusedAddress) { address in
-                if let url = AddressParser.url(from: address) {
-                    Button("Open in Browser") { openURL(url) }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text("This isn’t a link to a repository on GitHub or Codeberg, or one of its files, commits, issues or pull requests. Folders on this device are added from the sidebar.")
-            }
     }
 
     private var screen: some View {
@@ -105,8 +86,16 @@ struct BrowserView: View {
 
     private func openShared(_ link: URL) {
         guard let address = AddressParser.sharedAddress(in: link) else { return }
-        guard let url = AddressParser.url(from: address) else { return refusedAddress = address }
+        guard let url = AddressParser.url(from: address) else { return refuse() }
         open(url)
+    }
+
+    /// Neither one of your projects' files nor a repository.
+    private func refuse() {
+        GitDownloads.shared.problem = GitDownloads.Problem(
+            title: String(localized: "gitty Opens Repositories"),
+            message: String(localized: "This isn’t a link to a repository on GitHub or Codeberg, or one of its files, commits, issues or pull requests. Folders on this device are added from the sidebar."),
+            needsSignIn: false)
     }
 
     private func show(_ projectID: String) {
@@ -124,7 +113,7 @@ struct BrowserView: View {
         do {
             return try await ProjectStore.shared.add(link)
         } catch {
-            addError = error.localizedDescription
+            await GitDownloads.shared.failed(String(localized: "Couldn’t Add Project"), error)
             return nil
         }
     }
@@ -142,7 +131,7 @@ struct BrowserView: View {
                 show(project.id)
                 if RepoLink(url) == nil { code?.fileToShow = url }
             } else {
-                return refusedAddress = url.absoluteString
+                return refuse()
             }
             cardPath = []
             levels = RepoLink(url) == nil ? [.feed, .code] : [.feed]  // a file shows in Code

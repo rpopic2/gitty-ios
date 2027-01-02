@@ -23,7 +23,6 @@ struct SideBarView: View {
     @State private var toClone: ProjectInfo?
     /// Asks first.
     @State private var toDelete: ProjectInfo?
-    @State private var folderError: String?
 
     var body: some View {
         List {
@@ -66,7 +65,7 @@ struct SideBarView: View {
         .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url): addLocalFolder(url)
-            case .failure(let error): folderError = error.localizedDescription
+            case .failure(let error): Task { await folderFailed(error) }
             }
         }
         .confirmationDialog(toDelete.map { String(localized: "Delete “\($0.title)”?") } ?? "",
@@ -91,12 +90,6 @@ struct SideBarView: View {
             Button("Clone") { GitDownloads.shared.clone(project) }
         } message: { _ in
             Text("It downloads the whole project.")
-        }
-        .alert("Couldn’t Add Folder", isPresented: Binding(get: { folderError != nil },
-                                                           set: { if !$0 { folderError = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(folderError ?? "")
         }
         .alert("Add Remote Repository", isPresented: $isAddingProject) {
             TextField("URL or owner/repository", text: $newProjectAddress)
@@ -190,9 +183,13 @@ struct SideBarView: View {
                     throw error
                 }
             } catch {
-                folderError = error.localizedDescription
+                await folderFailed(error)
             }
         }
+    }
+
+    private func folderFailed(_ error: any Error) async {
+        await GitDownloads.shared.failed(String(localized: "Couldn’t Add Folder"), error)
     }
 
     /// The project stays, its files downloading one by one again.

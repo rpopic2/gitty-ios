@@ -150,7 +150,7 @@ extension Animation {
     static var floating: Animation { .smooth(duration: 0.3) }
 }
 
-/// The one alert for a Git operation that failed, whichever page shows.
+/// The one alert for what failed, whichever page shows.
 struct GitProblemAlert: ViewModifier {
     @State private var isSigningIn = false
 
