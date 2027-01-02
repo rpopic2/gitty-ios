@@ -227,8 +227,8 @@ struct SideBarView: View {
             SetAsideStore.shared.removeAll(at: "project:" + project.id)
             review.delete(projectID: project.id)
             review.deleteShared(projectID: project.id)
-            ProjectBranches.forget(project.id)
-            FeedIssues.forget(project.id)
+            FeedIssues.deleteSaved(projectID: project.id)
+            forgetObjects(of: project.id)
             if !sharesBookmarks { CloudSync.remove(bookmarks) }
             // Every other setting kept by project ends with its id.
             let defaults = UserDefaults.standard

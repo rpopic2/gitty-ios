@@ -3,18 +3,8 @@ import Observation
 
 /// A project's issues for its feed. What was listed last is saved, to show while they load.
 @MainActor @Observable
-final class FeedIssues {
-    private static var all: [String: FeedIssues] = [:]
-
-    static func of(_ projectID: String) -> FeedIssues {
-        if let issues = all[projectID] { return issues }
-        let issues = FeedIssues(projectID: projectID)
-        all[projectID] = issues
-        return issues
-    }
-
-    static func forget(_ projectID: String) {
-        all[projectID] = nil
+final class FeedIssues: PerProject {
+    static func deleteSaved(projectID: String) {
         try? FileManager.default.removeItem(at: file(of: projectID))
     }
 
@@ -35,7 +25,7 @@ final class FeedIssues {
     /// By itself, it's asked for once a minute at most.
     var isDue: Bool { askedAt.timeIntervalSinceNow < -60 }
 
-    private init(projectID: String) {
+    init(projectID: String) {
         self.projectID = projectID
     }
 

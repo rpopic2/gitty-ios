@@ -3,16 +3,7 @@ import Observation
 
 /// The likes changed here, shown at once: the issues loaded before don't have them.
 @MainActor @Observable
-final class Likes {
-    private static var all: [String: Likes] = [:]
-
-    static func of(_ projectID: String) -> Likes {
-        if let likes = all[projectID] { return likes }
-        let likes = Likes(projectID: projectID)
-        all[projectID] = likes
-        return likes
-    }
-
+final class Likes: PerProject {
     struct Like: Equatable {
         let isOn: Bool
         let count: Int
@@ -24,7 +15,7 @@ final class Likes {
     @ObservationIgnored private var sending: Set<Int> = []
     @ObservationIgnored private let projectID: String
 
-    private init(projectID: String) {
+    init(projectID: String) {
         self.projectID = projectID
     }
 

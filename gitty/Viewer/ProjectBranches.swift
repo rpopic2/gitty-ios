@@ -3,20 +3,7 @@ import Observation
 
 /// A project's branches as last listed. One for each project, for the whole app.
 @MainActor @Observable
-final class ProjectBranches {
-    private static var all: [String: ProjectBranches] = [:]
-
-    static func of(_ projectID: String) -> ProjectBranches {
-        if let branches = all[projectID] { return branches }
-        let branches = ProjectBranches(projectID: projectID)
-        all[projectID] = branches
-        return branches
-    }
-
-    static func forget(_ projectID: String) {
-        all[projectID] = nil
-    }
-
+final class ProjectBranches: PerProject {
     let projectID: String
     /// A view reading it is drawn again when the project changes.
     var clone: CloneRecord? {
@@ -42,7 +29,7 @@ final class ProjectBranches {
         didSet { UserDefaults.standard.set(deletesMerged, forKey: "deletesMerged:" + projectID) }
     }
 
-    private init(projectID: String) {
+    init(projectID: String) {
         self.projectID = projectID
         deletesMerged = UserDefaults.standard.bool(forKey: "deletesMerged:" + projectID)
         readBookmarks()
@@ -87,7 +74,7 @@ final class ProjectBranches {
 
     /// Another device's came.
     static func reloadSaved() {
-        for branches in all.values { branches.readBookmarks() }
+        for branches in all { branches.readBookmarks() }
     }
 
     /// The remote's `name`, if it was there when last listed.

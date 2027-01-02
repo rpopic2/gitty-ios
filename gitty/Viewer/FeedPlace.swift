@@ -5,16 +5,7 @@ import Observation
 /// after it (the date moves up to the oldest post that's still new, so there are few). Back, under You're
 /// All Caught Up: down to a date.
 @MainActor @Observable
-final class FeedPlace {
-    private static var all: [String: FeedPlace] = [:]
-
-    static func of(_ projectID: String) -> FeedPlace {
-        if let place = all[projectID] { return place }
-        let place = FeedPlace(projectID: projectID)
-        all[projectID] = place
-        return place
-    }
-
+final class FeedPlace: PerProject {
     struct Post {
         let id: String
         let date: Date
@@ -42,7 +33,7 @@ final class FeedPlace {
     var isCelebrated = false
     @ObservationIgnored private let projectID: String
 
-    private init(projectID: String) {
+    init(projectID: String) {
         self.projectID = projectID
     }
 

@@ -141,22 +141,13 @@ struct ToDoPage: View {
 
 /// A project's, for its page and the feed's You're All Caught Up. One for each project.
 @MainActor @Observable
-final class ToDoList {
-    private static var all: [String: ToDoList] = [:]
-
-    static func of(_ projectID: String) -> ToDoList {
-        if let list = all[projectID] { return list }
-        let list = ToDoList(projectID: projectID)
-        all[projectID] = list
-        return list
-    }
-
+final class ToDoList: PerProject {
     private let projectID: String
     /// `nil` until they're loaded.
     private(set) var issues: ToDoIssues?
     private(set) var errorMessage: String?
 
-    private init(projectID: String) {
+    init(projectID: String) {
         self.projectID = projectID
     }
 

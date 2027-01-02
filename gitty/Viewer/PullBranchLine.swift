@@ -3,23 +3,14 @@ import SwiftUI
 /// The branches of a project's pull requests, which the forge's list of issues leaves out. One for each
 /// project.
 @MainActor @Observable
-final class PullBranches {
-    private static var all: [String: PullBranches] = [:]
-
-    static func of(_ projectID: String) -> PullBranches {
-        if let branches = all[projectID] { return branches }
-        let branches = PullBranches(projectID: projectID)
-        all[projectID] = branches
-        return branches
-    }
-
+final class PullBranches: PerProject {
     /// By number.
     private(set) var known: [Int: PullBranch] = [:]
     /// Only the latest, or the feed would list their branches until they're loaded.
     @ObservationIgnored private var saved: [Int: PullBranch] = [:]
     private let projectID: String
 
-    private init(projectID: String) {
+    init(projectID: String) {
         self.projectID = projectID
         if let data = UserDefaults.standard.data(forKey: "pullBranches:" + projectID) {
             saved = (try? JSONDecoder().decode([Int: PullBranch].self, from: data)) ?? [:]
