@@ -34,6 +34,7 @@
 - Symbols
 - Commits, branches, issues and pull requests
 - What you opened lately, your bookmarks and reviews asked of you
+- Your pull requests and issues assigned to you
 
 ## Stacks
 - Pages open on top of each other, and you can go back and forward

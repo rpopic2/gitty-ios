@@ -141,9 +141,9 @@ struct FindPage: View {
 
     @ViewBuilder
     private var yours: some View {
-        if let reviews = model.reviews, !reviews.isEmpty {
-            Section("Reviews Asked of You") { ForEach(reviews) { row(.issue($0)) } }
-        }
+        section("Reviews Asked of You", model.toDo?.reviews ?? [])
+        section("Assigned to You", model.toDo?.assigned ?? [])
+        section("Your Pull Requests", model.toDo?.pulls ?? [])
         let bookmarks = model.bookmarks.filter { branches.bookmarked.contains($0.key) }.values
             .map { (item: $0, date: $0.date(in: branches) ?? .distantPast) }
             .sorted { ($0.date, $0.item.id) > ($1.date, $1.item.id) }
@@ -160,6 +160,13 @@ struct FindPage: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ title: LocalizedStringKey, _ issues: [Issue]) -> some View {
+        if !issues.isEmpty {
+            Section(title) { ForEach(issues) { row(.issue($0)) } }
         }
     }
 
@@ -257,8 +264,8 @@ final class FindModel: StackPageContent {
     private(set) var errorMessage: String?
     /// Listed before anything's typed. Commits and branches: what's found for "", which is all of them.
     let openIssues: PagedList<Issue>?
-    /// Asked of you. `nil` until they're loaded.
-    private(set) var reviews: [Issue]?
+    /// `nil` until they're loaded.
+    private(set) var toDo: ToDoIssues?
     /// Those of its kind, by id. Ones that couldn't be read aren't here.
     private(set) var bookmarks: [String: PostItem] = [:]
     private let projectID: String
@@ -309,11 +316,11 @@ final class FindModel: StackPageContent {
             bookmarks[id] == nil && kind == (id.contains(":") ? FindKind(rawValue: String(id.prefix { $0 != ":" })) : .branch)
         }
         let reading = ids.map { id in (id, Task { try? await PostItem.read(id, projectID: projectID) }) }
-        var asked: [Issue]?
-        if kind == .issue, reviews == nil { asked = try? await RepoLink.ofProject(projectID)?.issues.toDo().reviews }
+        var issues: ToDoIssues?
+        if kind == .issue, toDo == nil { issues = try? await RepoLink.ofProject(projectID)?.issues.toDo() }
         var found: [String: PostItem] = [:]
         for (id, task) in reading { found[id] = await task.value }
-        reviews = asked ?? reviews
+        toDo = issues ?? toDo
         bookmarks.merge(found) { $1 }
     }
 
