@@ -5,8 +5,80 @@ import UIKit
 struct SelectableText: View {
     let text: AttributedString
 
+    private enum Part {
+        case text(AttributedString)
+        case table([[AttributedString]])
+    }
+
     var body: some View {
-        MeasuredOnce { SelectableTextView(text: text) }
+        let parts = self.parts
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(parts.indices, id: \.self) { index in
+                switch parts[index] {
+                case .text(let text): MeasuredOnce { SelectableTextView(text: text) }
+                case .table(let rows): MarkdownTable(rows: rows)
+                }
+            }
+        }
+    }
+
+    /// A line of dashes and bars makes a table, with the line above it and those with bars below.
+    private var parts: [Part] {
+        let string = String(text.characters), lines = string as NSString
+        func piece(_ range: NSRange) -> AttributedString {
+            Range(range, in: text).map { AttributedString(text[$0]) } ?? AttributedString()
+        }
+        var parts: [Part] = []
+        var end = 0
+        for table in Self.tables.matches(in: string, range: NSRange(location: 0, length: lines.length)) {
+            if table.range.location > end {
+                parts.append(.text(piece(NSRange(location: end, length: table.range.location - end))))
+            }
+            end = table.range.upperBound
+            var rows: [[NSRange]] = []
+            lines.enumerateSubstrings(in: table.range(at: 1), options: .byLines) { _, line, _, _ in
+                rows.append(Self.cells.matches(in: string, range: line).map { $0.range(at: 1) })
+            }
+            // A bar at the end of a line makes an empty cell after it, which isn't one.
+            let columns = rows.remove(at: 1).count { $0.length > 0 }
+            parts.append(.table(rows.map { row in
+                (0..<columns).map { $0 < row.count ? piece(row[$0]) : AttributedString() }
+            }))
+        }
+        if end < lines.length { parts.append(.text(piece(NSRange(location: end, length: lines.length - end)))) }
+        return parts
+    }
+
+    private static let tables = try! NSRegularExpression(
+        pattern: #"(?m)\n*(^[^|\n]*\|.*\n(?=.*-)[ \t:-]*\|[ \t:|-]*$(?:\n[^|\n]*\|.*$)*)\n*"#)
+    private static let cells = try! NSRegularExpression(pattern: #"(?:^\s*\|?|\|)\s*((?:\\.|[^|\\])*?)\s*(?=\||$)"#)
+}
+
+/// Nothing wraps: a wide one scrolls sideways. (The system's own tables in a text view don't draw a cell as
+/// high as its row.)
+private struct MarkdownTable: View {
+    let rows: [[AttributedString]]
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                ForEach(rows.indices, id: \.self) { row in
+                    GridRow {
+                        ForEach(rows[row].indices, id: \.self) { column in
+                            SelectableTextView(text: rows[row][column])
+                                .fixedSize()
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                .background(Color(uiColor: row == 0 ? .secondarySystemFill : .clear))
+                                .border(Color(uiColor: .separator), width: 0.5)
+                        }
+                    }
+                }
+            }
+            .fixedSize()
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 }
 
@@ -66,8 +138,10 @@ private struct SelectableTextView: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width > 0, width.isFinite else { return nil }
-        return CGSize(width: width, height: uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        let width = proposal.width ?? .greatestFiniteMagnitude  // `nil`: a table's cell, on one line
+        guard width > 0, width.isFinite else { return nil }
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: proposal.width ?? size.width.rounded(.up), height: size.height)
     }
 
     /// As `Text` shows it: UIKit doesn't know Markdown's bold, italics and code.
@@ -91,47 +165,8 @@ private struct SelectableTextView: UIViewRepresentable {
                 result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
             }
         }
-        makeTables(in: result, font: font)
         return result
     }
-
-    /// The system draws Markdown's tables: a line of dashes and bars, the one above it, and those with bars below.
-    private func makeTables(in text: NSMutableAttributedString, font: UIFont) {
-        let string = text.string as NSString
-        for table in Self.tables.matches(in: text.string, range: NSRange(location: 0, length: string.length)).reversed() {
-            var rows: [[NSRange]] = []
-            string.enumerateSubstrings(in: table.range, options: .byLines) { _, line, _, _ in
-                rows.append(Self.cells.matches(in: text.string, range: line).map { $0.range(at: 1) })
-            }
-            // A bar at the end of a line makes an empty cell after it, which isn't one.
-            let columns = rows.remove(at: 1).count { $0.length > 0 }
-            let block = NSTextTable()
-            block.numberOfColumns = columns
-            block.collapsesBorders = true
-            let result = NSMutableAttributedString()
-            for (row, cells) in rows.enumerated() {
-                for column in 0..<columns {
-                    let cell = NSTextTableBlock(table: block, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
-                    cell.setWidth(1, type: .absolute, for: .border)
-                    cell.setWidth(4, type: .absolute, for: .padding)
-                    cell.setBorderColor(.separator)
-                    if row == 0 { cell.backgroundColor = .secondarySystemFill }
-                    let style = NSMutableParagraphStyle()
-                    style.textBlocks = [cell]
-                    let start = result.length
-                    if column < cells.count { result.append(text.attributedSubstring(from: cells[column])) }
-                    result.append(NSAttributedString(string: "\n", attributes: [.font: font]))
-                    result.addAttribute(.paragraphStyle, value: style,
-                                        range: NSRange(location: start, length: result.length - start))
-                }
-            }
-            text.replaceCharacters(in: table.range, with: result)
-        }
-    }
-
-    private static let tables = try! NSRegularExpression(
-        pattern: #"(?m)^[^|\n]*\|.*\n(?=.*-)[ \t:-]*\|[ \t:|-]*$(?:\n[^|\n]*\|.*$)*\n?"#)
-    private static let cells = try! NSRegularExpression(pattern: #"(?:^\s*\|?|\|)\s*((?:\\.|[^|\\])*?)\s*(?=\||$)"#)
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var text: AttributedString?
