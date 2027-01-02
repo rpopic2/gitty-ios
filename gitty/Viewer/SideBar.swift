@@ -104,10 +104,10 @@ struct SideBarView: View {
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
             let link = RepoLink.typed(newProjectAddress, owner: login)
-            Button("Clone") { add(link, clones: true) }
+            Button("Clone") { add(clones: true) }
                 .keyboardShortcut(.defaultAction)
                 .disabled(link == nil)
-            Button("Add Without Cloning") { add(link, clones: false) }
+            Button("Add Without Cloning") { add(clones: false) }
                 .disabled(link?.forge.hasWebAPI != true)
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -161,8 +161,9 @@ struct SideBarView: View {
         Task { await ProjectStore.shared.setOrder(ids) }
     }
 
-    private func add(_ link: RepoLink?, clones: Bool) {
-        guard let link else { return }
+    /// What's typed is read here: an alert's button can keep the value from when it was made.
+    private func add(clones: Bool) {
+        guard let link = RepoLink.typed(newProjectAddress, owner: login) else { return }
         Task {
             if let project = await onAdd(link), clones { clone(project) }
         }
