@@ -82,19 +82,6 @@ nonisolated struct RepoLink: Hashable, Codable, Sendable {
         self.treePath = treePath
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case forge, owner, repo, treePath
-    }
-
-    /// Without a forge: GitHub's.
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        forge = try container.decodeIfPresent(Forge.self, forKey: .forge) ?? .github
-        owner = try container.decode(String.self, forKey: .owner)
-        repo = try container.decode(String.self, forKey: .repo)
-        treePath = try container.decode([String].self, forKey: .treePath)
-    }
-
     func webURL(ofCommit id: String) -> URL? { page("commit/" + id) }
 
     /// The picture of whoever commits with it: an image's address, not the API. GitHub has the address
