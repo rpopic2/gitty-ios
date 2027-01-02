@@ -24,7 +24,7 @@ struct IssuePage: View {
                 PostTable(rows: rows, isGoingToEnd: model.isGoingToEnd, jumps: jumps, isBarHidden: $isBarHidden,
                           fieldHeight: fieldHeight, edited: model.editing.map { .event($0.event) },
                           onRefresh: { await model.refresh() })
-                    .ignoresSafeArea(edges: .vertical)  // the keyboard's too: the table makes room for it
+                    .ignoresSafeArea(edges: .bottom)  // the keyboard's too: the table makes room for it
                 if let service = model.writer { field(service) }
             }
         } bar: { isMenuOpen in

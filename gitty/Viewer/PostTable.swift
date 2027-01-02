@@ -35,7 +35,7 @@ struct PostTable: UIViewRepresentable {
     func makeUIView(context: Context) -> CodeTableView {
         let coordinator = context.coordinator
         let table = CodeTableView(frame: .zero, style: .plain)
-        // The screen's edges aren't in its safe area, as it ignores that in SwiftUI: see `makeRoom`.
+        // The screen's bottom isn't in its safe area, as it ignores that in SwiftUI: see `makeRoom`.
         table.contentInsetAdjustmentBehavior = .never
         table.separatorStyle = .none
         table.allowsSelection = false
@@ -75,8 +75,6 @@ struct PostTable: UIViewRepresentable {
         private var jumps = 0
         /// How much of the table the keyboard covers.
         private var keyboard: CGFloat = 0
-        /// The status bar's room.
-        private var top: CGFloat = 0
         private var tracker = BarCollapseTracker()
 
         init(_ parent: PostTable) {
@@ -138,15 +136,9 @@ struct PostTable: UIViewRepresentable {
 
         // MARK: Room
 
-        /// For the status bar, and the field above the bar or the keyboard.
+        /// For the field above the bar or the keyboard.
         func makeRoom() {
             guard let table, let safe = table.window?.safeAreaInsets else { return }
-            if safe.top != top {
-                let isAtTop = table.contentOffset.y <= -table.contentInset.top
-                table.contentInset.top += safe.top - top  // a refresh has its own in there
-                top = safe.top
-                if isAtTop { table.contentOffset.y = -table.contentInset.top }
-            }
             let bottom = bottomRoom(over: safe.bottom)
             if table.contentInset.bottom != bottom { table.contentInset.bottom = bottom }
         }
