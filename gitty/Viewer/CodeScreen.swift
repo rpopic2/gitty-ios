@@ -84,7 +84,12 @@ struct CodeScreen: View {
                 }
             }
             .environment(\.openURL, followsReferences)
-            .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
+            // Behind it: around it, iOS cut the page off above the keyboard, until that was fully closed.
+            .background {
+                Color.clear
+                    .matchedTransitionSource(id: AnyHashable(route), in: pagerNamespace)
+                    .ignoresSafeArea()
+            }
             .navigationTransition(.zoom(sourceID: under.map { AnyHashable($0) } ?? Self.screenSourceID, in: pagerNamespace))
             .id(route)  // another stack's page in the same place is a fresh one
         }
