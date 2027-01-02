@@ -15,7 +15,6 @@ struct GitHubSignInView: View {
     private enum Phase {
         case starting
         case waiting(DeviceCode)
-        case signedIn(String)
         case expired
         case failed(String)
     }
@@ -69,10 +68,6 @@ struct GitHubSignInView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-        case .signedIn(let login):
-            Label("Signed in as \(login)", systemImage: "checkmark.circle.fill")
-                .font(.headline)
-                .foregroundStyle(.green)
         case .expired:
             message("The code expired before it was entered.")
         case .failed(let text):
@@ -95,9 +90,7 @@ struct GitHubSignInView: View {
         do {
             let code = try await GitHubAuth.shared.startSignIn()
             phase = .waiting(code)
-            let credential = try await GitHubAuth.shared.finishSignIn(code)
-            phase = .signedIn(credential.login)
-            try await Task.sleep(for: .seconds(1))  // let the check mark show
+            try await GitHubAuth.shared.finishSignIn(code)
             onSignedIn()
         } catch GitHubAuthError.codeExpired {
             phase = .expired

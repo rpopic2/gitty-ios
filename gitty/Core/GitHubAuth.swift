@@ -170,7 +170,7 @@ actor GitHubAuth {
     }
 
     /// Waits until the code is entered on GitHub, then saves the token.
-    func finishSignIn(_ code: DeviceCode) async throws -> GitHubCredential {
+    func finishSignIn(_ code: DeviceCode) async throws {
         let deadline = Date.now.addingTimeInterval(TimeInterval(code.expiresIn))
         var interval = max(code.interval, 1)
         while true {
@@ -186,7 +186,7 @@ actor GitHubAuth {
                 let login = try await fetchLogin(token: response.access_token ?? "")
                 guard let credential = response.credential(login: login) else { throw GitHubAuthError.badStatus(0) }
                 save(credential)
-                return credential
+                return
             case "authorization_pending":
                 continue
             case "slow_down":
