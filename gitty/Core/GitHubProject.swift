@@ -387,7 +387,7 @@ actor ProjectStore {
 
     /// Only once it's found: a Web project with its file list, another as Git answers.
     func add(_ link: RepoLink) async throws -> ProjectInfo {
-        if let existing = project(id: link.id) { return existing }
+        if let existing = projects().first(where: { $0.link?.isSameRepository(as: link) == true }) { return existing }
         var project = ProjectInfo(link: link, ref: nil, folder: nil, addedAt: .now)
         if link.forge.hasWebAPI {
             let (ref, folder, tree) = try await firstTree(of: link)
