@@ -301,7 +301,6 @@ struct FeedPage: View {
         }
         // Not each time it's come back to from another screen.
         .task {
-            Task { await history.loadOnce() }
             if !isComplete { await Task { await load(isPulled: false) }.value }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -444,19 +443,23 @@ struct FeedPage: View {
     private func loadCommits(isPulled: Bool, isAsked: Bool) async -> Bool {
         if isPulled { Task { await readFiles() } }
         // What's known shows until the remote answers.
+        let first = isComplete ? nil : Task { await history.reload() }
         if branches.refs == nil { await branches.load() }
-        let isListed: Bool
-        if isPulled {
-            isListed = await history.refresh()
-        } else if branches.clone?.isLocal == true {
-            isListed = true  // only a pull asks its remote
-        } else if isAsked {
-            isListed = (try? await branches.refresh()) != nil  // failing says nothing
-        } else {
-            isListed = kept.hasLatestBranches
+        await first?.value
+        let isLocal = branches.clone?.isLocal == true
+        var isListed = isLocal || kept.hasLatestBranches
+        guard isAsked else { return isListed }
+        // Only a pull asks a folder's remote. It may have no Git.
+        if isPulled ? branches.clone.map({ CloneIndex.shared.isRepository($0) }) ?? true : !isLocal {
+            do {
+                try await branches.refresh()
+                isListed = true
+            } catch {
+                isListed = false
+                if isPulled { await tell(error) }
+            }
         }
-        await history.loadOnce()
-        if isListed, !isPulled { await history.reload() }
+        await history.reload()
         return isListed
     }
 

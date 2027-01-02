@@ -13,40 +13,14 @@ final class HistoryModel {
     private(set) var hasMoreHere = false
     /// Older commits aren't in the clone.
     private(set) var canFetchOlder = false
-    @ObservationIgnored private var firstLoad: Task<Void, Never>?
     private(set) var error: (any Error)?
     var errorMessage: String? { error?.localizedDescription }
-
-    /// A local folder's may have no Git.
-    private var isRepository: Bool { clone.map { CloneIndex.shared.isRepository($0) } ?? false }
 
     private static let step = 100
     private var limit = HistoryModel.step
 
     init(projectID: String) {
         self.projectID = projectID
-    }
-
-    /// Not each time it's gone back to.
-    func loadOnce() async {
-        if firstLoad == nil { firstLoad = Task { await reload() } }
-        await firstLoad?.value
-    }
-
-    /// Lists what's new on the remote, its branches too. Nothing is downloaded: that's Pull.
-    /// - Returns: whether it could.
-    func refresh() async -> Bool {
-        var failure: (any Error)?
-        if clone == nil || isRepository {
-            do {
-                try await ProjectBranches.of(projectID).refresh()
-            } catch {
-                failure = error
-            }
-        }
-        await reload()
-        if let failure { await GitDownloads.shared.refreshFailed(failure, projectID: projectID) }
-        return failure == nil
     }
 
     func reload() async {
