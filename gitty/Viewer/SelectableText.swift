@@ -17,7 +17,7 @@ struct SelectableText: View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(parts.indices, id: \.self) { index in
                 switch parts[index] {
-                case .text(let text): MeasuredOnce { SelectableTextView(text: text, onEdit: onEdit) }
+                case .text(let text): WithoutBaseline { SelectableTextView(text: text, onEdit: onEdit) }
                 case .table(let rows): MarkdownTable(rows: rows)
                 }
             }
@@ -82,29 +82,21 @@ private struct MarkdownTable: View {
     }
 }
 
-/// A list asks for a row's size many times over, and each time a text view lays out all of its text.
-/// Kept by width until the view inside changes.
-private nonisolated struct MeasuredOnce: Layout {
-    func makeCache(subviews: Subviews) -> [CGFloat: CGSize] { [:] }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: CGSize]) -> CGSize {
+/// Finding a text view's baseline lays out all of its text.
+private nonisolated struct WithoutBaseline: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let view = subviews.first, let width = proposal.width, width > 0, width.isFinite else { return .zero }
-        if let size = cache[width] { return size }
-        let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
-        cache[width] = size
-        return size
+        return view.sizeThatFits(ProposedViewSize(width: width, height: nil))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: CGSize]) {
-        // As it was measured, or it would be again.
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 
-    // None: finding the text's baseline lays it out too.
     func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
-                           subviews: Subviews, cache: inout [CGFloat: CGSize]) -> CGFloat? { nil }
+                           subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
     func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
-                           subviews: Subviews, cache: inout [CGFloat: CGSize]) -> CGFloat? { nil }
+                           subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
 }
 
 private struct SelectableTextView: UIViewRepresentable {
@@ -135,12 +127,17 @@ private struct SelectableTextView: UIViewRepresentable {
         guard coordinator.text != text || coordinator.typeSize != typeSize else { return }
         coordinator.text = text
         coordinator.typeSize = typeSize
+        coordinator.size = nil
         view.attributedText = styled
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
-        return CGSize(width: width, height: uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        let coordinator = context.coordinator
+        if let size = coordinator.size, size.width == width { return size }
+        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        coordinator.size = CGSize(width: width, height: height)
+        return coordinator.size
     }
 
     /// As `Text` shows it: UIKit doesn't know Markdown's bold, italics and code.
@@ -170,6 +167,9 @@ private struct SelectableTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var text: AttributedString?
         var typeSize: DynamicTypeSize?
+        /// As measured, which lays out all of the text. SwiftUI asks several times, and again each time a row
+        /// comes back on screen.
+        var size: CGSize?
         var open: (URL) -> Void = { _ in }
         var onEdit: (() -> Void)?
 
