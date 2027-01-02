@@ -63,7 +63,7 @@ nonisolated enum Reference: Equatable, Sendable {
     static func page(_ url: URL) -> (repository: RepoLink, reference: Reference)? {
         let path = url.pathComponents.dropFirst()
         guard path.count >= 4, let forge = url.host().flatMap(Forge.at(host:)) else { return nil }
-        let repository = RepoLink(forge: forge, owner: path[1], repo: path[2], treePath: [])
+        let repository = RepoLink(forge: forge, owner: path[1], repo: path[2])
         return Reference(url, of: repository).map { (repository, $0) }
     }
 

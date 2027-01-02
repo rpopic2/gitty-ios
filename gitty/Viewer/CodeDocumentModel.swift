@@ -247,7 +247,7 @@ final class CodeDocumentModel {
                                     of project: ProjectInfo, matching filter: FileFilter) -> [ProjectSymbolIndex.FileSymbols] {
         guard let tree else { return saved }
         let known = Set(saved.map(\.url))
-        let missing = tree.files(under: project.folder ?? "", matching: filter).compactMap { entry -> ProjectSymbolIndex.FileSymbols? in
+        let missing = tree.files(matching: filter).compactMap { entry -> ProjectSymbolIndex.FileSymbols? in
             guard !ProjectSymbolIndex.isNeverText(entry.path), let url = project.rawURL(for: entry.path), !known.contains(url) else { return nil }
             let name = (entry.path as NSString).lastPathComponent
             let title = CodeSymbol(id: 0, name: name, kind: .file, range: NSRange(location: 0, length: 0), line: 1,

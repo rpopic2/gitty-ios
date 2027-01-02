@@ -212,15 +212,12 @@ struct SideBarView: View {
         GitDownloads.shared.cancel(projectID: project.id)  // a clone going on
         ProjectSizes.shared.forget(project.id)
         onDelete(project.id)
-        // Another project may be a folder of the same repository: the downloaded files stay for it.
-        let isShared = projects.contains { $0.filesPrefix == project.filesPrefix }
-        let prefix = isShared ? nil : project.filesPrefix
         let bookmarks = ProjectBranches.bookmarksKey(of: project.id)
         let sharesBookmarks = projects.contains { ProjectBranches.bookmarksKey(of: $0.id) == bookmarks }
         Task {
             await GitDownloads.shared.deleting(project.title) { await CloneStore.shared.delete(projectID: project.id) }
             await ProjectStore.shared.remove(id: project.id)
-            if let prefix { await DocumentStore.shared.deleteDownloads(under: prefix) }
+            if let prefix = project.filesPrefix { await DocumentStore.shared.deleteDownloads(under: prefix) }
             ProjectSymbolIndex.deleteSaved(projectID: project.id)
             FeedIssues.deleteSaved(projectID: project.id)
             forgetObjects(of: project.id)

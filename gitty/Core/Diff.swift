@@ -67,11 +67,10 @@ nonisolated enum DiffContents {
         return (sides, try await store.changes(sides, projectID: projectID))
     }
 
-    /// Whether a changed file's path is in the project's folder, and its filter lets it through.
+    /// Whether the project's filter lets a changed file's path through.
     static func filter(of project: ProjectInfo) -> (String) -> Bool {
         let filter = ProjectFilterStore.filter(for: project.id)
-        let folder = project.folder.map { $0.isEmpty ? "" : $0 + "/" } ?? ""
-        return { $0.hasPrefix(folder) && filter.matches(String($0.dropFirst(folder.count))) }
+        return { filter.matches($0) }
     }
 
     /// What a changed file's page shows: the whole file, or only its hunks in a Web project.

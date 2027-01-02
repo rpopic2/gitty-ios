@@ -36,11 +36,8 @@ actor ProjectSymbolIndex {
     private var listed: [URL: DocumentMetadata] = [:]
     private var cache: [URL: Entry] = [:]
 
-    /// Its raw URL for the project's folder.
-    static func prefix(of project: ProjectInfo) -> String? {
-        let folder = project.folder ?? ""
-        return project.rawURL(for: folder.isEmpty ? "" : folder + "/")?.absoluteString
-    }
+    /// How its files' addresses start, on its branch.
+    static func prefix(of project: ProjectInfo) -> String? { project.rawURL(for: "")?.absoluteString }
 
     /// No NUL bytes in its first few kilobytes, as `grep` and Git tell.
     nonisolated static func isText(_ data: Data) -> Bool {
@@ -58,14 +55,8 @@ actor ProjectSymbolIndex {
         "ttf", "otf", "mp3", "mp4", "mov", "wav", "m4a", "aac", "psd", "sketch", "car", "pbxuser",
     ]
 
-    /// The one with the most specific folder.
     static func project(containing url: URL, in projects: [ProjectInfo]) -> ProjectInfo? {
-        let address = url.absoluteString
-        return projects
-            .compactMap { project in prefix(of: project).map { (project, $0) } }
-            .filter { address.hasPrefix($0.1) }
-            .max { $0.1.count < $1.1.count }?
-            .0
+        projects.first { prefix(of: $0).map(url.absoluteString.hasPrefix) == true }
     }
 
     // MARK: Listing and indexing
