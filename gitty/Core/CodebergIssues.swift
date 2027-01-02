@@ -57,7 +57,7 @@ nonisolated struct CodebergIssues: IssueService {
             found[id, default: []].append((activity.created, event))
         }
         return found.mapValues { all in
-            IssueChange(events: all.prefix(3).reversed().map(\.event), date: all.first?.date ?? .distantPast, pullReopened: nil)
+            IssueChange(events: all.prefix(3).reversed().map(\.event), date: all.first?.date ?? .distantPast)
         }
     }
 

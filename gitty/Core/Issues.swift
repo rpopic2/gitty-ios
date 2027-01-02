@@ -85,18 +85,9 @@ nonisolated struct IssueChange: Codable, Sendable {
     let events: [IssueEvent]
     /// The last one's.
     let date: Date
-    /// One that will close it: GitHub changes the issue's date too, but tells of it only there.
-    let pullReopened: Date?
 
-    /// Or something else changed it since (its text was edited, say). Not each mention changes its date.
-    func explains(_ issue: Issue) -> Bool { isLast(date, of: issue) || isOnlyReopened(issue) }
-
-    /// Only its pull request was, so there's nothing new in the issue.
-    func isOnlyReopened(_ issue: Issue) -> Bool {
-        !isLast(date, of: issue) && pullReopened.map { isLast($0, of: issue) } == true
-    }
-
-    private func isLast(_ change: Date, of issue: Issue) -> Bool { change.timeIntervalSince(issue.date) > -60 }
+    /// Or something else changed it since (its pull request was reopened, say). Not each mention changes its date.
+    func explains(_ issue: Issue) -> Bool { date.timeIntervalSince(issue.date) > -60 }
 }
 
 /// How a pull request's commits go into its base.
@@ -274,7 +265,7 @@ nonisolated struct GitHubIssues: IssueWriter {
     }
 
     /// - Parameter events: the oldest first.
-    private static func change(from events: [IssueEvent], pullReopened: Date?) -> IssueChange? {
+    private static func change(from events: [IssueEvent]) -> IssueChange? {
         var seen: Set<String> = []
         let last = events.compactMap { event -> (date: Date, event: IssueEvent)? in
             switch event.content {
@@ -287,7 +278,7 @@ nonisolated struct GitHubIssues: IssueWriter {
                 return nil
             }
         }.sorted { $0.date < $1.date }.suffix(3)
-        return last.last.map { IssueChange(events: last.map(\.event), date: $0.date, pullReopened: pullReopened) }
+        return last.last.map { IssueChange(events: last.map(\.event), date: $0.date) }
     }
 
     /// One request for all of them. Signed out, GitHub doesn't answer it.
@@ -297,11 +288,7 @@ nonisolated struct GitHubIssues: IssueWriter {
         struct Timeline: Decodable {
             /// `nil`: one you can't see.
             struct Nodes: Decodable { let nodes: [Event?] }
-            struct Pulls: Decodable { let nodes: [Pull?] }
-            struct Pull: Decodable { let timelineItems: Nodes }
             let number: Int, lastEditedAt: Date?, editor: User?, timelineItems: Nodes, comments: Nodes
-            /// Those that will close it.
-            let pulls: Pulls?
         }
         var found: [Int: IssueChange] = [:]
         for case let timeline? in try await graphQL([String: Timeline?].self, timelineQuery(for: issues)).values {
@@ -314,8 +301,7 @@ nonisolated struct GitHubIssues: IssueWriter {
                 events.append(IssueEvent(id: "edited \(date.timeIntervalSince1970)",
                                          content: .action(AttributedString(text), symbolImage: "pencil", date: date)))
             }
-            let reopened = timeline.pulls?.nodes.compactMap { $0?.timelineItems.nodes.first??.createdAt }.max()
-            found[issue.id] = Self.change(from: events, pullReopened: reopened)
+            found[issue.id] = Self.change(from: events)
         }
         return found
     }
@@ -357,15 +343,10 @@ nonisolated struct GitHubIssues: IssueWriter {
             { number lastEditedAt editor { login } timelineItems(last: 10) { nodes { ...event } }
               comments(first: 1, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { ...event } } }
             """
-        let all = issues.map { "i\($0.id): issueOrPullRequest(number: \($0.id)) { ...issue ...pulls ...pull }" }.joined(separator: " ")
+        let all = issues.map { "i\($0.id): issueOrPullRequest(number: \($0.id)) { ...issue ...pull }" }.joined(separator: " ")
         return """
             \(repositoryQuery(all))
             fragment issue on Issue \(timeline)
-            fragment pulls on Issue {
-              pulls: closedByPullRequestsReferences(first: 5, includeClosedPrs: true) {
-                nodes { timelineItems(last: 1, itemTypes: REOPENED_EVENT) { nodes { ... on ReopenedEvent { createdAt } } } }
-              }
-            }
             fragment pull on PullRequest \(timeline)
             \(event)
             """

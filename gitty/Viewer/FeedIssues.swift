@@ -56,7 +56,7 @@ final class FeedIssues: PerProject {
         list?.put(issue)
         let last = events.filter { $0.content.date != nil }.suffix(3)
         if let date = last.last?.content.date {
-            changes[issue.id] = IssueChange(events: Array(last), date: date, pullReopened: changes[issue.id]?.pullReopened)
+            changes[issue.id] = IssueChange(events: Array(last), date: date)
         }
         FeedPlace.of(projectID).see(FeedPlace.Post(id: "issue:\(issue.id)", date: issue.date))
     }
@@ -79,10 +79,6 @@ final class FeedIssues: PerProject {
         if page == 1 { await PullBranches.of(projectID).loadLatest() }
         let latest = (try? await told) ?? [:]
         changes.merge(latest) { $1.date < $0.date ? $0 : $1 }  // what was known may be later
-        for issue in changed {
-            guard let change = changes[issue.id], change.isOnlyReopened(issue) else { continue }
-            FeedPlace.of(projectID).keepSeen("issue:\(issue.id)", from: change.date, to: issue.date)
-        }
         return found
     }
 
