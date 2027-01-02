@@ -250,10 +250,11 @@ final class IssueModel: StackPageContent {
             if !events.hasMore, !events.hasLoaded { await events.more(fromStart: true) }  // it has the feed's
             if isGoingToEnd { await loadRest() }
         }
-        if issue == nil { await load() }
+        if issue == nil || FeedIssues.of(projectID).isDue { await load() }
         if PullBranches.of(projectID).known[id] == nil { await loadBranch() }
         await comments.value
         isGoingToEnd = false
+        updateFeed()
     }
 
     func loadToEnd() async {
