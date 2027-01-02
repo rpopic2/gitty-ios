@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// A diff page's info. A commit's: its message, author and date, or Fetch when it isn't here. A
-/// comparison's: its two sides, what's missing to show it (Download), and the commits in between.
+/// A diff page's info. A commit's: its message, author and date. A comparison's: its two sides and the
+/// commits in between.
 struct DiffInfoView: View {
     let diff: DiffModel
 
@@ -11,7 +11,6 @@ struct DiffInfoView: View {
     @State private var totals: (added: Int, removed: Int)?
     /// The commits in between.
     @State private var resolved: ResolvedComparison?
-    @Environment(\.dismiss) private var dismiss
     /// Another diff, on top (this closes).
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
@@ -36,7 +35,6 @@ struct DiffInfoView: View {
         } numbers: {
             totalsLine
         } rows: {
-            problemRows
             if case .commit(let id) = source {
                 commitRows(id: id)
             } else {
@@ -46,7 +44,6 @@ struct DiffInfoView: View {
         // Each time the diff's read.
         .task(id: diff.version) {
             await diff.loaded()
-            if await diff.downloadsAtOnce() { return download() }
             let projectID = diff.projectID
             totals = nil
             if case .commit(let id) = source {
@@ -90,22 +87,6 @@ struct DiffInfoView: View {
             .truncationMode(.middle)
     }
 
-    /// A side isn't downloaded, or where they split isn't; or the commit isn't.
-    @ViewBuilder
-    private var problemRows: some View {
-        if diff.needsDownload {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(diff.failure?.localizedDescription ?? "")
-                Text(comparison == nil ? "Fetch downloads every branch’s new commits. The first time, it can be big."
-                     : "Downloads what’s missing: the branches’ latest commits, and older history until where they split is found.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Button(comparison == nil ? "Fetch" : "Download", systemImage: "arrow.down.circle") { download() }
-                .disabled(!diff.canStartDownload)
-        }
-    }
-
     /// Folded: tap one for its own diff.
     @ViewBuilder
     private var commitsRow: some View {
@@ -144,11 +125,5 @@ struct DiffInfoView: View {
             }
             .accessibilityElement(children: .combine)
         }
-    }
-
-    /// Goes on without the sheet.
-    private func download() {
-        diff.download()
-        dismiss()
     }
 }

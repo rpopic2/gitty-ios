@@ -84,14 +84,14 @@ protocol ResultsPageSearch: AnyObject, Observable {
     var placeholder: String { get }
     /// Above the capsule (files left out, say).
     var note: String? { get }
-    /// Instead of No Results.
-    var emptyMessage: (title: String, detail: String)? { get }
+    /// Instead of No Results. `download`: its button, if that helps.
+    var emptyMessage: (title: String, detail: String, download: (() -> Void)?)? { get }
 }
 
 extension ResultsPageSearch {
     var startsEditing: Bool { false }
     var placeholder: String { "" }
-    var emptyMessage: (title: String, detail: String)? { nil }
+    var emptyMessage: (title: String, detail: String, download: (() -> Void)?)? { nil }
 }
 
 /// A search: the files whose name contains it (each with its symbols), then the symbols it matches.
@@ -475,8 +475,15 @@ struct SearchResultsContent<Search: ResultsPageSearch, Results: View>: View {
         } else if search.results.isEmpty {
             placeholder {
                 if let message = search.emptyMessage {
-                    ContentUnavailableView(message.title, systemImage: search.symbolName,
-                                           description: Text(message.detail))
+                    ContentUnavailableView {
+                        Label(message.title, systemImage: search.symbolName)
+                    } description: {
+                        Text(message.detail)
+                    } actions: {
+                        if let download = message.download {
+                            Button("Download", systemImage: "arrow.down.circle", action: download)
+                        }
+                    }
                 } else if showsNoResults {
                     ContentUnavailableView.search(text: search.query)
                 }

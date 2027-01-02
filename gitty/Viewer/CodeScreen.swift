@@ -188,10 +188,11 @@ struct CodeScreen: View {
         .onChange(of: codeTextStyle) { model.forgetPageTexts() }
         .onChange(of: diffRequests?.diffToShow?.id) {
             guard let shown = diffRequests?.diffToShow else { return }
+            let diff = DiffModel(shown.diff, name: shown.name, model: model)
             if let path = shown.path {
-                Task { await showFileDiff(shown, path: path) }
+                Task { await showFile(path, line: shown.line, in: diff) }
             } else {
-                showDiff(shown)
+                showDiff(diff)
             }
             diffRequests?.didShowDiff()
         }
@@ -455,36 +456,23 @@ struct CodeScreen: View {
     }
 
     /// A diff, on top of the stack.
-    private func showDiff(_ shown: DiffRequests.DiffToShow) {
+    private func showDiff(_ diff: DiffModel) {
         // The sheet it was chosen in closes.
         state.diffInfo = nil
-        let diff = DiffModel(shown.diff, name: shown.name, model: model)
         cardPath.append(.diff(diff))
-        Task {
-            // A sheet presented while the page is pushed didn't show.
-            try? await Task.sleep(for: .milliseconds(450))
-            await diff.loaded()
-            guard cardPath.last == .diff(diff) else { return }
-            if await diff.downloadsAtOnce() {
-                diff.download()
-            } else if shown.showsInfo || diff.needsDownload {
-                state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff)
-            }
-        }
     }
 
     /// A file's card alone, once the diff is read, its line in the middle of the screen. If it can't be read,
     /// or the filter leaves the file out: the diff's page, which says why.
-    private func showFileDiff(_ shown: DiffRequests.DiffToShow, path: String) async {
+    private func showFile(_ path: String, line: Int?, in diff: DiffModel) async {
         let under = cardPath
-        let diff = DiffModel(shown.diff, name: shown.name, model: model)
         await diff.loaded()
         guard cardPath == under else { return }  // something else was opened meanwhile
         guard let entry = diff.files.first(where: { $0.diff?.path == path || $0.diff?.oldPath == path }) else {
-            return showDiff(shown)
+            return showDiff(diff)
         }
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        await openDiffFile(entry, in: diff, screenY: window?.bounds.midY ?? 160) { $0.newNumber == shown.line }
+        await openDiffFile(entry, in: diff, screenY: window?.bounds.midY ?? 160) { $0.newNumber == line }
     }
 
     private func showIssue(_ id: Int, known: Issue?, atEnd: Bool) {

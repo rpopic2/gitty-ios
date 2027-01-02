@@ -13,7 +13,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
     private(set) var version = 0
     /// Its files aren't listed yet.
     private(set) var isPending = true
-    /// A side not downloaded, say: its info offers Download.
+    /// A side not downloaded, say: the page offers Download.
     private(set) var failure: (any Error)?
     /// Its own, starting with nothing.
     @ObservationIgnored let collapsed = CollapsedCodeStore.temporary()
@@ -40,35 +40,35 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
     var note: String? { failure?.localizedDescription }
 
     /// None changed, or none in the project's folder and filter.
-    var emptyMessage: (title: String, detail: String)? {
+    var emptyMessage: (title: String, detail: String, download: (() -> Void)?)? {
         if let failure {
-            return (String(localized: "Couldn’t Show the Diff"), failure.localizedDescription)
+            guard needsDownload else {
+                return (String(localized: "Couldn’t Show the Diff"), failure.localizedDescription, nil)
+            }
+            let what = branch == nil
+                ? String(localized: "This downloads every branch’s new commits. The first time, it can be big.")
+                : String(localized: "This downloads the branches’ latest commits, and older history until where they split is found.")
+            return (String(localized: "Couldn’t Show the Diff"), failure.localizedDescription + "\n" + what,
+                    canStartDownload ? { self.download() } : nil)
         }
         let changeCount = contents?.changes.count ?? 0
         if changeCount == 0 {
-            return (String(localized: "No Changes"), String(localized: "No files differ."))
+            return (String(localized: "No Changes"), String(localized: "No files differ."), nil)
         }
         let detail = changeCount == 1
             ? String(localized: "The file it changes is outside the project’s folder or filter.")
             : String(localized: "The \(changeCount.formatted()) files it changes are outside the project’s folder or filter.")
-        return (String(localized: "No Files Shown"), detail)
+        return (String(localized: "No Files Shown"), detail, nil)
     }
 
-    /// Its info has the button.
-    var needsDownload: Bool {
+    private var needsDownload: Bool {
         switch failure as? CloneError {
         case .notFetched?, .historyTooShort?, .missingCommit?: true
         default: false
         }
     }
 
-    /// Settings allows it. Not again when it's cancelled or fails.
-    func downloadsAtOnce() async -> Bool {
-        guard needsDownload, !hasDownloaded, await AutoUpdate.download.isAllowed() else { return false }
-        return canStartDownload
-    }
-
-    var canStartDownload: Bool { GitDownloads.shared.canStart(branch: branch, in: projectID) }
+    private var canStartDownload: Bool { GitDownloads.shared.canStart(branch: branch, in: projectID) }
     @ObservationIgnored private var hasDownloaded = false
 
     /// What it's compared, downloaded in another's place.
@@ -77,7 +77,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
     }
 
     /// Fetches what's missing (nothing is checked out), then reads the diff again.
-    func download() {
+    private func download() {
         let source = spec.source, projectID = projectID
         hasDownloaded = true
         var comparison: GitComparison?
@@ -139,6 +139,8 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
             self.resultsQuery = name
             self.version += 1
             self.isPending = false
+            // By itself if Settings allows it, but not again when it's cancelled or fails.
+            if needsDownload, !hasDownloaded, await AutoUpdate.download.isAllowed(), canStartDownload { download() }
         }
     }
 
