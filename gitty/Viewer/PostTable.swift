@@ -38,6 +38,7 @@ struct PostTable: UIViewRepresentable {
         // The screen's bottom isn't in its safe area, as it ignores that in SwiftUI: see `makeRoom`.
         table.contentInsetAdjustmentBehavior = .never
         table.separatorStyle = .none
+        table.backgroundColor = .green
         table.allowsSelection = false
         table.estimatedRowHeight = 120
         table.selfSizingInvalidation = .enabledIncludingConstraints
