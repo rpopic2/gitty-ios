@@ -692,9 +692,6 @@ struct CommentField: View {
             }
             field(isEditing: isEditing)
         }
-        // The page's color: its text is behind.
-        .padding(6)
-        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 24))
         .onChange(of: isFocused || isSending || isEditing) { _, isWriting in model.isWriting = isWriting }
         .alert(isEditing ? "Couldn’t Edit the Comment" : "Couldn’t Send the Comment",
                isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),

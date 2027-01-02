@@ -68,10 +68,15 @@ struct IssuePage: View {
             KeyboardDocked(lift: StackCaption<EmptyView>.height + 8) {
                 CommentField(model: model, service: service) { jumps += 1 }
                     .padding(.horizontal, FeedPage.margin)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 8)
                     .modifier(PostTextSize())
                     .environment(\.codeTextStyle, codeTextStyle)
                     .frame(width: page.size.width)  // or it's measured as if on one line
+                    .background {
+                        Color(uiColor: .systemBackground)
+                            .overlay(alignment: .top) { Divider() }
+                            .padding(.bottom, -200)  // behind the capsules too, to the screen's bottom
+                    }
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { fieldHeight = $0 }
             }
         }
