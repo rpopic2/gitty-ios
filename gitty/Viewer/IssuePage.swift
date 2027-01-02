@@ -34,25 +34,20 @@ struct IssuePage: View {
             .confirmationDialog("Merge #\(String(model.id)) into \(branch?.base ?? "")?", isPresented: $asksToMerge,
                                 titleVisibility: .visible) {
                 ForEach(MergeMethod.allCases, id: \.self) { method in
-                    Button(Self.name(of: method)) {
-                        model.merge(by: method) {
-                            if branches.deletesMerged, let name = deletableBranch { branches.delete(name) }
-                        }
-                    }
+                    Button(Self.name(of: method)) { model.merge(by: method, onMerged: deleteBranch) }
                 }
             } message: {
-                if branches.deletesMerged, let name = deletableBranch {
+                if let name = branchToDelete {
                     Text("Then “\(name)” is deleted on GitHub, for everyone.")
                 }
             }
             .confirmationDialog("Close #\(String(model.id)) without merging?", isPresented: $asksToClose,
                                 titleVisibility: .visible) {
-                Button("Close", role: .destructive) { model.close {} }
-                if let name = deletableBranch {
-                    Button("Close and Delete Branch", role: .destructive) { model.close { branches.delete(name) } }
+                Button(branchToDelete == nil ? "Close" : "Close and Delete Branch", role: .destructive) {
+                    model.close(onClosed: deleteBranch)
                 }
             } message: {
-                if let name = deletableBranch {
+                if let name = branchToDelete {
                     Text("Deleting “\(name)” removes it on GitHub, for everyone. It isn’t merged: its commits may be lost.")
                 }
             }
@@ -162,6 +157,13 @@ struct IssuePage: View {
         return name
     }
 
+    /// With the pull request, if that's ticked.
+    private var branchToDelete: String? { branches.deletesWithPull ? deletableBranch : nil }
+
+    private func deleteBranch() {
+        if let name = branchToDelete { branches.delete(name) }
+    }
+
     /// Whether it can be merged or closed, GitHub says.
     private var viewItems: [[FanItem]] {
         guard let issue = model.issue, branch != nil, model.writer != nil,
@@ -169,13 +171,13 @@ struct IssuePage: View {
         let close = FanItem(id: "close", title: String(localized: "Close…"), symbolImage: "xmark.circle",
                             isDestructive: true, action: { asksToClose = true })
         switch issue.state {
-        case .open:
+        case .open, .draft:
             let merge = FanItem(id: "merge", title: String(localized: "Merge…"), symbolImage: "arrow.triangle.merge",
                                 action: { asksToMerge = true })
-            guard deletableBranch != nil else { return [[merge, close]] }
-            return [[merge, FanItem(id: "deletes", title: String(localized: "Delete Branch After Merging"), symbolImage: "trash",
-                                    isTicked: branches.deletesMerged, action: { branches.deletesMerged.toggle() }), close]]
-        case .draft: return [[close]]
+            let actions = issue.state == .draft ? [close] : [merge, close]
+            guard deletableBranch != nil else { return [actions] }
+            return [actions, [FanItem(id: "deletes", title: String(localized: "Delete Branch Afterwards"), symbolImage: "trash",
+                                      isTicked: branches.deletesWithPull, action: { branches.deletesWithPull.toggle() })]]
         case .merged, .closed:
             guard let name = deletableBranch else { return [] }
             return [[FanItem(id: "deleteBranch", title: String(localized: "Delete Branch…"), symbolImage: "trash",

@@ -49,7 +49,7 @@
 - Read them with their comments, events and tables, and see images in the app
 - Write a comment, edit your own, and like any
 - Hold a heart to see who reacted
-- Merge or close a pull request, and delete its branch by itself after merging
+- Merge or close a pull request, and delete its branch by itself afterwards
 
 ## Review
 - Select code, comment on it, and share the whole review as text
