@@ -782,7 +782,7 @@ private final class CodeBlock {
             var texts = known
             if texts == nil, let hunkLines {
                 let made = await Task.detached(priority: priority) {
-                    CodeBlock.diffTexts(hunkLines, fileExtension: fileExtension, highlighted: highlighted)
+                    CodePieces.diffTexts(hunkLines, fileExtension: fileExtension, highlighted: highlighted)
                 }.value
                 self.texts = made
                 texts = made
@@ -805,19 +805,6 @@ private final class CodeBlock {
             }.value
             guard !Task.isCancelled, layoutKey == key else { return }
             layouts = laidOut
-        }
-    }
-
-    /// A hunk's lines, colored as its file's, each marked added, removed or unchanged with its number.
-    nonisolated static func diffTexts(_ lines: [UnifiedDiff.Line], fileExtension: String,
-                                      highlighted: Bool) -> [CodeText] {
-        let plain = lines.map { TabExpansion.expand($0.text) }.joined(separator: "\n")
-        let marks = lines.map { line in
-            DiffLineMark(kind: line.kind, number: line.kind == .removed ? line.oldNumber : line.newNumber ?? line.oldNumber)
-        }
-        return CodePieces.texts(plain, leavingOut: nil, fileExtension: fileExtension, highlighted: highlighted).map { piece in
-            CodeText(string: piece.string, runs: piece.runs, firstLine: piece.firstLine,
-                     diffLines: Array(marks.dropFirst(piece.firstLine).prefix(CodePieces.linesPerPiece)))
         }
     }
 

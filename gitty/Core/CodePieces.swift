@@ -74,4 +74,16 @@ nonisolated extension CodePieces {
             return CodeText(string: utf16.substring(with: range), runs: runs, firstLine: first)
         }
     }
+
+    /// A hunk's lines, colored as its file's, each marked added, removed or unchanged with its number.
+    static func diffTexts(_ lines: [UnifiedDiff.Line], fileExtension: String, highlighted: Bool) -> [CodeText] {
+        let plain = lines.map { TabExpansion.expand($0.text) }.joined(separator: "\n")
+        let marks = lines.map { line in
+            DiffLineMark(kind: line.kind, number: line.kind == .removed ? line.oldNumber : line.newNumber ?? line.oldNumber)
+        }
+        return texts(plain, leavingOut: nil, fileExtension: fileExtension, highlighted: highlighted).map { piece in
+            CodeText(string: piece.string, runs: piece.runs, firstLine: piece.firstLine,
+                     diffLines: Array(marks.dropFirst(piece.firstLine).prefix(linesPerPiece)))
+        }
+    }
 }

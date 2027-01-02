@@ -45,6 +45,7 @@ struct FeedPage: View {
     @State private var fetchedAt = 0
     @State private var size = CGSize.zero
     @Environment(\.codeTextStyle) private var codeTextStyle
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     private struct Item: Identifiable {
@@ -358,8 +359,8 @@ struct FeedPage: View {
     /// Reads the next posts' changes, and lists more before the end comes on screen.
     private func appeared(_ index: Int, in items: [Item]) {
         for item in items.dropFirst(index + 1).prefix(Self.lookahead) {
-            guard case .commit(let commit)? = item.content, let project = hunksProject(commit) else { continue }
-            Task { await diffs.of(commit.id).load(project: project, theme: codeTextStyle.theme) }
+            guard case .commit(let commit)? = item.content, let project = hunksProject(commit), let key = hunksKey else { continue }
+            Task { await diffs.of(commit.id).load(pages: 3, project: project, key: key, rows: hunkRows) }
         }
         // You may not be caught up. Once a minute at most, and only if Settings says so.
         if items.dropFirst(index).prefix(Self.lookahead).contains(where: { $0.id.hasPrefix("caughtUp:") }) {
@@ -376,6 +377,19 @@ struct FeedPage: View {
     /// `nil`: its hunks don't show. Only a clone's do: from GitHub, it'd be a request for each.
     private func hunksProject(_ commit: GitCommit) -> ProjectInfo? {
         !commit.isBoundary && branches.clone != nil ? project : nil
+    }
+
+    /// `nil` until the feed's width is known.
+    private var hunksKey: CodeLayoutKey? {
+        var style = codeTextStyle
+        style.size = style.previewSize
+        return size.width > 0 ? CodeLayoutKey(width: size.width - 2 * Self.margin - 2 * RawTextStyle.insets.left, style: style,
+                                              isDark: colorScheme == .dark) : nil
+    }
+
+    private var hunkRows: Int {
+        let font = codeTextStyle.uiFont(size: codeTextStyle.previewSize)
+        return max(6, Int(size.height * 0.6 / font.lineHeight.rounded(.up)))
     }
 
     /// On opening, on coming back to the app, near You're All Caught Up, and on a pull: that one asks
@@ -597,9 +611,8 @@ struct FeedPage: View {
                         .font(.subheadline)
                 }
             } media: {
-                if let project = hunksProject(commit) {
-                    FeedHunks(commit: diffs.of(commit.id), project: project,
-                              size: CGSize(width: size.width - 2 * Self.margin, height: size.height * 0.6)) { hunk in
+                if let project = hunksProject(commit), let key = hunksKey {
+                    FeedHunks(commit: diffs.of(commit.id), project: project, key: key, rows: hunkRows) { hunk in
                         saw(item)
                         diffRequests?.showFile(hunk.path, line: hunk.line, of: commit)
                     }

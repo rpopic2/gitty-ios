@@ -1,23 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// A commit's changes as far as they're read, for its post.
+/// A commit's changes as far as they're read, for its post: on pages, laid out.
 nonisolated struct FeedDiff: Sendable {
-    struct Line: Sendable {
-        let kind: UnifiedDiff.Line.Kind
-        /// In the hunk's text.
-        let range: Range<AttributedString.Index>
-        let length: Int
-    }
-
-    /// Neighboring lines of one kind: one view for all of them, not one for each.
-    struct Block: Identifiable {
-        let id: Int
-        let kind: UnifiedDiff.Line.Kind
-        let text: AttributedString
-    }
-
-    /// Without lines: a file that isn't text, or only moved.
+    /// Without code: a file that isn't text, or only moved.
     struct Hunk: Identifiable, Sendable {
         let id: Int
         /// Which of the files, from 1.
@@ -27,108 +13,87 @@ nonisolated struct FeedDiff: Sendable {
         /// The one above its first change, in the newer version: removed lines have no number there. `nil`:
         /// the change is at the file's start.
         let line: Int?
-        /// All of its lines, colored.
-        let text: AttributedString
-        var lines: [Line]
-        /// There are more than its page has room for.
-        var isCut = false
-
-        var blocks: [Block] {
-            var blocks: [Block] = []
-            var start = 0
-            for end in lines.indices where end + 1 == lines.count || lines[end + 1].kind != lines[end].kind {
-                let range = lines[start].range.lowerBound..<lines[end].range.upperBound
-                blocks.append(Block(id: start, kind: lines[end].kind, text: AttributedString(text[range])))
-                start = end + 1
-            }
-            return blocks
-        }
+        let texts: [CodeText]
+        let layouts: [CodePieceLayout]
+        /// There are more lines than its page has room for.
+        let isCut: Bool
     }
 
-    private(set) var hunks: [Hunk] = []
+    /// What's read later only adds to the last one, and more of them.
+    private(set) var pages: [[Hunk]] = []
+    private(set) var hunkCount = 0
     /// Those the project's filter lets through.
     let files: [GitChange]
+    /// What it's laid out for.
+    let key: CodeLayoutKey
+    /// Of a page.
+    let rows: Int
     private let sides: DiffSides
     private var readFiles = 0
-    /// The last read file's, not colored yet.
+    /// The last read file's, not laid out yet.
     private var waiting: ArraySlice<[UnifiedDiff.Line]> = []
+    /// Of the last page.
+    private var usedRows = 0
 
-    /// Of one hunk: no page has room for more.
-    private static let maxLines = 120
     /// Of one line, however long.
     private static let maxLength = 400
 
     var hasMore: Bool { !waiting.isEmpty || readFiles < files.count }
 
-    init(commit: String, project: ProjectInfo) async {
+    init(commit: String, project: ProjectInfo, key: CodeLayoutKey, rows: Int) async {
         let found = try? await DiffContents.changes(DiffSpec(source: .commit(commit)), project: project)
         let isShown = DiffContents.filter(of: project)
         files = (found?.changes ?? []).filter { isShown($0.path) }
         sides = found?.sides ?? DiffSides(commit: commit, before: commit, after: commit)
+        self.key = key
+        self.rows = rows
     }
 
-    /// About three pages.
-    mutating func readMore(project: ProjectInfo, theme: SyntaxTheme) async {
-        var rows = 0
-        while rows < 120, hasMore {
-            guard let lines = waiting.popFirst() else {
-                let change = files[readFiles]
-                readFiles += 1
-                let patch = (try? await CloneStore.shared.patch(of: change, sides, projectID: project.id, wholeFile: false)) ?? ""
-                waiting = DiffContents.hunks(of: UnifiedDiff(patch)).map { $0.lines }[...]
-                if waiting.isEmpty {
-                    hunks.append(Hunk(id: hunks.count, file: readFiles, path: change.path, change: change.kind,
-                                      line: nil, text: AttributedString(), lines: []))
-                    rows += 2
-                }
+    /// Until there are as many pages.
+    mutating func read(pages count: Int, project: ProjectInfo) async {
+        while pages.count < count, hasMore {
+            if let lines = waiting.popFirst() {
+                add(lines)
                 continue
             }
-            let change = files[readFiles - 1]
-            let first = lines.firstIndex { $0.kind == .added || $0.kind == .removed } ?? 0
-            let shown = lines.prefix(Self.maxLines)
-            let text = Self.text(of: shown, path: change.path, theme: theme)
-            let pieces = text.characters.split(separator: "\n", omittingEmptySubsequences: false)
-            hunks.append(Hunk(id: hunks.count, file: readFiles, path: change.path, change: change.kind,
-                              line: lines[..<first].last?.newNumber, text: text,
-                              lines: zip(shown, pieces).map { line, piece in
-                                  Line(kind: line.kind, range: piece.startIndex..<piece.endIndex, length: piece.count)
-                              }))
-            rows += 2 + min(lines.count, 40)  // a taller one is cut
+            let change = files[readFiles]
+            readFiles += 1
+            let patch = (try? await CloneStore.shared.patch(of: change, sides, projectID: project.id, wholeFile: false)) ?? ""
+            waiting = DiffContents.hunks(of: UnifiedDiff(patch)).map { $0.lines }[...]
+            if waiting.isEmpty { add([]) }
         }
     }
 
-    /// Colored together: a comment can span lines.
-    private static func text(of lines: ArraySlice<UnifiedDiff.Line>, path: String, theme: SyntaxTheme) -> AttributedString {
-        let texts = lines.map { line in
-            // An empty one at a block's end wouldn't show.
-            line.text.isEmpty ? " " : TabExpansion.expand(String(line.text.prefix(maxLength)))
+    /// On the last page if it fits; one taller than a page is cut. Counted, not measured: the font's
+    /// letters are all as wide.
+    private mutating func add(_ lines: [UnifiedDiff.Line]) {
+        let change = files[readFiles - 1], style = key.style
+        let letter = ("0" as NSString).size(withAttributes: [.font: style.uiFont]).width
+        let columns = style.wrapsLines ? max(10, Int(key.width / letter)) : .max
+        var height = 2  // its path
+        let start = lines.prefix(rows).map { line in
+            UnifiedDiff.Line(kind: line.kind, text: TabExpansion.expand(String(line.text.prefix(Self.maxLength))),
+                             oldNumber: line.oldNumber, newNumber: line.newNumber)
         }
-        return theme.attributed(texts.joined(separator: "\n"), fileExtension: (path as NSString).pathExtension)
-    }
-
-    /// As many hunks on each as fit; one taller than a page is cut. Counted, not measured: the font's
-    /// letters are all as wide. What's read later only adds to the last page, and more pages.
-    func pages(columns: Int, rows: Int) -> [[Hunk]] {
-        var pages: [[Hunk]] = []
-        var used = 0
-        for hunk in hunks {
-            var height = 2  // its path
-            let fitting = hunk.lines.prefix { line in
-                height += line.length <= columns ? 1 : line.length / columns + 2  // it wraps between words
-                return height < rows  // with room for the "…"
-            }
-            var shown = hunk
-            shown.lines = Array(hunk.lines.prefix(max(1, fitting.count)))
-            shown.isCut = shown.lines.count < hunk.lines.count
-            height = min(height, rows)
-            if pages.isEmpty || used + height > rows {
-                pages.append([])
-                used = 0
-            }
-            pages[pages.count - 1].append(shown)
-            used += height
+        let fitting = start.prefix { line in
+            let length = line.text.count
+            height += length <= columns ? 1 : length / columns + 2  // it wraps between words
+            return height < rows  // with room for the "…"
         }
-        return pages
+        height = min(height, rows)
+        let shown = Array(start.prefix(max(1, fitting.count)))
+        let texts = shown.isEmpty ? [] : CodePieces.diffTexts(
+            shown, fileExtension: (change.path as NSString).pathExtension, highlighted: style.theme != .none)
+        let first = lines.firstIndex { $0.kind == .added || $0.kind == .removed } ?? 0
+        if pages.isEmpty || usedRows + height > rows {
+            pages.append([])
+            usedRows = 0
+        }
+        pages[pages.count - 1].append(Hunk(
+            id: hunkCount, file: readFiles, path: change.path, change: change.kind, line: lines[..<first].last?.newNumber,
+            texts: texts, layouts: texts.map { CodePieceLayout($0, key: key) }, isCut: shown.count < lines.count))
+        usedRows += height
+        hunkCount += 1
     }
 }
 
@@ -148,29 +113,31 @@ final class FeedDiffs {
 @MainActor @Observable
 final class CommitDiff {
     private(set) var read: FeedDiff?
-    @ObservationIgnored private var isReading = false
+    @ObservationIgnored private var reading: Task<Void, Never>?
     private let commit: String
 
     init(commit: String) {
         self.commit = commit
     }
 
-    /// The first pages.
-    func load(project: ProjectInfo, theme: SyntaxTheme) async {
-        if read == nil { await readMore(project: project, theme: theme) }
-    }
-
-    func readMore(project: ProjectInfo, theme: SyntaxTheme) async {
-        let known = read, commit = self.commit
-        guard known?.hasMore != false, !isReading else { return }
-        isReading = true
-        read = await Task.detached {
-            var diff: FeedDiff
-            if let known { diff = known } else { diff = await FeedDiff(commit: commit, project: project) }
-            await diff.readMore(project: project, theme: theme)
-            return diff
-        }.value
-        isReading = false
+    /// At least as many pages, one read at a time. Made again for another look; the old ones show meanwhile.
+    func load(pages: Int, project: ProjectInfo, key: CodeLayoutKey, rows: Int) async {
+        let last = reading, commit = commit
+        let task = Task<Void, Never> {
+            await last?.value
+            let known = read.flatMap { $0.key == key && $0.rows == rows ? $0 : nil }
+            if let known, known.pages.count >= pages || !known.hasMore { return }
+            read = await Task.detached {
+                var diff: FeedDiff
+                if let known { diff = known } else {
+                    diff = await FeedDiff(commit: commit, project: project, key: key, rows: rows)
+                }
+                await diff.read(pages: pages, project: project)
+                return diff
+            }.value
+        }
+        reading = task
+        await task.value
     }
 }
 
@@ -179,23 +146,28 @@ final class CommitDiff {
 struct FeedHunks: View {
     let commit: CommitDiff
     let project: ProjectInfo
-    /// The most it may take.
-    let size: CGSize
+    /// The code's look and width.
+    let key: CodeLayoutKey
+    /// Of code, at most.
+    let rows: Int
     let onTap: (FeedDiff.Hunk) -> Void
     @State private var page: Int?
     /// Asked for with the counter: shown once it's read.
     @State private var nextFile: Int?
     @ScaledMetric(relativeTo: .caption2) private var counterWidth: CGFloat = 80
-    @Environment(\.codeTextStyle) private var codeTextStyle
 
     var body: some View {
+        content
+            // Two pages ahead.
+            .task(id: [AnyHashable(page ?? 0), AnyHashable(key), AnyHashable(rows)]) {
+                await commit.load(pages: (page ?? 0) + 3, project: project, key: key, rows: rows)
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if let diff = commit.read {
-            let font = codeTextStyle.uiFont(size: codeTextStyle.previewSize)
-            let letter = ("0" as NSString).size(withAttributes: [.font: font]).width
-            let lineHeight = font.lineHeight.rounded(.up)
-            let rows = max(6, Int(size.height / lineHeight))
-            let columns = codeTextStyle.wrapsLines ? max(10, Int((size.width - 12) / letter)) : .max
-            let pages = diff.pages(columns: columns, rows: rows)
+            let pages = diff.pages
             let isPaged = pages.count > 1 || diff.hasMore
             let page = min(self.page ?? 0, pages.count - 1)
             if !pages.isEmpty {
@@ -214,7 +186,7 @@ struct FeedHunks: View {
                     .scrollTargetBehavior(.paging)
                     .scrollPosition(id: $page)
                     // The same for all pages: the post doesn't grow as they're read.
-                    .frame(height: isPaged ? CGFloat(rows) * lineHeight : nil)
+                    .frame(height: isPaged ? CGFloat(diff.rows) * diff.key.style.lineHeight.rounded(.up) : nil)
                     .scrollIndicators(.hidden)
                     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                     .background(Color(uiColor: .secondarySystemBackground))
@@ -242,21 +214,19 @@ struct FeedHunks: View {
                     }
                     if isPaged { PageDots(page: page, count: pages.count, hasMore: diff.hasMore) { self.page = $0 } }
                 }
-                // Two pages ahead, or up to the file asked for.
-                .task(id: [page, diff.hunks.count, nextFile ?? 0]) {
-                    if let file = nextFile, let index = pages.firstIndex(where: { $0.contains { $0.file == file } }) {
+                .task(id: [diff.hunkCount, nextFile ?? 0]) {
+                    guard let file = nextFile else { return }
+                    if let index = pages.firstIndex(where: { $0.contains { $0.file == file } }) {
                         nextFile = nil
                         withAnimation { self.page = index }
-                        return  // runs again for that page
+                    } else {
+                        await commit.load(pages: pages.count + 1, project: project, key: key, rows: rows)
                     }
-                    guard nextFile != nil || page + 2 >= pages.count else { return }
-                    await commit.readMore(project: project, theme: codeTextStyle.theme)
                 }
             }
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity)
-                .task { await commit.load(project: project, theme: codeTextStyle.theme) }
         }
     }
 
@@ -270,24 +240,23 @@ struct FeedHunks: View {
                     .lineLimit(1)
                     .truncationMode(.head)
             }
-            .font(.system(size: codeTextStyle.previewSize))
-            .padding(.leading, 6)
+            .font(.system(size: key.style.size))
+            .padding(.leading, RawTextStyle.insets.left)
             .padding(.trailing, counterWidth)  // under the file's number
             .padding(.vertical, 5)
-            ForEach(hunk.blocks) { block in
-                Text(block.text)
-                    .font(codeTextStyle.previewFont)
-                    .modifier(CodeLines())
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(uiColor: block.kind.background ?? .clear))
+            ForEach(hunk.layouts.indices, id: \.self) { index in
+                CodePieceView(layout: hunk.layouts[index], firstFileLine: 1, isPeeking: false, blame: nil, mark: nil)
             }
+            .padding(.horizontal, RawTextStyle.insets.left)
             if hunk.isCut {
                 Text(verbatim: "…")
-                    .font(codeTextStyle.previewFont)
-                    .padding(.horizontal, 6)
+                    .font(.system(size: key.style.size))
+                    .padding(.horizontal, RawTextStyle.insets.left)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(hunk.path)
+        .accessibilityValue(hunk.texts.map(\.string).joined(separator: "\n"))
         .contentShape(Rectangle())
         .onTapGesture { onTap(hunk) }  // a button would take the swipe
         .accessibilityAddTraits(.isButton)
