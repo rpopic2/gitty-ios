@@ -3,7 +3,7 @@ import UIKit
 
 /// The checked-out branch's commits, newest first, for the feed: from the project's clone (or GitHub).
 @MainActor @Observable
-final class HistoryModel {
+final class HistoryModel: PerProject {
     private let projectID: String
     var clone: CloneRecord? { ProjectBranches.of(projectID).clone }
     private(set) var commits: [GitCommit] = []

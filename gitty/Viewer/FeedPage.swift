@@ -19,8 +19,6 @@ struct FeedPage: View {
     /// The one at the bottom. A binding: only `FeedCapsule` reads it, so the feed isn't drawn again with it.
     @Binding var isBarHidden: Bool
     let onOpenIssue: (Issue, _ atEnd: Bool) -> Void
-    /// The checked-out branch's.
-    @State private var history: HistoryModel
     /// `nil` until what's saved is read.
     @State private var project: ProjectInfo?
     /// There's something to list: what's on the device, or in a new project the first pages.
@@ -48,15 +46,6 @@ struct FeedPage: View {
     @State private var size = CGSize.zero
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
-
-    init(branches: ProjectBranches, showsAll: Binding<Bool>, isBarHidden: Binding<Bool>,
-         onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void) {
-        self.branches = branches
-        _showsAll = showsAll
-        _isBarHidden = isBarHidden
-        self.onOpenIssue = onOpenIssue
-        _history = State(initialValue: HistoryModel(projectID: branches.projectID))
-    }
 
     private struct Item: Identifiable {
         let id: String
@@ -217,6 +206,8 @@ struct FeedPage: View {
         return items + (hasMoreCommits || hasMoreIssues ? [] : left)
     }
 
+    /// The checked-out branch's.
+    private var history: HistoryModel { HistoryModel.of(branches.projectID) }
     private var kept: FeedIssues { FeedIssues.of(branches.projectID) }
     private var issues: PagedList<Issue>? { kept.list }
     private var place: FeedPlace { FeedPlace.of(branches.projectID) }
