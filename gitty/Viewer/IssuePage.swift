@@ -211,8 +211,8 @@ final class IssueModel: StackPageContent {
     var draft = "" {
         didSet { UserDefaults.standard.set(draft, forKey: draftKey) }
     }
-    /// The comment being changed, in the field. Its text is `nil` until it's loaded.
-    var editing: (number: Int, event: IssueEvent.ID, text: String?)?
+    /// The comment being changed, in the field.
+    var editing: (number: Int, event: IssueEvent.ID, text: String)?
     /// The field is being used.
     var isWriting = false
     /// Yours.
@@ -289,14 +289,11 @@ final class IssueModel: StackPageContent {
     /// Its text shown has no Markdown anymore, and may have been changed elsewhere.
     func edit(_ number: Int, event: IssueEvent.ID) {
         guard let writer else { return }
-        editing = (number, event, nil)
         Task {
             do {
                 let text = try await writer.text(ofComment: number)
-                if editing?.number == number { editing?.text = text }
+                if editing == nil { editing = (number, event, text) }  // or it was tapped twice
             } catch {
-                guard editing?.number == number else { return }  // canceled
-                editing = nil
                 await GitDownloads.shared.failed(String(localized: "Couldn’t Edit the Comment"), error)
             }
         }

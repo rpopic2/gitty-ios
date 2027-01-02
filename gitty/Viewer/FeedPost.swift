@@ -678,28 +678,19 @@ struct CommentField: View {
     }
 
     private func field(isEditing: Bool) -> some View {
-        let isLoading = isEditing && model.editing?.text == nil
-        return HStack(alignment: .bottom, spacing: 10) {
-            Group {
-                if isLoading {
-                    Text("Loading…")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    TextField("Add a comment…", text: written, axis: .vertical)
-                        .lineLimit(1...6)
-                        .focused($isFocused)
-                        .disabled(isSending)
-                        .id(isEditing)  // another field: autocorrect may still change the old one's text
-                        .task { if isEditing { isFocused = true } }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+        HStack(alignment: .bottom, spacing: 10) {
+            TextField("Add a comment…", text: written, axis: .vertical)
+                .lineLimit(1...6)
+                .focused($isFocused)
+                .disabled(isSending)
+                .id(isEditing)  // another field: autocorrect may still change the old one's text
+                .task { if isEditing { isFocused = true } }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
             Button(action: send) {
                 Group {
-                    if isSending || isLoading {
+                    if isSending {
                         ProgressView()
                     } else {
                         Image(systemName: isEditing ? "checkmark.circle.fill" : "arrow.up.circle.fill").font(.title)
