@@ -32,9 +32,6 @@ struct FeedPage: View {
     /// Made by `makeList`.
     @State private var items: [Item] = []
     @State private var reached = Reached()
-    /// The posts listed while more is asked for (`FeedPlace.Post.key`): other new ones come in together,
-    /// once all is known.
-    @State private var listedBefore: Set<String>?
     /// The issues' texts and comments that show whole.
     @State private var expanded: Set<String> = []
     @State private var diffs = FeedDiffs()
@@ -154,7 +151,7 @@ struct FeedPage: View {
     private func ordered(_ known: [Item], under top: [Item]) -> [Item] {
         // New ones show even if commits as old aren't downloaded. The latest first.
         let end = self.end, newEnd = listedEnd
-        let listed = known.filter { $0.date >= (place.isNew($0.post) ? newEnd : end) && !isWaiting($0) }
+        let listed = known.filter { $0.date >= (place.isNew($0.post) ? newEnd : end) }
             .sorted { $0.date > $1.date }
         var past = showsAll ? listed : listed.filter { place.isToExplore($0.post) }
         guard !showsAll else {
@@ -227,7 +224,8 @@ struct FeedPage: View {
 
     var body: some View {
         ScrollViewReader { feed($0) }
-            .onChange(of: sources) { makeList() }
+            // Not while it refreshes: what's new comes in together, once all is known.
+            .onChange(of: sources) { if loading == nil { makeList() } }
             .onChange(of: order) {
                 items = []  // nothing stays in place
                 makeList()
@@ -353,11 +351,6 @@ struct FeedPage: View {
         project != nil && !commits.isEmpty && (branches.clone == nil || branches.refs != nil)
     }
 
-    /// For what else is new.
-    private func isWaiting(_ item: Item) -> Bool {
-        listedBefore.map { place.isNew(item.post) && !$0.contains(item.post.key) } ?? false
-    }
-
     /// The blue dot: scrolled past, it turns into a check.
     private func hasDot(_ item: Item) -> Bool {
         item.kind != nil && place.isNew(item.post) && !place.read.contains(item.post.key)
@@ -404,14 +397,12 @@ struct FeedPage: View {
             await last?.value
             await kept.readSaved()
             project = await ProjectStore.shared.project(id: branches.projectID)
-            listedBefore = Set(allPosts.map(\.key))
             async let isListed = loadCommits(isPulled: isPulled, isAsked: isAsked)
             if isAsked, link != nil { await kept.refresh() }
             kept.hasLatestBranches = await isListed
             if isAsked { kept.askedAt = .now }
             let isUpToDate = kept.hasLatestBranches && isAllowed
             if isPulled || !isReady { arrange() }
-            listedBefore = nil
             isComplete = true
             if isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil {
                 // Those not pulled aren't here yet: without them, they'd count as seen.
@@ -581,7 +572,6 @@ struct FeedPage: View {
     /// Lists what's after where you left off as new. Nothing more is loaded to get back there.
     private func arrange() {
         place.arrange(end: listedEnd)
-        listedBefore = Set(allPosts.map(\.key))
         isReady = true
     }
 
