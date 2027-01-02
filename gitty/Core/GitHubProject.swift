@@ -266,6 +266,8 @@ nonisolated struct ProjectTree: Codable, Sendable {
 
 nonisolated enum ProjectError: LocalizedError, Equatable {
     case notFound
+    /// Or you can't see it: GitHub's answer is the same.
+    case notFoundOnGitHub
     case rateLimited
     /// With what the server says about it.
     case badStatus(Int, String)
@@ -276,11 +278,12 @@ nonisolated enum ProjectError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .notFound: "This repository, branch or file couldn't be found. If it's private on GitHub, check your sign-in in Settings."
-        case .rateLimited: "The server's limit on requests was reached. Try again in a while."
+        case .notFound: "This repository, branch or file couldn't be found."
+        case .notFoundOnGitHub: "This repository, branch or file couldn't be found. Check the name. If it's private, gitty needs your permission to read it."
+        case .rateLimited: "The server's limit on requests was reached. Try again in a while. Signed in to GitHub, it's much higher."
         case .badStatus(let code, let reason): "The server responded with status \(code). \(reason)"
         case .unknownProject: "This project is no longer in the list."
-        case .signedOut: "Sign in to GitHub in Settings first."
+        case .signedOut: "Sign in to GitHub first."
         case .notInProject: "This file isn’t in the project any more: it was moved or deleted, or it’s on another branch."
         }
     }
@@ -509,7 +512,8 @@ actor ProjectStore {
         guard let http = response as? HTTPURLResponse else { throw ProjectError.badStatus(0, "") }
         switch http.statusCode {
         case 200, 201, 204: return
-        case 401, 404, 409, 422: throw ProjectError.notFound  // 409: empty repository
+        case 401, 404, 409, 422:  // 409: empty repository
+            throw http.url?.host() == Forge.codeberg.host ? ProjectError.notFound : .notFoundOnGitHub
         case 429: throw ProjectError.rateLimited
         case 403 where http.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0":
             throw ProjectError.rateLimited

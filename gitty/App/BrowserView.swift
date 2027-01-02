@@ -95,7 +95,7 @@ struct BrowserView: View {
         GitDownloads.shared.problem = GitDownloads.Problem(
             title: String(localized: "gitty Opens Repositories"),
             message: String(localized: "This isn’t a link to a repository on GitHub or Codeberg, or one of its files, commits, issues or pull requests. Folders on this device are added from the sidebar."),
-            needsSignIn: false)
+            fix: nil)
     }
 
     private func show(_ projectID: String) {

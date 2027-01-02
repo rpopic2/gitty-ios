@@ -153,6 +153,7 @@ extension Animation {
 /// The one alert for what failed, whichever page shows.
 struct GitProblemAlert: ViewModifier {
     @State private var isSigningIn = false
+    @Environment(\.openURL) private var openURL
 
     func body(content: Content) -> some View {
         let problem = GitDownloads.shared.problem
@@ -161,8 +162,10 @@ struct GitProblemAlert: ViewModifier {
                    isPresented: Binding(get: { GitDownloads.shared.problem != nil },
                                         set: { if !$0 { GitDownloads.shared.problem = nil } }),
                    presenting: problem) { problem in
-                if problem.needsSignIn {
-                    Button("Sign In to GitHub") { isSigningIn = true }
+                switch problem.fix {
+                case .signIn: Button("Sign In to GitHub") { isSigningIn = true }
+                case .chooseRepositories: Button("Choose Repositories") { openURL(GitHubAppConfig.installURL) }
+                case nil: EmptyView()
                 }
                 Button("OK", role: .cancel) {}
             } message: { problem in

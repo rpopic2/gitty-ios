@@ -98,7 +98,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
             } catch is CancellationError {
             } catch CloneError.missingCommit(_) {
                 let message = String(localized: "Fetched, but the commit isn’t there. It may be older than the downloaded history, or its branch was deleted.")
-                GitDownloads.shared.problem = GitDownloads.Problem(title: failure, message: message, needsSignIn: false)
+                GitDownloads.shared.problem = GitDownloads.Problem(title: failure, message: message, fix: nil)
             } catch {
                 await GitDownloads.shared.failed(failure, error)
             }

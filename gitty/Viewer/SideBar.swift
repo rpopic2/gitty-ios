@@ -15,6 +15,7 @@ struct SideBarView: View {
     @State private var projects: [ProjectInfo] = []
     @State private var isChoosingSource = false
     @State private var isAddingProject = false
+    /// Kept until it's added, to try again.
     @State private var newProjectAddress = ""
     /// Yours on GitHub: the owner, if none is typed. `nil`: signed out.
     @State private var login: String?
@@ -43,7 +44,6 @@ struct SideBarView: View {
                     .disabled(isAdding)
                     .confirmationDialog("Add Project", isPresented: $isChoosingSource) {
                         Button("Add Remote Repository") {
-                            newProjectAddress = ""
                             Task {
                                 login = await GitHubAuth.shared.login
                                 isAddingProject = true
@@ -158,7 +158,9 @@ struct SideBarView: View {
     private func add(clones: Bool) {
         guard let link = RepoLink.typed(newProjectAddress, owner: login) else { return }
         Task {
-            if let project = await onAdd(link), clones { clone(project) }
+            guard let project = await onAdd(link) else { return }
+            newProjectAddress = ""
+            if clones { clone(project) }
         }
     }
 

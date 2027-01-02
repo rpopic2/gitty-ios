@@ -31,8 +31,10 @@ final class GitDownloads {
         let id = UUID()
         let title: String
         let message: String
-        /// GitHub turned it away.
-        let needsSignIn: Bool
+        /// A button for it. `nil`: there's nothing to do here.
+        let fix: Fix?
+
+        enum Fix { case signIn, chooseRepositories }
     }
 
     private struct Activity: Equatable {
@@ -88,9 +90,14 @@ final class GitDownloads {
     }
 
     private func makeProblem(_ title: String, _ error: any Error) async -> Problem {
-        var needsSignIn = false
-        if (error as? GitError)?.isAuthentication == true { needsSignIn = await GitHubAuth.shared.login == nil }
-        return Problem(title: title, message: error.localizedDescription, needsSignIn: needsSignIn)
+        let isSignedIn = await GitHubAuth.shared.login != nil
+        let fix: Problem.Fix? = switch error {
+        case ProjectError.notFoundOnGitHub, ProjectError.signedOut: isSignedIn ? .chooseRepositories : .signIn
+        case let error as GitError where error.isAuthentication: isSignedIn ? .chooseRepositories : .signIn
+        case ProjectError.rateLimited: isSignedIn ? nil : .signIn
+        default: nil
+        }
+        return Problem(title: title, message: error.localizedDescription, fix: fix)
     }
 
     /// Shows that `name` is being refreshed while `work` runs. The first of them is another try.
@@ -143,7 +150,12 @@ final class GitDownloads {
             progress[projectID] = nil
         }
         CloneChanges.shared.didChange(projectID)
-        do { try result.get() } catch { throw task.isCancelled ? CancellationError() as any Error : error }
+        do { try result.get() } catch {
+            if task.isCancelled { throw CancellationError() }
+            // gitty can't sign in to Codeberg, which asks for it if there's no such repository.
+            let isCodeberg = RepoLink.ofProject(projectID)?.forge == .codeberg
+            throw isCodeberg && (error as? GitError)?.isAuthentication == true ? ProjectError.notFound : error
+        }
     }
 
     /// `failure`: the alert's title if it fails.
