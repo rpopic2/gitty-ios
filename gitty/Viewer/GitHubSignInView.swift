@@ -54,7 +54,7 @@ struct GitHubSignInView: View {
                 .accessibilityLabel(code.userCode.map(String.init).joined(separator: " "))
             Button {
                 UIPasteboard.general.string = code.userCode
-                openURL(code.verificationURI)
+                openURL(code.verificationUri)
             } label: {
                 Label("Copy Code and Open GitHub", systemImage: "safari")
             }

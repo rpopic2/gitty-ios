@@ -29,10 +29,10 @@ nonisolated struct GitHubCredential: Codable, Equatable, Sendable {
 }
 
 /// The code to enter on github.com/login/device.
-nonisolated struct DeviceCode: Equatable, Sendable {
+nonisolated struct DeviceCode: Decodable, Sendable {
     let deviceCode: String
     let userCode: String
-    let verificationURI: URL
+    let verificationUri: URL
     let expiresIn: Int
     /// Seconds to wait between checks.
     let interval: Int
@@ -154,19 +154,7 @@ actor GitHubAuth {
 
     func startSignIn() async throws -> DeviceCode {
         guard !clientID.isEmpty else { throw GitHubAuthError.notConfigured }
-        nonisolated struct Response: Decodable {
-            let device_code: String
-            let user_code: String
-            let verification_uri: String
-            let expires_in: Int
-            let interval: Int?
-        }
-        let data = try await post("https://github.com/login/device/code", ["client_id": clientID])
-        let response = try JSONDecoder().decode(Response.self, from: data)
-        guard let uri = URL(string: response.verification_uri) else { throw GitHubAuthError.badStatus(0) }
-        return DeviceCode(deviceCode: response.device_code, userCode: response.user_code,
-                          verificationURI: uri, expiresIn: response.expires_in,
-                          interval: response.interval ?? 5)
+        return try await post("https://github.com/login/device/code", ["client_id": clientID])
     }
 
     /// Waits until the code is entered on GitHub, then saves the token.
@@ -183,7 +171,7 @@ actor GitHubAuth {
             ])
             switch response.error {
             case nil:
-                let login = try await fetchLogin(token: response.access_token ?? "")
+                let login = try await fetchLogin(token: response.accessToken ?? "")
                 guard let credential = response.credential(login: login) else { throw GitHubAuthError.badStatus(0) }
                 save(credential)
                 return
@@ -196,7 +184,7 @@ actor GitHubAuth {
             case "access_denied":
                 throw GitHubAuthError.denied
             case let error?:
-                throw GitHubAuthError.github(response.error_description ?? error)
+                throw GitHubAuthError.github(response.errorDescription ?? error)
             }
         }
     }
@@ -239,29 +227,28 @@ actor GitHubAuth {
     }
 
     nonisolated private struct TokenResponse: Decodable {
-        let access_token: String?
-        let expires_in: Int?
-        let refresh_token: String?
-        let refresh_token_expires_in: Int?
+        let accessToken: String?
+        let expiresIn: Int?
+        let refreshToken: String?
+        let refreshTokenExpiresIn: Int?
         let error: String?
-        let error_description: String?
+        let errorDescription: String?
         let interval: Int?
 
         func credential(login: String) -> GitHubCredential? {
-            guard let access_token else { return nil }
+            guard let accessToken else { return nil }
             return GitHubCredential(
-                accessToken: access_token,
-                expiresAt: expires_in.map { Date.now.addingTimeInterval(TimeInterval($0)) },
-                refreshToken: refresh_token,
-                refreshExpiresAt: refresh_token_expires_in.map { Date.now.addingTimeInterval(TimeInterval($0)) },
+                accessToken: accessToken,
+                expiresAt: expiresIn.map { Date.now.addingTimeInterval(TimeInterval($0)) },
+                refreshToken: refreshToken,
+                refreshExpiresAt: refreshTokenExpiresIn.map { Date.now.addingTimeInterval(TimeInterval($0)) },
                 login: login
             )
         }
     }
 
     private func requestToken(_ form: [String: String]) async throws -> TokenResponse {
-        let data = try await post("https://github.com/login/oauth/access_token", form)
-        return try JSONDecoder().decode(TokenResponse.self, from: data)
+        try await post("https://github.com/login/oauth/access_token", form)
     }
 
     private func fetchLogin(token: String) async throws -> String {
@@ -276,25 +263,19 @@ actor GitHubAuth {
     }
 
     /// GitHub answers 200 even for "not yet" (in `error`).
-    private func post(_ address: String, _ form: [String: String]) async throws -> Data {
+    private func post<Answer: Decodable>(_ address: String, _ form: [String: String]) async throws -> Answer {
         var request = URLRequest(url: URL(string: address)!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data(Self.formEncoded(form).utf8)
+        var body = URLComponents()
+        body.queryItems = form.map { URLQueryItem(name: $0.key, value: $0.value) }
+        request.httpBody = body.percentEncodedQuery.map { Data($0.utf8) }
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw GitHubAuthError.badStatus(status) }
-        return data
-    }
-
-    nonisolated static func formEncoded(_ form: [String: String]) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        return form.sorted { $0.key < $1.key }
-            .map { key, value in
-                (key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key) + "="
-                    + (value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value)
-            }
-            .joined(separator: "&")
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(Answer.self, from: data)
     }
 }
