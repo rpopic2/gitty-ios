@@ -16,8 +16,8 @@ struct FeedPage: View {
     let branches: ProjectBranches
     /// Seen or not, the latest first. A binding: a task that outlasts a change of it reads the new one.
     @Binding var showsAll: Bool
-    /// The one at the bottom. The capsule at the top hides with it.
-    let isBarHidden: Bool
+    /// The one at the bottom. A binding: only `FeedCapsule` reads it, so the feed isn't drawn again with it.
+    @Binding var isBarHidden: Bool
     let onOpenIssue: (Issue, _ atEnd: Bool) -> Void
     /// The checked-out branch's.
     @State private var history: HistoryModel
@@ -52,11 +52,11 @@ struct FeedPage: View {
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
-    init(branches: ProjectBranches, showsAll: Binding<Bool>, isBarHidden: Bool,
+    init(branches: ProjectBranches, showsAll: Binding<Bool>, isBarHidden: Binding<Bool>,
          onOpenIssue: @escaping (Issue, _ atEnd: Bool) -> Void) {
         self.branches = branches
         _showsAll = showsAll
-        self.isBarHidden = isBarHidden
+        _isBarHidden = isBarHidden
         self.onOpenIssue = onOpenIssue
         _history = State(initialValue: HistoryModel(projectID: branches.projectID))
     }
@@ -286,7 +286,6 @@ struct FeedPage: View {
     private func feed(_ list: ScrollViewProxy) -> some View {
         // The rows' places are in this one, also once there's a newer one.
         let items = self.items, notPulled = self.notPulled
-        let isBusy = GitDownloads.shared.status(of: branches.projectID) != nil
         return List {
             ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, _ in listRow(index, in: items) }
             if foundNothing, hasMoreCommits || hasMoreIssues {
@@ -336,14 +335,7 @@ struct FeedPage: View {
         }
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
-            // With the bar at the bottom, where the status shows.
-            let isShown = !isBarHidden && !isBusy
-            let hasPull = isShown && !notPulled.isEmpty
-            ZStack {
-                if hasPull { pullCapsule(notPulled.count).transition(.opacity) }
-                UnreadCapsule(place: place, isShown: isShown && !hasPull && isReady)
-            }
-            .animation(.floating, value: hasPull)
+            FeedCapsule(projectID: branches.projectID, notPulled: notPulled.count, isReady: isReady, isBarHidden: $isBarHidden)
         }
         .overlay(alignment: .top) { ReadCheck(place: place, feedWidth: size.width) }
         // A local folder's files are yours: only the button moves them.
@@ -373,21 +365,6 @@ struct FeedPage: View {
         ProgressView()
             .frame(maxWidth: .infinity)
             .listRowSeparator(.hidden)
-    }
-
-    /// The new commits have posts from then on.
-    private func pullCapsule(_ count: Int) -> some View {
-        Button { GitDownloads.shared.pull(projectID: branches.projectID) } label: {
-            let title = count == 1 ? String(localized: "Pull 1 New Commit") : String(localized: "Pull \(count) New Commits")
-            Label {
-                Text(title)
-            } icon: {
-                Image(systemName: "arrow.down.circle").foregroundStyle(.tint)
-            }
-            .padding(.horizontal, 16)
-            .modifier(Floating())
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: Loading
@@ -752,6 +729,40 @@ struct FeedPage: View {
                 }
             }
         }
+    }
+}
+
+/// At the top, with the bar at the bottom, where the status shows: what Pull would bring, or what's unread.
+private struct FeedCapsule: View {
+    let projectID: String
+    let notPulled: Int
+    let isReady: Bool
+    @Binding var isBarHidden: Bool
+
+    var body: some View {
+        let isShown = !isBarHidden && GitDownloads.shared.status(of: projectID) == nil
+        let hasPull = isShown && notPulled > 0
+        ZStack {
+            if hasPull { pullButton.transition(.opacity) }
+            UnreadCapsule(place: FeedPlace.of(projectID), isShown: isShown && !hasPull && isReady)
+        }
+        .animation(.floating, value: hasPull)
+    }
+
+    /// The new commits have posts from then on.
+    private var pullButton: some View {
+        Button { GitDownloads.shared.pull(projectID: projectID) } label: {
+            let title = notPulled == 1 ? String(localized: "Pull 1 New Commit")
+                : String(localized: "Pull \(notPulled) New Commits")
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: "arrow.down.circle").foregroundStyle(.tint)
+            }
+            .padding(.horizontal, 16)
+            .modifier(Floating())
+        }
+        .buttonStyle(.plain)
     }
 }
 
