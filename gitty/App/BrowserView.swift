@@ -16,7 +16,6 @@ struct BrowserView: View {
     @State private var code: CodeScreenState?
     @Namespace private var pagerNamespace
     @State private var isShowingSettings = false
-    @State private var review = ReviewDraft()
     @State private var highlights = HighlightState()
     /// Diffs asked for anywhere: the Code level shows them.
     @State private var diffRequests = DiffRequests()
@@ -77,11 +76,12 @@ struct BrowserView: View {
             StatusCapsule(projectID: screens.wrappedValue.isEmpty ? GitDownloads.shared.downloads.keys.min() ?? "" : openProjectID)
         }
         .modifier(GitProblemAlert())
-        .sheet(isPresented: $review.isComposing) { ReviewComposer(draft: review) }
+        .sheet(isPresented: Bindable(ReviewDraft.of(openProjectID)).isComposing) {
+            ReviewComposer(draft: ReviewDraft.of(openProjectID))
+        }
         .background {
             if let code { codeScreen(nil, code).id(ObjectIdentifier(code)) }
         }
-        .environment(review)
         .environment(highlights)
         .environment(diffRequests)
     }

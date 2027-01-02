@@ -548,7 +548,6 @@ struct StackCaption<Detail: View>: View {
     private enum Menu { case left, page, search }
     /// The one `isMenuOpen` is about.
     @State private var openMenu = Menu.page
-    @Environment(ReviewDraft.self) private var review: ReviewDraft?
 
     /// Nearest the capsule first.
     private var menu: [FanItem] {
@@ -558,9 +557,10 @@ struct StackCaption<Detail: View>: View {
                                  symbolImage: "square.stack.3d.down.right", isFlicked: true, action: setAside))
         }
         items += levels
-        if let review, review.review(for: actions.projectID).hasDraft {
+        let review = ReviewDraft.of(actions.projectID)
+        if review.review.hasDraft {
             items.append(FanItem(id: "review", title: String(localized: "Review"), symbolImage: "text.bubble",
-                                 action: { review.open(projectID: actions.projectID) }))
+                                 action: { review.open() }))
         }
         if let close = actions.close {
             items.append(FanItem(id: "close", title: String(localized: "Close Stack"), symbolImage: "xmark",

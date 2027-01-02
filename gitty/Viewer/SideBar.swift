@@ -24,7 +24,6 @@ struct SideBarView: View {
     /// Asks first.
     @State private var toDelete: ProjectInfo?
     @State private var folderError: String?
-    @Environment(ReviewDraft.self) private var review
 
     var body: some View {
         List {
@@ -225,8 +224,6 @@ struct SideBarView: View {
             }
             ProjectSymbolIndex.deleteSaved(projectID: project.id)
             SetAsideStore.shared.removeAll(at: "project:" + project.id)
-            review.delete(projectID: project.id)
-            review.deleteShared(projectID: project.id)
             FeedIssues.deleteSaved(projectID: project.id)
             forgetObjects(of: project.id)
             if !sharesBookmarks { CloudSync.remove(bookmarks) }

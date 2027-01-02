@@ -12,36 +12,35 @@ struct ToDoPage: View {
     @State private var bookmarks: [String: PostItem] = [:]
     @State private var bookmarksError: String?
     @State private var shownReview: SharedReview?
-    @Environment(ReviewDraft.self) private var review: ReviewDraft?
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     private var projectID: String { branches.projectID }
     private var toDo: ToDoList { ToDoList.of(projectID) }
 
     var body: some View {
         let issues = toDo.issues
-        let draft = review?.review(for: projectID)
+        let review = ReviewDraft.of(projectID), draft = review.review
         let shownBookmarks = self.shownBookmarks
         List {
             ForEach([toDo.errorMessage, bookmarksError].compactMap { $0 }, id: \.self) {
                 Text($0).foregroundStyle(.red)
             }
             let reviews = issues?.reviews ?? []
-            if !reviews.isEmpty || draft?.hasDraft == true || draft?.shared != nil {
+            if !reviews.isEmpty || draft.hasDraft || draft.shared != nil {
                 Section("Review") {
                     ForEach(reviews) { row(.issue($0)) }
-                    if let draft, draft.hasDraft {
+                    if draft.hasDraft {
                         PostRow(title: String(localized: "In Progress"), detail: comments(draft.commentCount),
-                                symbolImage: "text.bubble", color: .accentColor) { review?.open(projectID: projectID) }
+                                symbolImage: "text.bubble", color: .accentColor) { review.open() }
                             .swipeActions {
-                                Button("Delete", systemImage: "trash", role: .destructive) { review?.delete(projectID: projectID) }
+                                Button("Delete", systemImage: "trash", role: .destructive) { review.delete() }
                             }
                     }
-                    if let shared = draft?.shared {
+                    if let shared = draft.shared {
                         PostRow(title: String(localized: "Last Shared"), detail: comments(shared.commentCount)
                                     + " · " + shared.date.formatted(.relative(presentation: .named)),
                                 symbolImage: "checkmark.bubble") { shownReview = shared }
                             .swipeActions {
-                                Button("Delete", systemImage: "trash", role: .destructive) { review?.deleteShared(projectID: projectID) }
+                                Button("Delete", systemImage: "trash", role: .destructive) { review.deleteShared() }
                             }
                     }
                 }
@@ -63,7 +62,7 @@ struct ToDoPage: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
-            } else if toDo.errorMessage == nil, toDo.count(review) == 0 {
+            } else if toDo.errorMessage == nil, toDo.count == 0 {
                 ContentUnavailableView("Nothing to Do", systemImage: "checkmark.circle")
                     .listRowBackground(Color.clear)
             }
@@ -157,9 +156,9 @@ final class ToDoList: PerProject {
         return ProjectBranches.of(projectID).bookmarked.subtracting(others)
     }
 
-    func count(_ review: ReviewDraft?) -> Int {
+    var count: Int {
         (issues?.all.count ?? 0) + bookmarkIDs.count
-            + (review?.review(for: projectID).hasDraft == true ? 1 : 0)
+            + (ReviewDraft.of(projectID).review.hasDraft ? 1 : 0)
     }
 
     func load() async {

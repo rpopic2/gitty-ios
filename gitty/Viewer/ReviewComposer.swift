@@ -17,89 +17,57 @@ nonisolated struct SharedReview: Codable, Equatable, Sendable, Identifiable {
     let date: Date
 }
 
-/// The reviews being written, one per project, kept across launches.
+/// A project's review, kept across launches.
 @MainActor @Observable
-final class ReviewDraft {
-    /// The review in the composer.
-    private var projectID = ""
-    private var reviews: [String: ProjectReview] {
-        didSet { save() }
+final class ReviewDraft: PerProject {
+    private(set) var review: ProjectReview {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(review), forKey: key) }
     }
 
     var text: String {
-        get { reviews[projectID]?.text ?? "" }
-        set { reviews[projectID, default: ProjectReview()].text = newValue }
+        get { review.text }
+        set { review.text = newValue }
     }
 
     /// Swiped down, the draft is kept: Review in the bar's menu, or To Do, opens it again.
     var isComposing = false
     /// Changes whenever the cursor should go to the end of the text.
     private(set) var cursorRequest = UUID()
+    private let key: String
 
-    private static let reviewsKey = "projectReviews"
-
-    init() {
-        reviews = UserDefaults.standard.data(forKey: Self.reviewsKey)
-            .flatMap { try? JSONDecoder().decode([String: ProjectReview].self, from: $0) } ?? [:]
+    init(projectID: String) {
+        key = "review:" + projectID
+        review = UserDefaults.standard.data(forKey: key)
+            .flatMap { try? JSONDecoder().decode(ProjectReview.self, from: $0) } ?? ProjectReview()
     }
 
-    var hasDraft: Bool { reviews[projectID]?.hasDraft ?? false }
-
-    func review(for projectID: String) -> ProjectReview {
-        reviews[projectID] ?? ProjectReview()
-    }
-
-    /// Added at the end of its project's review; the composer opens, cursor ready.
+    /// Added at the end; the composer opens, cursor ready.
     /// - Parameter block: `ReviewText`'s.
-    func add(_ block: String, projectID: String) {
-        self.projectID = projectID
-        var review = reviews[projectID] ?? ProjectReview()
-        if !review.hasDraft { review.commentCount = 0 }
-        review.text = ReviewText.appending(block, to: review.text)
-        review.commentCount += 1
-        reviews[projectID] = review
-        cursorRequest = UUID()
-        isComposing = true
+    func add(_ block: String) {
+        let count = review.hasDraft ? review.commentCount : 0
+        review = ProjectReview(text: ReviewText.appending(block, to: review.text), commentCount: count + 1,
+                               shared: review.shared)
+        open()
     }
 
-    func open(projectID: String) {
-        self.projectID = projectID
+    func open() {
         cursorRequest = UUID()
         isComposing = true
     }
 
     /// It becomes the last shared review; the next comment starts a new one.
     func didShare() {
-        var review = reviews[projectID] ?? ProjectReview()
-        review.shared = SharedReview(text: review.text, commentCount: review.commentCount, date: .now)
-        review.text = ""
-        review.commentCount = 0
-        reviews[projectID] = review
+        review = ProjectReview(shared: SharedReview(text: review.text, commentCount: review.commentCount, date: .now))
         isComposing = false
     }
 
     /// The one in progress.
-    func delete(projectID: String) {
-        reviews[projectID]?.text = ""
-        reviews[projectID]?.commentCount = 0
-        if projectID == self.projectID {
-            isComposing = false
-        }
-        clean(projectID)
+    func delete() {
+        review = ProjectReview(shared: review.shared)
     }
 
-    func deleteShared(projectID: String) {
-        reviews[projectID]?.shared = nil
-        clean(projectID)
-    }
-
-    /// A project with nothing left goes from the saved reviews.
-    private func clean(_ projectID: String) {
-        if let review = reviews[projectID], !review.hasDraft, review.shared == nil { reviews[projectID] = nil }
-    }
-
-    private func save() {
-        if let data = try? JSONEncoder().encode(reviews) { UserDefaults.standard.set(data, forKey: Self.reviewsKey) }
+    func deleteShared() {
+        review.shared = nil
     }
 }
 
@@ -117,7 +85,7 @@ struct ReviewComposer: View {
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Share", systemImage: "square.and.arrow.up") { share() }
-                            .disabled(!draft.hasDraft)
+                            .disabled(!draft.review.hasDraft)
                     }
                 }
         }

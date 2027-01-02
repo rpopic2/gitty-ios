@@ -62,7 +62,6 @@ struct CodeScreen: View {
     /// The stack's pages.
     @Binding var cardPath: [CardRoute]
     @Environment(HighlightState.self) private var highlights: HighlightState?
-    @Environment(ReviewDraft.self) private var review
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
@@ -900,7 +899,7 @@ struct CodeScreen: View {
     /// On lines of a diff. Added at the end of the review, which opens.
     private func commentOnDiff(_ lines: [UnifiedDiff.Line], of path: String, isSelected: Bool) {
         guard !lines.isEmpty else { return }
-        review.add(ReviewText.diffBlock(for: lines, of: path, isSelected: isSelected), projectID: projectID)
+        ReviewDraft.of(projectID).add(ReviewText.diffBlock(for: lines, of: path, isSelected: isSelected))
     }
 
     /// On what's selected on a page.
@@ -921,7 +920,7 @@ struct CodeScreen: View {
                 path: location.path, startLine: ReviewText.lineNumber(at: range.location, in: text),
                 code: text.substring(with: range), language: ReviewText.language(for: file), isSelected: isSelected
             )
-            review.add(ReviewText.codeBlock(for: selection), projectID: projectID)
+            ReviewDraft.of(projectID).add(ReviewText.codeBlock(for: selection))
         }
     }
 
