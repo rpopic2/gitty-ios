@@ -88,7 +88,7 @@ struct SymbolSearchEditor: View {
             .padding(.vertical, 8)
             .modifier(EditorBarBackground())
             // What's typed stays.
-            .modifier(OnSwipeDown { onClose() })
+            .gesture(SwipeDown { onClose() })
             .accessibilityAction(.escape) { onClose() }
     }
 
@@ -111,20 +111,38 @@ struct SymbolSearchEditor: View {
     }
 }
 
-/// Hides the keyboard, then runs `action`.
-private struct OnSwipeDown: ViewModifier {
+/// Hides the keyboard, then runs `action`. The swipe that closes the page waits for it: given up halfway,
+/// that one brings the keyboard back.
+struct SwipeDown: UIGestureRecognizerRepresentable {
     let action: () -> Void
 
-    func body(content: Content) -> some View {
-        content.simultaneousGesture(
-            DragGesture(minimumDistance: 12).onEnded { drag in
-                let down = drag.translation.height
-                guard down > 20, down > abs(drag.translation.width) else { return }
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
-                                                to: nil, from: nil, for: nil)
-                action()
-            }
-        )
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let drag = UIPanGestureRecognizer()
+        drag.delegate = context.coordinator
+        return drag
+    }
+
+    func handleUIGestureRecognizerAction(_ drag: UIPanGestureRecognizer, context: Context) {
+        guard drag.state == .began else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        action()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let drag = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let speed = drag.velocity(in: drag.view)
+            return speed.y > abs(speed.x)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            // Not the field's own, like scrolling a long text.
+            guard let field = gestureRecognizer.view, let view = other.view else { return false }
+            return !view.isDescendant(of: field)
+        }
     }
 }
 
