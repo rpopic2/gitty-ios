@@ -41,6 +41,12 @@ final class PagedList<Item: Identifiable & Sendable> {
 
     func add(_ item: Item) { added.append(item) }
 
+    /// It changed, but not its place.
+    func replace(_ item: Item) {
+        loaded = loaded.map { $0.id == item.id ? item : $0 }
+        added = added.map { $0.id == item.id ? item : $0 }
+    }
+
     /// The next page is this one, unless it's further already.
     func skip(to next: Int) {
         guard next > page + 1 else { return }
@@ -396,6 +402,20 @@ struct PostMenu: ViewModifier {
     }
 }
 
+private struct CommentMenu: ViewModifier {
+    let onEdit: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let onEdit {
+            content
+                .contentShape(Rectangle().inset(by: -8))  // the empty space around it too
+                .gesture(EditMenu(actions: [UIAction(title: String(localized: "Edit")) { _ in onEdit() }]))
+        } else {
+            content
+        }
+    }
+}
+
 /// SwiftUI has no edit menu but a selected text's.
 private struct EditMenu: UIGestureRecognizerRepresentable {
     let actions: [UIAction]
@@ -620,47 +640,48 @@ struct UnreadCapsule: View {
     }
 }
 
-/// To add a comment to an issue.
+/// To add a comment to an issue, or to change one.
 struct CommentField: View {
-    let issue: Int
+    let model: IssueModel
     let service: any IssueWriter
-    let onSent: (IssueEvent) -> Void
+    /// A new one.
+    let onSent: () -> Void
     /// Kept until it's sent.
     @AppStorage private var draft: String
     @State private var isSending = false
     @State private var errorMessage: String?
     @FocusState private var isFocused: Bool
 
-    init(issue: Int, projectID: String, service: any IssueWriter, onSent: @escaping (IssueEvent) -> Void) {
-        self.issue = issue
+    init(model: IssueModel, projectID: String, service: any IssueWriter, onSent: @escaping () -> Void) {
+        self.model = model
         self.service = service
         self.onSent = onSent
-        _draft = AppStorage(wrappedValue: "", "commentDraft:\(issue):" + projectID)
+        _draft = AppStorage(wrappedValue: "", "commentDraft:\(model.id):" + projectID)
     }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("Add a comment…", text: $draft, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($isFocused)
-                .disabled(isSending)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
-            Button(action: send) {
-                Group {
-                    if isSending {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "arrow.up.circle.fill").font(.title)
-                    }
+        let isEditing = model.editing != nil
+        let isBusy = isSending || isEditing && model.editing?.text == nil
+        VStack(alignment: .leading, spacing: 8) {
+            if isEditing {
+                HStack {
+                    Text("Editing Your Comment")
+                    Spacer()
+                    Button("Cancel", systemImage: "xmark.circle.fill") { stopEditing() }
+                        .labelStyle(.iconOnly)
+                        .font(.title3)
+                        .disabled(isSending)
                 }
-                .frame(width: 36, height: 36)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .buttonStyle(.borderless)
+                .padding(.leading, 14)
+                .padding(.trailing, 8)
             }
-            .disabled(isSending || text.isEmpty)
-            .accessibilityLabel("Send")
+            field(isEditing: isEditing, isBusy: isBusy)
         }
-        .alert("Couldn’t Send the Comment", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
+        .alert(isEditing ? "Couldn’t Edit the Comment" : "Couldn’t Send the Comment",
+               isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
                presenting: errorMessage) { _ in
             Button("OK", role: .cancel) { isFocused = true }
         } message: { message in
@@ -668,7 +689,43 @@ struct CommentField: View {
         }
     }
 
-    private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func field(isEditing: Bool, isBusy: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            TextField("Add a comment…", text: written, axis: .vertical)
+                .lineLimit(1...6)
+                .focused($isFocused)
+                .disabled(isBusy)
+                .id(isEditing)  // another field: autocorrect may still change the old one's text
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+            Button(action: send) {
+                Group {
+                    if isBusy {
+                        ProgressView()
+                    } else {
+                        Image(systemName: isEditing ? "checkmark.circle.fill" : "arrow.up.circle.fill").font(.title)
+                    }
+                }
+                .frame(width: 36, height: 36)
+            }
+            .disabled(isBusy || text.isEmpty)
+            .accessibilityLabel(isEditing ? "Save" : "Send")
+        }
+    }
+
+    /// The draft waits while a comment is changed.
+    private var written: Binding<String> {
+        guard model.editing != nil else { return $draft }
+        return Binding { model.editing?.text ?? "" } set: { model.editing?.text = $0 }
+    }
+
+    private var text: String { written.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func stopEditing() {
+        isFocused = false
+        model.editing = nil
+    }
 
     private func send() {
         isFocused = false  // or the keyboard comes back once the field is on again
@@ -676,9 +733,14 @@ struct CommentField: View {
         Task {
             defer { isSending = false }
             do {
-                let sent = try await service.comment(on: issue, text: text)
-                draft = ""
-                onSent(sent)
+                if let editing = model.editing {
+                    model.replace(try await service.edit(editing.number, on: model.id, text: text))
+                    model.editing = nil
+                } else {
+                    model.add(try await service.comment(on: model.id, text: text))
+                    draft = ""
+                    onSent()
+                }
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -694,6 +756,8 @@ struct EventRow: View {
     let lineLimit: Int?
     /// In the feed. `nil`: all of it, to select from.
     let onExpand: (() -> Void)?
+    /// In the menu that holding a comment's header opens. `nil`: no menu.
+    let onEdit: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -717,6 +781,7 @@ struct EventRow: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .modifier(CommentMenu(onEdit: onEdit))
                 if let onExpand {
                     CutText(text: comment.text, lineLimit: lineLimit, background: background, onExpand: onExpand)
                         .font(.subheadline)

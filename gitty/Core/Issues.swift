@@ -26,6 +26,8 @@ nonisolated struct Issue: Identifiable, Codable, Hashable, Sendable {
 }
 
 nonisolated struct IssueComment: Codable, Hashable, Sendable {
+    /// To change it. `nil` for a review: only GitHub can change its text.
+    let number: Int?
     /// What a review came to.
     let title: String?
     let author: String
@@ -143,7 +145,12 @@ nonisolated protocol IssueService: Sendable {
 
 /// One that gitty can sign in to.
 nonisolated protocol IssueWriter: IssueService {
+    /// Yours. `nil`: signed out.
+    func login() async -> String?
     func comment(on id: Int, text: String) async throws -> IssueEvent
+    /// A comment's Markdown.
+    func text(ofComment number: Int) async throws -> String
+    func edit(_ number: Int, on id: Int, text: String) async throws -> IssueEvent
     func like(_ id: Int, isOn: Bool) async throws
     func merge(_ id: Int, by method: MergeMethod) async throws
     /// A pull request, without merging it.
@@ -336,8 +343,22 @@ nonisolated struct GitHubIssues: IssueWriter {
                        symbolImage: "plusminus", date: date)
     }
 
+    func login() async -> String? { await GitHubAuth.shared.login }
+
     func comment(on id: Int, text: String) async throws -> IssueEvent {
-        let data = try await ProjectStore.shared.send("POST", path("issues/\(id)/comments"), body: ["body": text])
+        try await sent("POST", "issues/\(id)/comments", on: id, text: text)
+    }
+
+    func text(ofComment number: Int) async throws -> String {
+        try await get(Event.self, "issues/comments/\(number)", query: nil).body ?? ""
+    }
+
+    func edit(_ number: Int, on id: Int, text: String) async throws -> IssueEvent {
+        try await sent("PATCH", "issues/comments/\(number)", on: id, text: text)
+    }
+
+    private func sent(_ method: String, _ address: String, on id: Int, text: String) async throws -> IssueEvent {
+        let data = try await ProjectStore.shared.send(method, path(address), body: ["body": text])
         let event = try decode(Event.self, from: data)
         return IssueEvent(id: event.key, content: event.content(in: link, of: id))
     }
@@ -455,7 +476,7 @@ nonisolated struct GitHubIssues: IssueWriter {
             }
             func comment(_ title: String? = nil) -> IssueEvent.Content {
                 let post = (kind == "reviewed" ? "pulls/\(issue)/reviews/" : "issues/comments/") + String(number ?? 0)
-                return .comment(IssueComment(title: title, author: name, avatar: user?.avatarUrl,
+                return .comment(IssueComment(number: kind == "commented" ? number : nil, title: title, author: name, avatar: user?.avatarUrl,
                                       date: createdAt ?? submittedAt ?? .distantPast,
                                       editedAt: updatedAt == createdAt ? nil : updatedAt,
                                       text: IssueText.styled(body ?? "", in: link, post: post), likeCount: reactions?.totalCount ?? 0))

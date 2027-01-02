@@ -77,17 +77,18 @@ struct IssuePage: View {
                         .modifier(PostMenu(post: .issue(issue), link: model.link))
                     IssueContent(issue: issue, branches: branches, lineLimit: nil, onExpand: nil)
                 }
-                PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue, onComments: {
-                    jumps += 1
-                    Task { await model.loadToEnd() }
-                })
+                PostActions(id: "issue:\(issue.id)", branches: branches, issue: issue, onComments: goToEnd)
             }
             .overlay(alignment: .bottom) { Divider().offset(y: 12) }
         }]
         rows += listed.map { event in
             let isNew = !events.hasMore && event.id == listed.last?.id
-            return row(.event(event.id), showing: [event, isNew], vertical: 2) {
-                EventRow(event: event, isNew: isNew, lineLimit: nil, onExpand: nil)
+            let edited = model.editableComment(event)
+            let onEdit: (() -> Void)? = edited.map { number in
+                { model.edit(number); goToEnd() }
+            }
+            return row(.event(event.id), showing: [event, isNew, edited], vertical: 2) {
+                EventRow(event: event, isNew: isNew, lineLimit: nil, onExpand: nil, onEdit: onEdit)
             }
         }
         if let message = events.errorMessage {
@@ -103,13 +104,15 @@ struct IssuePage: View {
         }
         if let service = model.writer {
             rows.append(row(.field, showing: [], vertical: 12) {
-                CommentField(issue: model.id, projectID: branches.projectID, service: service) { sent in
-                    model.add(sent)
-                    jumps += 1
-                }
+                CommentField(model: model, projectID: branches.projectID, service: service) { jumps += 1 }
             })
         }
         return rows
+    }
+
+    private func goToEnd() {
+        jumps += 1
+        Task { await model.loadToEnd() }
     }
 
     /// - Parameter value: all that `content` shows, but for what its views watch by themselves.
@@ -174,6 +177,10 @@ final class IssueModel: StackPageContent {
     private(set) var errorMessage: String?
     /// For its comments, not its text: shown once they're all in, or its end would keep moving.
     private(set) var isGoingToEnd: Bool
+    /// The comment being changed, in the field. Its text is `nil` until it's loaded.
+    var editing: (number: Int, text: String?)?
+    /// Yours.
+    private var login: String?
     @ObservationIgnored private var hasLoaded = false
     private let projectID: String
 
@@ -199,6 +206,7 @@ final class IssueModel: StackPageContent {
     func loadOnce() async {
         guard !hasLoaded else { return }
         hasLoaded = true
+        login = await writer?.login()
         let comments = Task {
             if !events.hasMore, !events.hasLoaded { await events.more(fromStart: true) }  // it has the feed's
             if isGoingToEnd { await loadRest() }
@@ -225,15 +233,48 @@ final class IssueModel: StackPageContent {
     }
 
     func refresh() async {
+        login = await writer?.login()
         await load()
         await loadBranch()
         await events.more(fromStart: true)
         updateFeed()
     }
 
+    /// Its number: yours, one at a time.
+    func editableComment(_ event: IssueEvent) -> Int? {
+        guard editing == nil, let login, case .comment(let comment) = event.content, comment.author == login else { return nil }
+        return comment.number
+    }
+
+    /// Its text shown has no Markdown anymore, and may have been changed elsewhere.
+    func edit(_ number: Int) {
+        guard let writer else { return }
+        editing = (number, nil)
+        Task {
+            do {
+                let text = try await writer.text(ofComment: number)
+                if editing?.number == number { editing?.text = text }
+            } catch {
+                guard editing?.number == number else { return }  // canceled
+                editing = nil
+                await GitDownloads.shared.failed(String(localized: "Couldn’t Edit the Comment"), error)
+            }
+        }
+    }
+
     /// A comment just sent.
     func add(_ event: IssueEvent) {
         events.add(event)
+        loadAgain()
+    }
+
+    /// A comment just changed.
+    func replace(_ event: IssueEvent) {
+        events.replace(event)
+        loadAgain()
+    }
+
+    private func loadAgain() {
         Task {
             await load()
             updateFeed()

@@ -47,7 +47,7 @@
 
 ## Issues and pull requests
 - Read them with their comments, events and tables, and see images in the app
-- Write a comment
+- Write a comment, and edit your own
 - Merge or close a pull request, and delete its branch by itself after merging
 
 ## Review

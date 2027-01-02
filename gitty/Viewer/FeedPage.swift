@@ -748,7 +748,8 @@ struct FeedPage: View {
                     ForEach(updates) { event in
                         let limit = event.id == lastComment?.id ? Self.maxLines : 3
                         EventRow(event: event, isNew: event.id == updates.last?.id,
-                                 lineLimit: expanded.contains(event.id) ? nil : limit) { expanded.insert(event.id) }
+                                 lineLimit: expanded.contains(event.id) ? nil : limit,
+                                 onExpand: { expanded.insert(event.id) }, onEdit: nil)
                     }
                 }
             }

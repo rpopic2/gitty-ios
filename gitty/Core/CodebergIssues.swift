@@ -85,7 +85,7 @@ nonisolated struct CodebergIssues: IssueService {
         }
         func comment(_ title: String? = nil) -> IssueEvent.Content {
             let editedAt = event?.updatedAt == event?.createdAt ? nil : event?.updatedAt
-            return .comment(IssueComment(title: title, author: name, avatar: user?.avatar, date: date, editedAt: editedAt,
+            return .comment(IssueComment(number: nil, title: title, author: name, avatar: user?.avatar, date: date, editedAt: editedAt,
                                          text: IssueText.styled(event?.body ?? "", in: link, post: "issues"), likeCount: 0))
         }
         switch kind {
