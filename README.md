@@ -2,7 +2,7 @@
 
 ## Projects
 - Add a project from a GitHub or Codeberg link, or a folder on the device
-- Share a link from Safari to gitty
+- Share a link from your browser to gitty
 - Read a GitHub project without cloning it
 - Clone a project as you add it or from the project list, see how much space it takes, delete only the clone or the whole project
 

@@ -7,6 +7,8 @@ struct BrowserView: View {
     /// The open project; "" for none yet.
     @AppStorage("openProjectID") private var openProjectID = ""
     @State private var isAdding = false
+    /// A repository you don't have: the list of projects asks how to add it.
+    @State private var linkToAdd: RepoLink?
     /// Those of the open project under the stack's pages: the feed, then the Code level.
     @State private var levels: [Screen] = [.feed]
     @State private var code: CodeScreenState?
@@ -44,6 +46,7 @@ struct BrowserView: View {
                     levels = [.feed]
                 },
                 isAdding: isAdding,
+                linkToAdd: $linkToAdd,
                 onAdd: add(_:),
                 onDelete: { if $0 == openProjectID { show("") } },
                 onSettings: { isShowingSettings = true }
@@ -118,18 +121,27 @@ struct BrowserView: View {
         }
     }
 
-    /// A repository's link opens it, a file's its project at that file, a commit's or an issue's its page,
-    /// adding the project if it's new. Anything else is refused.
+    /// A repository's link opens it, or asks how to add it. A file's opens its project at that file, a
+    /// commit's or an issue's its page, adding the project if it's new. Anything else is refused.
     private func open(_ url: URL) {
         Task {
             if let page = Reference.page(url) { return await openPage(page.reference, in: page.repository) }
-            if let project = ProjectSymbolIndex.project(containing: url, in: await ProjectStore.shared.projects()) {
+            let projects = await ProjectStore.shared.projects()
+            if let repository = RepoLink(url) {
+                guard let project = projects.first(where: { $0.link?.isSameRepository(as: repository) == true }) else {
+                    cardPath = []
+                    levels = []
+                    linkToAdd = repository
+                    return
+                }
+                show(project.id)
+            } else if let project = ProjectSymbolIndex.project(containing: url, in: projects) {
                 show(project.id)
                 code?.fileToShow = url
-            } else if let repository = RepoLink(url) ?? RepoLink(rawFile: url) {
+            } else if let repository = RepoLink(rawFile: url) {
                 guard let project = await add(repository) else { return }
                 show(project.id)
-                if RepoLink(url) == nil { code?.fileToShow = url }
+                code?.fileToShow = url
             } else {
                 return refuse()
             }

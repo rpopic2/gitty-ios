@@ -8,6 +8,8 @@ struct SideBarView: View {
     let onSelect: (String) -> Void
     /// Looking for the repository.
     let isAdding: Bool
+    /// Asked about as it's set.
+    @Binding var linkToAdd: RepoLink?
     let onAdd: (RepoLink) async -> ProjectInfo?
     let onDelete: (String) -> Void
     let onSettings: () -> Void
@@ -104,7 +106,13 @@ struct SideBarView: View {
                 .disabled(link?.forge.hasWebAPI != true)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Cloning lets you search every file and work offline.")
+            Text("Clone to search every file and work offline.\nYou can also share links from your browser.")
+        }
+        .onChange(of: linkToAdd) {
+            guard let link = linkToAdd else { return }
+            newProjectAddress = link.id
+            isAddingProject = true
+            linkToAdd = nil
         }
     }
 
