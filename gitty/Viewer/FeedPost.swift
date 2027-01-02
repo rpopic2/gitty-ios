@@ -572,7 +572,6 @@ struct TurnsIntoCheck: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(isChecked ? 0 : 1)
-            .animation(isChecked ? .linear(duration: 0.2) : nil, value: isChecked)
             .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 110 } action: { was, isNow in
                 isChecked = isNow && isOn()
                 if isNow, !was { onPassed() }
@@ -590,6 +589,8 @@ struct ReadCheck: View {
     private struct Look {
         /// From 1, as the post, to 0, a circle.
         var stretch: CGFloat = 0
+        /// From 0, the page's color, to 1.
+        var green = 0.0
         var tick: CGFloat = 0
         var opacity = 0.0
     }
@@ -598,7 +599,7 @@ struct ReadCheck: View {
         KeyframeAnimator(initialValue: Look(), trigger: place.checks) { look in
             let stretch = reducesMotion ? 0 : look.stretch
             RoundedRectangle(cornerRadius: 17 * (1 - stretch))
-                .fill(.green)
+                .fill(Color(uiColor: .systemBackground).mix(with: .green, by: look.green))
                 .frame(width: 34 + (feedWidth - 34) * stretch, height: 34 + 17 * stretch)
                 .overlay {
                     Image(systemName: "checkmark")
@@ -618,10 +619,13 @@ struct ReadCheck: View {
                 LinearKeyframe(0, duration: 0.25)
                 SpringKeyframe(1, duration: 0.35, spring: .bouncy)
             }
-            KeyframeTrack(\.opacity) {
+            KeyframeTrack(\.green) {
                 MoveKeyframe(0)
                 LinearKeyframe(1, duration: 0.4)  // all green only once it's a circle
-                LinearKeyframe(1, duration: 0.4)
+            }
+            KeyframeTrack(\.opacity) {
+                MoveKeyframe(1)
+                LinearKeyframe(1, duration: 0.8)
                 LinearKeyframe(0, duration: 0.25)
             }
         }
