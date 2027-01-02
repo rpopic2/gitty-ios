@@ -10,6 +10,7 @@ struct IssuePage: View {
     @Environment(\.codeTextStyle) private var codeTextStyle
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
     @State private var isBarHidden = false
+    @State private var isMenuOpen = false
     /// To the end.
     @State private var jumps = 0
     @State private var fieldHeight: CGFloat = 0
@@ -29,6 +30,7 @@ struct IssuePage: View {
         } bar: { isMenuOpen in
             StackCaption(symbolImage: model.symbolImage,
                          title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {}
+            .onChange(of: isMenuOpen.wrappedValue) { _, isOpen in self.isMenuOpen = isOpen }
             .confirmationDialog("Merge #\(String(model.id)) into \(branch?.base ?? "")?", isPresented: $asksToMerge,
                                 titleVisibility: .visible) {
                 ForEach(MergeMethod.allCases, id: \.self) { method in
@@ -61,9 +63,10 @@ struct IssuePage: View {
         }
     }
 
-    /// Above the capsules, or on top of the keyboard. It hides with them, but not while it's used.
+    /// Above the capsules, or on top of the keyboard. It hides with them, but not while it's used, and as
+    /// their menu is out: the blur would be solid there.
     private func field(_ service: any IssueWriter) -> some View {
-        let isHidden = isBarHidden && !model.isWriting
+        let isHidden = isMenuOpen || isBarHidden && !model.isWriting
         return GeometryReader { page in
             KeyboardDocked(lift: StackCaption<EmptyView>.height + 8) {
                 CommentField(model: model, service: service) { jumps += 1 }
