@@ -1,6 +1,6 @@
 #!/bin/bash
-# ./trace.sh [-d <device>]: opens gitty on that device (none: the first one in devices.local, see build.sh) and
-# records it with Time Profiler until Ctrl-C. ./trace.sh -f <file.trace>: takes a recording from Instruments
+# ./trace.sh [-a] [-d <device>]: opens gitty on that device (none: the first one in devices.local, see build.sh)
+# and records it with Time Profiler until Ctrl-C. With -a, it records the gitty that's open already. ./trace.sh -f <file.trace>: takes a recording from Instruments
 # instead (its first run). Either way it ends up as text in build/trace.zip. It has device and folder names: not
 # for Git.
 set -euo pipefail
@@ -8,10 +8,11 @@ set -euo pipefail
 root=$(dirname "$0")
 out=$root/build
 mkdir -p "$out"
-usage() { echo "usage: ./trace.sh [-d <device>] or ./trace.sh -f <file.trace>"; exit 1; }
-device= trace=
-while getopts d:f: flag; do
+usage() { echo "usage: ./trace.sh [-a] [-d <device>] or ./trace.sh -f <file.trace>"; exit 1; }
+device= trace= target=(--launch -- com.rpopic.gitty)
+while getopts ad:f: flag; do
     case $flag in
+        a) target=(--attach gitty) ;;
         d) device=$OPTARG ;;
         f) trace=$OPTARG ;;
         *) usage ;;
@@ -25,7 +26,7 @@ if [ -z "$trace" ]; then
     rm -rf "$trace"  # it doesn't replace one
     trap : INT  # Ctrl-C stops only the recording
     xcrun xctrace record --template 'Time Profiler' --device "$device" --output "$trace" \
-        --launch -- com.rpopic.gitty || true  # stopped, it may count as failed
+        "${target[@]}" || true  # stopped, it may count as failed
     trap - INT
     if [ ! -e "$trace" ]; then echo "nothing recorded"; exit 1; fi
 fi
