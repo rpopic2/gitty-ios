@@ -171,6 +171,8 @@ nonisolated final class GitRepository {
         options.depth = depth
         options.download_tags = GIT_REMOTE_DOWNLOAD_TAGS_NONE
         options.callbacks = Self.callbacks(for: context)
+        // The server says what it's doing until the data comes: that's half of a big clone.
+        options.callbacks.sideband_progress = { _, _, _ in Task.isCancelled ? -1 : 0 }
         options.callbacks.transfer_progress = { stats, payload in
             guard let payload else { return 0 }
             let context = Unmanaged<FetchContext>.fromOpaque(payload).takeUnretainedValue()
