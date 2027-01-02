@@ -636,29 +636,6 @@ struct ReadCheck: View {
     }
 }
 
-/// "12 Unread". Its own view, as `ReadCheck`.
-struct UnreadCapsule: View {
-    let place: FeedPlace
-    let isShown: Bool
-
-    var body: some View {
-        let count = place.unreadCount
-        ZStack {
-            if isShown, count > 0 {
-                Text("\(Text.newDot) \(count) Unread")
-                    .modifier(BlurIn())
-                    .id(count)
-                    .padding(.horizontal, 16)
-                    .modifier(Floating())
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.floating, value: isShown && count > 0)
-        .onChange(of: count > 0, initial: true) { if $1 { place.isCelebrated = false } }
-    }
-}
-
 /// To add a comment to an issue, or to change one.
 struct CommentField: View {
     let model: IssueModel

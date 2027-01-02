@@ -704,13 +704,23 @@ private struct FeedCapsule: View {
     @Binding var isBarHidden: Bool
 
     var body: some View {
+        let place = FeedPlace.of(projectID), unread = place.unreadCount
         let isShown = !isBarHidden && GitDownloads.shared.status(of: projectID) == nil
-        let hasPull = isShown && notPulled > 0
+        let hasPull = isShown && notPulled > 0, hasUnread = isShown && !hasPull && isReady && unread > 0
         ZStack {
             if hasPull { pullButton.transition(.opacity) }
-            UnreadCapsule(place: FeedPlace.of(projectID), isShown: isShown && !hasPull && isReady)
+            if hasUnread {
+                Text("\(Text.newDot) \(unread) Unread")
+                    .modifier(BlurIn())
+                    .id(unread)
+                    .padding(.horizontal, 16)
+                    .modifier(Floating())
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
         }
-        .animation(.floating, value: hasPull)
+        .animation(.floating, value: [hasPull, hasUnread])
+        .onChange(of: unread > 0, initial: true) { if $1 { place.isCelebrated = false } }
     }
 
     /// The new commits have posts from then on.
