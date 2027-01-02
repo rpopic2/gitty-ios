@@ -220,7 +220,7 @@ actor GitHubAuth {
         didLoad = true
     }
 
-    /// Signs out if that isn't possible.
+    /// Signs out if GitHub says no, but not if it can't be asked now.
     private func refresh(_ old: GitHubCredential) async -> GitHubCredential? {
         guard let refreshToken = old.refreshToken,
               (old.refreshExpiresAt ?? .distantFuture) > Date.now
@@ -228,12 +228,12 @@ actor GitHubAuth {
             signOut()
             return nil
         }
-        let response = try? await requestToken([
+        guard let response = try? await requestToken([
             "client_id": clientID,
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
-        ])
-        guard let response, response.error == nil, var credential = response.credential else {
+        ]) else { return nil }
+        guard var credential = response.credential else {
             signOut()
             return nil
         }
