@@ -88,8 +88,8 @@ private nonisolated struct MeasuredOnce: Layout {
     func makeCache(subviews: Subviews) -> [CGFloat: CGSize] { [:] }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: CGSize]) -> CGSize {
-        guard let view = subviews.first else { return .zero }
-        guard let width = proposal.width, width > 0, width.isFinite else { return view.sizeThatFits(proposal) }
+        // A grid first asks how narrow and how wide it can be: it lays out the text for nothing.
+        guard let view = subviews.first, let width = proposal.width, width > 0, width.isFinite else { return .zero }
         if let size = cache[width] { return size }
         let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
         cache[width] = size
