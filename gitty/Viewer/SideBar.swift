@@ -58,6 +58,7 @@ struct SideBarView: View {
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .bottom, spacing: 0) { settingsButton }
         .background(Color(uiColor: .systemGroupedBackground))
+        .overlay { StatusBarBackground() }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: ProjectListVersion.shared.value) {
             projects = await ProjectStore.shared.projects()

@@ -27,6 +27,7 @@ struct BarPage<Content: View, Bar: View>: View {
                     scroll.phase = phase
                 }
                 .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, place in scrolled(place) }
+            StatusBarBackground()
             if isMenuOpen {
                 Rectangle()
                     .fill(.ultraThinMaterial)
@@ -61,6 +62,17 @@ struct BarPage<Content: View, Bar: View>: View {
             isCoasting: scroll.phase == .decelerating, contentHeight: place.contentSize.height
         )
         if let change { isHidden = change }
+    }
+}
+
+/// Solid, in the same color on every page, so what's scrolled doesn't show behind the time and battery.
+/// iOS only has this with a navigation bar.
+struct StatusBarBackground: View {
+    var body: some View {
+        Color.clear
+            .frame(height: 0)
+            .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .top)
+            .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 

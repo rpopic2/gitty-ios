@@ -117,7 +117,6 @@ struct CodeScreen: View {
         } bar: { isMenuOpen in
             levelBar(from: .code, isMenuOpen: isMenuOpen)
         }
-        .overlay(alignment: .top) { StatusBarBackdrop() }
         .levelBack { go(to: .feed) }
         .id(ObjectIdentifier(state))  // another project: a fresh list
     }
@@ -937,20 +936,6 @@ struct CodeScreen: View {
             get: { model.refreshError != nil },
             set: { if !$0 { model.refreshError = nil } }
         )
-    }
-}
-
-/// iOS 18 Safari tints the status bar area with bar material; iOS 26 uses the scroll views' edge
-/// effect.
-private struct StatusBarBackdrop: View {
-    var body: some View {
-        if #available(iOS 26.0, *) {
-            EmptyView()
-        } else {
-            Color.clear
-                .frame(height: 0)
-                .background(.bar, ignoresSafeAreaEdges: .top)
-        }
     }
 }
 

@@ -331,12 +331,6 @@ struct FeedPage: View {
             arrange()
             makeList()
         }
-        // The posts don't show behind the status bar.
-        .overlay(alignment: .top) {
-            Color.clear
-                .frame(height: 0)
-                .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .top)
-        }
         // Over the list: nothing moves as they come and go.
         .overlay(alignment: .top) {
             // With the bar at the bottom, where the status shows.
