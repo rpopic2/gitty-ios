@@ -447,10 +447,10 @@ struct PostActions: View {
             if let issue {
                 if let count = issue.likeCount {
                     LikeButton(post: .issue(issue.id), loaded: Likes.Like(isOn: issue.isLiked, count: count),
-                               projectID: branches.projectID, isNumberFirst: false)
+                               projectID: branches.projectID)
                 }
                 Button { onComments() } label: {
-                    CountLabel(count: issue.commentCount, symbolImage: "bubble.right", isNumberFirst: false)
+                    CountLabel(count: issue.commentCount, symbolImage: "bubble.right")
                 }
                     .accessibilityLabel("\(issue.commentCount) comments")
             }
@@ -471,22 +471,15 @@ private struct CountLabel: View {
     /// None for 0.
     let count: Int
     let symbolImage: String
-    /// At the right edge: the symbols line up.
-    let isNumberFirst: Bool
 
     var body: some View {
         HStack(spacing: 5) {
-            if isNumberFirst { number }
             Image(systemName: symbolImage)
-            if !isNumberFirst { number }
-        }
-    }
-
-    @ViewBuilder private var number: some View {
-        if count > 0 {
-            Text(count, format: .number)
-                .font(.subheadline)
-                .monospacedDigit()
+            if count > 0 {
+                Text(count, format: .number)
+                    .font(.subheadline)
+                    .monospacedDigit()
+            }
         }
     }
 }
@@ -496,13 +489,12 @@ private struct LikeButton: View {
     let post: Likable
     let loaded: Likes.Like
     let projectID: String
-    let isNumberFirst: Bool
 
     var body: some View {
         let likes = Likes.of(projectID)
         let like = likes.like(of: post, loaded: loaded)
         PopButton(isOn: like.isOn, isHeld: likes.listed != nil, action: { likes.toggle(post, loaded: loaded) }) {
-            CountLabel(count: like.count, symbolImage: like.isOn ? "heart.fill" : "heart", isNumberFirst: isNumberFirst)
+            CountLabel(count: like.count, symbolImage: like.isOn ? "heart.fill" : "heart")
                 .foregroundStyle(like.isOn ? Color.red : Color.primary)
                 .contentShape(Rectangle().inset(by: -10))  // a comment's is small
         }
@@ -812,6 +804,8 @@ struct EventRow: View {
     let onExpand: (() -> Void)?
     /// In the menu of a comment's text. `nil`: not there.
     let onEdit: (() -> Void)?
+    /// Up to three digits fit, so the hearts line up.
+    @ScaledMetric(relativeTo: .subheadline) private var likeWidth: CGFloat = 52
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -832,14 +826,15 @@ struct EventRow: View {
                     Group {
                         if let number = comment.number {
                             LikeButton(post: .comment(number), loaded: Likes.Like(isOn: comment.isLiked, count: comment.likeCount),
-                                       projectID: projectID, isNumberFirst: true)
+                                       projectID: projectID)
                         } else if comment.likeCount > 0 {
-                            CountLabel(count: comment.likeCount, symbolImage: "heart", isNumberFirst: true)
+                            CountLabel(count: comment.likeCount, symbolImage: "heart")
                         }
                     }
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .buttonStyle(.borderless)
+                    .frame(minWidth: likeWidth, alignment: .leading)
                 }
                 if let onExpand {
                     CutText(text: comment.text, lineLimit: lineLimit, background: background, onExpand: onExpand)
