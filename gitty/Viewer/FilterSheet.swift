@@ -4,7 +4,6 @@ import SwiftUI
 struct FilterSheet: View {
     let projectID: String
     @State private var text: String
-    @Environment(\.dismiss) private var dismiss
 
     init(projectID: String) {
         self.projectID = projectID
@@ -27,11 +26,6 @@ struct FilterSheet: View {
             .padding(.horizontal, 12)
             .navigationTitle("Filter Files")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
         }
         .presentationDragIndicator(.visible)
         .onDisappear { save() }
