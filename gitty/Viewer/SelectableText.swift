@@ -165,6 +165,15 @@ private struct SelectableTextView: UIViewRepresentable {
                 result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
             }
         }
+        for index in text.characters.indices {
+            guard let symbol = IssueText.symbol(ofBox: text.characters[index]) else { continue }
+            let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(font: font))
+            let box = NSMutableAttributedString(attachment: NSTextAttachment(image: image ?? UIImage()))
+            let color = symbol == "circle" ? UIColor.secondaryLabel : .tintColor
+            box.addAttributes([.font: font, .foregroundColor: color], range: NSRange(location: 0, length: box.length))
+            // As long as the character, so the others stay in place.
+            result.replaceCharacters(in: NSRange(index..<text.characters.index(after: index), in: text), with: box)
+        }
         return result
     }
 

@@ -703,8 +703,17 @@ nonisolated struct GitHubIssues: IssueWriter {
     }
 }
 
-/// Markdown as one text: bold, links and code as such, headings bold, lists with bullets, images as links.
+/// Markdown as one text: bold, links and code as such, headings bold, lists with bullets or boxes, images as links.
 nonisolated enum IssueText {
+    /// A task's box is a character in the text, shown as iOS's own symbol.
+    static func symbol(ofBox character: Character) -> String? {
+        switch character {
+        case "☐": "circle"
+        case "☑": "checkmark.circle.fill"
+        default: nil
+        }
+    }
+
     /// - Parameter post: for its images (`Reference.image`).
     static func styled(_ markdown: String, in link: RepoLink, post: String) -> AttributedString {
         let image = Reference.imagePrefix(post: post)
@@ -715,6 +724,8 @@ nonisolated enum IssueText {
             (#"!\[([^\]]*)\]\(([^)\s]+)[^)]*\)"#, "[Image: $1](\(image)$2)"),
             (#"<img[^>]*?src="([^"]+)"[^>]*>"#, "[Image](\(image)$1)"),
             (#"(?m)^#{1,6} +(.+)$"#, "**$1**"),
+            (#"(?m)^( *)(?:[-*+]|\d+[.)]) +\[ \] +"#, "$1☐ "),
+            (#"(?m)^( *)(?:[-*+]|\d+[.)]) +\[[xX]\] +"#, "$1☑ "),
             (#"(?m)^( *)[-*] +"#, "$1• "),
         ] {
             text = text.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)

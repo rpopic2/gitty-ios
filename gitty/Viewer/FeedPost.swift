@@ -159,6 +159,18 @@ struct Avatar: View {
 }
 
 extension Text {
+    /// A `Text` shows no attachments: each task's box is an image between two texts.
+    init(withBoxes text: AttributedString) {
+        var shown = Text(verbatim: ""), start = text.startIndex
+        for index in text.characters.indices {
+            guard let symbol = IssueText.symbol(ofBox: text.characters[index]) else { continue }
+            shown = shown + Text(AttributedString(text[start..<index]))
+                + Text(Image(systemName: symbol)).foregroundStyle(symbol == "circle" ? Color.secondary : .accentColor)
+            start = text.characters.index(after: index)
+        }
+        self = shown + Text(AttributedString(text[start...]))
+    }
+
     /// Like Mail's unread one, in a line of text.
     static var newDot: Text {
         Text(Image(systemName: "circle.fill"))
@@ -254,7 +266,8 @@ struct CutText: View {
     @State private var fullLayout: Text.Layout?
 
     var body: some View {
-        Text(text)
+        let shown = Text(withBoxes: text)
+        shown
             .lineLimit(lineLimit)
             // Before the copy behind is measured: at the text's own width, it could wrap once more.
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -280,7 +293,7 @@ struct CutText: View {
                 }
             }
             .background {
-                Text(text)
+                shown
                     .lineLimit(lineLimit.map { $0 + 1 })
                     .fixedSize(horizontal: false, vertical: true)
                     .onPreferenceChange(Text.LayoutKey.self) { [$fullLayout] texts in
