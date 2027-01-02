@@ -40,13 +40,19 @@ struct HoldFan<Base: View>: View {
     @State private var touch: Touch?
     @State private var holdTask: Task<Void, Never>?
     /// The finger's place is measured from it, so the chips coming out never move it.
-    @State private var baseFrame: CGRect = .zero
+    private var baseFrame: CGRect { measured.frame }
+    @State private var measured = Measured()
     /// A finger beside a chip isn't on it.
     @State private var chipWidths: [String: CGFloat] = [:]
     /// While the finger is down they all lean a little its way.
     @State private var lean: CGSize = .zero
     /// How much of the finger's move they follow.
     private static var leaning: CGFloat { 0.06 }
+
+    /// Not observed: it changes as the capsule slides away, and all the folded chips would be made again.
+    private final class Measured {
+        var frame = CGRect.zero
+    }
 
     private struct Touch {
         /// Fanned out when the finger came down.
@@ -64,6 +70,7 @@ struct HoldFan<Base: View>: View {
     private static var step: CGFloat { FanChip.height + 8 }
     /// The chips get smaller when they'd reach over the top of the screen.
     private var scale: CGFloat {
+        guard isOpen else { return 1 }
         let room = baseFrame.minY - 60 - CGFloat(lines.count) * Self.lineRoom
         return min(1, max(0.4, room / (CGFloat(max(1, items.count)) * Self.step)))
     }
@@ -92,7 +99,7 @@ struct HoldFan<Base: View>: View {
             // Lifted, as a held item is under a menu.
             .scaleEffect(isOpen ? 1.08 : 1)
             .shadow(color: .black.opacity(isOpen ? 0.25 : 0), radius: isOpen ? 12 : 0, y: isOpen ? 4 : 0)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { baseFrame = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { measured.frame = $0 }
             .gesture(press)
             // While they're out, they and the capsule take the touches.
             .overlay(alignment: Alignment(horizontal: edge, vertical: .bottom)) {
