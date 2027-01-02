@@ -10,8 +10,6 @@ private struct BarTextField: UIViewRepresentable {
     let placeholder: String
     /// Names in code. `false`: any language's keyboard.
     let isCode: Bool
-    /// So typing replaces the text. `false`: the caret goes at its end (a search that's being typed).
-    let selectsAll: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text, onSubmit: onSubmit)
@@ -35,10 +33,9 @@ private struct BarTextField: UIViewRepresentable {
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // The keyboard comes up only once it's in a window.
-        let selectsAll = selectsAll
         Task { @MainActor in
             field.becomeFirstResponder()
-            if selectsAll { field.selectAll(nil) }
+            field.selectAll(nil)  // typing replaces it
         }
         return field
     }
@@ -79,8 +76,6 @@ struct SymbolSearchEditor: View {
     let isCode: Bool
     let onClose: () -> Void
     let onSubmit: () -> Void
-    /// See `BarTextField.selectsAll`.
-    let selectsAll: Bool
 
     // UIKit's keyboard guide places the field: SwiftUI's own keyboard room, on a pushed page, left it floating.
     var body: some View {
@@ -101,8 +96,7 @@ struct SymbolSearchEditor: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            BarTextField(text: $query, onSubmit: onSubmit, placeholder: placeholder, isCode: isCode,
-                         selectsAll: selectsAll)
+            BarTextField(text: $query, onSubmit: onSubmit, placeholder: placeholder, isCode: isCode)
             if isSearching {
                 ProgressView()
                     .controlSize(.small)

@@ -82,7 +82,7 @@ struct FindPage: View {
             if isEditing {
                 SymbolSearchEditor(query: $model.query, isSearching: model.isPending,
                                    placeholder: model.kind.placeholder, isCode: false,
-                                   onClose: close, onSubmit: submit, selectsAll: true)
+                                   onClose: close, onSubmit: submit)
             }
         }
         .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))

@@ -83,7 +83,6 @@ protocol ResultsPageSearch: AnyObject, Observable {
     var resultsQuery: String { get }
     var version: Int { get }
     var isPending: Bool { get }
-    var startsEditing: Bool { get }
     var symbolName: String { get }
     var placeholder: String { get }
     /// Above the capsule (files left out, say).
@@ -93,7 +92,6 @@ protocol ResultsPageSearch: AnyObject, Observable {
 }
 
 extension ResultsPageSearch {
-    var startsEditing: Bool { false }
     var placeholder: String { "" }
     var emptyMessage: (title: String, detail: String, download: (() -> Void)?)? { nil }
 }
@@ -113,13 +111,10 @@ final class StackSearch: ResultsPageSearch, StackPageContent {
     private(set) var isSearching = false
     /// Its own, or the Code level's folded files would hide results.
     @ObservationIgnored let collapsed = CollapsedCodeStore.temporary()
-    /// With the field focused: a new, empty search.
-    @ObservationIgnored let startsEditing: Bool
     @ObservationIgnored private let model: CodeDocumentModel
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(query: String, startsEditing: Bool, model: CodeDocumentModel) {
-        self.startsEditing = startsEditing
+    init(query: String, model: CodeDocumentModel) {
         self.query = query
         self.model = model
         start()
@@ -242,7 +237,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         self.shownCount = shownCount
         self.list = list
         // Come forward to again, it's not being typed anymore.
-        _isEditing = State(initialValue: search.startsEditing && search.query.isEmpty)
+        _isEditing = State(initialValue: text != nil && search.query.isEmpty)
     }
 
     var body: some View {
@@ -263,9 +258,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                                            if !isQueryEmpty { onSearched?() }
                                            isEditing = false
                                        }
-                                   },
-                                   // A search begun in the bar goes on being typed here.
-                                   selectsAll: !search.startsEditing)
+                                   })
             }
         }
         // Closed before anything was typed: back to where it was.

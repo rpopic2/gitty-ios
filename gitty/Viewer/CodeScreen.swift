@@ -310,7 +310,7 @@ struct CodeScreen: View {
             text: model.text(of:),
             onRefresh: { await model.refresh(file: $0) },
             symbolSearchTerm: { symbolSearchTerm(forSelection: $0) },
-            onSearchSymbols: { searchInStack(for: $0, startsEditing: false) },
+            onSearchSymbols: { searchInStack(for: $0) },
             onFindOccurrences: { findOccurrences(of: $0) },
             onOpenWholeFile: { openWholeFile(from: $0) },
             onLeave: { symbol, place in
@@ -561,15 +561,14 @@ struct CodeScreen: View {
     }
 
     /// A search's results, on top of the stack.
-    /// - Parameter startsEditing: a new, empty search, its field focused.
-    private func searchInStack(for query: String, startsEditing: Bool) {
-        cardPath.append(.results(StackSearch(query: query, startsEditing: startsEditing, model: model)))
+    private func searchInStack(for query: String) {
+        cardPath.append(.results(StackSearch(query: query, model: model)))
     }
 
     /// Each starts a new search, on top.
     private var searchKinds: [FanItem] {
         [FanItem(id: "symbols", title: String(localized: "Symbols"), symbolImage: "curlybraces",
-                 action: { searchInStack(for: "", startsEditing: true) })]
+                 action: { searchInStack(for: "") })]
             + FindKind.kinds(for: projectID).map { kind in
                 FanItem(id: kind.rawValue, title: kind.title, symbolImage: kind.symbolImage,
                         action: { cardPath.append(.find(FindModel(kind: kind, query: "", file: nil, projectID: projectID))) })
@@ -736,7 +735,7 @@ struct CodeScreen: View {
                 if let diff = page.diff {
                     route = .diff(DiffModel(diff, name: query, model: model))
                 } else {
-                    route = .results(StackSearch(query: query, startsEditing: false, model: model))
+                    route = .results(StackSearch(query: query, model: model))
                 }
             case .occurrences:
                 guard let query = page.query else { continue }
