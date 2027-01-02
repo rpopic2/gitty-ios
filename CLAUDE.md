@@ -41,6 +41,7 @@ An iOS app for reading Git projects: SwiftUI with UIKit, libgit2 and tree-sitter
 - **Bottom capsules:** on the left what this page can do, in the middle moving around, on the right search. They never show a spinner.
 - **The capsule at the top** shows background work and failed refreshes.
 - **Feed:** one post for each commit, and it says exactly what happened. Only the feed remembers what was read.
+- **Sheets** have a handle at the top, and no Done or Cancel button.
 - **Settings:** the default choice comes first in a menu, and every switch is on by default.
 
 ## Keep these
