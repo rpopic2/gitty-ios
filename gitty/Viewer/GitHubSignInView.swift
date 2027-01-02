@@ -6,7 +6,6 @@ import UIKit
 struct GitHubSignInView: View {
     let onSignedIn: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var phase: Phase = .starting
     /// Get a New Code restarts the sign-in.
