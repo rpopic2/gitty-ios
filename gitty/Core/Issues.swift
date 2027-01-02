@@ -41,7 +41,20 @@ nonisolated struct IssueComment: Codable, Hashable, Sendable {
 }
 
 /// What can be liked, by its number.
-nonisolated enum Likable: Hashable, Sendable { case issue(Int), comment(Int) }
+nonisolated enum Likable: Hashable, Identifiable, Sendable {
+    case issue(Int), comment(Int)
+
+    var id: Self { self }
+}
+
+/// Someone's: one person may have several.
+nonisolated struct Reaction: Identifiable, Sendable {
+    let author: String
+    let avatar: URL?
+    let emoji: String
+
+    var id: String { author + emoji }
+}
 
 /// Something that happened to an issue or a pull request.
 nonisolated struct IssueEvent: Identifiable, Codable, Hashable, Sendable {
@@ -157,6 +170,8 @@ nonisolated protocol IssueWriter: IssueService {
     func text(ofComment number: Int) async throws -> String
     func edit(_ number: Int, on id: Int, text: String) async throws -> IssueEvent
     func like(_ post: Likable, isOn: Bool) async throws
+    /// The first 100.
+    func reactions(to post: Likable) async throws -> [Reaction]
     func merge(_ id: Int, by method: MergeMethod) async throws
     /// A pull request, without merging it.
     func close(_ id: Int) async throws
@@ -416,6 +431,15 @@ nonisolated struct GitHubIssues: IssueWriter {
         if isOn { return }
         let reaction = try decode(Reaction.self, from: data).id
         _ = try await ProjectStore.shared.send("DELETE", path + "/\(reaction)", body: nil)
+    }
+
+    func reactions(to post: Likable) async throws -> [Reaction] {
+        struct Item: Decodable { let user: User?, content: String }
+        let emojis = ["+1": "👍", "-1": "👎", "laugh": "😄", "confused": "😕", "heart": "❤️", "hooray": "🎉", "rocket": "🚀", "eyes": "👀"]
+        let data = try await ProjectStore.shared.api(reactionsPath(post), query: "per_page=100")
+        return try decode([Item].self, from: data).map {
+            Reaction(author: $0.user?.login ?? "ghost", avatar: $0.user?.avatarUrl, emoji: emojis[$0.content] ?? $0.content)
+        }
     }
 
     func merge(_ id: Int, by method: MergeMethod) async throws {

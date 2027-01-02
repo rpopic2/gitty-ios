@@ -208,6 +208,9 @@ struct CodeScreen: View {
             DiffInfoView(diff: item.diff)
                 .environment(\.openURL, followsReferences)
         }
+        .sheet(item: Binding(get: { Likes.of(projectID).listed }, set: { Likes.of(projectID).listed = $0 })) { post in
+            ReactionList(post: post, projectID: projectID)
+        }
         .alert("Couldn’t Change the Like", isPresented: Binding(get: { Likes.of(projectID).errorMessage != nil },
                                                                set: { if !$0 { Likes.of(projectID).errorMessage = nil } })) {
             Button("OK", role: .cancel) {}

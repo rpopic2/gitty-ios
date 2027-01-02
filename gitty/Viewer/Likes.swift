@@ -10,6 +10,8 @@ final class Likes: PerProject {
     }
 
     var errorMessage: String?
+    /// Whose reactions are listed.
+    var listed: Likable?
     /// Until it's loaded again with another one.
     private var changed: [Likable: (loaded: Like, now: Like)] = [:]
     @ObservationIgnored private var sending: Set<Likable> = []

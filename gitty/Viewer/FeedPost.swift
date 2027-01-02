@@ -149,7 +149,7 @@ extension View {
     }
 }
 
-private struct Avatar: View {
+struct Avatar: View {
     let url: URL?
 
     var body: some View {
@@ -455,7 +455,7 @@ struct PostActions: View {
                     .accessibilityLabel("\(issue.commentCount) comments")
             }
             Spacer()
-            PopButton(isOn: isBookmarked, action: { branches.toggleBookmark(id) }) {
+            PopButton(isOn: isBookmarked, isHeld: false, action: { branches.toggleBookmark(id) }) {
                 Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                     .foregroundStyle(isBookmarked ? Color.orange : Color.primary)
             }
@@ -491,7 +491,7 @@ private struct CountLabel: View {
     }
 }
 
-/// An issue's or a comment's.
+/// An issue's or a comment's. Held, it lists who reacted.
 private struct LikeButton: View {
     let post: Likable
     let loaded: Likes.Like
@@ -501,11 +501,15 @@ private struct LikeButton: View {
     var body: some View {
         let likes = Likes.of(projectID)
         let like = likes.like(of: post, loaded: loaded)
-        PopButton(isOn: like.isOn, action: { likes.toggle(post, loaded: loaded) }) {
+        PopButton(isOn: like.isOn, isHeld: likes.listed != nil, action: { likes.toggle(post, loaded: loaded) }) {
             CountLabel(count: like.count, symbolImage: like.isOn ? "heart.fill" : "heart", isNumberFirst: isNumberFirst)
                 .foregroundStyle(like.isOn ? Color.red : Color.primary)
                 .contentShape(Rectangle().inset(by: -10))  // a comment's is small
         }
+        .simultaneousGesture(LongPressGesture().onEnded { _ in
+            if like.count > 0 { likes.listed = post }
+        })
+        .accessibilityAction(named: "Show Reactions") { if like.count > 0 { likes.listed = post } }
         .accessibilityLabel(like.isOn ? "Unlike" : "Like")
         .accessibilityValue("\(like.count) reactions")
     }
@@ -514,12 +518,15 @@ private struct LikeButton: View {
 /// Its icon bounces as it's turned on, not off.
 private struct PopButton<Label: View>: View {
     let isOn: Bool
+    /// Letting go isn't a tap then.
+    let isHeld: Bool
     let action: () -> Void
     @ViewBuilder let label: () -> Label
     @State private var pops = 0
 
     var body: some View {
         Button {
+            if isHeld { return }
             if !isOn { pops += 1 }
             action()
         } label: {
