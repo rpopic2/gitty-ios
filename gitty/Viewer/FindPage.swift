@@ -115,12 +115,10 @@ struct FindPage: View {
                     results
                 }
             }
-            .scrollDismissesKeyboard(.immediately)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
         } else if !model.results.isEmpty {
             List { results }
             .listStyle(.insetGrouped)
-            .scrollDismissesKeyboard(.immediately)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
             .id(model.searched)  // from the top again
         } else if let message = model.errorMessage {

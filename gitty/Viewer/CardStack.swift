@@ -291,7 +291,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         if isQueryEmpty {
             // Nothing typed yet.
             RecentQueriesList(queries: recentQueries(), onChoose: { text?.wrappedValue = $0 }) {}
-                .scrollDismissesKeyboard(.never)
         } else {
             VStack(spacing: 0) {
                 if let url, let onOpenURL {

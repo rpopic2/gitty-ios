@@ -84,6 +84,7 @@ struct CodeScreen: View {
                 }
             }
             .environment(\.openURL, followsReferences)
+            .scrollDismissesKeyboard(.interactively)  // the UIKit tables say it themselves
             // Behind it: around it, iOS cut the page off above the keyboard, until that was fully closed.
             .background {
                 Color.clear

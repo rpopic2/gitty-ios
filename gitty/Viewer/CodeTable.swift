@@ -83,6 +83,7 @@ struct CodeTable: UIViewRepresentable {
         table.clipsToBounds = false
         table.separatorStyle = .none
         table.allowsSelection = false
+        table.keyboardDismissMode = .interactive
         table.sectionHeaderTopPadding = 0
         table.sectionFooterHeight = 0
         table.estimatedSectionFooterHeight = 0
