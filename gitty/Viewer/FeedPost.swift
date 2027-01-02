@@ -642,17 +642,9 @@ struct CommentField: View {
     let service: any IssueWriter
     /// A new one.
     let onSent: () -> Void
-    @AppStorage private var draft: String
     @State private var isSending = false
     @State private var errorMessage: String?
     @FocusState private var isFocused: Bool
-
-    init(model: IssueModel, service: any IssueWriter, onSent: @escaping () -> Void) {
-        self.model = model
-        self.service = service
-        self.onSent = onSent
-        _draft = AppStorage(wrappedValue: "", model.draftKey)
-    }
 
     var body: some View {
         let isEditing = model.editing != nil
@@ -721,7 +713,7 @@ struct CommentField: View {
 
     /// The draft waits while a comment is changed.
     private var written: Binding<String> {
-        guard model.editing != nil else { return $draft }
+        guard model.editing != nil else { return Bindable(model).draft }
         return Binding { model.editing?.text ?? "" } set: { model.editing?.text = $0 }
     }
 
@@ -743,7 +735,7 @@ struct CommentField: View {
                     model.editing = nil
                 } else {
                     model.add(try await service.comment(on: model.id, text: text))
-                    draft = ""
+                    model.draft = ""
                     onSent()
                 }
             } catch {

@@ -207,6 +207,10 @@ final class IssueModel: StackPageContent {
     private(set) var errorMessage: String?
     /// For its comments, not its text: shown once they're all in, or its end would keep moving.
     private(set) var isGoingToEnd: Bool
+    /// A new comment's text, kept until it's sent.
+    var draft = "" {
+        didSet { UserDefaults.standard.set(draft, forKey: draftKey) }
+    }
     /// The comment being changed, in the field. Its text is `nil` until it's loaded.
     var editing: (number: Int, event: IssueEvent.ID, text: String?)?
     /// The field is being used.
@@ -230,10 +234,10 @@ final class IssueModel: StackPageContent {
         events = PagedList(saved: latest, pageSize: eventPageSize) { page in
             try await link?.issues.events(of: id, page: page) ?? []
         }
+        draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
     }
 
-    /// A new comment's text, kept until it's sent.
-    var draftKey: String { "commentDraft:\(id):" + projectID }
+    private var draftKey: String { "commentDraft:\(id):" + projectID }
 
     var title: String { issue?.title ?? "#\(id)" }
     var symbolImage: String { issue?.symbolImage ?? "smallcircle.filled.circle" }
