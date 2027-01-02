@@ -29,6 +29,7 @@ nonisolated struct CodebergIssues: IssueService {
     func toDo() async throws -> ToDoIssues { ToDoIssues() }
 
     /// All of them at once: that's what it does without a page.
+    @concurrent
     func events(of id: Int, page: Int) async throws -> [IssueEvent] {
         guard page == 1 else { return [] }
         return try await list(Event.self, "issues/\(id)/timeline").map { event in
@@ -224,6 +225,7 @@ nonisolated struct CodebergIssues: IssueService {
         var avatar: URL? { avatarUrl.flatMap { URL(string: $0) } }
     }
 
+    @concurrent
     private func listed(_ query: String) async throws -> [Issue] {
         try await list(Item.self, "issues?" + query).map { $0.issue(in: link) }
     }
