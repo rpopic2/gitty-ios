@@ -682,6 +682,8 @@ struct CommentField: View {
             TextField("Add a comment…", text: written, axis: .vertical)
                 .lineLimit(1...6)
                 .focused($isFocused)
+                // Following the finger, the field stayed under it: letting go was a tap, which opened it again.
+                .scrollDismissesKeyboard(.immediately)
                 .disabled(isSending)
                 .id(isEditing)  // another field: autocorrect may still change the old one's text
                 .task { if isEditing { isFocused = true } }
