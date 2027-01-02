@@ -1,24 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// The one being written, and the last one shared.
+/// As it's written.
 nonisolated struct ProjectReview: Codable, Equatable, Sendable {
     var text = ""
     var commentCount = 0
-    var shared: SharedReview?
 
     var hasDraft: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-}
-
-nonisolated struct SharedReview: Codable, Equatable, Sendable, Identifiable {
-    var id: Date { date }
-    let text: String
-    let commentCount: Int
-    let date: Date
-
-    @MainActor var detail: String {
-        ReviewDraft.comments(commentCount) + " · " + date.formatted(.relative(presentation: .named))
-    }
 }
 
 /// A project's review, kept across launches.
@@ -33,6 +21,8 @@ final class ReviewDraft: PerProject {
         set { review.text = newValue }
     }
 
+    /// The last one shared, until the app is closed.
+    private(set) var last: ProjectReview?
     /// Swiped down, the draft is kept: Review in the bar's menu, or To Do, opens it again.
     var isComposing = false
     /// Changes whenever the cursor should go to the end of the text.
@@ -45,16 +35,11 @@ final class ReviewDraft: PerProject {
             .flatMap { try? JSONDecoder().decode(ProjectReview.self, from: $0) } ?? ProjectReview()
     }
 
-    static func comments(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 comment") : String(localized: "\(count) comments")
-    }
-
     /// Added at the end; the composer opens, cursor ready.
     /// - Parameter block: `ReviewText`'s.
     func add(_ block: String) {
         let count = review.hasDraft ? review.commentCount : 0
-        review = ProjectReview(text: ReviewText.appending(block, to: review.text), commentCount: count + 1,
-                               shared: review.shared)
+        review = ProjectReview(text: ReviewText.appending(block, to: review.text), commentCount: count + 1)
         open()
     }
 
@@ -63,19 +48,22 @@ final class ReviewDraft: PerProject {
         isComposing = true
     }
 
-    /// It becomes the last shared review; the next comment starts a new one.
+    /// Or inserted into a comment: the next one starts empty.
     func didShare() {
-        review = ProjectReview(shared: SharedReview(text: review.text, commentCount: review.commentCount, date: .now))
+        last = review
+        review = ProjectReview()
         isComposing = false
     }
 
-    /// The one in progress.
-    func delete() {
-        review = ProjectReview(shared: review.shared)
+    func bringBack() {
+        guard let last else { return }
+        review = last
+        self.last = nil
+        cursorRequest = UUID()
     }
 
-    func deleteShared() {
-        review.shared = nil
+    func delete() {
+        review = ProjectReview()
     }
 }
 
@@ -86,40 +74,23 @@ struct ReviewComposer: View {
     var body: some View {
         @Bindable var draft = draft
         NavigationStack {
-            VStack(spacing: 0) {
-                ReviewTextView(text: $draft.text, cursorRequest: draft.cursorRequest)
-                    .ignoresSafeArea(.container, edges: .bottom)
-                if let shared = draft.review.shared { lastShared(shared) }
-            }
-            .navigationTitle("Review")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Share", systemImage: "square.and.arrow.up") { share() }
-                        .disabled(!draft.review.hasDraft)
+            ReviewTextView(text: $draft.text, cursorRequest: draft.cursorRequest)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .navigationTitle("Review")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if draft.last != nil, !draft.review.hasDraft {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Bring Back Last Review", systemImage: "arrow.uturn.backward") { draft.bringBack() }
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Share", systemImage: "square.and.arrow.up") { share() }
+                            .disabled(!draft.review.hasDraft)
+                    }
                 }
-            }
         }
         .presentationDragIndicator(.visible)
-    }
-
-    private func lastShared(_ review: SharedReview) -> some View {
-        NavigationLink {
-            SharedReviewView(review: review, draft: draft)
-        } label: {
-            HStack {
-                Label("Last Shared", systemImage: "checkmark.bubble")
-                Spacer()
-                Text(review.detail)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                NavigationChevron()
-            }
-            .padding(16)
-            .background(.bar)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     /// Once it's shared (not cancelled), the review is done.
@@ -210,39 +181,5 @@ enum TextSharer {
             top = presented
         }
         return top
-    }
-}
-
-/// Read it, share it again or clear it.
-struct SharedReviewView: View {
-    let review: SharedReview
-    let draft: ReviewDraft
-    @State private var asksToClear = false
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ScrollView {
-            Text(review.text)
-                .font(.system(.body, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-        }
-        .navigationTitle("Last Shared Review")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button("Clear", systemImage: "trash") { asksToClear = true }
-                    .confirmationDialog("Clear this review?", isPresented: $asksToClear, titleVisibility: .visible) {
-                        Button("Clear", role: .destructive) {
-                            dismiss()
-                            draft.deleteShared()
-                        }
-                    }
-                Button("Share", systemImage: "square.and.arrow.up") {
-                    TextSharer.share(review.text) { _ in }
-                }
-            }
-        }
     }
 }

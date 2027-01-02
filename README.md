@@ -55,7 +55,7 @@
 ## Review
 - Select code, comment on it, and share the whole review as text
 - Insert the review into a comment, from the field's menu
-- Read the last shared review, and share it again
+- Bring back the last shared review, until the app is closed
 
 ## Settings
 - Font, text size, wrapping lines and color themes
