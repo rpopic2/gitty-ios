@@ -205,6 +205,7 @@ nonisolated struct GitHubIssues: IssueWriter {
 
     /// The lists don't say which you like: asked for all of them in one more request. Signed out, GitHub
     /// doesn't answer it.
+    @concurrent
     private func withLikes(_ items: [Item]) async -> [Issue] {
         struct Liked: Decodable { let hearts: Hearts }
         if items.isEmpty { return [] }
@@ -222,6 +223,7 @@ nonisolated struct GitHubIssues: IssueWriter {
     private static let hearts = "hearts: reactions(content: HEART) { viewerHasReacted }"
 
     /// As `withLikes`, but only those with a reaction are asked for.
+    @concurrent
     private func listed(_ events: [Event], of id: Int) async -> [IssueEvent] {
         struct Liked: Decodable { let id: String, hearts: Hearts }
         let nodes = events.filter { ($0.reactions?.totalCount ?? 0) > 0 }.compactMap(\.nodeId)
