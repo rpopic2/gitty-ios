@@ -127,17 +127,17 @@ private struct SelectableTextView: UIViewRepresentable {
         guard coordinator.text != text || coordinator.typeSize != typeSize else { return }
         coordinator.text = text
         coordinator.typeSize = typeSize
-        coordinator.size = nil
+        coordinator.heights = [:]
         view.attributedText = styled
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
         let coordinator = context.coordinator
-        if let size = coordinator.size, size.width == width { return size }
-        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        coordinator.size = CGSize(width: width, height: height)
-        return coordinator.size
+        let height = coordinator.heights[width]
+            ?? uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        coordinator.heights[width] = height
+        return CGSize(width: width, height: height)
     }
 
     /// As `Text` shows it: UIKit doesn't know Markdown's bold, italics and code.
@@ -167,9 +167,9 @@ private struct SelectableTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var text: AttributedString?
         var typeSize: DynamicTypeSize?
-        /// As measured, which lays out all of the text. SwiftUI asks several times, and again each time a row
-        /// comes back on screen.
-        var size: CGSize?
+        /// By width, as measured, which lays out all of the text. SwiftUI asks several times, at more than one
+        /// width, and again each time a row comes back on screen.
+        var heights: [CGFloat: CGFloat] = [:]
         var open: (URL) -> Void = { _ in }
         var onEdit: (() -> Void)?
 
