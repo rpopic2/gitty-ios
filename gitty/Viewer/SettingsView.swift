@@ -21,8 +21,8 @@ struct SettingsView: View {
     private enum Account {
         case loading
         case signedOut
-        /// The account name, when GitHub told us.
-        case signedIn(String?)
+        /// The account's name.
+        case signedIn(String)
     }
 
     var body: some View {
@@ -99,7 +99,7 @@ struct SettingsView: View {
             case .signedOut:
                 Button("Sign In to GitHub") { isSigningIn = true }
             case .signedIn(let login):
-                LabeledContent("Account", value: login ?? "Signed In")
+                LabeledContent("Account", value: login)
                 Button("Choose Repositories") { openURL(GitHubAppConfig.installURL) }
                 Button("Sign Out", role: .destructive) { isConfirmingSignOut = true }
                     .confirmationDialog("Sign out of GitHub?", isPresented: $isConfirmingSignOut,
@@ -142,12 +142,7 @@ struct SettingsView: View {
     // MARK: Loading
 
     private func reload() async {
-        let auth = GitHubAuth.shared
-        if await auth.isSignedIn {
-            account = .signedIn(await auth.login)
-        } else {
-            account = .signedOut
-        }
+        account = await GitHubAuth.shared.login.map(Account.signedIn) ?? .signedOut
     }
 }
 

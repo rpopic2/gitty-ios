@@ -25,7 +25,7 @@ nonisolated struct GitHubCredential: Codable, Equatable, Sendable {
     var expiresAt: Date?
     var refreshToken: String?
     var refreshExpiresAt: Date?
-    var login: String?
+    let login: String
 }
 
 /// The code to enter on github.com/login/device.
@@ -113,8 +113,7 @@ actor GitHubAuth {
     private var didLoad = false
     private var refreshTask: Task<GitHubCredential?, Never>?
 
-    var isSignedIn: Bool { loadCredential() != nil }
-
+    /// `nil`: signed out.
     var login: String? { loadCredential()?.login }
 
     /// Refreshed first if it has expired. `nil` when signed out, or it couldn't be.
@@ -184,10 +183,8 @@ actor GitHubAuth {
             ])
             switch response.error {
             case nil:
-                guard var credential = response.credential else {
-                    throw GitHubAuthError.badStatus(0)
-                }
-                credential.login = await fetchLogin(token: credential.accessToken)
+                let login = try await fetchLogin(token: response.access_token ?? "")
+                guard let credential = response.credential(login: login) else { throw GitHubAuthError.badStatus(0) }
                 save(credential)
                 return credential
             case "authorization_pending":
@@ -233,11 +230,10 @@ actor GitHubAuth {
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
         ]) else { return nil }
-        guard var credential = response.credential else {
+        guard let credential = response.credential(login: old.login) else {
             signOut()
             return nil
         }
-        credential.login = old.login
         save(credential)
         return credential
     }
@@ -251,14 +247,14 @@ actor GitHubAuth {
         let error_description: String?
         let interval: Int?
 
-        var credential: GitHubCredential? {
+        func credential(login: String) -> GitHubCredential? {
             guard let access_token else { return nil }
             return GitHubCredential(
                 accessToken: access_token,
                 expiresAt: expires_in.map { Date.now.addingTimeInterval(TimeInterval($0)) },
                 refreshToken: refresh_token,
                 refreshExpiresAt: refresh_token_expires_in.map { Date.now.addingTimeInterval(TimeInterval($0)) },
-                login: nil
+                login: login
             )
         }
     }
@@ -268,15 +264,15 @@ actor GitHubAuth {
         return try JSONDecoder().decode(TokenResponse.self, from: data)
     }
 
-    private func fetchLogin(token: String) async -> String? {
+    private func fetchLogin(token: String) async throws -> String {
         nonisolated struct User: Decodable { let login: String }
         var request = URLRequest(url: URL(string: "https://api.github.com/user")!)
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        guard let result = try? await session.data(for: request),
-              (result.1 as? HTTPURLResponse)?.statusCode == 200
-        else { return nil }
-        return try? JSONDecoder().decode(User.self, from: result.0).login
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw GitHubAuthError.badStatus(status) }
+        return try JSONDecoder().decode(User.self, from: data).login
     }
 
     /// GitHub answers 200 even for "not yet" (in `error`).

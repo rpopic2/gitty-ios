@@ -15,7 +15,7 @@ struct GitHubSignInView: View {
     private enum Phase {
         case starting
         case waiting(DeviceCode)
-        case signedIn(String?)
+        case signedIn(String)
         case expired
         case failed(String)
     }
@@ -70,7 +70,7 @@ struct GitHubSignInView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         case .signedIn(let login):
-            Label(login.map { "Signed in as \($0)" } ?? "Signed In", systemImage: "checkmark.circle.fill")
+            Label("Signed in as \(login)", systemImage: "checkmark.circle.fill")
                 .font(.headline)
                 .foregroundStyle(.green)
         case .expired:

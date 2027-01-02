@@ -89,7 +89,7 @@ final class GitDownloads {
 
     private func makeProblem(_ title: String, _ error: any Error) async -> Problem {
         var needsSignIn = false
-        if (error as? GitError)?.isAuthentication == true { needsSignIn = await !GitHubAuth.shared.isSignedIn }
+        if (error as? GitError)?.isAuthentication == true { needsSignIn = await GitHubAuth.shared.login == nil }
         return Problem(title: title, message: error.localizedDescription, needsSignIn: needsSignIn)
     }
 
