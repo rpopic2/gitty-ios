@@ -2,7 +2,8 @@ import SwiftUI
 
 /// What can be searched besides symbols (`StackSearch`).
 nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
-    case issue, commit, branch
+    /// As in the search menu, from the bottom up.
+    case commit, branch, issue
 
     var title: String {
         switch self {
