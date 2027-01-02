@@ -20,11 +20,20 @@ struct IssuePage: View {
     var body: some View {
         BarPage(isHidden: $isBarHidden) {
             PostTable(rows: rows, isGoingToEnd: model.isGoingToEnd, jumps: jumps, isBarHidden: $isBarHidden,
+                      barHeight: StackCaption<EmptyView>.height + (model.writer == nil ? 0 : CommentButton.height + Self.barSpacing),
                       fieldHeight: model.isWriting ? fieldHeight : 0, edited: model.editing.map { .event($0.event) },
                       onRefresh: { await model.refresh() })
                 .ignoresSafeArea(edges: .vertical)  // the keyboard's too: the table makes room for it
         } bar: { isMenuOpen in
-            if !model.isWriting { caption(isMenuOpen: isMenuOpen) }
+            if !model.isWriting {
+                VStack(spacing: Self.barSpacing) {
+                    if model.writer != nil {
+                        CommentButton(model: model)
+                            .opacity(isMenuOpen.wrappedValue ? 0 : 1)  // the menu comes out over it
+                    }
+                    caption(isMenuOpen: isMenuOpen)
+                }
+            }
         }
         .overlay {
             if model.isWriting, let service = model.writer {
@@ -44,6 +53,8 @@ struct IssuePage: View {
             await Task { await model.loadOnce() }.value
         }
     }
+
+    private static let barSpacing: CGFloat = 8
 
     private func caption(isMenuOpen: Binding<Bool>) -> some View {
         StackCaption(symbolImage: model.symbolImage,
@@ -121,14 +132,6 @@ struct IssuePage: View {
             })
         } else if listed.isEmpty {
             rows.append(row(.note, showing: ["empty"], vertical: 12) { ContentUnavailableView("No Comments", systemImage: "bubble.right") })
-        }
-        if model.writer != nil, !model.isWriting {
-            rows.append(row(.field, showing: [], vertical: 12) {
-                CommentButton(model: model) {
-                    model.isWriting = true
-                    jumps += 1
-                }
-            })
         }
         return rows
     }

@@ -3,7 +3,7 @@ import UIKit
 
 struct PostTableRow {
     nonisolated enum ID: Hashable, Sendable {
-        case post, event(String), note, field
+        case post, event(String), note
         /// Loads what follows, after this many.
         case more(Int)
     }
@@ -24,6 +24,8 @@ struct PostTable: UIViewRepresentable {
     /// Raised to jump to the end.
     let jumps: Int
     @Binding var isBarHidden: Bool
+    /// The capsules and what's over them.
+    let barHeight: CGFloat
     /// On top of the keyboard, or at the bottom in the bar's place. 0: it isn't there.
     let fieldHeight: CGFloat
     /// The comment in it, kept in sight until you scroll.
@@ -61,8 +63,6 @@ struct PostTable: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UITableViewDelegate {
-        static let barRoom = StackCaption<EmptyView>.height + 12
-
         var parent: PostTable
         private weak var table: CodeTableView?
         private var source: UITableViewDiffableDataSource<Int, PostTableRow.ID>?
@@ -133,6 +133,8 @@ struct PostTable: UIViewRepresentable {
                 if keepsEditedInSight { isAtEnd = false }
             }
             if fieldHeight != parent.fieldHeight {
+                // Opened at the end, it doesn't cover the last comment.
+                if fieldHeight == 0, edited == nil, let table, table.contentOffset.y >= endOffset(of: table) - 1 { isAtEnd = true }
                 fieldHeight = parent.fieldHeight
                 follow(duration: 0.25, options: [])
             }
@@ -161,7 +163,7 @@ struct PostTable: UIViewRepresentable {
         }
 
         private func bottomRoom(over safeArea: CGFloat) -> CGFloat {
-            fieldHeight > 0 ? fieldHeight + max(keyboard, safeArea) : Self.barRoom + safeArea
+            fieldHeight > 0 ? fieldHeight + max(keyboard, safeArea) : parent.barHeight + 12 + safeArea
         }
 
         // MARK: The end

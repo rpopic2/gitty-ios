@@ -662,34 +662,29 @@ struct UnreadCapsule: View {
     }
 }
 
-/// At the end of an issue: it looks like the field it opens, with what's written already.
+/// Over an issue's capsules, as one of them: it opens the field, and has what's written already.
 struct CommentButton: View {
-    let onTap: () -> Void
+    static let height = StackCaption<EmptyView>.height
+    let model: IssueModel
     @AppStorage private var draft: String
 
-    init(model: IssueModel, onTap: @escaping () -> Void) {
-        self.onTap = onTap
+    init(model: IssueModel) {
+        self.model = model
         _draft = AppStorage(wrappedValue: "", model.draftKey)
     }
 
     var body: some View {
-        Button(action: onTap) {
+        Button { model.isWriting = true } label: {
             Text(draft.isEmpty ? String(localized: "Add a comment…") : draft)
                 .lineLimit(1)
                 .foregroundStyle(draft.isEmpty ? .secondary : .primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(CommentBox())
+                .font(.subheadline)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
+                .contentShape(Capsule())
+                .barGlass()
         }
         .buttonStyle(.plain)
-    }
-}
-
-private struct CommentBox: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
     }
 }
 
@@ -759,7 +754,9 @@ struct CommentField: View {
                         .task { isFocused = true }
                 }
             }
-            .modifier(CommentBox())
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
             Button(action: send) {
                 Group {
                     if isSending || isLoading {
