@@ -70,16 +70,10 @@ struct IssuePage: View {
         return GeometryReader { page in
             KeyboardDocked(lift: StackCaption<EmptyView>.height + 8) {
                 CommentField(model: model, service: service) { jumps += 1 }
-                    .padding(.horizontal, FeedPage.margin)
-                    .padding(.vertical, 8)
+                    .modifier(FieldBar())
                     .modifier(PostTextSize())
                     .environment(\.codeTextStyle, codeTextStyle)
                     .frame(width: page.size.width)  // or it's measured as if on one line
-                    .background {
-                        Color(uiColor: .systemBackground)
-                            .overlay(alignment: .top) { Divider() }
-                            .padding(.bottom, -200)  // behind the capsules too, to the screen's bottom
-                    }
                     .gesture(SwipeDown())
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { fieldHeight = $0 }
                     // As `BarPage`'s bar. In here: outside, it'd stay docked to the screen's bottom and only fade.

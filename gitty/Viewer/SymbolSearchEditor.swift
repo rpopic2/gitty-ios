@@ -90,9 +90,7 @@ struct SymbolSearchEditor: View {
     var body: some View {
         KeyboardDocked(lift: 0) {
             field
-                .padding(.horizontal, FieldMetrics.margin)
-                .padding(.vertical, 8)
-                .modifier(EditorBarBackground())
+                .modifier(FieldBar())
                 // What's typed stays.
                 .gesture(SwipeDown())
                 .accessibilityAction(.escape) { onClose() }
@@ -112,8 +110,7 @@ struct SymbolSearchEditor: View {
                     .accessibilityLabel("Searching")
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: FieldMetrics.height)
+        .fixedSize(horizontal: false, vertical: true)
         .modifier(FieldBackground())
     }
 }
@@ -150,33 +147,26 @@ struct SwipeDown: UIGestureRecognizerRepresentable {
     }
 }
 
-enum FieldMetrics {
-    static let height: CGFloat = 44
-    static let cornerRadius: CGFloat = 12
-    static let margin: CGFloat = 12
-}
-
-/// A glass capsule on iOS 26+, a rounded field on iOS 18.
+/// Around what's typed in.
 struct FieldBackground: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: Capsule())
-        } else {
-            content.background(
-                Color(uiColor: .tertiarySystemFill),
-                in: RoundedRectangle(cornerRadius: FieldMetrics.cornerRadius, style: .continuous)
-            )
-        }
+        content
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
     }
 }
 
-/// iOS 18 draws the toolbar material behind the bar; iOS 26's glass field floats on its own.
-struct EditorBarBackground: ViewModifier {
+/// Across the page, behind a field on top of the keyboard.
+struct FieldBar: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.background(.bar, ignoresSafeAreaEdges: .bottom)
-        }
+        content
+            .padding(.horizontal, FeedPage.margin)
+            .padding(.vertical, 8)
+            .background {
+                Color(uiColor: .systemBackground)
+                    .overlay(alignment: .top) { Divider() }
+                    .padding(.bottom, -200)  // behind the capsules too, to the screen's bottom
+            }
     }
 }

@@ -687,9 +687,7 @@ struct CommentField: View {
                 .disabled(isSending)
                 .id(isEditing)  // another field: autocorrect may still change the old one's text
                 .task { if isEditing { isFocused = true } }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+                .modifier(FieldBackground())
             Button(action: send) {
                 Group {
                     if isSending {
