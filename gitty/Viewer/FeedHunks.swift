@@ -3,11 +3,18 @@ import UIKit
 
 /// A commit's changes as far as they're read, for its post.
 nonisolated struct FeedDiff: Sendable {
-    struct Line: Identifiable, Sendable {
+    struct Line: Sendable {
+        let kind: UnifiedDiff.Line.Kind
+        /// In the hunk's text.
+        let range: Range<AttributedString.Index>
+        let length: Int
+    }
+
+    /// Neighboring lines of one kind: one view for all of them, not one for each.
+    struct Block: Identifiable {
         let id: Int
         let kind: UnifiedDiff.Line.Kind
         let text: AttributedString
-        let length: Int
     }
 
     /// Without lines: a file that isn't text, or only moved.
@@ -20,7 +27,22 @@ nonisolated struct FeedDiff: Sendable {
         /// The one above its first change, in the newer version: removed lines have no number there. `nil`:
         /// the change is at the file's start.
         let line: Int?
+        /// All of its lines, colored.
+        let text: AttributedString
         var lines: [Line]
+        /// There are more than its page has room for.
+        var isCut = false
+
+        var blocks: [Block] {
+            var blocks: [Block] = []
+            var start = 0
+            for end in lines.indices where end + 1 == lines.count || lines[end + 1].kind != lines[end].kind {
+                let range = lines[start].range.lowerBound..<lines[end].range.upperBound
+                blocks.append(Block(id: start, kind: lines[end].kind, text: AttributedString(text[range])))
+                start = end + 1
+            }
+            return blocks
+        }
     }
 
     private(set) var hunks: [Hunk] = []
@@ -56,29 +78,32 @@ nonisolated struct FeedDiff: Sendable {
                 waiting = DiffContents.hunks(of: UnifiedDiff(patch)).map { $0.lines }[...]
                 if waiting.isEmpty {
                     hunks.append(Hunk(id: hunks.count, file: readFiles, path: change.path, change: change.kind,
-                                      line: nil, lines: []))
+                                      line: nil, text: AttributedString(), lines: []))
                     rows += 2
                 }
                 continue
             }
             let change = files[readFiles - 1]
             let first = lines.firstIndex { $0.kind == .added || $0.kind == .removed } ?? 0
+            let shown = lines.prefix(Self.maxLines)
+            let text = Self.text(of: shown, path: change.path, theme: theme)
+            let pieces = text.characters.split(separator: "\n", omittingEmptySubsequences: false)
             hunks.append(Hunk(id: hunks.count, file: readFiles, path: change.path, change: change.kind,
-                              line: lines[..<first].last?.newNumber,
-                              lines: Self.lines(of: lines.prefix(Self.maxLines), path: change.path, theme: theme)))
+                              line: lines[..<first].last?.newNumber, text: text,
+                              lines: zip(shown, pieces).map { line, piece in
+                                  Line(kind: line.kind, range: piece.startIndex..<piece.endIndex, length: piece.count)
+                              }))
             rows += 2 + min(lines.count, 40)  // a taller one is cut
         }
     }
 
     /// Colored together: a comment can span lines.
-    private static func lines(of lines: ArraySlice<UnifiedDiff.Line>, path: String, theme: SyntaxTheme) -> [Line] {
-        let texts = lines.map { TabExpansion.expand(String($0.text.prefix(maxLength))) }
-        let colored = theme.attributed(texts.joined(separator: "\n"), fileExtension: (path as NSString).pathExtension)
-        let pieces = colored.characters.split(separator: "\n", omittingEmptySubsequences: false)
-        return zip(lines, pieces).enumerated().map { index, pair in
-            Line(id: index, kind: pair.0.kind, text: AttributedString(colored[pair.1.startIndex..<pair.1.endIndex]),
-                 length: pair.1.count)
+    private static func text(of lines: ArraySlice<UnifiedDiff.Line>, path: String, theme: SyntaxTheme) -> AttributedString {
+        let texts = lines.map { line in
+            // An empty one at a block's end wouldn't show.
+            line.text.isEmpty ? " " : TabExpansion.expand(String(line.text.prefix(maxLength)))
         }
+        return theme.attributed(texts.joined(separator: "\n"), fileExtension: (path as NSString).pathExtension)
     }
 
     /// As many hunks on each as fit; one taller than a page is cut. Counted, not measured: the font's
@@ -94,9 +119,7 @@ nonisolated struct FeedDiff: Sendable {
             }
             var shown = hunk
             shown.lines = Array(hunk.lines.prefix(max(1, fitting.count)))
-            if shown.lines.count < hunk.lines.count {
-                shown.lines.append(Line(id: -1, kind: .note, text: "…", length: 1))
-            }
+            shown.isCut = shown.lines.count < hunk.lines.count
             height = min(height, rows)
             if pages.isEmpty || used + height > rows {
                 pages.append([])
@@ -251,13 +274,18 @@ struct FeedHunks: View {
             .padding(.leading, 6)
             .padding(.trailing, counterWidth)  // under the file's number
             .padding(.vertical, 5)
-            ForEach(hunk.lines) { line in
-                Text(line.text)
+            ForEach(hunk.blocks) { block in
+                Text(block.text)
                     .font(codeTextStyle.previewFont)
                     .modifier(CodeLines())
                     .padding(.horizontal, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(uiColor: line.kind.background ?? .clear))
+                    .background(Color(uiColor: block.kind.background ?? .clear))
+            }
+            if hunk.isCut {
+                Text(verbatim: "…")
+                    .font(codeTextStyle.previewFont)
+                    .padding(.horizontal, 6)
             }
         }
         .contentShape(Rectangle())
