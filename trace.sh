@@ -40,3 +40,4 @@ zip -qj "$out/trace.zip" "$out/toc.xml" "$out/profile.xml"
 rm "$out/toc.xml" "$out/profile.xml"
 echo "recording: $trace"
 echo "as text:   $out/trace.zip"
+printf '\033]9;gitty: trace.zip is ready\007'  # the terminal's notification, if it has them
