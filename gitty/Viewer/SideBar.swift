@@ -99,7 +99,7 @@ struct SideBarView: View {
             Text(folderError ?? "")
         }
         .alert("Add Remote Repository", isPresented: $isAddingProject) {
-            TextField("owner/repository", text: $newProjectAddress)
+            TextField("URL or owner/repository", text: $newProjectAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
@@ -111,7 +111,7 @@ struct SideBarView: View {
                 .disabled(link?.forge.hasWebAPI != true)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Enter a GitHub repository, like apple/swift, or a link to one (or to a folder of one), or to a repository on Codeberg.\(login == nil ? "" : " For one of yours, just its name.")\n\nA clone has every file, so search finds everything, and it works offline.")
+            Text("Cloning lets you search every file and work offline.")
         }
     }
 
