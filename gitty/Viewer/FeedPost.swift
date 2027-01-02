@@ -662,46 +662,77 @@ struct UnreadCapsule: View {
     }
 }
 
-/// To add a comment to an issue, or to change one.
+/// At the end of an issue: it looks like the field it opens, with what's written already.
+struct CommentButton: View {
+    let onTap: () -> Void
+    @AppStorage private var draft: String
+
+    init(model: IssueModel, onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        _draft = AppStorage(wrappedValue: "", model.draftKey)
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            Text(draft.isEmpty ? String(localized: "Add a comment…") : draft)
+                .lineLimit(1)
+                .foregroundStyle(draft.isEmpty ? .secondary : .primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(CommentBox())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct CommentBox: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+/// To add a comment to an issue, or to change one: on top of the keyboard, until it's sent or closed.
 struct CommentField: View {
     let model: IssueModel
     let service: any IssueWriter
     /// A new one.
     let onSent: () -> Void
-    /// Kept until it's sent.
     @AppStorage private var draft: String
     @State private var isSending = false
     @State private var errorMessage: String?
     @FocusState private var isFocused: Bool
 
-    init(model: IssueModel, projectID: String, service: any IssueWriter, onSent: @escaping () -> Void) {
+    init(model: IssueModel, service: any IssueWriter, onSent: @escaping () -> Void) {
         self.model = model
         self.service = service
         self.onSent = onSent
-        _draft = AppStorage(wrappedValue: "", "commentDraft:\(model.id):" + projectID)
+        _draft = AppStorage(wrappedValue: "", model.draftKey)
     }
 
     var body: some View {
         let isEditing = model.editing != nil
-        let isBusy = isSending || isEditing && model.editing?.text == nil
         VStack(alignment: .leading, spacing: 8) {
-            if isEditing {
-                HStack {
-                    Text("Editing Your Comment")
-                    Spacer()
-                    Button("Cancel", systemImage: "xmark.circle.fill") { stopEditing() }
-                        .labelStyle(.iconOnly)
-                        .font(.title3)
-                        .disabled(isSending)
-                }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .buttonStyle(.borderless)
-                .padding(.leading, 14)
-                .padding(.trailing, 8)
+            HStack {
+                Text(isEditing ? "Editing Your Comment" : "New Comment")
+                Spacer()
+                Button("Close", systemImage: "xmark.circle.fill") { model.stopWriting() }
+                    .labelStyle(.iconOnly)
+                    .font(.title3)
+                    .disabled(isSending)
             }
-            field(isEditing: isEditing, isBusy: isBusy)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .buttonStyle(.borderless)
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            field(isEditing: isEditing)
         }
+        .padding(10)
+        .background(.bar, in: RoundedRectangle(cornerRadius: 28))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
         .alert(isEditing ? "Couldn’t Edit the Comment" : "Couldn’t Send the Comment",
                isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
                presenting: errorMessage) { _ in
@@ -711,19 +742,27 @@ struct CommentField: View {
         }
     }
 
-    private func field(isEditing: Bool, isBusy: Bool) -> some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("Add a comment…", text: written, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($isFocused)
-                .disabled(isBusy)
-                .id(isEditing)  // another field: autocorrect may still change the old one's text
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+    private func field(isEditing: Bool) -> some View {
+        let isLoading = isEditing && model.editing?.text == nil
+        return HStack(alignment: .bottom, spacing: 10) {
+            Group {
+                if isLoading {
+                    Text("Loading…")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    TextField("Add a comment…", text: written, axis: .vertical)
+                        .lineLimit(1...6)
+                        .focused($isFocused)
+                        .disabled(isSending)
+                        .id(isEditing)  // another field: autocorrect may still change the old one's text
+                        .task { isFocused = true }
+                }
+            }
+            .modifier(CommentBox())
             Button(action: send) {
                 Group {
-                    if isBusy {
+                    if isSending || isLoading {
                         ProgressView()
                     } else {
                         Image(systemName: isEditing ? "checkmark.circle.fill" : "arrow.up.circle.fill").font(.title)
@@ -731,7 +770,7 @@ struct CommentField: View {
                 }
                 .frame(width: 36, height: 36)
             }
-            .disabled(isBusy || text.isEmpty)
+            .disabled(isSending || text.isEmpty)
             .accessibilityLabel(isEditing ? "Save" : "Send")
         }
     }
@@ -744,11 +783,6 @@ struct CommentField: View {
 
     private var text: String { written.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private func stopEditing() {
-        isFocused = false
-        model.editing = nil
-    }
-
     private func send() {
         isFocused = false  // or the keyboard comes back once the field is on again
         isSending = true
@@ -757,12 +791,12 @@ struct CommentField: View {
             do {
                 if let editing = model.editing {
                     model.replace(try await service.edit(editing.number, on: model.id, text: text))
-                    model.editing = nil
                 } else {
                     model.add(try await service.comment(on: model.id, text: text))
                     draft = ""
                     onSent()
                 }
+                model.stopWriting()
             } catch {
                 errorMessage = error.localizedDescription
             }

@@ -24,6 +24,10 @@ struct PostTable: UIViewRepresentable {
     /// Raised to jump to the end.
     let jumps: Int
     @Binding var isBarHidden: Bool
+    /// On top of the keyboard, or at the bottom in the bar's place. 0: it isn't there.
+    let fieldHeight: CGFloat
+    /// The comment in it, kept in sight until you scroll.
+    let edited: PostTableRow.ID?
     let onRefresh: () async -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -37,7 +41,6 @@ struct PostTable: UIViewRepresentable {
         table.allowsSelection = false
         table.estimatedRowHeight = 120
         table.selfSizingInvalidation = .enabledIncludingConstraints
-        table.keyboardDismissMode = .interactive
         table.onLayout = { [weak coordinator] in
             coordinator?.makeRoom()
             coordinator?.stayAtEnd()
@@ -69,6 +72,9 @@ struct PostTable: UIViewRepresentable {
         /// Where the end was as it was last moved there.
         private var lastEnd: CGFloat?
         private var jumps = 0
+        private var fieldHeight: CGFloat = 0
+        private var edited: PostTableRow.ID?
+        private var keepsEditedInSight = false
         /// How much of the table the keyboard covers.
         private var keyboard: CGFloat = 0
         /// The status bar's room.
@@ -82,10 +88,9 @@ struct PostTable: UIViewRepresentable {
 
         func attach(to table: CodeTableView) {
             self.table = table
-            for cellID in ["field", "row"] { table.register(UITableViewCell.self, forCellReuseIdentifier: cellID) }
+            table.register(UITableViewCell.self, forCellReuseIdentifier: "row")
             source = UITableViewDiffableDataSource(tableView: table) { [weak self] table, indexPath, id in
-                // The field has a cell of its own: another row's would take its place, and what it's sending.
-                let cell = table.dequeueReusableCell(withIdentifier: id == .field ? "field" : "row", for: indexPath)
+                let cell = table.dequeueReusableCell(withIdentifier: "row", for: indexPath)
                 cell.contentConfiguration = UIHostingConfiguration {
                     self?.rows[id]?.content
                         .fixedSize(horizontal: false, vertical: true)
@@ -122,6 +127,15 @@ struct PostTable: UIViewRepresentable {
             } else if isChanged, isAtEnd {
                 jumpToEnd()
             }
+            if edited != parent.edited {
+                edited = parent.edited
+                keepsEditedInSight = edited != nil
+                if keepsEditedInSight { isAtEnd = false }
+            }
+            if fieldHeight != parent.fieldHeight {
+                fieldHeight = parent.fieldHeight
+                follow(duration: 0.25, options: [])
+            }
         }
 
         @objc func refresh(_ control: UIRefreshControl) {
@@ -133,7 +147,7 @@ struct PostTable: UIViewRepresentable {
 
         // MARK: Room
 
-        /// For the status bar, and the bar or the keyboard.
+        /// For the status bar, and the bar or the field.
         func makeRoom() {
             guard let table, let safe = table.window?.safeAreaInsets else { return }
             if safe.top != top {
@@ -142,8 +156,12 @@ struct PostTable: UIViewRepresentable {
                 top = safe.top
                 if isAtTop { table.contentOffset.y = -table.contentInset.top }
             }
-            let bottom = max(Self.barRoom + safe.bottom, keyboard)
+            let bottom = bottomRoom(over: safe.bottom)
             if table.contentInset.bottom != bottom { table.contentInset.bottom = bottom }
+        }
+
+        private func bottomRoom(over safeArea: CGFloat) -> CGFloat {
+            fieldHeight > 0 ? fieldHeight + max(keyboard, safeArea) : Self.barRoom + safeArea
         }
 
         // MARK: The end
@@ -175,14 +193,12 @@ struct PostTable: UIViewRepresentable {
             }
         }
 
-        // MARK: The keyboard
+        // MARK: The keyboard and the field
 
         @objc private func keyboardWillShow(_ notification: Notification) {
-            // Not a sheet's.
-            guard let table, let window = table.window, table.hasFirstResponder,
+            guard let table, let window = table.window,
                   let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             let keyboardTop = table.convert(frame, from: window.screen.coordinateSpace).minY
-            if keyboard == 0 { isAtEnd = true }
             keyboard = max(0, table.bounds.maxY - keyboardTop)
             follow(notification)
         }
@@ -195,32 +211,44 @@ struct PostTable: UIViewRepresentable {
 
         /// The page moves in the keyboard's own animation.
         private func follow(_ notification: Notification) {
-            guard let table else { return }
+            let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+            let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 0
+            follow(duration: duration, options: UIView.AnimationOptions(rawValue: curve << 16))
+        }
+
+        private func follow(duration: Double, options: UIView.AnimationOptions) {
+            guard let table, let window = table.window else { return }
             var leaving: UIView?
-            if keyboard > table.contentInset.bottom {
+            if bottomRoom(over: window.safeAreaInsets.bottom) > table.contentInset.bottom {
                 makeRoom()  // more of it moves nothing
                 // The table drops the rows that go off the top as the animation starts: a picture of them stays.
                 let start = table.contentOffset.y
-                let strip = CGRect(x: 0, y: start, width: table.bounds.width, height: endOffset(of: table) - start)
-                if isAtEnd, strip.height > 0 {
+                let strip = CGRect(x: 0, y: start, width: table.bounds.width, height: wantedOffset(of: table) - start)
+                if strip.height > 0 {
                     leaving = table.resizableSnapshotView(from: strip, afterScreenUpdates: false, withCapInsets: .zero)
                     leaving?.frame = strip
                     if let leaving { table.insertSubview(leaving, at: 0) }
                 }
             }
-            let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-            let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 0
-            UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: curve << 16)) {
+            UIView.animate(withDuration: duration, delay: 0, options: options) {
                 self.makeRoom()
-                let end = self.endOffset(of: table)
-                if self.isAtEnd || table.contentOffset.y > end {
-                    self.lastEnd = end
-                    table.contentOffset.y = end
-                }
+                let offset = self.wantedOffset(of: table)
+                if self.isAtEnd { self.lastEnd = offset }
+                if table.contentOffset.y != offset { table.contentOffset.y = offset }
                 table.layoutIfNeeded()
             } completion: { _ in
                 leaving?.removeFromSuperview()
             }
+        }
+
+        /// The end, or only as far as the comment being changed isn't covered (a long one from its top).
+        private func wantedOffset(of table: UITableView) -> CGFloat {
+            let end = endOffset(of: table)
+            if isAtEnd { return end }
+            let offset = min(table.contentOffset.y, end)
+            guard keepsEditedInSight, let edited, let place = source?.indexPath(for: edited) else { return offset }
+            let row = table.rectForRow(at: place), inset = table.contentInset
+            return max(offset, min(row.maxY - table.bounds.height + inset.bottom, row.minY - inset.top))
         }
 
         // MARK: Scrolling
@@ -234,6 +262,7 @@ struct PostTable: UIViewRepresentable {
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             isAtEnd = false
+            keepsEditedInSight = false
             tracker.beginDrag(at: scrollView.contentOffset.y)
         }
 
@@ -242,8 +271,4 @@ struct PostTable: UIViewRepresentable {
             return true
         }
     }
-}
-
-private extension UIView {
-    var hasFirstResponder: Bool { isFirstResponder || subviews.contains { $0.hasFirstResponder } }
 }
