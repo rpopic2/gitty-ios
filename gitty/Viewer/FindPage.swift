@@ -52,7 +52,6 @@ struct FindPage: View {
     @State private var isEditing: Bool
     @State private var isBarHidden = false
     @State private var toDelete: BranchDeletion?
-    @Environment(\.dismiss) private var dismiss
     @Environment(DiffRequests.self) private var diffRequests: DiffRequests?
 
     init(model: FindModel, branches: ProjectBranches, stackActions: StackActions,
@@ -80,18 +79,12 @@ struct FindPage: View {
             if isEditing {
                 SymbolSearchEditor(query: $model.query, isSearching: model.isPending,
                                    placeholder: model.kind.placeholder, isCode: false,
-                                   onClose: close, onSubmit: submit)
+                                   onClose: { isEditing = false }, onSubmit: submit)
             }
         }
         .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))
         .onChange(of: branches.refs?.branches) { model.branchesChanged() }
         .onChange(of: CloneChanges.shared.changes[branches.projectID]) { model.projectChanged() }
-    }
-
-    /// Before anything was typed: back to where it was.
-    private func close() {
-        isEditing = false
-        if model.isBlank { dismiss() }
     }
 
     @ViewBuilder
@@ -191,7 +184,6 @@ struct FindPage: View {
     }
 
     private func submit() {
-        close()
         let text = model.text
         if model.kind == .issue, let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) {
             onOpenIssue(number, nil)
@@ -201,7 +193,6 @@ struct FindPage: View {
     }
 
     private func open(_ item: PostItem) {
-        isEditing = false
         switch item {
         case .commit(let commit):
             if let file = model.file {

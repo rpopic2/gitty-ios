@@ -80,7 +80,7 @@ struct IssuePage: View {
                             .overlay(alignment: .top) { Divider() }
                             .padding(.bottom, -200)  // behind the capsules too, to the screen's bottom
                     }
-                    .gesture(SwipeDown {})
+                    .gesture(SwipeDown())
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { fieldHeight = $0 }
                     // As `BarPage`'s bar. In here: outside, it'd stay docked to the screen's bottom and only fade.
                     .offset(y: isHidden ? 120 : 0)

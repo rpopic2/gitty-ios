@@ -6,13 +6,14 @@ import UIKit
 /// longer text.)
 private struct BarTextField: UIViewRepresentable {
     @Binding var text: String
+    let onClose: () -> Void
     let onSubmit: () -> Void
     let placeholder: String
     /// Names in code. `false`: any language's keyboard.
     let isCode: Bool
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, onSubmit: onSubmit)
+        Coordinator(text: $text, onClose: onClose, onSubmit: onSubmit)
     }
 
     func makeUIView(context: Context) -> UITextField {
@@ -42,6 +43,7 @@ private struct BarTextField: UIViewRepresentable {
 
     func updateUIView(_ field: UITextField, context: Context) {
         context.coordinator.text = $text
+        context.coordinator.onClose = onClose
         context.coordinator.onSubmit = onSubmit
         if field.text != text { field.text = text }
         if field.placeholder != placeholder { field.placeholder = placeholder }
@@ -49,10 +51,12 @@ private struct BarTextField: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextFieldDelegate {
         var text: Binding<String>
+        var onClose: () -> Void
         var onSubmit: () -> Void
 
-        init(text: Binding<String>, onSubmit: @escaping () -> Void) {
+        init(text: Binding<String>, onClose: @escaping () -> Void, onSubmit: @escaping () -> Void) {
             self.text = text
+            self.onClose = onClose
             self.onSubmit = onSubmit
         }
 
@@ -61,8 +65,13 @@ private struct BarTextField: UIViewRepresentable {
         }
 
         func textFieldShouldReturn(_ field: UITextField) -> Bool {
+            field.resignFirstResponder()
             onSubmit()
             return false
+        }
+
+        func textFieldDidEndEditing(_ field: UITextField) {
+            onClose()
         }
     }
 }
@@ -85,7 +94,7 @@ struct SymbolSearchEditor: View {
                 .padding(.vertical, 8)
                 .modifier(EditorBarBackground())
                 // What's typed stays.
-                .gesture(SwipeDown { onClose() })
+                .gesture(SwipeDown())
                 .accessibilityAction(.escape) { onClose() }
         }
         .ignoresSafeArea(.keyboard)
@@ -96,7 +105,7 @@ struct SymbolSearchEditor: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            BarTextField(text: $query, onSubmit: onSubmit, placeholder: placeholder, isCode: isCode)
+            BarTextField(text: $query, onClose: onClose, onSubmit: onSubmit, placeholder: placeholder, isCode: isCode)
             if isSearching {
                 ProgressView()
                     .controlSize(.small)
@@ -109,11 +118,9 @@ struct SymbolSearchEditor: View {
     }
 }
 
-/// Hides the keyboard, then runs `action`. The swipe that closes the page waits for it: given up halfway,
+/// Hides the keyboard. The swipe that closes the page waits for it: given up halfway,
 /// that one brings the keyboard back.
 struct SwipeDown: UIGestureRecognizerRepresentable {
-    let action: () -> Void
-
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
@@ -125,7 +132,6 @@ struct SwipeDown: UIGestureRecognizerRepresentable {
     func handleUIGestureRecognizerAction(_ drag: UIPanGestureRecognizer, context: Context) {
         guard drag.state == .began else { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        action()
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {

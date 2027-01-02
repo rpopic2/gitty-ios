@@ -345,11 +345,7 @@ struct CodeScreen: View {
     private func resultsView(_ search: StackSearch) -> some View {
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
                          stackActions: stackActions,
-                         onOpenURL: { url in
-                             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil,
-                                                             for: nil)
-                             onOpen(url)
-                         },
+                         onOpenURL: onOpen,
                          onInfo: nil,
                          onOpenRecent: { openRecent($0) },
                          shownCount: shownCount(in: search.collapsed)) { symbols, query, bar in
@@ -417,7 +413,7 @@ struct CodeScreen: View {
     private func label(of page: CardRoute) -> (title: String, image: String) {
         switch page {
         case .card(let card): (card.symbol.name, card.symbol.kind.systemImage)
-        case .results(let search): (search.query.isEmpty ? String(localized: "New Search") : search.query, search.symbolName)
+        case .results(let search): (search.title, search.symbolName)
         case .diff(let diff): (diff.query, diff.symbolName)
         case .occurrences(let search): (search.query, search.symbolName)
         case .issue(let issue): (issue.title, issue.symbolImage)

@@ -92,6 +92,7 @@ protocol ResultsPageSearch: AnyObject, Observable {
 }
 
 extension ResultsPageSearch {
+    var title: String { query.isEmpty ? String(localized: "New Search") : query }
     var placeholder: String { "" }
     var emptyMessage: (title: String, detail: String, download: (() -> Void)?)? { nil }
 }
@@ -215,7 +216,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
 
     @State private var isEditing: Bool
     @State private var isBarHidden = false
-    @Environment(\.dismiss) private var dismiss
 
     init(search: Search, text: Binding<String>?, stackActions: StackActions,
          onOpenURL: ((URL) -> Void)?,
@@ -248,17 +248,9 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                                    placeholder: search.placeholder, isCode: true,
                                    onClose: { isEditing = false },
                                    onSubmit: {
-                                       if let url, let onOpenURL {
-                                           onOpenURL(url)
-                                       } else {
-                                           isEditing = false
-                                       }
+                                       if let url, let onOpenURL { onOpenURL(url) }
                                    })
             }
-        }
-        // Closed before anything was typed: back to where it was.
-        .onChange(of: isEditing) {
-            if !isEditing, isQueryEmpty { dismiss() }
         }
     }
 
@@ -316,7 +308,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                     .foregroundStyle(.secondary)
             }
             // Its search is changed (a diff's starts a new one on top).
-            StackCaption(symbolImage: search.symbolName, title: search.query,
+            StackCaption(symbolImage: search.symbolName, title: search.title,
                          actions: stackActions,
                          viewItems: onInfo.map { [[FanItem.info($0)]] } ?? [],
                          isMenuOpen: isMenuOpen,
