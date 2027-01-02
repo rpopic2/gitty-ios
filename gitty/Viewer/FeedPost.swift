@@ -1,5 +1,4 @@
 import Foundation
-import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -630,10 +629,8 @@ struct CommentField: View {
     let onSent: (IssueEvent) -> Void
     /// Kept until it's sent.
     @AppStorage private var draft: String
-    /// The comment, or an image for it.
     @State private var isSending = false
     @State private var errorMessage: String?
-    @State private var photo: PhotosPickerItem?
     @FocusState private var isFocused: Bool
 
     init(issue: Int, projectID: String, service: any IssueWriter, onSent: @escaping (IssueEvent) -> Void) {
@@ -645,11 +642,6 @@ struct CommentField: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            PhotosPicker(selection: $photo, matching: .images) {
-                Image(systemName: "photo").font(.title3).frame(width: 28, height: 36)
-            }
-            .disabled(isSending)
-            .accessibilityLabel("Add Image")
             TextField("Add a comment…", text: $draft, axis: .vertical)
                 .lineLimit(1...6)
                 .focused($isFocused)
@@ -670,8 +662,7 @@ struct CommentField: View {
             .disabled(isSending || text.isEmpty)
             .accessibilityLabel("Send")
         }
-        .onChange(of: photo) { if let photo { add(photo) } }
-        .alert("Couldn’t Send", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
+        .alert("Couldn’t Send the Comment", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
                presenting: errorMessage) { _ in
             Button("OK", role: .cancel) { isFocused = true }
         } message: { message in
@@ -683,30 +674,16 @@ struct CommentField: View {
 
     private func send() {
         isFocused = false  // or the keyboard comes back once the field is on again
-        run {
-            let sent = try await service.comment(on: issue, text: text)
-            draft = ""
-            onSent(sent)
-        }
-    }
-
-    /// At the end, as Markdown. As a JPEG, without where it was taken: GitHub may not take an iPhone's format.
-    private func add(_ photo: PhotosPickerItem) {
-        self.photo = nil
-        run {
-            guard let data = try await photo.loadTransferable(type: Data.self),
-                  let jpeg = await Task.detached(operation: { UIImage(data: data)?.jpegData(compressionQuality: 0.8) }).value
-            else { return errorMessage = String(localized: "The image couldn’t be read.") }
-            let address = try await service.upload(jpeg: jpeg)
-            draft += (draft.isEmpty ? "" : "\n") + "![Image](\(address))\n"
-        }
-    }
-
-    private func run(_ work: @escaping () async throws -> Void) {
         isSending = true
         Task {
             defer { isSending = false }
-            do { try await work() } catch { errorMessage = error.localizedDescription }
+            do {
+                let sent = try await service.comment(on: issue, text: text)
+                draft = ""
+                onSent(sent)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

@@ -102,7 +102,7 @@ nonisolated struct CredentialStore {
 actor GitHubAuth {
     static let shared = GitHubAuth()
 
-    /// Nothing else ever sees the token, but for Git and `ProjectStore.upload`.
+    /// Nothing else ever sees the token.
     nonisolated static let tokenHosts: Set<String> = ["api.github.com", "raw.githubusercontent.com"]
 
     private let store = CredentialStore()

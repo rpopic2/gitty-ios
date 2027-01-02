@@ -573,26 +573,6 @@ actor ProjectStore {
         return data
     }
 
-    /// An image to put in a post, as GitHub's own command line does it: the API has no way.
-    /// - Returns: its address.
-    func upload(jpeg: Data, repositoryID: Int) async throws -> String {
-        nonisolated struct Answer: Decodable { let url: String }
-        guard let token = await GitHubAuth.shared.token() else { throw ProjectError.signedOut }
-        let query = "name=image.jpg&content_type=image/jpeg&repository_id=\(repositoryID)"
-        guard let url = URL(string: "https://uploads.github.com/user-attachments/assets?" + query) else { throw ProjectError.notFound }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        // Not through `GitHubAuth.data`: a 401 there signs out, and this may not take an app's token.
-        let (data, response) = try await session.upload(for: request, from: jpeg)
-        guard let http = response as? HTTPURLResponse else { throw ProjectError.badStatus(0, "") }
-        guard http.statusCode == 201 else { throw refusal(http, data) }
-        return try JSONDecoder().decode(Answer.self, from: data).url
-    }
-
     private func gitHubRequest(_ path: String, query: String?, etag: String?) throws -> URLRequest {
         var components = URLComponents()
         components.scheme = "https"
