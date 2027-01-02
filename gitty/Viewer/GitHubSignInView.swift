@@ -15,7 +15,6 @@ struct GitHubSignInView: View {
     private enum Phase {
         case starting
         case waiting(DeviceCode)
-        case expired
         case failed(String)
     }
 
@@ -68,16 +67,8 @@ struct GitHubSignInView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-        case .expired:
-            message("The code expired before it was entered.")
-        case .failed(let text):
-            message(text)
-        }
-    }
-
-    private func message(_ text: String) -> some View {
-        VStack(spacing: 16) {
-            Text(text)
+        case .failed(let message):
+            Text(message)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             Button("Get a New Code") { attempt += 1 }
@@ -92,8 +83,6 @@ struct GitHubSignInView: View {
             phase = .waiting(code)
             try await GitHubAuth.shared.finishSignIn(code)
             onSignedIn()
-        } catch GitHubAuthError.codeExpired {
-            phase = .expired
         } catch {
             guard !Task.isCancelled else { return }  // the sheet closed
             phase = .failed(error.localizedDescription)

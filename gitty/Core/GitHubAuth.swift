@@ -24,7 +24,6 @@ nonisolated struct GitHubCredential: Codable, Equatable, Sendable {
     /// `nil`: it doesn't.
     var expiresAt: Date?
     var refreshToken: String?
-    var refreshExpiresAt: Date?
     let login: String
 }
 
@@ -33,23 +32,16 @@ nonisolated struct DeviceCode: Decodable, Sendable {
     let deviceCode: String
     let userCode: String
     let verificationUri: URL
-    let expiresIn: Int
     /// Seconds to wait between checks.
     let interval: Int
 }
 
 nonisolated enum GitHubAuthError: LocalizedError, Equatable {
-    case notConfigured
-    case codeExpired
-    case denied
     case badStatus(Int)
     case github(String)
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured: "gitty's GitHub app isn't set up yet: add its Client ID to GitHubAppConfig."
-        case .codeExpired: "The code expired before it was entered."
-        case .denied: "Sign-in was cancelled on GitHub."
         case .badStatus(let code): "GitHub responded with status \(code)."
         case .github(let message): message
         }
@@ -153,17 +145,14 @@ actor GitHubAuth {
     }
 
     func startSignIn() async throws -> DeviceCode {
-        guard !clientID.isEmpty else { throw GitHubAuthError.notConfigured }
-        return try await post("https://github.com/login/device/code", ["client_id": clientID])
+        try await post("https://github.com/login/device/code", ["client_id": clientID])
     }
 
     /// Waits until the code is entered on GitHub, then saves the token.
     func finishSignIn(_ code: DeviceCode) async throws {
-        let deadline = Date.now.addingTimeInterval(TimeInterval(code.expiresIn))
-        var interval = max(code.interval, 1)
+        var interval = code.interval
         while true {
             try await Task.sleep(for: .seconds(interval))
-            guard Date.now < deadline else { throw GitHubAuthError.codeExpired }
             let response = try await requestToken([
                 "client_id": clientID,
                 "device_code": code.deviceCode,
@@ -179,10 +168,6 @@ actor GitHubAuth {
                 continue
             case "slow_down":
                 interval = response.interval ?? interval + 5
-            case "expired_token":
-                throw GitHubAuthError.codeExpired
-            case "access_denied":
-                throw GitHubAuthError.denied
             case let error?:
                 throw GitHubAuthError.github(response.errorDescription ?? error)
             }
@@ -207,9 +192,7 @@ actor GitHubAuth {
 
     /// Signs out if GitHub says no, but not if it can't be asked now.
     private func refresh(_ old: GitHubCredential) async -> GitHubCredential? {
-        guard let refreshToken = old.refreshToken,
-              (old.refreshExpiresAt ?? .distantFuture) > Date.now
-        else {
+        guard let refreshToken = old.refreshToken else {
             signOut()
             return nil
         }
@@ -230,7 +213,6 @@ actor GitHubAuth {
         let accessToken: String?
         let expiresIn: Int?
         let refreshToken: String?
-        let refreshTokenExpiresIn: Int?
         let error: String?
         let errorDescription: String?
         let interval: Int?
@@ -241,7 +223,6 @@ actor GitHubAuth {
                 accessToken: accessToken,
                 expiresAt: expiresIn.map { Date.now.addingTimeInterval(TimeInterval($0)) },
                 refreshToken: refreshToken,
-                refreshExpiresAt: refreshTokenExpiresIn.map { Date.now.addingTimeInterval(TimeInterval($0)) },
                 login: login
             )
         }
