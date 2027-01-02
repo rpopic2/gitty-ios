@@ -80,12 +80,9 @@ struct FindPage: View {
         }
         .overlay {
             if isEditing {
-                KeyboardDocked(lift: 0) {
-                    SymbolSearchEditor(query: $model.query, isSearching: model.isPending,
-                                       placeholder: model.kind.placeholder, isCode: false,
-                                       onClose: close, onSubmit: submit, selectsAll: true)
-                }
-                .ignoresSafeArea(.keyboard)
+                SymbolSearchEditor(query: $model.query, isSearching: model.isPending,
+                                   placeholder: model.kind.placeholder, isCode: false,
+                                   onClose: close, onSubmit: submit, selectsAll: true)
             }
         }
         .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))

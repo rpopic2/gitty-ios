@@ -251,26 +251,21 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         } bar: { isMenuOpen in
             if !isEditing { capsule(isMenuOpen: isMenuOpen) }
         }
-        // UIKit's keyboard guide places the field: SwiftUI's own keyboard room, on a pushed page, left
-        // it floating.
         .overlay {
             if isEditing, let text {
-                KeyboardDocked(lift: 0) {
-                    SymbolSearchEditor(query: text, isSearching: search.isPending,
-                                       placeholder: search.placeholder, isCode: true,
-                                       onClose: { isEditing = false },
-                                       onSubmit: {
-                                           if let url, let onOpenURL {
-                                               onOpenURL(url)
-                                           } else {
-                                               if !isQueryEmpty { onSearched?() }
-                                               isEditing = false
-                                           }
-                                       },
-                                       // A search begun in the bar goes on being typed here.
-                                       selectsAll: !search.startsEditing)
-                }
-                .ignoresSafeArea(.keyboard)
+                SymbolSearchEditor(query: text, isSearching: search.isPending,
+                                   placeholder: search.placeholder, isCode: true,
+                                   onClose: { isEditing = false },
+                                   onSubmit: {
+                                       if let url, let onOpenURL {
+                                           onOpenURL(url)
+                                       } else {
+                                           if !isQueryEmpty { onSearched?() }
+                                           isEditing = false
+                                       }
+                                   },
+                                   // A search begun in the bar goes on being typed here.
+                                   selectsAll: !search.startsEditing)
             }
         }
         // Closed before anything was typed: back to where it was.

@@ -82,14 +82,18 @@ struct SymbolSearchEditor: View {
     /// See `BarTextField.selectsAll`.
     let selectsAll: Bool
 
+    // UIKit's keyboard guide places the field: SwiftUI's own keyboard room, on a pushed page, left it floating.
     var body: some View {
-        field
-            .padding(.horizontal, FieldMetrics.margin)
-            .padding(.vertical, 8)
-            .modifier(EditorBarBackground())
-            // What's typed stays.
-            .gesture(SwipeDown { onClose() })
-            .accessibilityAction(.escape) { onClose() }
+        KeyboardDocked(lift: 0) {
+            field
+                .padding(.horizontal, FieldMetrics.margin)
+                .padding(.vertical, 8)
+                .modifier(EditorBarBackground())
+                // What's typed stays.
+                .gesture(SwipeDown { onClose() })
+                .accessibilityAction(.escape) { onClose() }
+        }
+        .ignoresSafeArea(.keyboard)
     }
 
     private var field: some View {
