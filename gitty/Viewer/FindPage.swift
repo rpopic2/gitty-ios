@@ -64,7 +64,7 @@ struct FindPage: View {
         self.stackActions = stackActions
         self.onOpenIssue = onOpenIssue
         // Come forward to again, it's not being typed anymore.
-        _isEditing = State(initialValue: model.text.isEmpty && model.file == nil)
+        _isEditing = State(initialValue: model.isBlank)
     }
 
     var body: some View {
@@ -96,29 +96,25 @@ struct FindPage: View {
     /// Before anything was typed: back to where it was.
     private func close() {
         isEditing = false
-        if model.text.isEmpty, model.file == nil { dismiss() }
+        if model.isBlank { dismiss() }
     }
 
     @ViewBuilder
     private var content: some View {
-        if model.text.isEmpty, model.file == nil {
-            RecentQueriesList(queries: model.kind.recent.names(for: branches.projectID), onChoose: {
+        if model.isBlank || !model.results.isEmpty {
+            RecentQueriesList(queries: model.isBlank ? model.kind.recent.names(for: branches.projectID) : [], onChoose: {
                 model.query = $0
                 model.submit()
             }) {
-                if let list = model.openIssues {
+                if model.isBlank, let list = model.openIssues {
                     openIssues(list)
-                } else if model.searched != "" {
+                } else if model.isBlank, model.searched != "" {
                     ProgressView()
                         .frame(maxWidth: .infinity)
                 } else {
                     results
                 }
             }
-            .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
-        } else if !model.results.isEmpty {
-            List { results }
-            .listStyle(.insetGrouped)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
             .id(model.searched)  // from the top again
         } else if let message = model.errorMessage {
@@ -276,6 +272,8 @@ final class FindModel: StackPageContent {
     deinit { task?.cancel() }
 
     var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Nothing typed: the recent ones and the latest. Not a file's history.
+    var isBlank: Bool { text.isEmpty && file == nil }
     var title: String {
         text.isEmpty ? file.map { String($0.split(separator: "/").last ?? "") } ?? kind.title : text
     }

@@ -153,7 +153,7 @@ struct CodeScreen: View {
                 guard index >= cardPath.count else { return true }
                 return switch page {
                 case .results(let search): !search.query.isEmpty
-                case .find(let find): !find.text.isEmpty
+                case .find(let find): !find.isBlank
                 default: true
                 }
             }.map(\.element)
