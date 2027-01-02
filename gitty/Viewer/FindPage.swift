@@ -84,6 +84,9 @@ struct FindPage: View {
             }
         }
         .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))
+        .task(id: model.isBlank ? branches.bookmarked : nil) {
+            if model.isBlank { await model.loadYours() }
+        }
         .onChange(of: branches.refs?.branches) { model.branchesChanged() }
         .onChange(of: CloneChanges.shared.changes[branches.projectID]) { model.projectChanged() }
     }
@@ -92,6 +95,7 @@ struct FindPage: View {
     private var content: some View {
         if model.isBlank || !model.results.isEmpty {
             List {
+                if model.isBlank { yours }
                 let recent = model.isBlank ? RecentPages.of(branches.projectID).posts(of: model.kind) : []
                 if !recent.isEmpty {
                     Section("Recent") { ForEach(recent) { row($0) } }
@@ -132,6 +136,30 @@ struct FindPage: View {
             BranchRow(name: name, branches: branches, toDelete: $toDelete) { open(item) }
         case .issue:
             PostRow(item, in: branches) { open(item) }
+        }
+    }
+
+    @ViewBuilder
+    private var yours: some View {
+        if let reviews = model.reviews, !reviews.isEmpty {
+            Section("Reviews Asked of You") { ForEach(reviews) { row(.issue($0)) } }
+        }
+        let bookmarks = model.bookmarks.filter { branches.bookmarked.contains($0.key) }.values
+            .map { (item: $0, date: $0.date(in: branches) ?? .distantPast) }
+            .sorted { ($0.date, $0.item.id) > ($1.date, $1.item.id) }
+        if !bookmarks.isEmpty {
+            Section("Bookmarks") {
+                ForEach(bookmarks, id: \.item.id) { item, _ in
+                    if case .branch = item {
+                        row(item)  // swipes by itself
+                    } else {
+                        row(item).swipeActions {
+                            Button("Remove Bookmark", systemImage: "bookmark.slash") { branches.toggleBookmark(item.id) }
+                                .tint(.orange)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -229,6 +257,10 @@ final class FindModel: StackPageContent {
     private(set) var errorMessage: String?
     /// Listed before anything's typed. Commits and branches: what's found for "", which is all of them.
     let openIssues: PagedList<Issue>?
+    /// Asked of you. `nil` until they're loaded.
+    private(set) var reviews: [Issue]?
+    /// Those of its kind, by id. Ones that couldn't be read aren't here.
+    private(set) var bookmarks: [String: PostItem] = [:]
     private let projectID: String
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var limit = FindModel.step
@@ -270,6 +302,20 @@ final class FindModel: StackPageContent {
     var asksForMore: Bool { kind == .commit && (isCloned ? file != nil : !text.isEmpty) }
 
     private var isCloned: Bool { CloneIndex.shared.record(forProject: projectID) != nil }
+
+    /// What isn't here yet, all at once: the list moves only one time.
+    func loadYours() async {
+        let ids = ProjectBranches.of(projectID).bookmarked.filter { id in
+            bookmarks[id] == nil && kind == (id.contains(":") ? FindKind(rawValue: String(id.prefix { $0 != ":" })) : .branch)
+        }
+        let reading = ids.map { id in (id, Task { try? await PostItem.read(id, projectID: projectID) }) }
+        var asked: [Issue]?
+        if kind == .issue, reviews == nil { asked = try? await RepoLink.ofProject(projectID)?.issues.toDo().reviews }
+        var found: [String: PostItem] = [:]
+        for (id, task) in reading { found[id] = await task.value }
+        reviews = asked ?? reviews
+        bookmarks.merge(found) { $1 }
+    }
 
     func showMore() {
         guard !isPending else { return }
