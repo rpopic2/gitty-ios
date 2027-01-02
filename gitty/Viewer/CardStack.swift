@@ -327,10 +327,12 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
 struct KeyboardDocked<Content: View>: UIViewControllerRepresentable {
     /// How far it's above the bottom without the keyboard.
     let lift: CGFloat
+    /// In the field's hold menu, after Paste. SwiftUI's fields have no way to add to it.
+    let menuItem: () -> UIAction?
     @ViewBuilder let content: () -> Content
 
     func makeUIViewController(context: Context) -> KeyboardDockController<Content> {
-        KeyboardDockController(rootView: content(), lift: lift)
+        KeyboardDockController(rootView: content(), lift: lift, menuItem: menuItem)
     }
 
     func updateUIViewController(_ controller: KeyboardDockController<Content>, context: Context) {
@@ -341,9 +343,11 @@ struct KeyboardDocked<Content: View>: UIViewControllerRepresentable {
 final class KeyboardDockController<Content: View>: UIViewController {
     let host: UIHostingController<Content>
     private let lift: CGFloat
+    private let menuItem: () -> UIAction?
 
-    init(rootView: Content, lift: CGFloat) {
+    init(rootView: Content, lift: CGFloat, menuItem: @escaping () -> UIAction?) {
         self.lift = lift
+        self.menuItem = menuItem
         host = UIHostingController(rootView: rootView)
         super.init(nibName: nil, bundle: nil)
     }
@@ -372,6 +376,13 @@ final class KeyboardDockController<Content: View>: UIViewController {
             host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             host.view.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor),
         ])
+    }
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        if let item = menuItem() {
+            builder.insertSibling(UIMenu(options: .displayInline, children: [item]), afterMenu: .standardEdit)
+        }
     }
 
     /// A swipe that closes the keyboard takes hold at the content, not only at the keyboard.

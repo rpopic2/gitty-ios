@@ -214,6 +214,21 @@ final class IssueModel: StackPageContent {
         draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
     }
 
+    /// At the end of what's in the field. As after sharing it, the review is then done.
+    var insertReview: UIAction? {
+        let review = ReviewDraft.of(projectID)
+        guard review.review.hasDraft else { return nil }
+        return UIAction(title: String(localized: "Insert Review"), image: UIImage(systemName: "text.bubble")) { [weak self] _ in
+            guard let self else { return }
+            if let editing {
+                self.editing?.text = ReviewText.appending(review.text, to: editing.text)
+            } else {
+                draft = ReviewText.appending(review.text, to: draft)
+            }
+            review.didShare()
+        }
+    }
+
     private var draftKey: String { "commentDraft:\(id):" + projectID }
 
     var title: String { issue?.title ?? "#\(id)" }
@@ -364,7 +379,7 @@ private struct DockedField: View {
     var body: some View {
         let isHidden = isMenuOpen || isBarHidden && !model.isWriting
         GeometryReader { page in
-            KeyboardDocked(lift: StackCaption<EmptyView>.height + 8) {
+            KeyboardDocked(lift: StackCaption<EmptyView>.height + 8, menuItem: { [model] in model.insertReview }) {
                 CommentField(model: model, service: service, onSent: onSent)
                     .modifier(FieldBar())
                     .modifier(PostTextSize())

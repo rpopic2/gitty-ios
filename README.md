@@ -54,6 +54,7 @@
 
 ## Review
 - Select code, comment on it, and share the whole review as text
+- Insert the review into a comment, from the field's menu
 - Read the last shared review, and share it again
 
 ## Settings

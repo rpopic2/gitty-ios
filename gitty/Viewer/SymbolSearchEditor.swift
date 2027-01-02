@@ -90,7 +90,7 @@ struct SymbolSearchEditor: View {
 
     // UIKit's keyboard guide places the field: SwiftUI's own keyboard room, on a pushed page, left it floating.
     var body: some View {
-        KeyboardDocked(lift: 0) {
+        KeyboardDocked(lift: 0, menuItem: { nil }) {
             field
                 .modifier(FieldBar())
                 // What's typed stays.
