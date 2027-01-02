@@ -113,9 +113,11 @@ struct FeedPage: View {
         }
     }
 
-    /// What Pull would bring, by hash: the checked-out branch's new commits, and the latest of the others.
-    private var notPulled: Set<String> {
-        Set(history.newCommits.map(\.id) + others.compactMap { branches.newCommit(on: $0) })
+    /// What Pull would bring: the checked-out branch's new commits, and the latest of the others.
+    private var notPulled: [FeedPlace.Post] {
+        history.newCommits.map { FeedPlace.Post(id: "commit:" + $0.id, date: $0.date) } + others.compactMap { name in
+            branches.newCommit(on: name).map { FeedPlace.Post(id: "commit:" + $0, date: branches.dates[name] ?? .distantPast) }
+        }
     }
 
     /// Where a commit is, if it isn't on the checked-out branch.
@@ -263,7 +265,7 @@ struct FeedPage: View {
 
     private func feed(_ list: ScrollViewProxy) -> some View {
         // The rows' places are in this one, also once there's a newer one.
-        let items = self.items, notPulled = self.notPulled
+        let items = self.items, notPulled = Set(self.notPulled.map(\.id))
         return List {
             ForEach(items.enumerated().map { $0 }, id: \.element.id) { index, _ in listRow(index, in: items) }
             if foundNothing, hasMoreCommits || hasMoreIssues {
@@ -406,12 +408,7 @@ struct FeedPage: View {
             isComplete = true
             if isUpToDate, history.errorMessage == nil, issues?.errorMessage == nil {
                 // Those not pulled aren't here yet: without them, they'd count as seen.
-                let new = history.newCommits.map { FeedPlace.Post(id: PostItem.commit($0).id, date: $0.date) }
-                    + others.compactMap { name in
-                        guard let id = branches.newCommit(on: name), let date = branches.dates[name] else { return nil }
-                        return FeedPlace.Post(id: "commit:" + id, date: date)
-                    }
-                place.save(allPosts + new, end: listedEnd)
+                place.save(allPosts + notPulled, end: listedEnd)
                 kept.save(commits: branches.clone == nil ? history.commits : [], on: project?.ref,
                           readTo: place.savedDate ?? .now)
             }
