@@ -118,7 +118,7 @@ private struct SelectableTextView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView(usingTextLayoutManager: false)  // the older engine: to try if a page opens faster
+        let view = UITextView()
         view.isEditable = false
         view.isScrollEnabled = false
         view.backgroundColor = .clear
