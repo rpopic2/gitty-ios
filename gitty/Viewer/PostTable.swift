@@ -69,6 +69,9 @@ struct PostTable: UIViewRepresentable {
         private weak var table: CodeTableView?
         private var source: UITableViewDiffableDataSource<Int, PostTableRow.ID>?
         private var rows: [PostTableRow.ID: PostTableRow] = [:]
+        /// Each row keeps its own: SwiftUI makes all that's in a reused one twice, and a long text took
+        /// several frames each time it was scrolled back to.
+        private var cells: [PostTableRow.ID: (cell: UITableViewCell, value: [AnyHashable]?)] = [:]
         /// Until you scroll.
         private var isAtEnd: Bool
         /// Where the end was as it was last moved there.
@@ -85,21 +88,23 @@ struct PostTable: UIViewRepresentable {
 
         func attach(to table: CodeTableView) {
             self.table = table
-            table.register(UITableViewCell.self, forCellReuseIdentifier: "row")
-            source = UITableViewDiffableDataSource(tableView: table) { [weak self] table, indexPath, id in
-                let cell = table.dequeueReusableCell(withIdentifier: "row", for: indexPath)
-                cell.contentConfiguration = UIHostingConfiguration {
-                    self?.rows[id]?.content
-                        .fixedSize(horizontal: false, vertical: true)
-                        .id(id)
-                }
-                .margins(.all, 0)
-                .minSize(width: 0, height: 0)
-                return cell
-            }
+            source = UITableViewDiffableDataSource(tableView: table) { [weak self] _, _, id in self?.cell(for: id) }
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
             center.addObserver(self, selector: #selector(keyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        }
+
+        private func cell(for id: PostTableRow.ID) -> UITableViewCell {
+            let row = rows[id]
+            if let kept = cells[id], kept.value == row?.value { return kept.cell }
+            let cell = cells[id]?.cell ?? UITableViewCell()
+            cell.contentConfiguration = UIHostingConfiguration {
+                row?.content.fixedSize(horizontal: false, vertical: true)
+            }
+            .margins(.all, 0)
+            .minSize(width: 0, height: 0)
+            cells[id] = (cell, row?.value)
+            return cell
         }
 
         func update() {
