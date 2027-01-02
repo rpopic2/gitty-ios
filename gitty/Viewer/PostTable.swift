@@ -41,7 +41,7 @@ struct PostTable: UIViewRepresentable {
         table.allowsSelection = false
         table.estimatedRowHeight = 120
         table.selfSizingInvalidation = .enabledIncludingConstraints
-        table.keyboardDismissMode = .onDrag
+        table.keyboardDismissMode = .interactive
         table.onLayout = { [weak coordinator] in
             coordinator?.makeRoom()
             coordinator?.stayAtEnd()

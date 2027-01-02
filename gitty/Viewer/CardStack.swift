@@ -387,6 +387,12 @@ final class KeyboardDockController<Content: View>: UIViewController {
         ])
     }
 
+    /// A swipe that closes the keyboard takes hold at the content, not only at the keyboard.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        view.keyboardLayoutGuide.keyboardDismissPadding = host.view.frame.height
+    }
+
     /// Touches outside the docked content go to what's under it.
     private final class PassThroughView: UIView {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
