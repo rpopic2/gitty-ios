@@ -34,7 +34,7 @@ struct PostTable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> CodeTableView {
         let coordinator = context.coordinator
-        let table = CodeTableView(frame: .zero, style: .plain)
+        let table = PostTableView(frame: .zero, style: .plain)
         // The screen's bottom isn't in its safe area, as it ignores that in SwiftUI: see `makeRoom`.
         table.contentInsetAdjustmentBehavior = .never
         table.separatorStyle = .none
@@ -237,4 +237,10 @@ struct PostTable: UIViewRepresentable {
             return true
         }
     }
+}
+
+/// Its rows have no safe area: it changed as a row's end neared the screen's edge, and each time all of the
+/// row's text was laid out again. `makeRoom` has the room at the end.
+private final class PostTableView: CodeTableView {
+    override var safeAreaInsets: UIEdgeInsets { .zero }
 }

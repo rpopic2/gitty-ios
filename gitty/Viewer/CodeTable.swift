@@ -497,7 +497,7 @@ enum SymbolTitleHeight {
 
 /// The Code level's table, as wide as the window (under the notch in landscape), its content kept in by
 /// the safe area.
-final class CodeTableView: UITableView {
+class CodeTableView: UITableView {
     /// The window's safe area, left and right, not worked out from the table's place: the peek slides
     /// it, and would remake its rows every frame.
     private(set) var sideInsets: UIEdgeInsets = .zero
