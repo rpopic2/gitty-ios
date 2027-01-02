@@ -58,7 +58,7 @@ nonisolated enum PostItem: Identifiable, Codable, Sendable {
     }
 }
 
-/// In a list of things to open: To Do, or what a search found.
+/// What a search lists.
 struct PostRow: View {
     let title: String
     let detail: String

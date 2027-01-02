@@ -125,8 +125,6 @@ nonisolated struct ToDoIssues: Sendable {
     var pulls: [Issue] = []
     /// Issues and pull requests, without those above.
     var assigned: [Issue] = []
-
-    var all: [Issue] { reviews + pulls + assigned }
 }
 
 /// Where a repository's issues and pull requests come from: one for each forge that has them

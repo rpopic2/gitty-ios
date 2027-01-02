@@ -5,7 +5,6 @@ import UIKit
 enum Screen: Hashable {
     case feed
     case code
-    case toDo
     /// It zooms out of the one under it. `nil`: the Code level, or the feed.
     case page(CardRoute, under: CardRoute?)
 }
@@ -70,7 +69,6 @@ struct CodeScreen: View {
         case nil: dialogs(on: events(on: Color.clear))
         case .feed: feedLevel
         case .code: codeLevel
-        case .toDo: toDoLevel
         case .page(let route, let under):
             Group {
                 switch route {
@@ -127,18 +125,7 @@ struct CodeScreen: View {
         .id(ObjectIdentifier(state))  // another project: a fresh list
     }
 
-    private var toDoLevel: some View {
-        BarPage(isHidden: $isBarHidden) {
-            ToDoPage(branches: ProjectBranches.of(projectID), onOpenIssue: { showIssue($0.id, known: $0, atEnd: false) })
-        } bar: { isMenuOpen in
-            levelBar(from: .toDo, isMenuOpen: isMenuOpen)
-        }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .levelBack { go(to: .feed) }
-        .id(ObjectIdentifier(state))
-    }
-
-    /// The feed is under the others.
+    /// The feed is under Code.
     private func go(to level: Screen) {
         levels = level == .feed ? [.feed] : [.feed, level]
     }
@@ -875,28 +862,20 @@ struct CodeScreen: View {
             .background(Color(uiColor: .systemGroupedBackground))
     }
 
-    /// - Parameter level: its menu has the others.
+    /// - Parameter level: its menu has the other one.
     private func levelBar(from level: Screen, isMenuOpen: Binding<Bool>) -> some View {
         let symbolImage = ProjectInfo.symbolImage(forID: projectID)
-        let levels: [(level: Screen, item: FanItem)] = [
-            (.feed, FanItem(id: "feed", title: String(localized: "Feed"), symbolImage: FeedPage.symbolName,
-                            action: { go(to: .feed) })),
-            (.code, FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
-                            action: { go(to: .code) })),
-            (.toDo, FanItem(id: "toDo", title: String(localized: "To Do"), symbolImage: ToDoPage.symbolName,
-                            action: { go(to: .toDo) })),
-        ]
-        let viewItems: [[FanItem]] = switch level {
-        case .feed: [feedItems + projectItems]
-        case .code: [projectItems]
-        default: []
-        }
+        let other = level == .feed
+            ? FanItem(id: "code", title: String(localized: "Code"), symbolImage: "chevron.left.forwardslash.chevron.right",
+                      action: { go(to: .code) })
+            : FanItem(id: "feed", title: String(localized: "Feed"), symbolImage: FeedPage.symbolName,
+                      action: { go(to: .feed) })
         let isTimeline = level == .feed && isTimelineTicked
         return StackCaption(symbolImage: symbolImage, title: model.title,
                             actions: StackActions(projectID: projectID, searchKinds: searchKinds, stacks: setAsideItems),
-                            viewItems: viewItems, viewImage: isTimeline ? Self.timelineImage : "ellipsis",
+                            viewItems: [(level == .feed ? feedItems : []) + projectItems], viewImage: isTimeline ? Self.timelineImage : "ellipsis",
                             isFiltered: isTimeline,
-                            levels: levels.filter { $0.level != level }.map(\.item), isMenuOpen: isMenuOpen) {}
+                            levels: [other], isMenuOpen: isMenuOpen) {}
         .sheet(isPresented: $isFilteringFiles) { FilterSheet(projectID: projectID) }
     }
 

@@ -4,7 +4,6 @@ import UIKit
 /// As it's written.
 nonisolated struct ProjectReview: Codable, Equatable, Sendable {
     var text = ""
-    var commentCount = 0
 
     var hasDraft: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
@@ -23,7 +22,7 @@ final class ReviewDraft: PerProject {
 
     /// The last one shared, until the app is closed.
     private(set) var last: ProjectReview?
-    /// Swiped down, the draft is kept: Review in the bar's menu, or To Do, opens it again.
+    /// Swiped down, the draft is kept: Review in the bar's menu opens it again.
     var isComposing = false
     /// Changes whenever the cursor should go to the end of the text.
     private(set) var cursorRequest = UUID()
@@ -38,8 +37,7 @@ final class ReviewDraft: PerProject {
     /// Added at the end; the composer opens, cursor ready.
     /// - Parameter block: `ReviewText`'s.
     func add(_ block: String) {
-        let count = review.hasDraft ? review.commentCount : 0
-        review = ProjectReview(text: ReviewText.appending(block, to: review.text), commentCount: count + 1)
+        text = ReviewText.appending(block, to: text)
         open()
     }
 
@@ -60,10 +58,6 @@ final class ReviewDraft: PerProject {
         review = last
         self.last = nil
         cursorRequest = UUID()
-    }
-
-    func delete() {
-        review = ProjectReview()
     }
 }
 

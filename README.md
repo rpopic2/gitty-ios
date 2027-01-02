@@ -13,10 +13,6 @@
 - The changed code inside commit posts
 - Like, comment on and bookmark a post
 
-## To Do
-- Reviews asked of you, your pull requests and issues assigned to you
-- Your bookmarks and the reviews you've written
-
 ## Code
 - All folders, files and symbols in one list, with folder groups and folding
 - Filter Files…
