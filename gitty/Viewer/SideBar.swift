@@ -223,7 +223,6 @@ struct SideBarView: View {
                 CollapsedCodeStore.shared.forget(under: prefix)
             }
             ProjectSymbolIndex.deleteSaved(projectID: project.id)
-            SetAsideStore.shared.removeAll(at: "project:" + project.id)
             FeedIssues.deleteSaved(projectID: project.id)
             forgetObjects(of: project.id)
             if !sharesBookmarks { CloudSync.remove(bookmarks) }

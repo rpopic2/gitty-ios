@@ -5,9 +5,7 @@ import SwiftUI
 /// A page of a stack set aside, as kept across launches: enough to make it again. (While the app runs,
 /// the pages themselves are kept; see `CodeScreen`.)
 nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
-    /// `project` and `history` are from before they were a level and a commit search. Without them, none of
-    /// the stacks kept could be read.
-    enum Kind: String, Codable, Sendable { case card, search, occurrences, history, project = "diffs", issue, image, find }
+    enum Kind: String, Codable, Sendable { case card, search, occurrences, issue, image, find }
 
     var kind: Kind
     /// From where the project's files are, so it's the same on another branch. A file's history has
@@ -44,45 +42,26 @@ nonisolated struct SetAsideStack: Codable, Identifiable, Hashable, Sendable {
     var symbolImage: String
 }
 
-/// For each project, oldest first, kept on this device.
+/// A project's, kept on this device.
 @MainActor @Observable
-final class SetAsideStore {
-    static let shared = SetAsideStore()
+final class SetAsideStore: PerProject {
+    /// Oldest first.
+    private(set) var stacks: [SetAsideStack] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(stacks), forKey: key) }
+    }
+    private let key: String
 
-    private struct Saved: Codable {
-        var stacks: [String: [SetAsideStack]] = [:]
+    init(projectID: String) {
+        key = "setAsideStacks:" + projectID
+        stacks = UserDefaults.standard.data(forKey: key)
+            .flatMap { try? JSONDecoder().decode([SetAsideStack].self, from: $0) } ?? []
     }
 
-    private(set) var stacks: [String: [SetAsideStack]]
-    private static let key = "setAsideStacks"
-
-    private init() {
-        let saved = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
-        stacks = saved?.stacks ?? [:]
+    func add(_ stack: SetAsideStack) {
+        stacks.append(stack)
     }
 
-    func stacks(at place: String) -> [SetAsideStack] {
-        stacks[place] ?? []
-    }
-
-    func add(_ stack: SetAsideStack, at place: String) {
-        stacks[place, default: []].append(stack)
-        save()
-    }
-
-    func remove(_ id: UUID, at place: String) {
-        stacks[place]?.removeAll { $0.id == id }
-        if stacks[place]?.isEmpty == true { stacks[place] = nil }
-        save()
-    }
-
-    func removeAll(at place: String) {
-        stacks[place] = nil
-        save()
-    }
-
-    private func save() {
-        guard let data = try? JSONEncoder().encode(Saved(stacks: stacks)) else { return }
-        UserDefaults.standard.set(data, forKey: Self.key)
+    func remove(_ id: UUID) {
+        stacks.removeAll { $0.id == id }
     }
 }

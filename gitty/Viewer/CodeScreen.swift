@@ -572,9 +572,7 @@ struct CodeScreen: View {
 
     // MARK: Stacks set aside
 
-    private var setAsidePlace: String {
-        "project:" + projectID
-    }
+    private var setAside: SetAsideStore { SetAsideStore.of(projectID) }
 
     /// It closes, and the bar's menu brings it back.
     private func setAsideStack() {
@@ -650,7 +648,7 @@ struct CodeScreen: View {
         }
         let stack = SetAsideStack(id: UUID(), pages: pages, title: top.title, symbolImage: top.image)
         state.liveStacks[stack.id] = cardPath
-        SetAsideStore.shared.add(stack, at: setAsidePlace)
+        setAside.add(stack)
         return stack
     }
 
@@ -668,7 +666,7 @@ struct CodeScreen: View {
 
     private func open(_ stack: SetAsideStack, as path: [CardRoute]) {
         state.liveStacks[stack.id] = nil
-        SetAsideStore.shared.remove(stack.id, at: setAsidePlace)
+        setAside.remove(stack.id)
         _ = keepStack()  // the open one takes its place
         for page in path {
             switch page {
@@ -683,7 +681,7 @@ struct CodeScreen: View {
     /// Its chip was slid off to the left.
     private func drop(_ stack: SetAsideStack) {
         state.liveStacks[stack.id] = nil
-        SetAsideStore.shared.remove(stack.id, at: setAsidePlace)
+        setAside.remove(stack.id)
     }
 
     /// A card's page to keep. Lines (around an occurrence) are their file, at them.
@@ -724,7 +722,6 @@ struct CodeScreen: View {
             case .occurrences:
                 guard let query = page.query else { continue }
                 route = .occurrences(occurrenceSearch(for: OccurrenceTerm(text: query, identifier: nil), over: path))
-            case .project: continue
             case .issue:
                 guard let id = page.query.flatMap({ Int($0) }) else { continue }
                 route = .issue(IssueModel(id: id, issue: nil, projectID: projectID, startsAtEnd: false))
@@ -732,7 +729,7 @@ struct CodeScreen: View {
                 guard case .image(let url, let post)? = page.query.flatMap({ URL(string: $0) }).flatMap({ Reference($0) })
                 else { continue }
                 route = .image(ImageModel(url: url, post: post, projectID: projectID))
-            case .find, .history:
+            case .find:
                 route = .find(FindModel(kind: page.find ?? .commit, query: page.query ?? "",
                                         file: page.path.map { $0.removingPercentEncoding ?? $0 }, projectID: projectID))
             }
@@ -883,7 +880,7 @@ struct CodeScreen: View {
 
     /// The latest on top (a flick opens it).
     private var setAsideItems: [FanItem] {
-        let stacks = SetAsideStore.shared.stacks(at: setAsidePlace)
+        let stacks = setAside.stacks
         let latest = stacks.last?.id
         return stacks.map { stack in
             FanItem(id: stack.id.uuidString, title: stack.title, symbolImage: stack.symbolImage,
