@@ -40,10 +40,7 @@ struct BarPage<Content: View, Bar: View>: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity)
-                .offset(y: isHidden ? 120 : 0)
-                .opacity(isHidden ? 0 : 1)
-                .allowsHitTesting(!isHidden)
-                .animation(.smooth(duration: 0.25), value: isHidden)
+                .modifier(SlidesAway(isHidden: $isHidden))
                 // The keyboard covers it, or it'd cover what's typed in.
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea(.keyboard)
@@ -62,6 +59,20 @@ struct BarPage<Content: View, Bar: View>: View {
             isCoasting: scroll.phase == .decelerating, contentHeight: place.contentSize.height
         )
         if let change { isHidden = change }
+    }
+}
+
+/// Only this reads whether the bar is hidden: read in the page, all of it was made again each time, and the
+/// scrolling stuttered.
+private struct SlidesAway: ViewModifier {
+    @Binding var isHidden: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: isHidden ? 120 : 0)
+            .opacity(isHidden ? 0 : 1)
+            .allowsHitTesting(!isHidden)
+            .animation(.smooth(duration: 0.25), value: isHidden)
     }
 }
 

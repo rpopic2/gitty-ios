@@ -25,7 +25,10 @@ struct IssuePage: View {
                           fieldHeight: fieldHeight, edited: model.editing.map { .event($0.event) },
                           onRefresh: { await model.refresh() })
                     .ignoresSafeArea(edges: .bottom)  // the keyboard's too: the table makes room for it
-                if let service = model.writer { field(service) }
+                if let service = model.writer {
+                    DockedField(model: model, service: service, isMenuOpen: isMenuOpen, isBarHidden: $isBarHidden,
+                                height: $fieldHeight) { jumps += 1 }
+                }
             }
         } bar: { isMenuOpen in
             StackCaption(symbolImage: model.symbolImage,
@@ -56,29 +59,6 @@ struct IssuePage: View {
         .task {
             await Task { await model.loadOnce() }.value
         }
-    }
-
-    /// Above the capsules, or on top of the keyboard. It hides with them, but not while it's used, and as
-    /// their menu is out: the blur would be solid there.
-    private func field(_ service: any IssueWriter) -> some View {
-        let isHidden = isMenuOpen || isBarHidden && !model.isWriting
-        return GeometryReader { page in
-            KeyboardDocked(lift: StackCaption<EmptyView>.height + 8) {
-                CommentField(model: model, service: service) { jumps += 1 }
-                    .modifier(FieldBar())
-                    .modifier(PostTextSize())
-                    .environment(\.codeTextStyle, codeTextStyle)
-                    .frame(width: page.size.width)  // or it's measured as if on one line
-                    .gesture(SwipeDown())
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { fieldHeight = $0 }
-                    // As `BarPage`'s bar. In here: outside, it'd stay docked to the screen's bottom and only fade.
-                    .offset(y: isHidden ? 120 : 0)
-                    .opacity(isHidden ? 0 : 1)
-                    .animation(.smooth(duration: 0.25), value: isHidden)
-            }
-        }
-        .ignoresSafeArea(.keyboard)
-        .allowsHitTesting(!isHidden)
     }
 
     // MARK: Its rows
@@ -367,5 +347,38 @@ final class IssueModel: StackPageContent {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+/// Above the capsules, or on top of the keyboard. It hides with them, but not while it's used, and as their
+/// menu is out: the blur would be solid there. Its own view, as `SlidesAway`.
+private struct DockedField: View {
+    let model: IssueModel
+    let service: any IssueWriter
+    let isMenuOpen: Bool
+    @Binding var isBarHidden: Bool
+    @Binding var height: CGFloat
+    let onSent: () -> Void
+    @Environment(\.codeTextStyle) private var codeTextStyle
+
+    var body: some View {
+        let isHidden = isMenuOpen || isBarHidden && !model.isWriting
+        GeometryReader { page in
+            KeyboardDocked(lift: StackCaption<EmptyView>.height + 8) {
+                CommentField(model: model, service: service, onSent: onSent)
+                    .modifier(FieldBar())
+                    .modifier(PostTextSize())
+                    .environment(\.codeTextStyle, codeTextStyle)
+                    .frame(width: page.size.width)  // or it's measured as if on one line
+                    .gesture(SwipeDown())
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+                    // As `BarPage`'s bar. In here: outside, it'd stay docked to the screen's bottom and only fade.
+                    .offset(y: isHidden ? 120 : 0)
+                    .opacity(isHidden ? 0 : 1)
+                    .animation(.smooth(duration: 0.25), value: isHidden)
+            }
+        }
+        .ignoresSafeArea(.keyboard)
+        .allowsHitTesting(!isHidden)
     }
 }
