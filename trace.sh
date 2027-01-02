@@ -24,6 +24,7 @@ if [ $# -ge $OPTIND ]; then usage; fi
 if [ -z "$trace" ]; then
     trace=$new
     if [ -z "$device" ]; then device=$(grep -vx -m 1 -e mac -e '' "$root/devices.local"); fi
+    read -rp "Return to record gitty on $device, Ctrl-C to cancel "
     rm -rf "$trace"  # it doesn't replace one
     trap : INT  # Ctrl-C stops only the recording
     xcrun xctrace record --template 'Time Profiler' --device "$device" --output "$trace" \
