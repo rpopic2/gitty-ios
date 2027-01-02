@@ -749,8 +749,6 @@ struct EventRow: View {
     let onExpand: (() -> Void)?
     /// In the menu of a comment's text. `nil`: not there.
     let onEdit: (() -> Void)?
-    /// Up to three digits fit, so the hearts line up.
-    @ScaledMetric(relativeTo: .subheadline) private var likeWidth: CGFloat = 52
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -779,7 +777,6 @@ struct EventRow: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .buttonStyle(.borderless)
-                    .frame(minWidth: likeWidth, alignment: .leading)
                 }
                 if let onExpand {
                     CutText(text: comment.text, lineLimit: lineLimit, background: background, onExpand: onExpand)
