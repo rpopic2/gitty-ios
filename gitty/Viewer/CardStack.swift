@@ -255,7 +255,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         // it floating.
         .overlay {
             if isEditing, let text {
-                KeyboardDocked {
+                KeyboardDocked(lift: 0) {
                     SymbolSearchEditor(query: text, isSearching: search.isPending,
                                        placeholder: search.placeholder, isCode: true,
                                        onClose: { isEditing = false },
@@ -338,10 +338,12 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
 
 /// Content docked on top of the keyboard, or at the bottom. The rest lets touches through.
 struct KeyboardDocked<Content: View>: UIViewControllerRepresentable {
+    /// How far it's above the bottom without the keyboard.
+    let lift: CGFloat
     @ViewBuilder let content: () -> Content
 
     func makeUIViewController(context: Context) -> KeyboardDockController<Content> {
-        KeyboardDockController(rootView: content())
+        KeyboardDockController(rootView: content(), lift: lift)
     }
 
     func updateUIViewController(_ controller: KeyboardDockController<Content>, context: Context) {
@@ -351,8 +353,10 @@ struct KeyboardDocked<Content: View>: UIViewControllerRepresentable {
 
 final class KeyboardDockController<Content: View>: UIViewController {
     let host: UIHostingController<Content>
+    private let lift: CGFloat
 
-    init(rootView: Content) {
+    init(rootView: Content, lift: CGFloat) {
+        self.lift = lift
         host = UIHostingController(rootView: rootView)
         super.init(nibName: nil, bundle: nil)
     }
@@ -373,10 +377,13 @@ final class KeyboardDockController<Content: View>: UIViewController {
         view.addSubview(host.view)
         host.didMove(toParent: self)
         host.view.translatesAutoresizingMaskIntoConstraints = false
+        let atRest = host.view.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -lift)
+        atRest.priority = .defaultHigh
         NSLayoutConstraint.activate([
+            atRest,
             host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            host.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            host.view.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor),
         ])
     }
 

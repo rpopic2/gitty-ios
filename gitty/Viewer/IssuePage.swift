@@ -12,15 +12,20 @@ struct IssuePage: View {
     @State private var isBarHidden = false
     /// To the end.
     @State private var jumps = 0
+    @State private var fieldHeight: CGFloat = 0
     @State private var asksToMerge = false
     @State private var asksToClose = false
     @State private var toDelete: BranchDeletion?
 
     var body: some View {
         BarPage(isHidden: $isBarHidden) {
-            PostTable(rows: rows, isGoingToEnd: model.isGoingToEnd, jumps: jumps, isBarHidden: $isBarHidden,
-                      onRefresh: { await model.refresh() })
-                .ignoresSafeArea(edges: .vertical)  // the keyboard's too: the table makes room for it
+            ZStack {
+                PostTable(rows: rows, isGoingToEnd: model.isGoingToEnd, jumps: jumps, isBarHidden: $isBarHidden,
+                          fieldHeight: fieldHeight, edited: model.editing.map { .event($0.event) },
+                          onRefresh: { await model.refresh() })
+                    .ignoresSafeArea(edges: .vertical)  // the keyboard's too: the table makes room for it
+                if let service = model.writer { field(service) }
+            }
         } bar: { isMenuOpen in
             StackCaption(symbolImage: model.symbolImage,
                          title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {}
@@ -56,6 +61,27 @@ struct IssuePage: View {
         }
     }
 
+    /// Above the capsules, or on top of the keyboard. It hides with them, but not while it's used.
+    private func field(_ service: any IssueWriter) -> some View {
+        let isHidden = isBarHidden && !model.isWriting
+        return GeometryReader { page in
+            KeyboardDocked(lift: StackCaption<EmptyView>.height + 8) {
+                CommentField(model: model, service: service) { jumps += 1 }
+                    .padding(.horizontal, FeedPage.margin)
+                    .padding(.vertical, 4)
+                    .modifier(PostTextSize())
+                    .environment(\.codeTextStyle, codeTextStyle)
+                    .frame(width: page.size.width)  // or it's measured as if on one line
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { fieldHeight = $0 }
+            }
+        }
+        .ignoresSafeArea(.keyboard)
+        .offset(y: isHidden ? 120 : 0)
+        .opacity(isHidden ? 0 : 1)
+        .allowsHitTesting(!isHidden)
+        .animation(.smooth(duration: 0.25), value: isHidden)
+    }
+
     // MARK: Its rows
 
     private var rows: [PostTableRow] {
@@ -85,7 +111,7 @@ struct IssuePage: View {
             let isNew = !events.hasMore && event.id == listed.last?.id
             let edited = model.editableComment(event)
             let onEdit: (() -> Void)? = edited.map { number in
-                { model.edit(number); goToEnd() }
+                { model.edit(number, event: event.id) }
             }
             return row(.event(event.id), showing: [event, isNew, edited], vertical: 2) {
                 EventRow(event: event, projectID: branches.projectID, isNew: isNew, lineLimit: nil, onExpand: nil, onEdit: onEdit)
@@ -101,11 +127,6 @@ struct IssuePage: View {
             })
         } else if listed.isEmpty {
             rows.append(row(.note, showing: ["empty"], vertical: 12) { ContentUnavailableView("No Comments", systemImage: "bubble.right") })
-        }
-        if let service = model.writer {
-            rows.append(row(.field, showing: [], vertical: 12) {
-                CommentField(model: model, projectID: branches.projectID, service: service) { jumps += 1 }
-            })
         }
         return rows
     }
@@ -178,7 +199,9 @@ final class IssueModel: StackPageContent {
     /// For its comments, not its text: shown once they're all in, or its end would keep moving.
     private(set) var isGoingToEnd: Bool
     /// The comment being changed, in the field. Its text is `nil` until it's loaded.
-    var editing: (number: Int, text: String?)?
+    var editing: (number: Int, event: IssueEvent.ID, text: String?)?
+    /// The field is being used.
+    var isWriting = false
     /// Yours.
     private var login: String?
     @ObservationIgnored private var hasLoaded = false
@@ -199,6 +222,9 @@ final class IssueModel: StackPageContent {
             try await link?.issues.events(of: id, page: page) ?? []
         }
     }
+
+    /// A new comment's text, kept until it's sent.
+    var draftKey: String { "commentDraft:\(id):" + projectID }
 
     var title: String { issue?.title ?? "#\(id)" }
     var symbolImage: String { issue?.symbolImage ?? "smallcircle.filled.circle" }
@@ -247,9 +273,9 @@ final class IssueModel: StackPageContent {
     }
 
     /// Its text shown has no Markdown anymore, and may have been changed elsewhere.
-    func edit(_ number: Int) {
+    func edit(_ number: Int, event: IssueEvent.ID) {
         guard let writer else { return }
-        editing = (number, nil)
+        editing = (number, event, nil)
         Task {
             do {
                 let text = try await writer.text(ofComment: number)
