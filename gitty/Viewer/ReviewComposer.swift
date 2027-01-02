@@ -15,6 +15,10 @@ nonisolated struct SharedReview: Codable, Equatable, Sendable, Identifiable {
     let text: String
     let commentCount: Int
     let date: Date
+
+    @MainActor var detail: String {
+        ReviewDraft.comments(commentCount) + " · " + date.formatted(.relative(presentation: .named))
+    }
 }
 
 /// A project's review, kept across launches.
@@ -39,6 +43,10 @@ final class ReviewDraft: PerProject {
         key = "review:" + projectID
         review = UserDefaults.standard.data(forKey: key)
             .flatMap { try? JSONDecoder().decode(ProjectReview.self, from: $0) } ?? ProjectReview()
+    }
+
+    static func comments(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 comment") : String(localized: "\(count) comments")
     }
 
     /// Added at the end; the composer opens, cursor ready.
@@ -78,18 +86,40 @@ struct ReviewComposer: View {
     var body: some View {
         @Bindable var draft = draft
         NavigationStack {
-            ReviewTextView(text: $draft.text, cursorRequest: draft.cursorRequest)
-                .ignoresSafeArea(.container, edges: .bottom)
-                .navigationTitle("Review")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Share", systemImage: "square.and.arrow.up") { share() }
-                            .disabled(!draft.review.hasDraft)
-                    }
+            VStack(spacing: 0) {
+                ReviewTextView(text: $draft.text, cursorRequest: draft.cursorRequest)
+                    .ignoresSafeArea(.container, edges: .bottom)
+                if let shared = draft.review.shared { lastShared(shared) }
+            }
+            .navigationTitle("Review")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Share", systemImage: "square.and.arrow.up") { share() }
+                        .disabled(!draft.review.hasDraft)
                 }
+            }
         }
         .presentationDragIndicator(.visible)
+    }
+
+    private func lastShared(_ review: SharedReview) -> some View {
+        NavigationLink {
+            SharedReviewView(review: review, draft: draft)
+        } label: {
+            HStack {
+                Label("Last Shared", systemImage: "checkmark.bubble")
+                Spacer()
+                Text(review.detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                NavigationChevron()
+            }
+            .padding(16)
+            .background(.bar)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     /// Once it's shared (not cancelled), the review is done.
@@ -183,26 +213,34 @@ enum TextSharer {
     }
 }
 
-/// Read it or share it again.
+/// Read it, share it again or clear it.
 struct SharedReviewView: View {
     let review: SharedReview
+    let draft: ReviewDraft
+    @State private var asksToClear = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                Text(review.text)
-                    .font(.system(.body, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-            }
-            .navigationTitle("Last Shared Review")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Share", systemImage: "square.and.arrow.up") {
-                        TextSharer.share(review.text) { _ in }
+        ScrollView {
+            Text(review.text)
+                .font(.system(.body, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+        }
+        .navigationTitle("Last Shared Review")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Clear", systemImage: "trash") { asksToClear = true }
+                    .confirmationDialog("Clear this review?", isPresented: $asksToClear, titleVisibility: .visible) {
+                        Button("Clear", role: .destructive) {
+                            dismiss()
+                            draft.deleteShared()
+                        }
                     }
+                Button("Share", systemImage: "square.and.arrow.up") {
+                    TextSharer.share(review.text) { _ in }
                 }
             }
         }

@@ -54,6 +54,7 @@
 
 ## Review
 - Select code, comment on it, and share the whole review as text
+- Read the last shared review, and share it again
 
 ## Settings
 - Font, text size, wrapping lines and color themes

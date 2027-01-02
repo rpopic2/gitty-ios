@@ -29,15 +29,14 @@ struct ToDoPage: View {
                 Section("Review") {
                     ForEach(reviews) { row(.issue($0)) }
                     if draft.hasDraft {
-                        PostRow(title: String(localized: "In Progress"), detail: comments(draft.commentCount),
+                        PostRow(title: String(localized: "In Progress"), detail: ReviewDraft.comments(draft.commentCount),
                                 symbolImage: "text.bubble", color: .accentColor) { review.open() }
                             .swipeActions {
                                 Button("Delete", systemImage: "trash", role: .destructive) { review.delete() }
                             }
                     }
                     if let shared = draft.shared {
-                        PostRow(title: String(localized: "Last Shared"), detail: comments(shared.commentCount)
-                                    + " · " + shared.date.formatted(.relative(presentation: .named)),
+                        PostRow(title: String(localized: "Last Shared"), detail: shared.detail,
                                 symbolImage: "checkmark.bubble") { shownReview = shared }
                             .swipeActions {
                                 Button("Delete", systemImage: "trash", role: .destructive) { review.deleteShared() }
@@ -69,7 +68,7 @@ struct ToDoPage: View {
         }
         .listStyle(.insetGrouped)
         .sheet(item: $shownReview) { review in
-            SharedReviewView(review: review)
+            NavigationStack { SharedReviewView(review: review, draft: ReviewDraft.of(projectID)) }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -121,10 +120,6 @@ struct ToDoPage: View {
                 ForEach(issues) { row(.issue($0)) }
             }
         }
-    }
-
-    private func comments(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 comment") : String(localized: "\(count) comments")
     }
 
     private func row(_ item: PostItem) -> some View {
