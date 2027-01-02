@@ -91,7 +91,8 @@ struct PostTable: UIViewRepresentable {
         }
 
         private func cell(for id: PostTableRow.ID) -> UITableViewCell {
-            let cell = cells[id] ?? PostCell()
+            if let cell = cells[id] { return cell }
+            let cell = PostCell()
             cells[id] = cell
             if let row = rows[id] { cell.show(row) }
             return cell
@@ -108,6 +109,8 @@ struct PostTable: UIViewRepresentable {
             snapshot.appendItems(ids)
             let isChanged = ids != source.snapshot().itemIdentifiers
             let changed = ids.filter { id in old[id].map { $0.value != rows[id]?.value } ?? false }
+            for id in changed { if let row = rows[id] { cells[id]?.show(row) } }
+            cells = cells.filter { rows[$0.key] != nil }
             if isChanged || !changed.isEmpty {
                 snapshot.reconfigureItems(changed)
                 source.apply(snapshot, animatingDifferences: false)
@@ -239,11 +242,8 @@ struct PostTable: UIViewRepresentable {
 /// leaves the screen: a long text took several frames each time it was scrolled back to.
 private final class PostCell: UITableViewCell {
     private let host = UIHostingController(rootView: AnyView(EmptyView()))
-    private var value: [AnyHashable]?
 
     func show(_ row: PostTableRow) {
-        guard value != row.value else { return }
-        value = row.value
         host.rootView = AnyView(row.content
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak self] height in
