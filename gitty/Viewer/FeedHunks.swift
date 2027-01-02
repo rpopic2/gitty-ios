@@ -109,36 +109,53 @@ nonisolated struct FeedDiff: Sendable {
     }
 }
 
-/// Those read since the feed opened.
-@MainActor @Observable
+/// Those read since the feed opened. Each is observed by itself: one that's read doesn't draw the others again.
+@MainActor
 final class FeedDiffs {
-    private(set) var read: [String: FeedDiff] = [:]
-    @ObservationIgnored private var reading: Set<String> = []
+    private var commits: [String: CommitDiff] = [:]
 
-    /// The first pages.
-    func load(_ commit: String, project: ProjectInfo, theme: SyntaxTheme) async {
-        if read[commit] == nil { await readMore(commit, project: project, theme: theme) }
+    func of(_ commit: String) -> CommitDiff {
+        if let known = commits[commit] { return known }
+        let new = CommitDiff(commit: commit)
+        commits[commit] = new
+        return new
+    }
+}
+
+@MainActor @Observable
+final class CommitDiff {
+    private(set) var read: FeedDiff?
+    @ObservationIgnored private var isReading = false
+    private let commit: String
+
+    init(commit: String) {
+        self.commit = commit
     }
 
-    func readMore(_ commit: String, project: ProjectInfo, theme: SyntaxTheme) async {
-        let known = read[commit]
-        guard known?.hasMore != false, reading.insert(commit).inserted else { return }
-        read[commit] = await Task.detached {
+    /// The first pages.
+    func load(project: ProjectInfo, theme: SyntaxTheme) async {
+        if read == nil { await readMore(project: project, theme: theme) }
+    }
+
+    func readMore(project: ProjectInfo, theme: SyntaxTheme) async {
+        let known = read, commit = self.commit
+        guard known?.hasMore != false, !isReading else { return }
+        isReading = true
+        read = await Task.detached {
             var diff: FeedDiff
             if let known { diff = known } else { diff = await FeedDiff(commit: commit, project: project) }
             await diff.readMore(project: project, theme: theme)
             return diff
         }.value
-        reading.remove(commit)
+        isReading = false
     }
 }
 
 /// A commit's hunks, read as its post shows. Those that don't fit on the screen are on pages to
 /// the side, read as they're swiped to.
 struct FeedHunks: View {
-    let commit: String
+    let commit: CommitDiff
     let project: ProjectInfo
-    let diffs: FeedDiffs
     /// The most it may take.
     let size: CGSize
     let onTap: (FeedDiff.Hunk) -> Void
@@ -149,7 +166,7 @@ struct FeedHunks: View {
     @Environment(\.codeTextStyle) private var codeTextStyle
 
     var body: some View {
-        if let diff = diffs.read[commit] {
+        if let diff = commit.read {
             let font = codeTextStyle.uiFont(size: codeTextStyle.previewSize)
             let letter = ("0" as NSString).size(withAttributes: [.font: font]).width
             let lineHeight = font.lineHeight.rounded(.up)
@@ -210,13 +227,13 @@ struct FeedHunks: View {
                         return  // runs again for that page
                     }
                     guard nextFile != nil || page + 2 >= pages.count else { return }
-                    await diffs.readMore(commit, project: project, theme: codeTextStyle.theme)
+                    await commit.readMore(project: project, theme: codeTextStyle.theme)
                 }
             }
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity)
-                .task { await diffs.load(commit, project: project, theme: codeTextStyle.theme) }
+                .task { await commit.load(project: project, theme: codeTextStyle.theme) }
         }
     }
 

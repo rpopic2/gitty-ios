@@ -396,7 +396,7 @@ struct FeedPage: View {
             switch item.subject {
             case .post(.commit(let commit)), .suggestion(.commit(let commit), _):
                 guard let project = hunksProject(commit) else { continue }
-                Task { await diffs.load(commit.id, project: project, theme: codeTextStyle.theme) }
+                Task { await diffs.of(commit.id).load(project: project, theme: codeTextStyle.theme) }
             default: continue
             }
         }
@@ -640,7 +640,7 @@ struct FeedPage: View {
                 }
             } media: {
                 if let project = hunksProject(commit) {
-                    FeedHunks(commit: commit.id, project: project, diffs: diffs,
+                    FeedHunks(commit: diffs.of(commit.id), project: project,
                               size: CGSize(width: size.width - 2 * Self.margin, height: size.height * 0.6)) { hunk in
                         saw(item)
                         diffRequests?.showFile(hunk.path, line: hunk.line, of: commit)
