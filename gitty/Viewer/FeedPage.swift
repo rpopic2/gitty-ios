@@ -172,29 +172,24 @@ struct FeedPage: View {
     /// Those about the same issue together, where the first of them is: the issue, its commits, then its
     /// pull request.
     private func grouped(_ items: [Item]) -> [Item] {
+        var issues: [Int: Int] = [:]  // the first one each pull request is about
+        for item in items where item.kind == .pullRequests {
+            if let numbers = item.content?.issueNumbers, numbers.count > 1 { issues[numbers[0]] = numbers[1] }
+        }
         var groups: [[Item]] = []
         var places: [Int: Int] = [:]  // of an issue's group
         for item in items {
-            let issues = numbers(of: item)
-            let found = Set(issues.compactMap { places[$0] }).sorted()
-            let place = found.first ?? groups.count
-            if found.isEmpty { groups.append([]) }
-            // It's about several: their groups become one.
-            for other in found.dropFirst() {
-                groups[place] += groups[other]
-                groups[other] = []
-                places = places.mapValues { $0 == other ? place : $0 }
+            let number = item.content?.issueNumbers.first.map { issues[$0] ?? $0 }
+            if let number, let place = places[number] {
+                groups[place].append(item)
+            } else {
+                if let number { places[number] = groups.count }
+                groups.append([item])
             }
-            groups[place].append(item)
-            for number in issues { places[number] = place }
         }
         return groups.flatMap { group in
             PostItem.Kind.allCases.flatMap { kind in group.filter { $0.kind == kind } }
         }
-    }
-
-    private func numbers(of item: Item) -> [Int] {
-        item.content?.issueNumbers ?? []
     }
 
     /// With the suggestions: each time, a post is next in 30 of 100. The rest of them follow once there are
