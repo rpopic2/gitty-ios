@@ -271,8 +271,8 @@ struct FeedPage: View {
                 .foregroundStyle(.secondary)
             row(item)
         }
-        .modifier(TurnsIntoCheck(isOn: { getsCheck(item) }) {
-            if getsCheck(item) { place.checks += 1 }
+        .modifier(TurnsIntoCheck(isOn: { hasDot(item) }) {
+            if hasDot(item) { place.checks += 1 }
             passed(items[...index])
         })
         .onAppear { appeared(index, in: items) }
@@ -399,7 +399,7 @@ struct FeedPage: View {
         listedBefore.map { place.isNew(item.post) && !$0.contains(item.post.key) } ?? false
     }
 
-    /// The blue dot.
+    /// The blue dot: scrolled past, it turns into a check.
     private func hasDot(_ item: Item) -> Bool {
         item.kind != nil && place.isNew(item.post) && !place.read.contains(item.post.key)
     }
@@ -601,11 +601,6 @@ struct FeedPage: View {
     private func passed(_ items: ArraySlice<Item>) {
         let new = items.filter(\.isPost).reversed().prefix { place.passed.insert("\(showsAll) \($0.post.key)").inserted }
         for item in new.reversed() { saw(item) }
-    }
-
-    /// It won't be listed again: an unread one, which the full timeline still has.
-    private func getsCheck(_ item: Item) -> Bool {
-        !showsAll && hasDot(item)
     }
 
     private func saw(_ item: Item) {
