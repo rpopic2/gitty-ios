@@ -48,6 +48,7 @@ nonisolated enum RemoteCommits {
         return try read(GitRepository.create(at: folder, remote: remote))
     }
 
+    @concurrent
     private static func fetch<Result>(_ ids: [String], options: [String], from remote: URL, token: String?,
                                       read: (GitRepository) -> Result) async throws -> Result {
         var request = URLRequest(url: remote.appending(path: "git-upload-pack"), timeoutInterval: 15)
