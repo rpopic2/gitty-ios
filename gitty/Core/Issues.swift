@@ -144,6 +144,8 @@ nonisolated protocol IssueService: Sendable {
 /// One that gitty can sign in to.
 nonisolated protocol IssueWriter: IssueService {
     func comment(on id: Int, text: String) async throws -> IssueEvent
+    /// - Returns: its address, for a comment.
+    func upload(jpeg: Data) async throws -> String
     func like(_ id: Int, isOn: Bool) async throws
     func merge(_ id: Int, by method: MergeMethod) async throws
     /// A pull request, without merging it.
@@ -340,6 +342,12 @@ nonisolated struct GitHubIssues: IssueWriter {
         let data = try await ProjectStore.shared.send("POST", path("issues/\(id)/comments"), body: ["body": text])
         let event = try decode(Event.self, from: data)
         return IssueEvent(id: event.key, content: event.content(in: link, of: id))
+    }
+
+    func upload(jpeg: Data) async throws -> String {
+        struct Repository: Decodable { let id: Int }
+        let data = try await ProjectStore.shared.api("/repos/\(link.owner)/\(link.repo)", query: nil)
+        return try await ProjectStore.shared.upload(jpeg: jpeg, repositoryID: try decode(Repository.self, from: data).id)
     }
 
     /// An attachment's own address needs GitHub's cookies in a private repository. Its post as a web page
