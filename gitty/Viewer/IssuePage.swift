@@ -27,6 +27,12 @@ struct IssuePage: View {
                     .ignoresSafeArea(edges: .bottom)  // the keyboard's too: the table makes room for it
                 if let service = model.writer { field(service) }
             }
+            .overlay(alignment: .topTrailing) {
+                Button("Copy") { UIPasteboard.general.string = KeyboardTest.report }
+                    .foregroundStyle(.black)
+                    .padding(8)
+                    .background(.yellow)
+            }
         } bar: { isMenuOpen in
             StackCaption(symbolImage: model.symbolImage,
                          title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {}
