@@ -18,8 +18,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
     /// Its own, starting with nothing.
     @ObservationIgnored let collapsed = CollapsedCodeStore.temporary()
 
-    /// In the whole repository, the project's folder and filter aside.
-    @ObservationIgnored private var changeCount = 0
+    /// Of every file it changes, the project's folder and filter aside.
     @ObservationIgnored private var cards: [CodeSymbol] = []
     /// For reading a file's hunks.
     @ObservationIgnored private var contents: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
@@ -45,6 +44,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         if let failure {
             return (String(localized: "Couldn’t Show the Diff"), failure.localizedDescription)
         }
+        let changeCount = contents?.changes.count ?? 0
         if changeCount == 0 {
             return (String(localized: "No Changes"), String(localized: "No files differ."))
         }
@@ -120,13 +120,11 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         let spec = spec, name = query, model = model
         task = Task { [weak self] in
             var cards: [CodeSymbol] = []
-            var total = 0
             var failure: (any Error)?
             var contents: (project: ProjectInfo, sides: DiffSides, changes: [String: GitChange])?
             if let project = await model.findProject() {
                 do {
-                    let (sides, changes, all) = try await DiffContents.changes(spec, project: project)
-                    total = all
+                    let (sides, changes) = try await DiffContents.changes(spec, project: project)
                     cards = changes.compactMap { DiffContents.entry(for: $0, project: project, sides: sides) }
                     contents = (project, sides, Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
                 } catch {
@@ -136,9 +134,8 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
             guard !Task.isCancelled, let self else { return }
             self.contents = contents
             self.cards = cards
-            self.changeCount = total
             self.failure = failure
-            self.results = model.filtered(diffCards: cards)
+            self.results = shownCards()
             self.resultsQuery = name
             self.version += 1
             self.isPending = false
@@ -163,7 +160,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
             guard let index = cards.firstIndex(where: { $0.kind == .file && $0.fileURL == file }) else { return }
             cards.replaceSubrange(index...index, with: DiffContents.cards(for: change, patch: patch ?? "",
                                                                           project: contents.project, sides: contents.sides))
-            results = model.filtered(diffCards: cards)
+            results = shownCards()
             version += 1
         }
     }
@@ -174,9 +171,15 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         await hunkLoads[file]?.value
     }
 
+    private func shownCards() -> [CodeSymbol] {
+        guard let contents else { return [] }
+        let isShown = DiffContents.filter(of: contents.project)
+        return cards.filter { card in isShown(card.diff?.path ?? "") }
+    }
+
     /// The project's filter may have changed.
     func refilter() {
-        let shown = model.filtered(diffCards: cards)
+        let shown = shownCards()
         guard shown != results else { return }
         results = shown
         version += 1

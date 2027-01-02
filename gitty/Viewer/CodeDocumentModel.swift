@@ -350,14 +350,6 @@ final class CodeDocumentModel {
 
     // MARK: - Diffs
 
-    /// Those of the files the filter lets through.
-    func filtered(diffCards: [CodeSymbol]) -> [CodeSymbol] {
-        let filter = ProjectFilterStore.filter(for: projectID)
-        guard !filter.isEmpty else { return diffCards }
-        let scope = collapseScope
-        return diffCards.filter { card in card.fileURL.path(under: scope).map { filter.matches($0) } ?? true }
-    }
-
     /// The lines selected on a diff's page, whose text has one for each of the diff's.
     func diffLines(in range: NSRange, of part: DiffPart) -> [UnifiedDiff.Line] {
         guard let sides = part.sides, let shown = pageTexts[.diff(part.path, sides)], let diff = shown.diff,

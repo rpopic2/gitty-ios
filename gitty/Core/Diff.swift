@@ -72,9 +72,8 @@ nonisolated struct DiffSides: Codable, Hashable, Sendable {
 
 /// A diff's cards: each changed file's entry, then its hunks.
 nonisolated enum DiffContents {
-    /// The sides, and the changed files in the project's folder (`total`: in the whole repository),
-    /// without their patches.
-    static func changes(_ diff: DiffSpec, project: ProjectInfo) async throws -> (sides: DiffSides, changes: [GitChange], total: Int) {
+    /// The sides, and the files changed in the whole repository, without their patches.
+    static func changes(_ diff: DiffSpec, project: ProjectInfo) async throws -> (sides: DiffSides, changes: [GitChange]) {
         let store = CloneStore.shared
         let projectID = project.id
         let sides: DiffSides
@@ -89,9 +88,14 @@ nonisolated enum DiffContents {
             let resolved = try await store.compare(GitComparison(base: base, head: head), projectID: projectID)
             sides = DiffSides(commit: nil, before: resolved.before, after: resolved.after)
         }
-        let changes = try await store.changes(sides, projectID: projectID)
+        return (sides, try await store.changes(sides, projectID: projectID))
+    }
+
+    /// Whether a changed file's path is in the project's folder, and its filter lets it through.
+    static func filter(of project: ProjectInfo) -> (String) -> Bool {
+        let filter = ProjectFilterStore.filter(for: project.id)
         let folder = project.folder.map { $0.isEmpty ? "" : $0 + "/" } ?? ""
-        return (sides, changes.filter { folder.isEmpty || $0.path.hasPrefix(folder) }, changes.count)
+        return { $0.hasPrefix(folder) && filter.matches(String($0.dropFirst(folder.count))) }
     }
 
     /// Before its hunks are read (`isIndexed` false): showing it asks for them.
