@@ -622,7 +622,8 @@ struct ReadCheck: View {
             }
             KeyframeTrack(\.green) {
                 MoveKeyframe(0)
-                LinearKeyframe(1, duration: 0.4)  // all green only once it's a circle
+                LinearKeyframe(0, duration: 0.2)
+                LinearKeyframe(1, duration: 0.3)  // all green only once it's a circle
             }
             KeyframeTrack(\.opacity) {
                 MoveKeyframe(1)
