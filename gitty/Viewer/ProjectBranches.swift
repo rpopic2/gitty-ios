@@ -69,7 +69,7 @@ final class ProjectBranches: PerProject {
         let now = Int(Date.now.timeIntervalSince1970 * 1000)
         bookmarks[sharedName(name)] = bookmarked.contains(name) ? -now : now
         // Another project may be of the same repository.
-        for branches in Self.all.values { branches.readBookmarks() }
+        for branches in Self.all { branches.readBookmarks() }
     }
 
     /// Another device's came.
