@@ -27,7 +27,7 @@ struct BarPage<Content: View, Bar: View>: View {
                     scroll.phase = phase
                 }
                 .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, place in scrolled(place) }
-            if !isMenuOpen { StatusBarBackground() }  // or the blur is solid there too
+            StatusBarBackground()
             if isMenuOpen {
                 Rectangle()
                     .fill(.ultraThinMaterial)
@@ -65,13 +65,14 @@ struct BarPage<Content: View, Bar: View>: View {
     }
 }
 
-/// Solid, in the same color on every page, so what's scrolled doesn't show behind the time and battery.
+/// Blurs what's scrolled behind the time and battery, the same on every page. Not solid: an open menu's blur
+/// would be too, there.
 /// iOS only has this with a navigation bar.
 struct StatusBarBackground: View {
     var body: some View {
         Color.clear
             .frame(height: 0)
-            .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .top)
+            .background(.bar, ignoresSafeAreaEdges: .top)
             .frame(maxHeight: .infinity, alignment: .top)
     }
 }
