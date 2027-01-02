@@ -18,7 +18,7 @@ struct SelectableText: View {
             ForEach(parts.indices, id: \.self) { index in
                 switch parts[index] {
                 case .text(let text): WithoutBaseline { SelectableTextView(text: text, onEdit: onEdit) }
-                case .table(let rows): MarkdownTable(rows: rows)
+                case .table(let rows): MarkdownTable(rows: rows, onEdit: onEdit)
                 }
             }
         }
@@ -57,16 +57,17 @@ struct SelectableText: View {
 }
 
 /// As wide as the page, with equal columns. (The system's own tables in a text view don't draw a cell as
-/// high as its row.) Not to select from: a text view for each cell froze the page as the table came up.
+/// high as its row.)
 private struct MarkdownTable: View {
     let rows: [[AttributedString]]
+    let onEdit: (() -> Void)?
 
     var body: some View {
         Grid(horizontalSpacing: 0, verticalSpacing: 0) {
             ForEach(rows.indices, id: \.self) { row in
                 GridRow {
                     ForEach(rows[row].indices, id: \.self) { column in
-                        Text(rows[row][column])
+                        WithoutBaseline { SelectableTextView(text: rows[row][column], onEdit: onEdit) }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             // From 0: a long text would make its column wider.
@@ -77,7 +78,6 @@ private struct MarkdownTable: View {
                 }
             }
         }
-        .font(.subheadline)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -85,6 +85,7 @@ private struct MarkdownTable: View {
 /// Finding a text view's baseline lays out all of its text.
 private nonisolated struct WithoutBaseline: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // A grid first asks how narrow and how wide it can be: it lays out the text for nothing.
         guard let view = subviews.first, let width = proposal.width, width > 0, width.isFinite else { return .zero }
         return view.sizeThatFits(ProposedViewSize(width: width, height: nil))
     }
