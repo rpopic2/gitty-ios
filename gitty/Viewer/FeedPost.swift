@@ -325,6 +325,7 @@ extension Issue {
     var symbolImage: String {
         switch state {
         case .merged: "arrow.triangle.merge"
+        case .closed where isPullRequest: "xmark.circle"
         case .open, .draft, .closed: isPullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle"
         }
     }
