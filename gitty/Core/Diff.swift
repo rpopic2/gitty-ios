@@ -28,34 +28,10 @@ nonisolated struct DiffPart: Codable, Hashable, Sendable {
     var oldPath: String? = nil
     /// Without its `@@` header.
     var lines: [UnifiedDiff.Line] = []
-    /// By the file's hunks before this one.
-    var addedBefore = 0
-    var removedBefore = 0
     /// The commits it's between.
     var sides: DiffSides? = nil
 
     var file: GitChange { GitChange(path: path, oldPath: oldPath, kind: change) }
-
-    /// Where a hunk's line (0-based) is in the file's whole diff. Only the unchanged lines around the
-    /// changes differ, so it's counted from the line's own number and the changes before it.
-    func wholeDiffLine(of index: Int) -> Int {
-        guard !lines.isEmpty else { return 0 }
-        let index = min(max(index, 0), lines.count - 1)
-        var added = addedBefore, removed = removedBefore
-        for line in lines[..<index] {
-            if line.kind == .added { added += 1 } else if line.kind == .removed { removed += 1 }
-        }
-        let line = lines[index]
-        let before: Int
-        if line.kind != .removed, let new = line.newNumber {
-            before = (new - 1) + removed  // the new file's lines before it, and what was removed
-        } else if let old = line.oldNumber {
-            before = (old - 1) + added  // the old file's lines before it, and what was added
-        } else {
-            before = 0
-        }
-        return before + 1  // after the hunk's header
-    }
 
     /// A hunk's first changed line (0-based, in `lines`), where its page opens.
     var firstChange: Int {
@@ -98,6 +74,13 @@ nonisolated enum DiffContents {
         return { $0.hasPrefix(folder) && filter.matches(String($0.dropFirst(folder.count))) }
     }
 
+    /// What a changed file's page shows: the whole file, or only its hunks in a Web project.
+    static func page(of part: DiffPart, projectID: String) async -> UnifiedDiff? {
+        guard let sides = part.sides else { return nil }
+        return (try? await CloneStore.shared.patch(of: part.file, sides, projectID: projectID, wholeFile: true))
+            .map(UnifiedDiff.init)
+    }
+
     /// Before its hunks are read (`isIndexed` false): showing it asks for them.
     static func entry(for change: GitChange, project: ProjectInfo, sides: DiffSides) -> CodeSymbol? {
         var entry = cards(for: change, patch: "", project: project, sides: sides).first
@@ -113,12 +96,9 @@ nonisolated enum DiffContents {
                                 range: NSRange(location: 0, length: 0), line: 1, preview: "", fileURL: url,
                                 diff: DiffPart(change: change.kind, path: change.path, oldPath: change.oldPath,
                                                sides: sides))]
-        var added = 0, removed = 0
         for (index, hunk) in hunks(of: UnifiedDiff(patch)).enumerated() {
             let part = DiffPart(change: change.kind, path: change.path, oldPath: change.oldPath, lines: hunk.lines,
-                                addedBefore: added, removedBefore: removed, sides: sides)
-            added += hunk.lines.filter { $0.kind == .added }.count
-            removed += hunk.lines.filter { $0.kind == .removed }.count
+                                sides: sides)
             let first = hunk.lines.first { $0.kind == .added || $0.kind == .removed } ?? hunk.lines.first
             let line = first?.newNumber ?? first?.oldNumber ?? 1
             cards.append(CodeSymbol(id: CodeSymbol.stableID(fileHash: fileHash, index: index + 1),

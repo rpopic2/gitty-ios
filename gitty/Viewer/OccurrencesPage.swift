@@ -199,10 +199,7 @@ final class OccurrenceSearch: ResultsPageSearch, StackPageContent {
     /// In its text as the card has it, so a line's number is its place there.
     nonisolated private static func findInDiff(_ query: OccurrenceTerm, _ part: DiffPart, file: OccurrenceFile,
                                                projectID: String) async -> [Found] {
-        guard let sides = part.sides,
-              let patch = try? await CloneStore.shared.patch(of: part.file, sides, projectID: projectID, wholeFile: true)
-        else { return [] }
-        let lines = UnifiedDiff(patch).lines
+        guard let lines = await DiffContents.page(of: part, projectID: projectID)?.lines else { return [] }
         func isCode(_ line: UnifiedDiff.Line) -> Bool { line.kind != .hunk && line.kind != .note }
         let text = lines.map { isCode($0) ? $0.text : "" }.joined(separator: "\n")
         let starts = LineEntries.lineStarts(of: text as NSString)

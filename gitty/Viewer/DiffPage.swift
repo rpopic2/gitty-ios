@@ -165,12 +165,6 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         }
     }
 
-    /// Once a file's hunks are read.
-    func hunksLoaded(of file: URL) async {
-        loadHunks(of: file)
-        await hunkLoads[file]?.value
-    }
-
     private func shownCards() -> [CodeSymbol] {
         guard let contents else { return [] }
         let isShown = DiffContents.filter(of: contents.project)
@@ -183,23 +177,6 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
         guard shown != results else { return }
         results = shown
         version += 1
-    }
-
-    /// A line of a changed file (1-based, in its newer version) in the file's whole diff, counted from
-    /// its hunks (`hunksLoaded`).
-    func wholeDiffLine(ofNewLine target: Int, path: String) -> Int {
-        var removed = 0
-        for hunk in cards where hunk.kind == .hunk && hunk.diff?.path == path {
-            var lastNew = (hunk.diff?.lines.first(where: { $0.newNumber != nil })?.newNumber ?? 1) - 1
-            for line in hunk.diff?.lines ?? [] {
-                if line.kind == .removed {
-                    if lastNew < target { removed += 1 }
-                } else if let new = line.newNumber {
-                    lastNew = new
-                }
-            }
-        }
-        return (target - 1) + removed + 1
     }
 
     /// In the files shown (`nil`: they aren't listed yet).

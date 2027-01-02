@@ -473,14 +473,18 @@ struct CodeScreen: View {
         }
     }
 
-    /// A file's card alone, once the diff is read. If it can't be: on top of the diff's page, which says why.
+    /// A file's card alone, once the diff is read, its line in the middle of the screen. If it can't be read,
+    /// or the filter leaves the file out: the diff's page, which says why.
     private func showFileDiff(_ shown: DiffRequests.DiffToShow, path: String) async {
         let under = cardPath
         let diff = DiffModel(shown.diff, name: shown.name, model: model)
-        let place = await self.place(ofPath: path, line: shown.line, in: diff)
+        await diff.loaded()
         guard cardPath == under else { return }  // something else was opened meanwhile
-        guard let place else { return showDiff(shown) }
-        openDiffFile(place.entry, anchor: place.anchor, in: diff)
+        guard let entry = diff.files.first(where: { $0.diff?.path == path || $0.diff?.oldPath == path }) else {
+            return showDiff(shown)
+        }
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        await openDiffFile(entry, in: diff, screenY: window?.bounds.midY ?? 160) { $0.newNumber == shown.line }
     }
 
     private func showIssue(_ id: Int, known: Issue?, atEnd: Bool) {
@@ -524,27 +528,21 @@ struct CodeScreen: View {
         }
     }
 
-    /// The line in the middle of the screen. `nil`: the diff couldn't be read, or the filter leaves the file out.
-    private func place(ofPath path: String, line: Int?, in diff: DiffModel) async -> (entry: CodeSymbol, anchor: PageAnchor)? {
-        await diff.loaded()
-        guard let entry = diff.files.first(where: { $0.diff?.path == path || $0.diff?.oldPath == path }) else { return nil }
-        var start = 0
-        if let line, let part = entry.diff {
-            await diff.hunksLoaded(of: entry.fileURL)
-            start = diff.wholeDiffLine(ofNewLine: line, path: part.path)
-        }
-        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        return (entry, PageAnchor(line: start, screenY: window?.bounds.midY ?? 160))
-    }
-
-    /// The file's whole diff, at the hunk tapped, that line staying where it was on screen.
+    /// The file's page, at the hunk tapped, that line staying where it was on screen.
     private func openDiffCard(at symbol: CodeSymbol, anchor: PageAnchor?, in diff: DiffModel) {
         guard let part = symbol.diff, let entry = diff.files.first(where: { $0.diff?.path == part.path }) else { return }
-        let line = symbol.kind == .hunk ? part.wholeDiffLine(of: anchor?.line ?? part.firstChange) : 0
-        openDiffFile(entry, anchor: PageAnchor(line: line, screenY: anchor?.screenY ?? 160), in: diff)
+        let line = part.lines.isEmpty ? nil : part.lines[min(anchor?.line ?? part.firstChange, part.lines.count - 1)]
+        Task { await openDiffFile(entry, in: diff, screenY: anchor?.screenY ?? 160) { $0 == line } }
     }
 
-    private func openDiffFile(_ entry: CodeSymbol, anchor: PageAnchor, in diff: DiffModel) {
+    /// At the first line that's the one looked for, or its start.
+    private func openDiffFile(_ entry: CodeSymbol, in diff: DiffModel, screenY: CGFloat,
+                              at isPlace: (UnifiedDiff.Line) -> Bool) async {
+        guard let part = entry.diff else { return }
+        let under = cardPath
+        let page = await DiffContents.page(of: part, projectID: projectID)
+        guard cardPath == under else { return }  // something else was opened meanwhile
+        let anchor = PageAnchor(line: page?.lines.firstIndex(where: isPlace) ?? 0, screenY: screenY)
         cardPath.append(.card(StackedCard(symbols: diff.files, initialID: entry.id, anchor: anchor)))
     }
 
