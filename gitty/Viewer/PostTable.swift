@@ -41,6 +41,7 @@ struct PostTable: UIViewRepresentable {
         table.allowsSelection = false
         table.estimatedRowHeight = 120
         table.selfSizingInvalidation = .enabledIncludingConstraints
+        table.isPrefetchingEnabled = false  // SwiftUI makes a row prepared ahead again as it's shown
         table.keyboardDismissMode = .interactive
         table.onLayout = { [weak coordinator] in
             coordinator?.makeRoom()
