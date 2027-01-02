@@ -12,7 +12,6 @@ struct IssuePage: View {
     @State private var isBarHidden = false
     /// To the end.
     @State private var jumps = 0
-    @State private var fieldHeight: CGFloat = 0
     @State private var asksToMerge = false
     @State private var asksToClose = false
     @State private var toDelete: BranchDeletion?
@@ -20,71 +19,41 @@ struct IssuePage: View {
     var body: some View {
         BarPage(isHidden: $isBarHidden) {
             PostTable(rows: rows, isGoingToEnd: model.isGoingToEnd, jumps: jumps, isBarHidden: $isBarHidden,
-                      barHeight: StackCaption<EmptyView>.height + (model.writer == nil ? 0 : CommentButton.height + Self.barSpacing),
-                      fieldHeight: model.isWriting ? fieldHeight : 0, edited: model.editing.map { .event($0.event) },
                       onRefresh: { await model.refresh() })
                 .ignoresSafeArea(edges: .vertical)  // the keyboard's too: the table makes room for it
         } bar: { isMenuOpen in
-            if !model.isWriting {
-                VStack(spacing: Self.barSpacing) {
-                    if model.writer != nil {
-                        CommentButton(model: model)
-                            .opacity(isMenuOpen.wrappedValue ? 0 : 1)  // the menu comes out over it
-                    }
-                    caption(isMenuOpen: isMenuOpen)
-                }
-            }
-        }
-        .overlay {
-            if model.isWriting, let service = model.writer {
-                GeometryReader { page in
-                    KeyboardDocked {
-                        CommentField(model: model, service: service) { jumps += 1 }
-                            .modifier(PostTextSize())
-                            .environment(\.codeTextStyle, codeTextStyle)
-                            .frame(width: page.size.width)  // or it's measured as if on one line
-                            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { fieldHeight = $0 }
+            StackCaption(symbolImage: model.symbolImage,
+                         title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {}
+            .confirmationDialog("Merge #\(String(model.id)) into \(branch?.base ?? "")?", isPresented: $asksToMerge,
+                                titleVisibility: .visible) {
+                ForEach(MergeMethod.allCases, id: \.self) { method in
+                    Button(Self.name(of: method)) {
+                        model.merge(by: method) {
+                            if branches.deletesMerged, let name = deletableBranch { branches.delete(name) }
+                        }
                     }
                 }
-                .ignoresSafeArea(.keyboard)
+            } message: {
+                if branches.deletesMerged, let name = deletableBranch {
+                    Text("Then “\(name)” is deleted on GitHub, for everyone.")
+                }
             }
+            .confirmationDialog("Close #\(String(model.id)) without merging?", isPresented: $asksToClose,
+                                titleVisibility: .visible) {
+                Button("Close", role: .destructive) { model.close {} }
+                if let name = deletableBranch {
+                    Button("Close and Delete Branch", role: .destructive) { model.close { branches.delete(name) } }
+                }
+            } message: {
+                if let name = deletableBranch {
+                    Text("Deleting “\(name)” removes it on GitHub, for everyone. It isn’t merged: its commits may be lost.")
+                }
+            }
+            .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))
         }
         .task {
             await Task { await model.loadOnce() }.value
         }
-    }
-
-    private static let barSpacing: CGFloat = 8
-
-    private func caption(isMenuOpen: Binding<Bool>) -> some View {
-        StackCaption(symbolImage: model.symbolImage,
-                     title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {}
-        .confirmationDialog("Merge #\(String(model.id)) into \(branch?.base ?? "")?", isPresented: $asksToMerge,
-                            titleVisibility: .visible) {
-            ForEach(MergeMethod.allCases, id: \.self) { method in
-                Button(Self.name(of: method)) {
-                    model.merge(by: method) {
-                        if branches.deletesMerged, let name = deletableBranch { branches.delete(name) }
-                    }
-                }
-            }
-        } message: {
-            if branches.deletesMerged, let name = deletableBranch {
-                Text("Then “\(name)” is deleted on GitHub, for everyone.")
-            }
-        }
-        .confirmationDialog("Close #\(String(model.id)) without merging?", isPresented: $asksToClose,
-                            titleVisibility: .visible) {
-            Button("Close", role: .destructive) { model.close {} }
-            if let name = deletableBranch {
-                Button("Close and Delete Branch", role: .destructive) { model.close { branches.delete(name) } }
-            }
-        } message: {
-            if let name = deletableBranch {
-                Text("Deleting “\(name)” removes it on GitHub, for everyone. It isn’t merged: its commits may be lost.")
-            }
-        }
-        .modifier(DeleteBranchDialog(deletion: $toDelete, branches: branches))
     }
 
     // MARK: Its rows
@@ -116,7 +85,7 @@ struct IssuePage: View {
             let isNew = !events.hasMore && event.id == listed.last?.id
             let edited = model.editableComment(event)
             let onEdit: (() -> Void)? = edited.map { number in
-                { model.edit(number, event: event.id) }
+                { model.edit(number); goToEnd() }
             }
             return row(.event(event.id), showing: [event, isNew, edited], vertical: 2) {
                 EventRow(event: event, projectID: branches.projectID, isNew: isNew, lineLimit: nil, onExpand: nil, onEdit: onEdit)
@@ -132,6 +101,11 @@ struct IssuePage: View {
             })
         } else if listed.isEmpty {
             rows.append(row(.note, showing: ["empty"], vertical: 12) { ContentUnavailableView("No Comments", systemImage: "bubble.right") })
+        }
+        if let service = model.writer {
+            rows.append(row(.field, showing: [], vertical: 12) {
+                CommentField(model: model, projectID: branches.projectID, service: service) { jumps += 1 }
+            })
         }
         return rows
     }
@@ -203,10 +177,8 @@ final class IssueModel: StackPageContent {
     private(set) var errorMessage: String?
     /// For its comments, not its text: shown once they're all in, or its end would keep moving.
     private(set) var isGoingToEnd: Bool
-    /// The field is there.
-    var isWriting = false
-    /// The comment being changed in it. Its text is `nil` until it's loaded.
-    var editing: (number: Int, event: IssueEvent.ID, text: String?)?
+    /// The comment being changed, in the field. Its text is `nil` until it's loaded.
+    var editing: (number: Int, text: String?)?
     /// Yours.
     private var login: String?
     @ObservationIgnored private var hasLoaded = false
@@ -227,9 +199,6 @@ final class IssueModel: StackPageContent {
             try await link?.issues.events(of: id, page: page) ?? []
         }
     }
-
-    /// A new comment's text, kept until it's sent.
-    var draftKey: String { "commentDraft:\(id):" + projectID }
 
     var title: String { issue?.title ?? "#\(id)" }
     var symbolImage: String { issue?.symbolImage ?? "smallcircle.filled.circle" }
@@ -271,32 +240,26 @@ final class IssueModel: StackPageContent {
         updateFeed()
     }
 
-    /// Its number: yours, if nothing's being written.
+    /// Its number: yours, one at a time.
     func editableComment(_ event: IssueEvent) -> Int? {
-        guard !isWriting, let login, case .comment(let comment) = event.content, comment.author == login else { return nil }
+        guard editing == nil, let login, case .comment(let comment) = event.content, comment.author == login else { return nil }
         return comment.number
     }
 
     /// Its text shown has no Markdown anymore, and may have been changed elsewhere.
-    func edit(_ number: Int, event: IssueEvent.ID) {
+    func edit(_ number: Int) {
         guard let writer else { return }
-        isWriting = true
-        editing = (number, event, nil)
+        editing = (number, nil)
         Task {
             do {
                 let text = try await writer.text(ofComment: number)
                 if editing?.number == number { editing?.text = text }
             } catch {
                 guard editing?.number == number else { return }  // canceled
-                stopWriting()
+                editing = nil
                 await GitDownloads.shared.failed(String(localized: "Couldn’t Edit the Comment"), error)
             }
         }
-    }
-
-    func stopWriting() {
-        isWriting = false
-        editing = nil
     }
 
     /// A comment just sent.
