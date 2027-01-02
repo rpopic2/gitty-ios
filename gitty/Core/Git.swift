@@ -133,8 +133,9 @@ nonisolated final class GitRepository {
         try Git.check(git_indexer_commit(indexer, &progress))
     }
 
-    var isShallow: Bool {
-        git_repository_is_shallow(pointer) == 1
+    /// Its parents aren't here: libgit2 hides them, but the commit names them.
+    private static func isCut(_ commit: OpaquePointer?) -> Bool {
+        git_commit_parentcount(commit) == 0 && String(cString: git_commit_raw_header(commit)).contains("\nparent ")
     }
 
     // MARK: Fetching
@@ -559,7 +560,7 @@ nonisolated final class GitRepository {
                 if Git.same(entryID(of: path, in: commit), old) { continue }
             }
             var info = Self.info(of: commit)
-            if git_commit_parentcount(commit) == 0, isShallow {
+            if Self.isCut(commit) {
                 info.isBoundary = true
                 reachedBoundary = true
             }
@@ -600,7 +601,7 @@ nonisolated final class GitRepository {
         try Git.check(git_commit_lookup_prefix(&commit, pointer, &oid, length))
         defer { git_commit_free(commit) }
         var info = Self.info(of: commit)
-        info.isBoundary = git_commit_parentcount(commit) == 0 && isShallow
+        info.isBoundary = Self.isCut(commit)
         return info
     }
 
