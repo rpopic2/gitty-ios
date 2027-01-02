@@ -27,11 +27,6 @@ struct GitHubSignInView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle("Sign In to GitHub")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
