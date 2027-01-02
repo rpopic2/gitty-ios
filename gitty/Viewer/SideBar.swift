@@ -102,11 +102,11 @@ struct SideBarView: View {
             Button("Clone") { add(clones: true) }
                 .keyboardShortcut(.defaultAction)
                 .disabled(link == nil)
-            Button("Add Without Cloning") { add(clones: false) }
+            Button("Just Browse") { add(clones: false) }
                 .disabled(link?.forge.hasWebAPI != true)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Clone to search every file and work offline.\nYou can also share links from your browser.")
+            Text("Or share a link from a browser.")
         }
         .onChange(of: linkToAdd) {
             guard let link = linkToAdd else { return }
