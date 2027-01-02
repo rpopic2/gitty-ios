@@ -27,8 +27,6 @@ struct IssuePage: View {
                     .ignoresSafeArea(edges: .bottom)  // the keyboard's too: the table makes room for it
                 if let service = model.writer { field(service) }
             }
-            .background { Color.blue.ignoresSafeArea() }
-            .overlay(alignment: .top) { KeyboardTestView() }
         } bar: { isMenuOpen in
             StackCaption(symbolImage: model.symbolImage,
                          title: model.title, actions: stackActions, viewItems: viewItems, isMenuOpen: isMenuOpen) {}
@@ -78,7 +76,7 @@ struct IssuePage: View {
                     .environment(\.codeTextStyle, codeTextStyle)
                     .frame(width: page.size.width)  // or it's measured as if on one line
                     .background {
-                        Color.red
+                        Color(uiColor: .systemBackground)
                             .overlay(alignment: .top) { Divider() }
                             .padding(.bottom, -200)  // behind the capsules too, to the screen's bottom
                     }
