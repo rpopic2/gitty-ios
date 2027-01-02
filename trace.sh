@@ -35,5 +35,7 @@ rm -f "$out/trace.zip"  # zip would add to it
 xcrun xctrace export --input "$trace" --toc --output "$out/toc.xml"
 xcrun xctrace export --input "$trace" --output "$out/profile.xml" \
     --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'
-zip -j "$out/trace.zip" "$out/toc.xml" "$out/profile.xml"
+zip -qj "$out/trace.zip" "$out/toc.xml" "$out/profile.xml"
 rm "$out/toc.xml" "$out/profile.xml"
+echo "recording: $trace"
+echo "as text:   $out/trace.zip"
