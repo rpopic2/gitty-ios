@@ -139,12 +139,8 @@ struct PostTable: UIViewRepresentable {
         /// For the field above the bar or the keyboard.
         func makeRoom() {
             guard let table, let safe = table.window?.safeAreaInsets else { return }
-            let bottom = bottomRoom(over: safe.bottom)
+            let bottom = max(Self.barRoom + safe.bottom, keyboard) + parent.fieldHeight
             if table.contentInset.bottom != bottom { table.contentInset.bottom = bottom }
-        }
-
-        private func bottomRoom(over safeArea: CGFloat) -> CGFloat {
-            max(Self.barRoom + safeArea, keyboard) + parent.fieldHeight
         }
 
         // MARK: The end
@@ -199,19 +195,7 @@ struct PostTable: UIViewRepresentable {
 
         /// The page moves in the keyboard's own animation.
         private func follow(_ notification: Notification) {
-            guard let table, let window = table.window else { return }
-            var leaving: UIView?
-            if bottomRoom(over: window.safeAreaInsets.bottom) > table.contentInset.bottom {
-                makeRoom()  // more of it moves nothing
-                // The table drops the rows that go off the top as the animation starts: a picture of them stays.
-                let start = table.contentOffset.y
-                let strip = CGRect(x: 0, y: start, width: table.bounds.width, height: wantedOffset(of: table) - start)
-                if strip.height > 0 {
-                    leaving = table.resizableSnapshotView(from: strip, afterScreenUpdates: false, withCapInsets: .zero)
-                    leaving?.frame = strip
-                    if let leaving { table.insertSubview(leaving, at: 0) }
-                }
-            }
+            guard let table else { return }
             let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
             let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 0
             UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: curve << 16)) {
@@ -220,8 +204,6 @@ struct PostTable: UIViewRepresentable {
                 if self.isAtEnd { self.lastEnd = offset }
                 if table.contentOffset.y != offset { table.contentOffset.y = offset }
                 table.layoutIfNeeded()
-            } completion: { _ in
-                leaving?.removeFromSuperview()
             }
         }
 
