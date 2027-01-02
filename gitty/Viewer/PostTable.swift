@@ -40,8 +40,6 @@ struct PostTable: UIViewRepresentable {
         table.separatorStyle = .none
         table.allowsSelection = false
         table.estimatedRowHeight = 120
-        table.selfSizingInvalidation = .enabledIncludingConstraints
-        table.isPrefetchingEnabled = false  // SwiftUI makes a row prepared ahead again as it's shown
         table.keyboardDismissMode = .interactive
         table.onLayout = { [weak coordinator] in
             coordinator?.makeRoom()
@@ -69,9 +67,7 @@ struct PostTable: UIViewRepresentable {
         private weak var table: CodeTableView?
         private var source: UITableViewDiffableDataSource<Int, PostTableRow.ID>?
         private var rows: [PostTableRow.ID: PostTableRow] = [:]
-        /// Each row keeps its own: SwiftUI makes all that's in a reused one twice, and a long text took
-        /// several frames each time it was scrolled back to.
-        private var cells: [PostTableRow.ID: (cell: UITableViewCell, value: [AnyHashable]?)] = [:]
+        private var cells: [PostTableRow.ID: PostCell] = [:]
         /// Until you scroll.
         private var isAtEnd: Bool
         /// Where the end was as it was last moved there.
@@ -95,15 +91,9 @@ struct PostTable: UIViewRepresentable {
         }
 
         private func cell(for id: PostTableRow.ID) -> UITableViewCell {
-            let row = rows[id]
-            if let kept = cells[id], kept.value == row?.value { return kept.cell }
-            let cell = cells[id]?.cell ?? UITableViewCell()
-            cell.contentConfiguration = UIHostingConfiguration {
-                row?.content.fixedSize(horizontal: false, vertical: true)
-            }
-            .margins(.all, 0)
-            .minSize(width: 0, height: 0)
-            cells[id] = (cell, row?.value)
+            let cell = cells[id] ?? PostCell()
+            cells[id] = cell
+            if let row = rows[id] { cell.show(row) }
             return cell
         }
 
@@ -242,6 +232,38 @@ struct PostTable: UIViewRepresentable {
             isAtEnd = false
             return true
         }
+    }
+}
+
+/// Each row keeps its own, as it was made. In a `UIHostingConfiguration`, SwiftUI drops all of it as the row
+/// leaves the screen: a long text took several frames each time it was scrolled back to.
+private final class PostCell: UITableViewCell {
+    private let host = UIHostingController(rootView: AnyView(EmptyView()))
+    private var value: [AnyHashable]?
+
+    func show(_ row: PostTableRow) {
+        guard value != row.value else { return }
+        value = row.value
+        host.rootView = AnyView(row.content
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak self] height in
+                // By itself, as an image came in. Less is only rounding.
+                guard let self, abs(height - self.bounds.height) >= 1 else { return }
+                self.invalidateIntrinsicContentSize()
+            })
+        host.view.backgroundColor = .clear
+        host.safeAreaRegions = []
+        contentView.addSubview(host.view)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        host.view.frame = contentView.bounds
+    }
+
+    override func systemLayoutSizeFitting(_ targetSize: CGSize, withHorizontalFittingPriority horizontal: UILayoutPriority,
+                                          verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
+        host.sizeThatFits(in: CGSize(width: targetSize.width, height: .greatestFiniteMagnitude))
     }
 }
 
