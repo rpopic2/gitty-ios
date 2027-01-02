@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A commit, a branch or an issue. As a bookmark, its `id` is in `ProjectBranches.bookmarked`.
-enum PostItem: Identifiable {
+nonisolated enum PostItem: Identifiable, Codable, Sendable {
     case commit(GitCommit)
     case branch(String)
     case issue(Issue)
@@ -26,7 +26,7 @@ enum PostItem: Identifiable {
         }
     }
 
-    func date(in branches: ProjectBranches) -> Date? {
+    @MainActor func date(in branches: ProjectBranches) -> Date? {
         switch self {
         case .commit(let commit): commit.date
         case .branch(let name): branches.dates[name]

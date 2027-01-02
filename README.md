@@ -33,7 +33,7 @@
 ## Search
 - Symbols
 - Commits, branches, issues and pull requests
-- Recent searches
+- What you opened lately
 
 ## Stacks
 - Pages open on top of each other, and you can go back and forward

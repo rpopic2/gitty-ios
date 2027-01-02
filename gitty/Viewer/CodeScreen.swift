@@ -146,7 +146,8 @@ struct CodeScreen: View {
     /// What's followed whichever screen shows.
     private func events<Content: View>(on screen: Content) -> some View {
         screen
-        .onChange(of: cardPath) {
+        .onChange(of: cardPath) { old, _ in
+            if let left = old.last { remember(left) }
             guard !cardPath.isEmpty else { return state.keptPages = [] }
             // A search closed before anything was typed isn't one to go forward to.
             state.keptPages = stackPages.enumerated().filter { index, page in
@@ -345,14 +346,12 @@ struct CodeScreen: View {
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
                          stackActions: stackActions,
                          onOpenURL: { url in
-                             noteSearched(search)
                              UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil,
                                                              for: nil)
                              onOpen(url)
                          },
                          onInfo: nil,
-                         recentQueries: { RecentNamesStore.searches.names(for: projectID) },
-                         onSearched: { noteSearched(search) },
+                         onOpenRecent: { openRecent($0) },
                          shownCount: shownCount(in: search.collapsed)) { symbols, query, bar in
             resultsList(symbols, query: query, bar: bar, collapsed: search.collapsed,
                         onNeedsSymbols: { model.needsSymbols(of: $0) },
@@ -363,7 +362,7 @@ struct CodeScreen: View {
     private func diffView(_ diff: DiffModel) -> some View {
         StackResultsView(search: diff, text: nil, stackActions: stackActions, onOpenURL: nil,
                          onInfo: { state.diffInfo = CodeScreenState.DiffInfoItem(diff: diff) },
-                         recentQueries: { [] }, onSearched: nil,
+                         onOpenRecent: nil,
                          shownCount: shownCount(in: diff.collapsed)) { symbols, query, bar in
             resultsList(symbols, query: query, bar: bar, collapsed: diff.collapsed,
                         onNeedsSymbols: { diff.loadHunks(of: $0) },
@@ -374,13 +373,6 @@ struct CodeScreen: View {
     private func shownCount(in collapsed: CollapsedCodeStore) -> ([CodeSymbol]) -> Int {
         let scope = model.collapseScope
         return { results in results.filter { !collapsed.isHidden($0, scope: scope) }.count }
-    }
-
-    /// Its query is a recent search.
-    private func noteSearched(_ search: StackSearch) {
-        let query = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
-        RecentNamesStore.searches.add(query, for: projectID)
     }
 
     /// As code blocks, like the Code level's.
@@ -586,6 +578,44 @@ struct CodeScreen: View {
     private func findView(_ find: FindModel) -> some View {
         FindPage(model: find, branches: ProjectBranches.of(projectID),
                  stackActions: stackActions, onOpenIssue: { showIssue($0, known: $1, atEnd: false) })
+    }
+
+    // MARK: Opened lately
+
+    /// As it's left: by then its title has loaded.
+    private func remember(_ page: CardRoute) {
+        let recent = RecentPages.of(projectID)
+        var hash: String?
+        switch page {
+        case .issue(let model): if let issue = model.issue { recent.add(.issue(issue)) }
+        case .card(let card):
+            let symbol = card.symbol
+            if let part = symbol.diff {
+                hash = part.sides?.commit
+            } else if symbol.fileURL.path(under: model.collapseScope) != nil {  // not as another branch is checked out
+                recent.addCard(self.page(for: symbol, at: card.leftAnchor))
+            }
+        case .diff(let diff):
+            switch diff.spec.source {
+            case .commit(let id): hash = id
+            case .comparison(base: _, head: .branch(let name)): recent.add(.branch(name))
+            case .comparison: break
+            }
+        case .results, .occurrences, .image, .find: break
+        }
+        guard let id = hash else { return }
+        let projectID = projectID
+        Task {
+            if let commit = try? await CloneStore.shared.commit(projectID: projectID, id: id) { recent.add(.commit(commit)) }
+        }
+    }
+
+    /// Where it was left.
+    private func openRecent(_ page: SetAsidePage) {
+        Task {
+            await model.read([page.path.flatMap { URL(string: model.collapseScope + $0) }].compactMap { $0 })
+            if let card = remadeCard(page, in: model.listSymbols) { cardPath.append(.card(card)) }
+        }
     }
 
     // MARK: Stacks set aside
@@ -799,7 +829,7 @@ struct CodeScreen: View {
     private func occurrencesView(_ search: OccurrenceSearch) -> some View {
         // The same page as a search's.
         StackResultsView(search: search, text: Binding(get: { search.query }, set: { search.query = $0 }),
-                         stackActions: stackActions, onOpenURL: nil, onInfo: nil, recentQueries: { [] }, onSearched: nil,
+                         stackActions: stackActions, onOpenURL: nil, onInfo: nil, onOpenRecent: nil,
                          shownCount: { _ in search.list.places.count }) { entries, query, bar in
             resultsList(entries, query: query, bar: bar, collapsed: search.collapsed,
                         onNeedsSymbols: { model.needsSymbols(of: $0) },
@@ -826,7 +856,6 @@ struct CodeScreen: View {
     }
 
     private func openStackedCard(at symbol: CodeSymbol, anchor: PageAnchor?, from search: StackSearch) {
-        noteSearched(search)
         guard !search.results.isEmpty else { return }  // its text was cleared as it was tapped
         if let lines = search.lines { return openOccurrence(symbol, anchor: anchor, in: lines) }
         cardPath.append(.card(StackedCard(symbols: search.results, initialID: symbol.id, anchor: anchor)))

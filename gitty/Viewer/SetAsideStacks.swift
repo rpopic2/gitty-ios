@@ -24,6 +24,11 @@ nonisolated struct SetAsidePage: Codable, Hashable, Sendable {
     var anchor: PageAnchor? = nil
 }
 
+/// A card's, for those opened lately: wherever it was left.
+nonisolated extension SetAsidePage: Identifiable {
+    var id: [String?] { [path, symbol?.kind, symbol?.name] }
+}
+
 /// A symbol kept by name, as files change: the one of that kind and name in its file, nearest where it
 /// was when several share the name.
 nonisolated struct SymbolRef: Codable, Hashable, Sendable {

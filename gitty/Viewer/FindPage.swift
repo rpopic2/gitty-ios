@@ -28,8 +28,6 @@ nonisolated enum FindKind: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    var recent: RecentNamesStore { RecentNamesStore(prefix: "recentSearches.\(rawValue):") }
-
     /// Those the project has.
     static func kinds(for projectID: String) -> [FindKind] {
         let record = CloneIndex.shared.record(forProject: projectID)
@@ -99,10 +97,11 @@ struct FindPage: View {
     @ViewBuilder
     private var content: some View {
         if model.isBlank || !model.results.isEmpty {
-            RecentQueriesList(queries: model.isBlank ? model.kind.recent.names(for: branches.projectID) : [], onChoose: {
-                model.query = $0
-                model.submit()
-            }) {
+            List {
+                let recent = model.isBlank ? RecentPages.of(branches.projectID).posts(of: model.kind) : []
+                if !recent.isEmpty {
+                    Section("Recent") { ForEach(recent) { row($0) } }
+                }
                 if model.isBlank, let list = model.openIssues {
                     openIssues(list)
                 } else if model.isBlank, model.searched != "" {
@@ -112,6 +111,7 @@ struct FindPage: View {
                     results
                 }
             }
+            .listStyle(.insetGrouped)
             .contentMargins(.bottom, StackCaption<EmptyView>.height + 40, for: .scrollContent)
             .id(model.searched)  // from the top again
         } else if let message = model.errorMessage {
@@ -129,18 +129,21 @@ struct FindPage: View {
         }
     }
 
+    @ViewBuilder
+    private func row(_ item: PostItem) -> some View {
+        switch item {
+        case .commit(let commit):
+            CommitButton(commit: commit) { open(item) }
+        case .branch(let name):
+            BranchRow(name: name, branches: branches, toDelete: $toDelete) { open(item) }
+        case .issue:
+            PostRow(item, in: branches) { open(item) }
+        }
+    }
+
     private var results: some View {
         Section {
-            ForEach(model.results) { item in
-                switch item {
-                case .commit(let commit):
-                    CommitButton(commit: commit) { open(item) }
-                case .branch(let name):
-                    BranchRow(name: name, branches: branches, toDelete: $toDelete) { open(item) }
-                case .issue:
-                    PostRow(item, in: branches) { open(item) }
-                }
-            }
+            ForEach(model.results) { row($0) }
             if let message = model.errorMessage {
                 Text(message).foregroundStyle(.red)
             } else if model.hasMore, !model.asksForMore {
@@ -172,7 +175,7 @@ struct FindPage: View {
     private func openIssues(_ list: PagedList<Issue>) -> some View {
         Section("Open") {
             ForEach(list.items) { issue in
-                PostRow(.issue(issue), in: branches) { open(.issue(issue)) }
+                row(.issue(issue))
             }
             if let message = list.errorMessage {
                 Text(message).foregroundStyle(.red)
@@ -189,8 +192,6 @@ struct FindPage: View {
 
     private func submit() {
         close()
-        guard !model.text.isEmpty else { return }
-        noteSearched()
         let text = model.text
         if model.kind == .issue, let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) {
             onOpenIssue(number, nil)
@@ -200,7 +201,6 @@ struct FindPage: View {
     }
 
     private func open(_ item: PostItem) {
-        noteSearched()
         isEditing = false
         switch item {
         case .commit(let commit):
@@ -212,10 +212,6 @@ struct FindPage: View {
         case .branch(let name): diffRequests?.showComparison(branches.comparison(for: name))
         case .issue(let issue): onOpenIssue(issue.id, issue)
         }
-    }
-
-    private func noteSearched() {
-        if !model.text.isEmpty { model.kind.recent.add(model.text, for: branches.projectID) }
     }
 }
 

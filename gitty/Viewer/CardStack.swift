@@ -210,10 +210,8 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     let onOpenURL: ((URL) -> Void)?
     /// `nil`: no Show Info.
     let onInfo: (() -> Void)?
-    /// Newest first, listed while nothing's typed. Read each time the field's emptied.
-    let recentQueries: () -> [String]
-    /// Return pressed: it counts as searched.
-    let onSearched: (() -> Void)?
+    /// The files and symbols opened lately, listed while nothing's typed. `nil`: they aren't.
+    let onOpenRecent: ((SetAsidePage) -> Void)?
 
     @State private var isEditing: Bool
     @State private var isBarHidden = false
@@ -222,8 +220,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     init(search: Search, text: Binding<String>?, stackActions: StackActions,
          onOpenURL: ((URL) -> Void)?,
          onInfo: (() -> Void)?,
-         recentQueries: @escaping () -> [String],
-         onSearched: (() -> Void)?,
+         onOpenRecent: ((SetAsidePage) -> Void)?,
          shownCount: @escaping ([CodeSymbol]) -> Int,
          @ViewBuilder list: @escaping (_ symbols: [CodeSymbol], _ query: String,
                                        _ bar: ResultsBar) -> Results) {
@@ -232,8 +229,7 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
         self.stackActions = stackActions
         self.onOpenURL = onOpenURL
         self.onInfo = onInfo
-        self.recentQueries = recentQueries
-        self.onSearched = onSearched
+        self.onOpenRecent = onOpenRecent
         self.shownCount = shownCount
         self.list = list
         // Come forward to again, it's not being typed anymore.
@@ -255,7 +251,6 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
                                        if let url, let onOpenURL {
                                            onOpenURL(url)
                                        } else {
-                                           if !isQueryEmpty { onSearched?() }
                                            isEditing = false
                                        }
                                    })
@@ -278,7 +273,20 @@ struct StackResultsView<Search: ResultsPageSearch, Results: View>: View {
     private var content: some View {
         if isQueryEmpty {
             // Nothing typed yet.
-            RecentQueriesList(queries: recentQueries(), onChoose: { text?.wrappedValue = $0 }) {}
+            List {
+                let recent = RecentPages.of(stackActions.projectID).cards
+                if let onOpenRecent, !recent.isEmpty {
+                    Section("Recent") {
+                        ForEach(recent) { page in
+                            let path = page.path.map { $0.removingPercentEncoding ?? $0 } ?? ""
+                            let kind = page.symbol.flatMap { CodeSymbol.Kind(rawValue: $0.kind) } ?? .file
+                            PostRow(title: page.symbol?.name ?? String(path.split(separator: "/").last ?? ""), detail: path,
+                                    symbolImage: kind.systemImage) { onOpenRecent(page) }
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
         } else {
             VStack(spacing: 0) {
                 if let url, let onOpenURL {
@@ -386,35 +394,6 @@ final class KeyboardDockController<Content: View>: UIViewController {
             let hit = super.hitTest(point, with: event)
             return hit === self ? nil : hit
         }
-    }
-}
-
-/// On an empty search's page.
-struct RecentQueriesList<More: View>: View {
-    let queries: [String]
-    let onChoose: (String) -> Void
-    /// Under them.
-    @ViewBuilder let more: () -> More
-
-    var body: some View {
-        List {
-            if !queries.isEmpty {
-                Section("Recent") {
-                    ForEach(queries, id: \.self) { query in
-                        Button { onChoose(query) } label: {
-                            Label {
-                                Text(verbatim: query).lineLimit(1)
-                            } icon: {
-                                Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                }
-            }
-            more()
-        }
-        .listStyle(.insetGrouped)
     }
 }
 
