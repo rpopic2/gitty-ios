@@ -78,13 +78,14 @@ struct IssuePage: View {
                             .padding(.bottom, -200)  // behind the capsules too, to the screen's bottom
                     }
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { fieldHeight = $0 }
+                    // As `BarPage`'s bar. In here: outside, it'd stay docked to the screen's bottom and only fade.
+                    .offset(y: isHidden ? 120 : 0)
+                    .opacity(isHidden ? 0 : 1)
+                    .animation(.smooth(duration: 0.25), value: isHidden)
             }
         }
         .ignoresSafeArea(.keyboard)
-        .offset(y: isHidden ? 120 : 0)
-        .opacity(isHidden ? 0 : 1)
         .allowsHitTesting(!isHidden)
-        .animation(.smooth(duration: 0.25), value: isHidden)
     }
 
     // MARK: Its rows
