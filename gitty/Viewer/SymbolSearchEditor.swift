@@ -85,6 +85,8 @@ struct SymbolSearchEditor: View {
     let isCode: Bool
     let onClose: () -> Void
     let onSubmit: () -> Void
+    /// Typing ends only a moment after a swipe has closed the keyboard.
+    @State private var isLeaving = false
 
     // UIKit's keyboard guide places the field: SwiftUI's own keyboard room, on a pushed page, left it floating.
     var body: some View {
@@ -94,8 +96,12 @@ struct SymbolSearchEditor: View {
                 // What's typed stays.
                 .gesture(SwipeDown())
                 .accessibilityAction(.escape) { onClose() }
+                .offset(y: isLeaving ? 120 : 0)
+                .animation(.smooth(duration: 0.25), value: isLeaving)
         }
         .ignoresSafeArea(.keyboard)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in isLeaving = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in isLeaving = false }
     }
 
     private var field: some View {
