@@ -157,7 +157,7 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
               let path = entry.diff?.path, let change = contents.changes[path]
         else { return }
         hunkLoads[file] = Task { [weak self] in
-            let patch = try? await CloneStore.shared.patch(of: path, contents.sides, projectID: contents.project.id, wholeFile: false)
+            let patch = try? await CloneStore.shared.patch(of: change, contents.sides, projectID: contents.project.id, wholeFile: false)
             guard !Task.isCancelled, let self else { return }
             hunkLoads[file] = nil
             guard let index = cards.firstIndex(where: { $0.kind == .file && $0.fileURL == file }) else { return }
@@ -203,9 +203,9 @@ final class DiffModel: ResultsPageSearch, StackPageContent {
     func lineTotals() async -> (added: Int, removed: Int)? {
         guard let contents else { return nil }
         var added = 0, removed = 0
-        for path in files.compactMap(\.diff?.path) {
+        for file in files.compactMap(\.diff?.file) {
             guard !Task.isCancelled else { return nil }
-            guard let patch = try? await CloneStore.shared.patch(of: path, contents.sides, projectID: contents.project.id,
+            guard let patch = try? await CloneStore.shared.patch(of: file, contents.sides, projectID: contents.project.id,
                                                                 wholeFile: false) else { continue }
             let diff = UnifiedDiff(patch)
             added += diff.added

@@ -34,6 +34,8 @@ nonisolated struct DiffPart: Codable, Hashable, Sendable {
     /// The commits it's between.
     var sides: DiffSides? = nil
 
+    var file: GitChange { GitChange(path: path, oldPath: oldPath, kind: change) }
+
     /// Where a hunk's line (0-based) is in the file's whole diff. Only the unchanged lines around the
     /// changes differ, so it's counted from the line's own number and the changes before it.
     func wholeDiffLine(of index: Int) -> Int {

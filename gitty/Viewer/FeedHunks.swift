@@ -53,7 +53,7 @@ nonisolated struct FeedDiff: Sendable {
             guard let lines = waiting.popFirst() else {
                 let change = files[readFiles]
                 readFiles += 1
-                let patch = (try? await CloneStore.shared.patch(of: change.path, sides, projectID: project.id, wholeFile: false)) ?? ""
+                let patch = (try? await CloneStore.shared.patch(of: change, sides, projectID: project.id, wholeFile: false)) ?? ""
                 waiting = DiffContents.hunks(of: UnifiedDiff(patch)).map { $0.lines }[...]
                 if waiting.isEmpty {
                     hunks.append(Hunk(id: hunks.count, file: readFiles, path: change.path, change: change.kind,

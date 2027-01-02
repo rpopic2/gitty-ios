@@ -380,7 +380,7 @@ final class CodeDocumentModel {
         guard let sides = part.sides else { return nil }
         let path = part.path, projectID = projectID
         return pageText(.diff(path, sides)) {
-            guard let patch = try? await CloneStore.shared.patch(of: path, sides, projectID: projectID, wholeFile: true) else { return nil }
+            guard let patch = try? await CloneStore.shared.patch(of: part.file, sides, projectID: projectID, wholeFile: true) else { return nil }
             let fileExtension = (path as NSString).pathExtension
             let style = CodeTextStyle.current
             // `RenderedText` is Sendable.

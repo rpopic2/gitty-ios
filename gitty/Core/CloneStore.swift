@@ -553,12 +553,12 @@ actor CloneStore {
     }
 
     /// - Parameter wholeFile: GitHub's always have 3 lines around each change.
-    func patch(of path: String, _ sides: DiffSides, projectID: String, wholeFile: Bool) async throws -> String {
+    func patch(of change: GitChange, _ sides: DiffSides, projectID: String, wholeFile: Bool) async throws -> String {
         guard isCloned(projectID) else {
-            return try await GitHubHistory.shared.patch(of: path, sides, projectID: projectID)
+            return try await GitHubHistory.shared.patch(of: change.path, sides, projectID: projectID)
         }
         return try await inClone(projectID) { repository, _ in
-            try repository.patch(of: path, sides, wholeFile: wholeFile)
+            try repository.patch(of: change, sides, wholeFile: wholeFile)
         }
     }
 

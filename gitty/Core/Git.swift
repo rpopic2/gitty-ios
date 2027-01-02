@@ -606,13 +606,13 @@ nonisolated final class GitRepository {
 
     /// With renames found.
     func changes(_ sides: DiffSides) throws -> [GitChange] {
-        try withDiff(sides, path: nil, wholeFile: false, Self.changeList)
+        try withDiff(sides, of: nil, wholeFile: false, Self.changeList)
     }
 
     /// Empty if it didn't change.
     /// - Parameter wholeFile: every line of the file, not just 3 around each change.
-    func patch(of path: String, _ sides: DiffSides, wholeFile: Bool) throws -> String {
-        try withDiff(sides, path: path, wholeFile: wholeFile, Self.patchText)
+    func patch(of change: GitChange, _ sides: DiffSides, wholeFile: Bool) throws -> String {
+        try withDiff(sides, of: change, wholeFile: wholeFile, Self.patchText)
     }
 
     private static func changeList(_ diff: OpaquePointer?) -> [GitChange] {
@@ -734,7 +734,7 @@ nonisolated final class GitRepository {
         )
     }
 
-    private func withDiff<Result>(_ sides: DiffSides, path: String?, wholeFile: Bool,
+    private func withDiff<Result>(_ sides: DiffSides, of change: GitChange?, wholeFile: Bool,
                                   _ body: (OpaquePointer?) throws -> Result) throws -> Result {
         func tree(of hash: String, isParents: Bool) throws -> OpaquePointer? {
             var id = git_oid()
@@ -762,16 +762,17 @@ nonisolated final class GitRepository {
         git_diff_options_init(&options, UInt32(GIT_DIFF_OPTIONS_VERSION))
         // The whole file as one hunk: more context than any file has lines.
         if wholeFile { options.context_lines = 1_000_000_000 }
-        let paths = path.map { [$0] } ?? []
+        // Without its old path, a renamed file would be all new.
+        let paths = [change?.path, change?.oldPath].compactMap { $0 }
         return try Git.withStrArray(paths) { pathspec in
-            if path != nil {
+            if change != nil {
                 options.pathspec = pathspec.pointee
                 options.flags |= UInt32(truncatingIfNeeded: GIT_DIFF_DISABLE_PATHSPEC_MATCH.rawValue)
             }
             var diff: OpaquePointer?
             try Git.check(git_diff_tree_to_tree(&diff, pointer, old, new, &options))
             defer { git_diff_free(diff) }
-            if path == nil { _ = git_diff_find_similar(diff, nil) }
+            _ = git_diff_find_similar(diff, nil)
             return try body(diff)
         }
     }
