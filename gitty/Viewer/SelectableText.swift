@@ -54,31 +54,28 @@ struct SelectableText: View {
     private static let cells = try! NSRegularExpression(pattern: #"(?:^\s*\|?|\|)\s*((?:\\.|[^|\\])*?)\s*(?=\||$)"#)
 }
 
-/// Nothing wraps: a wide one scrolls sideways. (The system's own tables in a text view don't draw a cell as
+/// As wide as the page, with equal columns. (The system's own tables in a text view don't draw a cell as
 /// high as its row.)
 private struct MarkdownTable: View {
     let rows: [[AttributedString]]
 
     var body: some View {
-        ScrollView(.horizontal) {
-            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                ForEach(rows.indices, id: \.self) { row in
-                    GridRow {
-                        ForEach(rows[row].indices, id: \.self) { column in
-                            SelectableTextView(text: rows[row][column])
-                                .fixedSize()
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                                .background(Color(uiColor: row == 0 ? .secondarySystemFill : .clear))
-                                .border(Color(uiColor: .separator), width: 0.5)
-                        }
+        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+            ForEach(rows.indices, id: \.self) { row in
+                GridRow {
+                    ForEach(rows[row].indices, id: \.self) { column in
+                        MeasuredOnce { SelectableTextView(text: rows[row][column]) }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            // From 0: a long text would make its column wider.
+                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .background(Color(uiColor: row == 0 ? .secondarySystemFill : .clear))
+                            .border(Color(uiColor: .separator), width: 0.5)
                     }
                 }
             }
-            .fixedSize()
         }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -138,10 +135,8 @@ private struct SelectableTextView: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
-        let width = proposal.width ?? .greatestFiniteMagnitude  // `nil`: a table's cell, on one line
-        guard width > 0, width.isFinite else { return nil }
-        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: proposal.width ?? size.width.rounded(.up), height: size.height)
+        guard let width = proposal.width, width > 0, width.isFinite else { return nil }
+        return CGSize(width: width, height: uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
     }
 
     /// As `Text` shows it: UIKit doesn't know Markdown's bold, italics and code.
