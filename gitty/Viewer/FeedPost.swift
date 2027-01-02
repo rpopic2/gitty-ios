@@ -250,7 +250,7 @@ struct CutText: View {
     let background: Color
     /// "read more" was tapped.
     let onExpand: () -> Void
-    /// Not cut.
+    /// With one more line, if there is one: then the text is cut.
     @State private var fullLayout: Text.Layout?
 
     var body: some View {
@@ -281,6 +281,7 @@ struct CutText: View {
             }
             .background {
                 Text(text)
+                    .lineLimit(lineLimit.map { $0 + 1 })
                     .fixedSize(horizontal: false, vertical: true)
                     .onPreferenceChange(Text.LayoutKey.self) { [$fullLayout] texts in
                         $fullLayout.wrappedValue = texts.first?.layout
