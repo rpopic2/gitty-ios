@@ -71,8 +71,6 @@ struct BrowserView: View {
                 if let code { codeScreen(shown, code) }
             }
         }
-        // It'd end above the keyboard, and cut its pages off there until the keyboard is fully closed.
-        .ignoresSafeArea(.keyboard)
         .overlay(alignment: .top) {
             // Over the list of projects: a download, whichever project's, or what's being deleted.
             StatusCapsule(projectID: screens.wrappedValue.isEmpty ? GitDownloads.shared.downloads.keys.min() ?? "" : openProjectID)
