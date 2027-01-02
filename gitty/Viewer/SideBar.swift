@@ -22,7 +22,7 @@ struct SideBarView: View {
     /// Yours on GitHub: the owner, if none is typed. `nil`: signed out.
     @State private var login: String?
     @State private var isPickingFolder = false
-    /// Asks first, on a mobile network.
+    /// Asks first: from the list, or on a mobile network.
     @State private var toClone: ProjectInfo?
     /// Asks first.
     @State private var toDelete: ProjectInfo?
@@ -86,12 +86,12 @@ struct SideBarView: View {
                 Text("Its files, stacks, review and reading positions are deleted.")
             }
         }
-        .confirmationDialog("Clone on a Mobile Network?",
+        .confirmationDialog(toClone.map { String(localized: "Clone “\($0.title)”?") } ?? "",
                             isPresented: Binding(get: { toClone != nil }, set: { if !$0 { toClone = nil } }),
                             titleVisibility: .visible, presenting: toClone) { project in
             Button("Clone") { GitDownloads.shared.clone(project) }
         } message: { _ in
-            Text("It downloads the whole project.")
+            Text("It downloads the whole project, which can be a lot on a mobile network.")
         }
         .alert("Add Remote Repository", isPresented: $isAddingProject) {
             TextField("URL or owner/repository", text: $newProjectAddress)
@@ -118,7 +118,7 @@ struct SideBarView: View {
 
     private func row(_ project: ProjectInfo) -> some View {
         Button { onSelect(project.id) } label: {
-            SideBarProjectRow(project: project) { clone(project) }
+            SideBarProjectRow(project: project) { toClone = project }
                 .foregroundStyle(.primary)
                 .contentShape(Rectangle())
         }
