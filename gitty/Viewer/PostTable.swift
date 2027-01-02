@@ -88,6 +88,7 @@ struct PostTable: UIViewRepresentable {
             table.register(UITableViewCell.self, forCellReuseIdentifier: "row")
             source = UITableViewDiffableDataSource(tableView: table) { [weak self] table, indexPath, id in
                 let cell = table.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+                cell.backgroundColor = .orange
                 cell.contentConfiguration = UIHostingConfiguration {
                     self?.rows[id]?.content
                         .fixedSize(horizontal: false, vertical: true)

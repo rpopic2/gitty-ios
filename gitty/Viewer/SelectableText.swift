@@ -121,7 +121,7 @@ private struct SelectableTextView: UIViewRepresentable {
         let view = UITextView()
         view.isEditable = false
         view.isScrollEnabled = false
-        view.backgroundColor = .clear
+        view.backgroundColor = .purple
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.delegate = context.coordinator

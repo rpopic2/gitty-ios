@@ -370,7 +370,7 @@ final class KeyboardDockController<Content: View>: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        host.view.backgroundColor = .clear
+        host.view.backgroundColor = .systemPink
         host.sizingOptions = [.intrinsicContentSize]
         host.safeAreaRegions = []  // the guide places it; no keyboard room inside too
         addChild(host)

@@ -6,6 +6,8 @@ import UIKit
 final class KeyboardTest: NSObject {
     static let shared = KeyboardTest()
     private(set) var lines: [String] = []
+    /// Of what last began editing.
+    private(set) var callers = ""
     @ObservationIgnored private let start = Date.now
 
     private override init() {
@@ -23,6 +25,9 @@ final class KeyboardTest: NSObject {
         let gestures = windows.flatMap { going(in: $0) }
         let seconds = String(format: "%.2f", Date.now.timeIntervalSince(start))
         lines.append("\(seconds) \(name): \(gestures.isEmpty ? "no gesture" : gestures.joined(separator: ", "))")
+        if notification.name == UITextView.textDidBeginEditingNotification {
+            callers = Thread.callStackSymbols.dropFirst().prefix(45).joined(separator: "\n")
+        }
     }
 
     private func going(in view: UIView) -> [String] {
@@ -42,6 +47,6 @@ struct KeyboardTestView: View {
             .foregroundStyle(.black)
             .padding(4)
             .background(.yellow)
-            .onTapGesture { UIPasteboard.general.string = lines.joined(separator: "\n") }
+            .onTapGesture { UIPasteboard.general.string = lines.suffix(8).joined(separator: "\n") + "\n\n" + KeyboardTest.shared.callers }
     }
 }
