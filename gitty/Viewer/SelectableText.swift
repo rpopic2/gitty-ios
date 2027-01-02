@@ -45,7 +45,8 @@ private struct SelectableTextView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        // TextKit 2 draws a table's cells only as high as their own text, not as their row.
+        let view = UITextView(usingTextLayoutManager: false)
         view.isEditable = false
         view.isScrollEnabled = false
         view.backgroundColor = .clear
