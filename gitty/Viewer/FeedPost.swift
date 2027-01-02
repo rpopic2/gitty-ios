@@ -445,17 +445,13 @@ struct PostActions: View {
         let isBookmarked = branches.bookmarked.contains(id)
         HStack(spacing: 20) {
             if let issue {
-                if issue.likeCount != nil {
-                    let likes = Likes.of(branches.projectID)
-                    let like = likes.like(of: issue)
-                    PopButton(isOn: like.isOn, action: { likes.toggle(issue) }) {
-                        count(like.count, symbolImage: like.isOn ? "heart.fill" : "heart")
-                            .foregroundStyle(like.isOn ? Color.red : Color.primary)
-                    }
-                    .accessibilityLabel(like.isOn ? "Unlike" : "Like")
-                    .accessibilityValue("\(like.count) reactions")
+                if let count = issue.likeCount {
+                    LikeButton(post: .issue(issue.id), loaded: Likes.Like(isOn: issue.isLiked, count: count),
+                               projectID: branches.projectID, isNumberFirst: false)
                 }
-                Button { onComments() } label: { count(issue.commentCount, symbolImage: "bubble.right") }
+                Button { onComments() } label: {
+                    CountLabel(count: issue.commentCount, symbolImage: "bubble.right", isNumberFirst: false)
+                }
                     .accessibilityLabel("\(issue.commentCount) comments")
             }
             Spacer()
@@ -469,16 +465,49 @@ struct PostActions: View {
         .foregroundStyle(.primary)
         .buttonStyle(.borderless)  // each button, not the whole row
     }
+}
 
-    private func count(_ count: Int, symbolImage: String) -> some View {
+private struct CountLabel: View {
+    /// None for 0.
+    let count: Int
+    let symbolImage: String
+    /// At the right edge: the symbols line up.
+    let isNumberFirst: Bool
+
+    var body: some View {
         HStack(spacing: 5) {
+            if isNumberFirst { number }
             Image(systemName: symbolImage)
-            if count > 0 {
-                Text(count, format: .number)
-                    .font(.subheadline)
-                    .monospacedDigit()
-            }
+            if !isNumberFirst { number }
         }
+    }
+
+    @ViewBuilder private var number: some View {
+        if count > 0 {
+            Text(count, format: .number)
+                .font(.subheadline)
+                .monospacedDigit()
+        }
+    }
+}
+
+/// An issue's or a comment's.
+private struct LikeButton: View {
+    let post: Likable
+    let loaded: Likes.Like
+    let projectID: String
+    let isNumberFirst: Bool
+
+    var body: some View {
+        let likes = Likes.of(projectID)
+        let like = likes.like(of: post, loaded: loaded)
+        PopButton(isOn: like.isOn, action: { likes.toggle(post, loaded: loaded) }) {
+            CountLabel(count: like.count, symbolImage: like.isOn ? "heart.fill" : "heart", isNumberFirst: isNumberFirst)
+                .foregroundStyle(like.isOn ? Color.red : Color.primary)
+                .contentShape(Rectangle().inset(by: -10))  // a comment's is small
+        }
+        .accessibilityLabel(like.isOn ? "Unlike" : "Like")
+        .accessibilityValue("\(like.count) reactions")
     }
 }
 
@@ -737,6 +766,7 @@ struct CommentField: View {
 /// Something that happened to an issue: with a small header, or a comment looks like the next post.
 struct EventRow: View {
     let event: IssueEvent
+    let projectID: String
     /// The last thing: highlighted.
     let isNew: Bool
     let lineLimit: Int?
@@ -761,11 +791,17 @@ struct EventRow: View {
                            date: editedAt ?? comment.date) { Avatar(url: comment.avatar) }
                         .lineLimit(1)
                     Spacer()
-                    if comment.likeCount > 0 {
-                        Label("\(comment.likeCount)", systemImage: "heart")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                    Group {
+                        if let number = comment.number {
+                            LikeButton(post: .comment(number), loaded: Likes.Like(isOn: comment.isLiked, count: comment.likeCount),
+                                       projectID: projectID, isNumberFirst: true)
+                        } else if comment.likeCount > 0 {
+                            CountLabel(count: comment.likeCount, symbolImage: "heart", isNumberFirst: true)
+                        }
                     }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(.borderless)
                 }
                 if let onExpand {
                     CutText(text: comment.text, lineLimit: lineLimit, background: background, onExpand: onExpand)

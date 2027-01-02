@@ -26,7 +26,7 @@ nonisolated struct Issue: Identifiable, Codable, Hashable, Sendable {
 }
 
 nonisolated struct IssueComment: Codable, Hashable, Sendable {
-    /// To change it. `nil` for a review: only GitHub can change its text.
+    /// To like or change it. `nil` for a review: on Codeberg neither works.
     let number: Int?
     /// What a review came to.
     let title: String?
@@ -35,8 +35,13 @@ nonisolated struct IssueComment: Codable, Hashable, Sendable {
     let date: Date
     let editedAt: Date?
     let text: AttributedString
+    /// Both as an issue's.
     let likeCount: Int
+    let isLiked: Bool
 }
+
+/// What can be liked, by its number.
+nonisolated enum Likable: Hashable, Sendable { case issue(Int), comment(Int) }
 
 /// Something that happened to an issue or a pull request.
 nonisolated struct IssueEvent: Identifiable, Codable, Hashable, Sendable {
@@ -151,7 +156,7 @@ nonisolated protocol IssueWriter: IssueService {
     /// A comment's Markdown.
     func text(ofComment number: Int) async throws -> String
     func edit(_ number: Int, on id: Int, text: String) async throws -> IssueEvent
-    func like(_ id: Int, isOn: Bool) async throws
+    func like(_ post: Likable, isOn: Bool) async throws
     func merge(_ id: Int, by method: MergeMethod) async throws
     /// A pull request, without merging it.
     func close(_ id: Int) async throws
@@ -195,18 +200,35 @@ nonisolated struct GitHubIssues: IssueWriter {
     /// The lists don't say which you like: asked for all of them in one more request. Signed out, GitHub
     /// doesn't answer it.
     private func withLikes(_ items: [Item]) async -> [Issue] {
-        struct Liked: Decodable {
-            struct Hearts: Decodable { let viewerHasReacted: Bool }
-            let reactions: Hearts
-        }
+        struct Liked: Decodable { let hearts: Hearts }
         if items.isEmpty { return [] }
         let all = items.map {
-            "i\($0.number): issueOrPullRequest(number: \($0.number)) { ... on Reactable { reactions(content: HEART) { viewerHasReacted } } }"
+            "i\($0.number): issueOrPullRequest(number: \($0.number)) { ... on Reactable { \(Self.hearts) } }"
         }.joined(separator: " ")
         let liked = (try? await graphQL([String: Liked?].self, repositoryQuery(all))) ?? [:]
         return items.map { item in
             let found = liked["i\(item.number)"] ?? nil
-            return item.issue(in: link, isLiked: found?.reactions.viewerHasReacted == true)
+            return item.issue(in: link, isLiked: found?.hearts.viewerHasReacted == true)
+        }
+    }
+
+    private struct Hearts: Decodable { let viewerHasReacted: Bool }
+    private static let hearts = "hearts: reactions(content: HEART) { viewerHasReacted }"
+
+    /// As `withLikes`, but only those with a reaction are asked for.
+    private func listed(_ events: [Event], of id: Int) async -> [IssueEvent] {
+        struct Liked: Decodable { let id: String, hearts: Hearts }
+        let nodes = events.filter { ($0.reactions?.totalCount ?? 0) > 0 }.compactMap(\.nodeId)
+        var liked: Set<String> = []
+        if !nodes.isEmpty {
+            // Named as what `graphQL` reads.
+            let query = "{ repository: nodes(ids: [\"\(nodes.joined(separator: "\", \""))\"]) { ... on Reactable { id \(Self.hearts) } } }"
+            let found = (try? await graphQL([Liked?].self, query)) ?? []
+            liked = Set(found.compactMap { $0 }.filter(\.hearts.viewerHasReacted).map(\.id))
+        }
+        return events.map { event in
+            let isLiked = event.nodeId.map { liked.contains($0) } ?? false
+            return IssueEvent(id: event.key, content: event.content(in: link, of: id, isLiked: isLiked))
         }
     }
 
@@ -233,9 +255,7 @@ nonisolated struct GitHubIssues: IssueWriter {
     }
 
     func events(of id: Int, page: Int) async throws -> [IssueEvent] {
-        try await get([Event].self, "issues/\(id)/timeline", query: "per_page=\(eventPageSize)&page=\(page)").map {
-            IssueEvent(id: $0.key, content: $0.content(in: link, of: id))
-        }
+        await listed(try await get([Event].self, "issues/\(id)/timeline", query: "per_page=\(eventPageSize)&page=\(page)"), of: id)
     }
 
     /// - Parameter events: the oldest first.
@@ -272,7 +292,7 @@ nonisolated struct GitHubIssues: IssueWriter {
         for case let timeline? in try await graphQL([String: Timeline?].self, timelineQuery(for: issues)).values {
             guard let issue = issues.first(where: { $0.id == timeline.number }) else { continue }
             var events = (timeline.timelineItems.nodes + timeline.comments.nodes).compactMap { $0 }.map {
-                IssueEvent(id: $0.key, content: $0.content(in: link, of: issue.id))
+                IssueEvent(id: $0.key, content: $0.content(in: link, of: issue.id, isLiked: $0.hearts?.viewerHasReacted == true))
             }.filter { $0.content.date.map { $0 > issue.openedAt } ?? false }  // the commits it was opened with
             if let date = timeline.lastEditedAt {
                 let text = String(localized: "\(timeline.editor?.login ?? "ghost") edited this")
@@ -295,7 +315,7 @@ nonisolated struct GitHubIssues: IssueWriter {
             ConvertToDraft ReviewRequested ReviewRequestRemoved ReviewDismissed BaseRefChanged HeadRefForcePushed \
             HeadRefRestored AutoMergeEnabled AutoMergeDisabled AddedToMergeQueue RemovedFromMergeQueue
             """.split(separator: " ").map { "... on \($0)Event { actor { login } createdAt }" }.joined(separator: " ")
-        let comment = "fullDatabaseId user: author { login avatarUrl } body updatedAt: lastEditedAt reactions { totalCount }"
+        let comment = "fullDatabaseId user: author { login avatarUrl } body updatedAt: lastEditedAt reactions { totalCount } \(Self.hearts)"
         let commit = "... on Commit { oid htmlUrl: url }"
         let pull = "... on PullRequest { number title htmlUrl: url }"
         let event = """
@@ -359,8 +379,7 @@ nonisolated struct GitHubIssues: IssueWriter {
 
     private func sent(_ method: String, _ address: String, on id: Int, text: String) async throws -> IssueEvent {
         let data = try await ProjectStore.shared.send(method, path(address), body: ["body": text])
-        let event = try decode(Event.self, from: data)
-        return IssueEvent(id: event.key, content: event.content(in: link, of: id))
+        return await listed([try decode(Event.self, from: data)], of: id)[0]
     }
 
     /// An attachment's own address needs GitHub's cookies in a private repository. Its post as a web page
@@ -382,13 +401,21 @@ nonisolated struct GitHubIssues: IssueWriter {
         return try await ProjectStore.shared.data(at: address ?? url)
     }
 
-    func like(_ id: Int, isOn: Bool) async throws {
+    private func reactionsPath(_ post: Likable) -> String {
+        switch post {
+        case .issue(let number): path("issues/\(number)/reactions")
+        case .comment(let number): path("issues/comments/\(number)/reactions")
+        }
+    }
+
+    func like(_ post: Likable, isOn: Bool) async throws {
         struct Reaction: Decodable { let id: Int }
+        let path = reactionsPath(post)
         // One that's there already is answered as it is: its number is needed to take it back.
-        let data = try await ProjectStore.shared.send("POST", path("issues/\(id)/reactions"), body: ["content": "heart"])
+        let data = try await ProjectStore.shared.send("POST", path, body: ["content": "heart"])
         if isOn { return }
         let reaction = try decode(Reaction.self, from: data).id
-        _ = try await ProjectStore.shared.send("DELETE", path("issues/\(id)/reactions/\(reaction)"), body: nil)
+        _ = try await ProjectStore.shared.send("DELETE", path + "/\(reaction)", body: nil)
     }
 
     func merge(_ id: Int, by method: MergeMethod) async throws {
@@ -438,6 +465,8 @@ nonisolated struct GitHubIssues: IssueWriter {
         /// A comment's.
         let updatedAt: Date?
         let reactions: Reactions?
+        /// Its id in GraphQL.
+        let nodeId: String?
         /// Where it's mentioned.
         let source: Source?
         /// What mentions, closed or merged it: maybe a fork's.
@@ -456,6 +485,7 @@ nonisolated struct GitHubIssues: IssueWriter {
         struct Milestone: Decodable { let title: String }
         struct Rename: Decodable { let to: String }
         // Only GraphQL's. `from`: what mentions it, or its commit.
+        let hearts: Hearts?
         let fullDatabaseId: String?
         let from: Linked?
         let by: Linked?
@@ -468,7 +498,7 @@ nonisolated struct GitHubIssues: IssueWriter {
             "\(kind) \(number.map { String($0) } ?? sha ?? from?.oid ?? (source?.issue ?? from)?.htmlUrl?.absoluteString ?? "") \(createdAt?.timeIntervalSince1970 ?? 0)"
         }
 
-        func content(in link: RepoLink, of issue: Int) -> IssueEvent.Content {
+        func content(in link: RepoLink, of issue: Int, isLiked: Bool) -> IssueEvent.Content {
             let name = (user ?? actor)?.login ?? "ghost"
             func action(_ text: String, _ symbolImage: String, _ target: AttributedString? = nil) -> IssueEvent.Content {
                 .action(AttributedString(text) + (target.map { AttributedString(" ") + $0 } ?? AttributedString()),
@@ -479,7 +509,8 @@ nonisolated struct GitHubIssues: IssueWriter {
                 return .comment(IssueComment(number: kind == "commented" ? number : nil, title: title, author: name, avatar: user?.avatarUrl,
                                       date: createdAt ?? submittedAt ?? .distantPast,
                                       editedAt: updatedAt == createdAt ? nil : updatedAt,
-                                      text: IssueText.styled(body ?? "", in: link, post: post), likeCount: reactions?.totalCount ?? 0))
+                                      text: IssueText.styled(body ?? "", in: link, post: post), likeCount: reactions?.totalCount ?? 0,
+                                      isLiked: isLiked))
             }
             // Its address in the API, made the page's.
             let commitPage = commitUrl.flatMap {

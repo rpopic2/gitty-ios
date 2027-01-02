@@ -88,7 +88,7 @@ struct IssuePage: View {
                 { model.edit(number); goToEnd() }
             }
             return row(.event(event.id), showing: [event, isNew, edited], vertical: 2) {
-                EventRow(event: event, isNew: isNew, lineLimit: nil, onExpand: nil, onEdit: onEdit)
+                EventRow(event: event, projectID: branches.projectID, isNew: isNew, lineLimit: nil, onExpand: nil, onEdit: onEdit)
             }
         }
         if let message = events.errorMessage {
